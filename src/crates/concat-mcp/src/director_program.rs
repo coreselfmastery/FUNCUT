@@ -11373,7 +11373,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             };
                             phase = 1;
                             waits = 0;
-                            return Some(call(
+                            Some(call(
                                 "tts_generate",
                                 json!({
                                     "project": script_voice_project,
@@ -11464,7 +11464,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 ));
                             }
                             phase = 5;
-                            return Some(call(
+                            Some(call(
                                 "clip_add",
                                 json!({
                                     "path": script_voice_project,
@@ -11485,7 +11485,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             }
                             lane = created;
                             phase = 5;
-                            return Some(call(
+                            Some(call(
                                 "clip_add",
                                 json!({
                                     "path": script_voice_project,
@@ -11528,7 +11528,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             } else {
                                 "conversational"
                             };
-                            return Some(call(
+                            Some(call(
                                 "tts_generate",
                                 json!({
                                     "project": script_voice_project,
@@ -13219,10 +13219,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             ) {
                                 local_hit = Some(path);
                                 phase = GatherPhase::ReadLocal;
-                                return Some(call(
+                                Some(call(
                                     "media_probe",
                                     json!({ "path": local_hit.clone().unwrap_or_default() }),
-                                ));
+                                ))
                             }
                             // No local answer: the open shelf on the runs
                             // its research licence allows, the licensed
@@ -13249,27 +13249,27 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         .and_then(Value::as_f64)
                                 })
                                 .unwrap_or(0.0);
-                            if let Some(path) = local_hit.take() {
-                                if seconds + 0.05 >= span {
-                                    let name = std::path::Path::new(&path)
-                                        .file_name()
-                                        .and_then(|name| name.to_str())
-                                        .unwrap_or("the project's own footage")
-                                        .to_owned();
-                                    fetched = vec![StockCandidate {
-                                        provider: "local".to_owned(),
-                                        id: String::new(),
-                                        url: String::new(),
-                                        caption: name,
-                                        author: "the project's own bin".to_owned(),
-                                        local_path: path,
-                                        width: 0.0,
-                                        height: 0.0,
-                                        tile: Value::Null,
-                                    }];
-                                    phase = GatherPhase::Sheet;
-                                    continue;
-                                }
+                            if let Some(path) = local_hit.take()
+                                && seconds + 0.05 >= span
+                            {
+                                let name = std::path::Path::new(&path)
+                                    .file_name()
+                                    .and_then(|name| name.to_str())
+                                    .unwrap_or("the project's own footage")
+                                    .to_owned();
+                                fetched = vec![StockCandidate {
+                                    provider: "local".to_owned(),
+                                    id: String::new(),
+                                    url: String::new(),
+                                    caption: name,
+                                    author: "the project's own bin".to_owned(),
+                                    local_path: path,
+                                    width: 0.0,
+                                    height: 0.0,
+                                    tile: Value::Null,
+                                }];
+                                phase = GatherPhase::Sheet;
+                                continue;
                             }
                             phase = if gather_monetized {
                                 GatherPhase::SearchShelf

@@ -10511,6 +10511,19 @@ fn takes_from_log(log: &[Value]) -> Vec<TakePaths> {
     narration_takes_from_view(view).0
 }
 
+/// Decode the speech job's JSON-text result into the WAV it wrote and
+/// the duration its synthesis measured. The API keeps analysis results as
+/// JSON text inside JobStatus.output, rather than flattening SpeakResult.
+fn spoken_wav(output: &str) -> Option<(String, f64)> {
+    let result: Value = serde_json::from_str(output).ok()?;
+    let path = result.get("path")?.as_str()?.trim();
+    let duration = result.get("duration")?.as_f64()?;
+    if path.is_empty() || !duration.is_finite() || duration <= 0.0 {
+        return None;
+    }
+    Some((path.to_owned(), duration))
+}
+
 /// Where the timeline the log's latest view carries ends, in its own
 /// seconds: the butt-join position the script's next section lands at.
 fn timeline_end(log: &[Value]) -> f64 {
@@ -11414,21 +11427,19 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 // ends, and its gate below names it.
                                 return None;
                             }
-                            wav = output;
-                            // The waited status carries the wav's own
-                            // length beside its path: the butt-join's
-                            // arithmetic is this, not a re-read of a
-                            // stale view.
-                            length = log
-                                .last()
-                                .and_then(|reply| {
-                                    reply
-                                        .get("seconds")
-                                        .or_else(|| reply.get("length"))
-                                        .or_else(|| reply.get("duration"))
-                                        .and_then(Value::as_f64)
-                                })
-                                .unwrap_or(0.0);
+                            // SpeechGenerate serializes SpeakResult into
+                            // JobStatus.output: it is JSON text containing
+                            // both the WAV path and its measured duration,
+                            // not the path itself. Older servers may
+                            // answer with a path directly; media_probe
+                            // below supplies that path's duration.
+                            if let Some((path, duration)) = spoken_wav(&output) {
+                                wav = path;
+                                length = duration;
+                            } else {
+                                wav = output;
+                                length = 0.0;
+                            }
                             phase = 2;
                             Some(call("media_probe", json!({ "path": wav })))
                         }
@@ -18942,6 +18953,35 @@ mod tests {
             true,
         );
         assert!(refused.is_err(), "a blank script does not speak");
+    }
+
+    /// The speech job keeps SpeakResult as JSON text in JobStatus.output:
+    /// decode the WAV path and measured duration before placing sections.
+    #[test]
+    fn speech_job_output_decodes_the_written_wav_and_duration() {
+        let output = json!({
+            "path": "/edits/Scripted/audio/speech-af_river-1.wav",
+            "duration": 3.25,
+            "model": "kokoro-int8-multi-lang-v1_0",
+            "cpuFallback": false,
+        })
+        .to_string();
+        assert_eq!(
+            spoken_wav(&output),
+            Some((
+                "/edits/Scripted/audio/speech-af_river-1.wav".to_owned(),
+                3.25,
+            ))
+        );
+        assert_eq!(
+            spoken_wav(r#"{"path":"","duration":3.25}"#),
+            None,
+        );
+        assert_eq!(
+            spoken_wav(r#"{"path":"/tmp/voice.wav","duration":0.0}"#),
+            None,
+        );
+        assert_eq!(spoken_wav("/tmp/voice.wav"), None);
     }
 
     /// The local shelf's own matcher: a bin file whose name answers the

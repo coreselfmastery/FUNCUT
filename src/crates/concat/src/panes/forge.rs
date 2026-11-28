@@ -1175,6 +1175,10 @@ impl ForgePane {
             std::path::Path::new(session.path()),
             true,
             orientation.as_deref(),
+            // A script in the box is narration enough: the sibling is
+            // built empty of takes, and the spine's script-voice stage
+            // speaks the words into it.
+            script.as_deref().filter(|script| !script.trim().is_empty()),
         );
         let (_, auto) = match built {
             Ok(built) => built,
@@ -2402,6 +2406,7 @@ fn voiceover_project(
         std::path::Path::new(session.path()),
         for_auto_edit,
         None,
+        None,
     )
 }
 
@@ -2725,6 +2730,7 @@ fn build_voiceover_sibling(
     source_root: &std::path::Path,
     for_auto_edit: bool,
     orientation: Option<&str>,
+    script: Option<&str>,
 ) -> Result<(VoiceoverSource, Option<AutoEditSource>), String> {
     use concat_project::model::ClipKind;
 
@@ -2809,7 +2815,10 @@ fn build_voiceover_sibling(
     } else {
         None
     };
-    if voiced.is_empty() && talking_head.is_none() {
+    if voiced.is_empty()
+        && talking_head.is_none()
+        && !script.is_some_and(|script| !script.trim().is_empty())
+    {
         return Err(t("forge.noVoiceover"));
     }
     // The distinct files, in first-play order - what gets copied in.
@@ -4988,7 +4997,7 @@ mod tests {
 
         // The handoff.
         let (built, auto) =
-            super::build_voiceover_sibling(&source, &source_root, false, None).unwrap();
+            super::build_voiceover_sibling(&source, &source_root, false, None, None).unwrap();
         assert_eq!(built.segments.len(), 2);
         // The forge run's handoff carries no AUTO EDIT paths.
         assert!(auto.is_none());
@@ -5088,7 +5097,7 @@ mod tests {
         clip.media_id = "m1".to_owned();
         source.active_mut().clips.push(std::sync::Arc::new(clip));
 
-        let (_, auto) = super::build_voiceover_sibling(&source, &source_root, true, None).unwrap();
+        let (_, auto) = super::build_voiceover_sibling(&source, &source_root, true, None, None).unwrap();
         let auto = auto.expect("the AUTO EDIT's paths");
         assert_eq!(auto.takes.len(), 1);
         let row = &auto.takes[0];
@@ -5159,7 +5168,7 @@ mod tests {
 
         let frame_of = |orientation: Option<&str>| {
             let (_, auto) =
-                super::build_voiceover_sibling(&source, &source_root, true, orientation).unwrap();
+                super::build_voiceover_sibling(&source, &source_root, true, orientation, None).unwrap();
             let auto = auto.expect("the AUTO EDIT's paths");
             let document =
                 std::fs::read_to_string(std::path::Path::new(&auto.project).join("concat.json"))
@@ -5189,7 +5198,7 @@ mod tests {
         clip.media_id = "m1".to_owned();
         four_k.active_mut().clips.push(std::sync::Arc::new(clip));
         let (_, auto) =
-            super::build_voiceover_sibling(&four_k, &source_root, true, Some("vertical")).unwrap();
+            super::build_voiceover_sibling(&four_k, &source_root, true, Some("vertical"), None).unwrap();
         let auto = auto.expect("the AUTO EDIT's paths");
         let document =
             std::fs::read_to_string(std::path::Path::new(&auto.project).join("concat.json"))

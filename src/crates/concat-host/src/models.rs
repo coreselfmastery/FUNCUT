@@ -202,6 +202,15 @@ fn sources_for(
         .filter_map(hf_mirror)
         .collect();
 
+    // The mirror serves the manifest's own families, and a file whose
+    // upstream is already its Hugging Face home - the vision critic's
+    // GGUFs - is not one of them: the mirror hop is a guaranteed miss
+    // before the source that actually has the file, on every download
+    // this run makes. Skipped when our own HF repo is not set (with one
+    // set, the repo hop comes first anyway and the mirror is a later
+    // fallback).
+    let upstream_is_home = upstream.starts_with("https://huggingface.co/")
+        && hugging_face.is_none();
     let mut ordered: Vec<String> = Vec::new();
     let mut push = |url: String| {
         if !url.is_empty() && !ordered.contains(&url) {
@@ -214,11 +223,19 @@ fn sources_for(
         SourcePreference::Upstream => push(upstream.to_owned()),
         SourcePreference::Custom => custom.iter().cloned().for_each(&mut push),
     }
-    push(github);
+    if !upstream_is_home {
+        push(github);
+    }
     hugging_face.iter().cloned().for_each(&mut push);
     push(upstream.to_owned());
     hf_mirrored.iter().cloned().for_each(&mut push);
     custom.iter().cloned().for_each(&mut push);
+    // A file the mirror does not carry still gets it as the last
+    // resort rather than never: dropped fallbacks are a behaviour
+    // change nobody asked for.
+    if upstream_is_home {
+        push(github);
+    }
     ordered
 }
 
@@ -724,19 +741,39 @@ mod tests {
 
     #[test]
     fn a_hugging_face_upstream_is_also_offered_through_hf_mirror() {
+        // A file whose upstream IS its Hugging Face home - the vision
+        // critic's GGUFs, anything the manifest does not mirror - walks
+        // straight to that home: the mirror does not carry it, and a
+        // guaranteed miss before the source that has the file is a hop
+        // nobody pays for. The mirror still answers as the last resort.
         let upstream = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin";
         let list = sources_for("ggml-tiny.bin", upstream, SourcePreference::Auto, "");
         assert_eq!(list.len(), 3);
-        assert_eq!(list[1], upstream);
+        assert_eq!(list[0], upstream);
         assert_eq!(
-            list[2],
+            list[1],
             "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"
         );
-        // and first, when that is the preference
+        assert_eq!(
+            list[2],
+            format!("https://github.com/{REPO}/releases/download/{RELEASE}/ggml-tiny.bin")
+        );
+        // and the hf-mirror first, when that is the preference
         let list = sources_for("ggml-tiny.bin", upstream, SourcePreference::HfMirror, "");
         assert!(list[0].starts_with("https://hf-mirror.com/"));
         assert_eq!(list.len(), 3);
         assert_eq!(hf_mirror("https://github.com/x/y"), None);
+    }
+
+    #[test]
+    fn the_vision_critic_s_own_files_walk_straight_to_their_home() {
+        // The critic's GGUFs are not manifest rows: no mirror hop leads
+        // their walk, or every download of the half-gigabyte pair pays a
+        // 404 before the bytes it actually wanted.
+        let upstream = "https://huggingface.co/yyy/SmolVLM2/resolve/main/model-q8.gguf";
+        let list = sources_for("model-q8.gguf", upstream, SourcePreference::Auto, "");
+        assert_eq!(list[0], upstream, "the file's own home leads");
+        assert!(list.last().is_some_and(|url| url.contains("github.com")));
     }
 
     #[test]

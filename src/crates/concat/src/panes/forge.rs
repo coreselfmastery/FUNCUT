@@ -3676,126 +3676,13 @@ fn director_ready(
 /// done for it: the Director runs the reads itself, in the skill's order,
 /// and the prompt says so, so the pane never presents a read as already
 /// spent.
-fn auto_director_prompt(source: &AutoEditSource, studio: &Studio) -> String {
-    // The vision critic the quality loop stands on: the same readiness the
-    // Start prompt reads, so an AUTO EDIT's craft_critique is graded by a
-    // model that can see, and an unattended run is told to set one up
-    // rather than quietly grading its own pixels.
-    let critic = if hosted_critic_ready(studio) {
-        "A vision critic is configured. Prefer craft_critique with autoSetup:true \
-         so a model, not a heuristic, grades the frames.\n\n"
-            .to_owned()
-    } else {
-        "Before the quality loop, call local_vlm {action:\"setup\"} once (0.5B, \
-         ~546 MB, CPU-only, no system install) so craft_critique can SEE the frames \
-         rather than only measure pixels - or local_vlm {action:\"configure\"} with a \
-         free-tier provider (groq, gemini, zai, openrouter) for a stronger critic. \
-         A critique from a model that cannot see is a guess wearing a score.\n\n"
-            .to_owned()
-    };
-    // The narration's own state, in the Director's words: a sibling
-    // that carries its takes hands them over placed (reconstructed clip
-    // for clip, mapped by voiceover-mapping.json), while a script-only
-    // sibling hands over a script and no voice at all - the Director
-    // speaks it first, exactly the way the Start prompt's script path
-    // teaches, and never a paragraph that claims narration that was
-    // never recorded.
-    let narration = if source.takes.is_empty() {
-        format!(
-            "THE PROJECT: open '{project}' (project_open). The narration does NOT exist \
-             yet: the sibling carries the script and no voice. Speak it FIRST - \
-             tts_generate with the script's sections (the skill's Phase 2), place the \
-             wavs on their own lane butt-joined in order, THEN run the pipeline around \
-             the take you just made. The script's own wording is authoritative.\n\n",
-            project = source.project
-        )
-    } else {
-        format!(
-            "THE PROJECT: open '{project}' (project_open). The narration is ALREADY on the \
-             timeline, reconstructed clip for clip with its own starts, in/out points, speed, \
-             volume and fades; voiceover-mapping.json maps each clip to its source. Do NOT \
-             re-import, re-place or otherwise retime the narration clips - with ONE \
-             exception: you MAY tighten measured dead air with removeSpans on the narration \
-             clips (ripple on), which the skill's own Phase 7 asks for. The WORDS must \
-             survive the tighten: never cut inside a word, and verify with emotion \
-             {{action:\"verify\"}} on the exported file before you claim success.\n\n",
-            project = source.project
-        )
-    };
-    // The frame in numbers, said once at the top: the vocabulary below
-    // says the shapes in words, and a Director handed a vertical reel
-    // should never have to read the project to learn which number it is.
-    let frame = source.frame.map(|(width, height)| {
-        let shape = if height > width {
-            "a vertical reel"
-        } else if width > height {
-            "a horizontal cut"
-        } else {
-            "a square"
-        };
-        format!(
-            "THE FRAME: {width}x{height} ({shape}). The timeline is already this shape: \
-             do not set it, spend it - a 16:9 clip unreframed in a vertical reel is a \
-             letterboxed frame, not a stylistic choice.\n\n"
-        )
-    });
-    let frame = frame.unwrap_or_default();
-    // The licence word the press carried, said to the agent in the one
-    // place it decides shelves and beds: a monetized edit is refused
-    // OpenVid's unrecorded licence and the music model's non-commercial
-    // beds, and one that is not may spend them. The word rides the
-    // source, so this prompt and the spine's program answer one choice
-    // - and the brief the Director writes carries it, the way the
-    // spine's own brief would.
-    let licence = if source.monetized {
-        "THE LICENCE: this edit is monetized. OpenVid has no licence record \
-         and its import is refused; the music model's non-commercial beds \
-         are refused with it. Set the brief's monetized flag accordingly.\n\n"
-            .to_owned()
-    } else {
-        "THE LICENCE: this edit is not monetized. OpenVid's unrecorded \
-         shelf and the music model's non-commercial beds may be spent. \
-         Set the brief's monetized flag accordingly.\n\n"
-            .to_owned()
-    };
-    format!(
-        "Use the funcut-director skill and follow its 30 phases IN ORDER. This is an \
-         UNATTENDED one-click edit: nobody is watching to answer a question, so make every \
-         creative decision yourself and record it.\n\n\
-         {frame}{licence}\
-         READ THE DEEP PLAYBOOKS BEFORE YOU DECIDE: read .claude/skills/funcut-director/SKILL.md, \
-         prompts/creative_direction.md, prompts/style_bible.md, prompts/ai_media.md, prompts/edit_plan.md with templates/edit_plan.schema.json \
-         and the example, prompts/motion_comps.md with .claude/skills/motion/SKILL.md, \
-         prompts/quality_loop.md, prompts/power_moves.md, prompts/signal_matrix.md, \
-         prompts/signal_recipes.md, prompts/emotion_to_edit.md, prompts/token_budget.md \
-         and prompts/tool_reference.md. The skill is the pipeline; the playbooks are the \
-         craft. Do not plan from memory.\n\n\
-         ALL-SIGNAL CONTRACT: voice_signals exposes 71 named readings across 14 families. Read \
-         prompts/signal_matrix.md and spend the readings, not just the family names: use the \
-         accepted signalLog family alias from the matrix, name the exact catalogue reading in \
-         its evidence note, and record confidence plus the decision it changed; a reading that \
-         was absent is named unmeasured, never cited at confidence 0. A silent family is a broken promise, not a neutral choice. Then use \
-         prompts/signal_recipes.md: score the seam, set the cut density, choose the cut type, \
-         and fall back conservatively when confidence is low.\n\n\
-         EMOTION IS A RECIPE: prompts/emotion_to_edit.md turns each of the seven labels and \
-         its intensity into pace, cut types, captions, sound, grade, motion and duck. The act \
-         wins the structure; the label wins the texture; log both.\n\n\
-         TOKEN BUDGET: prompts/token_budget.md is the 10-minute estimate (250-500k typical, \
-         800k hard stop) and the reduction rules. Read each tool result once, keep a compact \
-         per-section note, contact-sheet before metadata, cap candidates at three, one plan, \
-         one critique per pass, one revision before the re-watch. Never cut the first three \
-         seconds, the turn, the voice read, the contact sheet, the frame proof or the whole-cut \
-         watch to save tokens.\n\n\
-         MULTI-AGENT, WHEN THE HARNESS EXPOSES IT: if spawn_agents or /workflow is available, \
-         fan out the independent read-only work - one agent per stock slot, one per motion beat, \
-         one for sound, one for the story map, and a fresh-context critic. Subagents return \
-         JSON, paths and reasons, never edits. YOU are the only writer: only this thread calls \
-         edit_apply or project_save. If no subagent tool exists, parallelise \
-         independent tool calls and keep every write sequential; do not pretend a fan-out.\n\n\
-         {narration}\
-         {critic}\
-         WHAT IS ALREADY DONE, AND WHAT IS NOT: the sibling exists and the narration is \
-         placed; nothing has been MEASURED yet. The repair, the transcription, \
+/// The material status is conditional on the source, not on a retry's
+/// stale copy of its original take list. A script-only sibling may already
+/// contain the voice a prior attempt generated, so the Director must inspect
+/// and reuse it before paying for another synthesis.
+fn director_material_status(script_only: bool) -> &'static str {
+    if script_only {
+        "{material_status}The repair, the transcription, \
          voice_signals and emotion are YOURS to run on this sibling, in the skill's order - \
          do not skip them and do not assume them. Every creative decision must name the \
          signal that drove it in the plan's signalLog, with the confidence the profile \
@@ -4822,6 +4709,21 @@ mod tests {
             "all source takes must still exist"
         );
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn script_only_director_retry_reuses_a_voice_already_placed() {
+        let status = super::director_material_status(true);
+        assert!(status.contains("reuse a script-generated take"));
+        assert!(status.contains("only if no such take exists"));
+        assert!(!status.contains("narration is already placed"));
+    }
+
+    #[test]
+    fn narrated_director_handoff_says_the_source_voice_is_placed() {
+        let status = super::director_material_status(false);
+        assert!(status.contains("source narration is already placed"));
+        assert!(!status.contains("tts_generate"));
     }
 
     #[test]

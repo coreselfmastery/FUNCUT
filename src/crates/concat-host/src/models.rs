@@ -209,8 +209,8 @@ fn sources_for(
     // this run makes. Skipped when our own HF repo is not set (with one
     // set, the repo hop comes first anyway and the mirror is a later
     // fallback).
-    let upstream_is_home = upstream.starts_with("https://huggingface.co/")
-        && hugging_face.is_none();
+    let upstream_is_home =
+        upstream.starts_with("https://huggingface.co/") && hugging_face.is_none();
     let mut ordered: Vec<String> = Vec::new();
     let mut push = |url: String| {
         if !url.is_empty() && !ordered.contains(&url) {

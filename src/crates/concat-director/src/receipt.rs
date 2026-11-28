@@ -2449,7 +2449,10 @@ mod tests {
             assets[0].id,
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
-        assert_eq!(assets[0].license.as_deref(), Some("Apache-2.0 (Kokoro TTS)"));
+        assert_eq!(
+            assets[0].license.as_deref(),
+            Some("Apache-2.0 (Kokoro TTS)")
+        );
         assert_eq!(assets[0].commercial_ok, Some(true));
     }
 

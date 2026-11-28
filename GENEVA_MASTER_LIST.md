@@ -310,3 +310,87 @@ Two consequences for the rows above:
   two heavy lanes for them, so a documentation change no longer pays the
   engine lane's price. This pull request is the first to ride that path.
 
+## 14. Exact-main reconciliation — 28 November 2026, after PR #249
+
+This section supersedes the exact-main status in Section 13. Earlier SHAs
+and workflow links remain historical evidence; they are not evidence for
+the current main commit.
+
+**Current main:** `7899ac4f3db18dfcb3257f8209536ffab8bf6450`, merge of PR #249.
+The exact-main push runs are CI
+[46157140892](https://github.com/coreselfmastery/FUNCUT/actions/runs/46157140892),
+Geneva
+[46157140888](https://github.com/coreselfmastery/FUNCUT/actions/runs/46157140888),
+and Build app
+[46157140914](https://github.com/coreselfmastery/FUNCUT/actions/runs/46157140914).
+
+### Exact-main workflow evidence
+
+| Gate | Evidence on `7899ac4` | Status |
+| --- | --- | --- |
+| Format, locales and models | CI job [141054493871](https://github.com/coreselfmastery/FUNCUT/actions/runs/46157140892/job/141054493871): `cargo fmt --check` passed; 25 locale files each have 1,226 lines, zero missing and zero stale; 4,256 English-identical lines are a warning, not a failure; `scripts/models.py --check` reports 51 models / 5.06 GB on `models-v1`. | CI-verified on main |
+| Signal inventory and consumption ledger | The matrix check reports 71 exact readings across 14 runtime families. `scripts/check-signal-coverage.py --require-button` reports 76/76 covered, missing 0: 67 are requested by the spine and nine have explicit `NOT_APPLICABLE` dispositions. The nine are `describe_sound`, `rank_sounds`, `sound_model.plan`, `evaluate_tts_quality`, `seal_voice`, `analyze_music_structure`, `identify_music`, `normalize_loudness`, and `remove_hiss_hum_rumble`. **76/76 ledger coverage does not mean all 76 are executed:** nine are deliberately not requested by this spine. | CI-verified ledger; nine explicitly not applicable |
+| Release-gate configuration | The same job passed `scripts/ci/check-release-gates.py`, which reports CI, Geneva, Linux packages, Nix and RustSec gates present. This is a configuration check; it does **not** prove that Nix or RustSec ran on this SHA. | CI-verified configuration only |
+| Real-fixture analysis | CI job [141054494742](https://github.com/coreselfmastery/FUNCUT/actions/runs/46157140892/job/141054494742) ended `ALL TESTS PASSED`. It includes synthetic Director/verification fixtures and deliberate negative cases (for example, transcript-sync refusal); it is not a real user's brief-to-export production. | CI-verified fixtures; production acceptance not verified |
+| Engine tests and lints | CI job [141054492989](https://github.com/coreselfmastery/FUNCUT/actions/runs/46157140892/job/141054492989) was still in progress at the latest fetch: workspace Clippy was running; test build, tests, documentation examples, schema checks and gRPC checks were still pending. The job-log endpoint returned GitHub `BlobNotFound` (404) while the job remained in progress. This is not recorded as a failure or a pass. The 2,368-test result in Section 13 belongs to the older `da544297` SHA, not this main commit. | In progress; current-main result not yet verified |
+| Geneva motion stack and dependency environment | Geneva run [46157140888](https://github.com/coreselfmastery/FUNCUT/actions/runs/46157140888): 640 motion-stack tests passed / 5 ignored; 641 tests passed in the pinned dependency environment / 5 ignored. | CI-verified on main |
+| Geneva rendered example and golden frames | The multi-layer example rendered 4,337,591 bytes with zero errors. The cold hosted 1080p30 benchmark measured 37.852 seconds and 759.2 MiB sampled process-tree RSS. All six golden instants held at worst DSSIM 0.00000. This is hosted render evidence, not target-laptop interactive performance. | CI-verified on hosted runner |
+| Linux x86_64 and aarch64 packages | Build app run [46157140914](https://github.com/coreselfmastery/FUNCUT/actions/runs/46157140914): both architecture jobs built packages and AppImages, passed clean-distribution smoke checks, and uploaded artifacts. [x86_64 artifact](https://github.com/coreselfmastery/FUNCUT/actions/runs/46157140914/artifacts/15268418142) (796,729,978 bytes); [aarch64 artifact](https://github.com/coreselfmastery/FUNCUT/actions/runs/46157140914/artifacts/15269176901) (739,744,397 bytes). The ARM64 Debian container had no audio device and both runners used software graphics; smoke still passed. | CI-verified packaging and smoke; physical devices not verified |
+| Nix package | No Nix run was triggered for this main SHA. The release-gate script above only checks that the Nix gate exists. | Not run on current main |
+| RustSec | No Security Audit run was triggered for this main SHA. PR #246's audit passed on its own tree, but that is not an exact-main audit after PRs #247–#249. | Not run on current main |
+| Model mirror | The main manifest check passed and says 51 models / 5.06 GB on `models-v1`. The last manual mirror run remains [45644419485](https://github.com/coreselfmastery/FUNCUT/actions/runs/45644419485), on branch head `284fb0f0`, not this main SHA. | Manifest CI-verified; mirror not rerun on current main |
+| App release | The latest published tag remains [`v0.2.8-funcut.15`](https://github.com/coreselfmastery/FUNCUT/releases/tag/v0.2.8-funcut.15), on an older commit. No release artifacts are published for `7899ac4`. | Current main not released |
+
+The CI workflow's `changes` job is skipped on a push event by design; it is
+not a failed check. The repository currently has seven workflow definitions:
+`build-app.yml`, `ci.yml`, `geneva.yml`, `models.yml`, `nix.yml`,
+`release.yml`, and `security-audit.yml`. Nix and Security are path-filtered;
+a green static release-gate check must not be reported as a completed Nix or
+RustSec run.
+
+### Original ten Geneva findings — implementation, test and current evidence
+
+| # | Implementation | Regression evidence | Current disposition |
+|---:|---|---|---|
+| 1 | `geneva.rs` asks the live sidecar for its version before consulting the bake cache; this is an intentional versioned-cache contract. | `a_matching_manifest_short_circuits_and_every_mismatch_misses`; `the_version_is_read_under_the_same_limits`. No isolated “cache hit with missing sidecar” test was found. | Implemented and CI-verified; live-sidecar requirement intentional; direct refusal test remains a small coverage gap. |
+| 2 | `Comp::cache_key` was removed; `asset_fingerprint` plus the manifest's hash/assets fields are authoritative. | `a_changed_logo_under_the_same_name_is_a_changed_bake`; `the_assets_key_reads_the_bytes_not_the_names`; `the_bake_assets_key_covers_a_sub_comps_files`. | Implemented and CI-verified. |
+| 3 | `cache::part_path` gives each ranged asset staging writer a unique part path. | `staged_paths_cannot_collide_on_a_shared_file_name`. | Implemented and CI-verified. |
+| 4 | `sequence::layout` and plan warnings preserve authored `at` while reporting when it defeats a requested overlap. | `an_authored_at_that_flattens_a_choreographed_cut_is_said`. | Implemented and CI-verified. |
+| 5 | `Sequence::duration()` uses the same `layout()` arithmetic as the plan, including overlapping cuts. | Existing overlap tests: `a_cut_longer_than_its_scene_is_said_not_rendered_short` and `a_cut_that_fits_its_scene_says_nothing`. A direct duration assertion is added on the documentation/acceptance branch for this reconciliation; it is not yet CI-verified on main. | Implementation present; direct regression pending PR validation. |
+| 6 | `Geneva::frame` and the agent's `frame` command copy the frame to the requested or deterministic temporary destination and clean scratch. | No dedicated scratch-lifecycle unit test was found in the agent CLI; the Geneva render/golden suite does not prove this cleanup path. | Implemented by inspection; scratch cleanup remains not independently test-verified. |
+| 7 | `BakeRequest::alpha` is documented as metadata for Geneva, which always writes RGBA PNG frames. | `a_comp_becomes_a_timeline_with_a_png_sequence_and_alpha`. | Implemented, documented and CI-verified. |
+| 8 | `publish_bake` uses unique temporary parts and atomic rename; the retired-directory scheme is gone. | `a_published_copy_lands_whole_and_leaves_no_part_behind`; `staged_paths_cannot_collide_on_a_shared_file_name`. | Implemented and CI-verified. |
+| 9 | `cache::sweep` counts stale no-manifest work and stale part files while protecting recent in-flight work. | `the_sweep_clears_junk_before_evicting_anything_useful`; `the_comps_sweep_evicts_the_stale_bake_and_keeps_the_fresh_one`; `the_comps_sweep_clears_orphans_and_leaves_the_in_flight_bake`. | Implemented and CI-verified. |
+| 10 | `Geneva::runnable` and `Geneva::pick` choose executable sidecar candidates. | `discovery_skips_a_candidate_that_cannot_be_run`. | Implemented and CI-verified. |
+
+The current Geneva jobs above ran the complete motion-stack suite on this
+main SHA. Findings 1 and 6 retain the explicitly named test gaps; neither is
+silently promoted to a stronger claim than its evidence supports.
+
+### PRs, issues and release boundary
+
+Since the previous reconciliation, PR #247 (Geneva evidence), PR #248
+(AUTO EDIT refusal/bed gates), and PR #249 (VLM setup proxy) merged as
+`22b8a13ea80d264d1f3836a199eba0f3718df72b`,
+`8e989b401c1b6c9d5120dbd2ce088a557725e5ef`, and
+`7899ac4f3db18dfcb3257f8209536ffab8bf6450`, respectively. The only open
+PR at this reconciliation is #250, based on `7899ac4`, head
+`4b20d6a41aaeac5bfee19621e8c961e47a95257e`, 38 files, 20 commits,
+2,277 additions and 341 deletions. It has no formal review submission.
+Its exact-head CI, Geneva and Build app runs
+[46171580360](https://github.com/coreselfmastery/FUNCUT/actions/runs/46171580360),
+[46171580374](https://github.com/coreselfmastery/FUNCUT/actions/runs/46171580374),
+and [46171580388](https://github.com/coreselfmastery/FUNCUT/actions/runs/46171580388)
+were pending at this fetch; no jobs had been assigned yet. Do not treat its
+new stages or its branch-only fixes as merged or validated. The open-issues
+query returned zero issues.
+
+**Overall FUNCUT acceptance remains open:** a real Forge AI Director-only
+brief-to-export production, the antiX 1080p long-GOP proxy/scrub/pause-return
+benchmark, motion-clip metadata/save/reopen/preview/export round-trip,
+physical VAAPI/NVDEC/NVENC testing, complete monetized publishing rights
+checks, and a release built and validated from the final integrated main
+SHA are not yet evidenced. The Geneva boundaries in Section 3 remain:
+mixed markup/native-only compositions are explicitly refused, animated
+parent transforms and inherited scale/rotation are not fully represented,
+and the pinned sidecar remains required by its version/cache contract.

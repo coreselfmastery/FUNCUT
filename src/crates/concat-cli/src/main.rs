@@ -718,32 +718,6 @@ fn fade_in(index: u64, fade: u64) -> f32 {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_fade_ramps_then_holds() {
-        assert_eq!(fade_in(0, 10), 0.0);
-        assert_eq!(fade_in(5, 10), 0.5);
-        assert_eq!(fade_in(10, 10), 1.0);
-        assert_eq!(fade_in(99, 10), 1.0);
-    }
-
-    #[test]
-    fn a_zero_length_fade_is_fully_opaque_immediately() {
-        assert_eq!(fade_in(0, 0), 1.0);
-    }
-
-    #[test]
-    fn the_timeline_covers_exactly_the_requested_frames() {
-        let timeline =
-            single_clip_timeline(&PathBuf::from("a.mp4"), 1920, 1080, FrameRate::NTSC_30, 90);
-        assert_eq!(timeline.frame_count(), 90);
-        assert_eq!(timeline.clip_count(), 1);
-    }
-}
-
 /// The window's one-click AUTO EDIT spine as one command: the tool the
 /// MCP server serves, driven over the headless backend with the run's
 /// own stage lines on standard error and its JSON reply on standard
@@ -807,4 +781,30 @@ fn auto_edit(
         return Err("the auto edit did not complete".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_fade_ramps_then_holds() {
+        assert_eq!(fade_in(0, 10), 0.0);
+        assert_eq!(fade_in(5, 10), 0.5);
+        assert_eq!(fade_in(10, 10), 1.0);
+        assert_eq!(fade_in(99, 10), 1.0);
+    }
+
+    #[test]
+    fn a_zero_length_fade_is_fully_opaque_immediately() {
+        assert_eq!(fade_in(0, 0), 1.0);
+    }
+
+    #[test]
+    fn the_timeline_covers_exactly_the_requested_frames() {
+        let timeline =
+            single_clip_timeline(&PathBuf::from("a.mp4"), 1920, 1080, FrameRate::NTSC_30, 90);
+        assert_eq!(timeline.frame_count(), 90);
+        assert_eq!(timeline.clip_count(), 1);
+    }
 }

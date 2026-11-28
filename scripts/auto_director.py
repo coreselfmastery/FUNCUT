@@ -3101,6 +3101,9 @@ def run_pipeline(
     # media_import of the file itself, and their provenance is the
     # project's own media - no shelf, no licence question.
     local_slots: set[str] = set()
+    # The one lane every local B-roll clip lands on, minted on the first
+    # local import the run makes.
+    local_broll_lane: str | None = None
     # DEG-03: a keyword-tier ranking is recorded once per run, not once
     # per slot - the first reply that says the vision rerank did not run
     # speaks for every search after it.
@@ -3237,7 +3240,7 @@ def run_pipeline(
                 "of the OpenVid index, whose clips carry no per-clip "
                 "licence record (docs/STOCK_LICENSING.md)",
             )
-        else:
+        elif candidate is None:
             # Do not place a stock shot that ends before its story beat. Search
             # again with the rejected id excluded; at most three candidates per
             # slot, then stop before any timeline mutation.
@@ -3506,16 +3509,41 @@ def run_pipeline(
                 },
             )
         elif slot_id in local_slots:
-            # The project's own media: the file itself into the bin, the
-            # same mediaIds reply shape every import answers.
+            # The project's own media: the file itself into the bin, then
+            # placed on the local B-roll lane - media_import answers an
+            # id, not a placement, so the lane is minted once and the
+            # clip lands on it at the segment's own start.
             imported = advance(
                 "media_import",
+                {"path": project, "file": str(clip.get("file") or "")},
+            )
+            local_media = str(imported.get("createdId") or "") if isinstance(imported, dict) else ""
+            if not local_media:
+                raise PipelineError(f"{slot_id}: the local import did not return a media id")
+            if local_broll_lane is None:
+                lane = advance("track_add", {"path": project, "bottom": False})
+                local_broll_lane = str(lane.get("createdId") or "") if isinstance(lane, dict) else ""
+                if not local_broll_lane:
+                    raise PipelineError(f"{slot_id}: the local B-roll lane was not minted")
+            placed_reply = advance(
+                "clip_add",
                 {
                     "path": project,
-                    "file": str(clip.get("file") or ""),
+                    "mediaId": local_media,
+                    "trackId": local_broll_lane,
                     "start": start_at,
                 },
             )
+            placed_id = str(placed_reply.get("createdId") or "") if isinstance(placed_reply, dict) else ""
+            if not placed_id:
+                raise PipelineError(f"{slot_id}: the local clip was not placed on the timeline")
+            imported = {
+                "mediaIds": [local_media],
+                "view": {"timeline": {"clips": [{
+                    "id": placed_id, "mediaId": local_media,
+                    "start": start_at, "duration": float(clip.get("seconds") or 0.0),
+                }]}},
+            }
         else:
             imported = advance(
                 "openvid_import",
@@ -3523,11 +3551,16 @@ def run_pipeline(
                  **({"monetized": True} if monetized else {})},
             )
         media_ids = imported.get("mediaIds", []) if isinstance(imported, dict) else []
+        if not media_ids and isinstance(imported, dict) and imported.get("createdId"):
+            # The local bin's media_import answers the summary's own
+            # createdId, not the shelves' mediaIds - the same one id,
+            # either word an import spells it in.
+            media_ids = [imported["createdId"]]
         if not media_ids:
             raise PipelineError(
                 f"{slot_id}: stock_import did not return a media id"
                 if slot_id in stock_slots
-                else f"{slot_id}: OpenVid import did not return a media id"
+                else f"{slot_id}: the import did not return a media id"
             )
         media_id = str(media_ids[0])
         view = imported.get("view") if isinstance(imported, dict) else None
@@ -5125,11 +5158,16 @@ def run_pipeline(
                  **({"monetized": True} if monetized else {})},
             )
         media_ids = imported.get("mediaIds", []) if isinstance(imported, dict) else []
+        if not media_ids and isinstance(imported, dict) and imported.get("createdId"):
+            # The local bin's media_import answers the summary's own
+            # createdId, not the shelves' mediaIds - the same one id,
+            # either word an import spells it in.
+            media_ids = [imported["createdId"]]
         if not media_ids:
             raise PipelineError(
                 f"{slot_id}: stock_import did not return a media id"
                 if slot_id in stock_slots
-                else f"{slot_id}: OpenVid import did not return a media id"
+                else f"{slot_id}: the import did not return a media id"
             )
         media_id = str(media_ids[0])
         view = imported.get("view") if isinstance(imported, dict) else None
@@ -7815,6 +7853,83 @@ def self_test() -> int:
         print(f"FAIL: the licensed-shelf fallback was not recorded: {recorded_fallbacks(risk01b)}")
         return 1
     print("RISK-01 ok: a monetized brief shops the licensed live shelves, never the OpenVid index")
+
+    # LOCAL: the project's own bin answers a B-roll query before any
+    # network shelf is shopped - a bin file whose own name carries the
+    # query's words, probed for its length, imported and placed on the
+    # local lane, with no openvid or licensed call for that slot at all.
+    local_world = selftest_world()
+    local_world["media_probe"] = {"duration": 9.0, "streams": []}
+    # The bin's local file is a real one on the disk the self-test reads:
+    # the availability check opens what the bin claims.
+    os.makedirs(selftest_path("media"), exist_ok=True)
+    shutil.copyfile(
+        selftest_path("master.mp4"),
+        selftest_path("media", "city-skyline-drone.mp4"),
+    )
+    local_file = selftest_path("media", "city-skyline-drone.mp4")
+    local_bin = copy.deepcopy(SELF_TEST_BASELINE_BIN)
+    local_bin["project"]["media"].append({
+        "id": "m-local-skyline",
+        "path": local_file,
+        "kind": "video",
+        "duration": 9.0,
+    })
+    local_grown = copy.deepcopy(SELF_TEST_GROWN_BIN)
+    local_grown["project"]["media"].append({
+        "id": "m-local-skyline",
+        "path": local_file,
+        "kind": "video",
+        "duration": 9.0,
+    })
+    local_reads = {"project_get": 0}
+
+    def local_project_get(_args):
+        local_reads["project_get"] += 1
+        return local_grown if local_reads["project_get"] > 1 else local_bin
+
+    local_world["project_get"] = local_project_get
+    local_world["media_import"] = lambda args: {
+        "createdId": (
+            "m-voice-cleaned" if "voiceover-cleaned" in str(args.get("file", ""))
+            else "m-kinetic" if "captions-" in str(args.get("file", ""))
+            else "m-local-skyline" if "city-skyline-drone" in str(args.get("file", ""))
+            else "m-motion"
+        )
+    }
+    local_world["clip_add"] = lambda args: {
+        "createdId": (
+            "c-voice" if args.get("mediaId") == "m-voice-cleaned"
+            else "c-existing" if args.get("mediaId") == "m-existing"
+            else "c-local-skyline" if args.get("mediaId") == "m-local-skyline"
+            else "c-kinetic" if args.get("mediaId") == "m-kinetic"
+            else "c-motion"
+        )
+    }
+    local_plan = copy.deepcopy(SELF_TEST_PLAN)
+    local_plan["creativeBrief"]["monetized"] = False
+    local_project = deg_project("local-bin")
+    local_calls = run_pipeline(MockMcp(local_world), local_project, audio, local_plan)
+    local_by_tool = [(tool, args) for tool, args in local_calls]
+    if any(tool == "openvid_rank_for_slot" for tool, _ in local_by_tool):
+        print("FAIL: the local bin answered, but the OpenVid index was shopped anyway")
+        return 1
+    probed = [args for tool, args in local_by_tool if tool == "media_probe"]
+    if not any("city-skyline-drone" in str(args.get("path", "")) for args in probed):
+        print(f"FAIL: the local match was never probed: {probed}")
+        return 1
+    brought = next(args for tool, args in local_by_tool if tool == "media_import" and "city-skyline-drone" in str(args.get("file", "")))
+    placed = next(args for tool, args in local_by_tool if tool == "clip_add" and args.get("mediaId") == "m-local-skyline")
+    if placed.get("start") != 0.0:
+        print(f"FAIL: the local clip was not placed at its segment start: {placed}")
+        return 1
+    if not has_entry(
+        recorded_fallbacks(local_project), stage="broll", decision="sourcing",
+        signalName="media_import",
+    ):
+        print(f"FAIL: the local-bin answer was not recorded: {recorded_fallbacks(local_project)}")
+        return 1
+    print("LOCAL ok: the project's own bin answered the B-roll query, no shelf shopped")
 
     # RISK-02: a monetized plan that names a MobyGratis bed is refused,
     # not silently swapped for another track.

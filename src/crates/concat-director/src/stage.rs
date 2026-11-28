@@ -34,6 +34,13 @@ pub enum Stage {
     /// placed on its own lane, the plan's speed applied (the watcher's
     /// ninth step).
     HandoffVoiceover,
+    /// A project that carries no narration take but a script becomes a
+    /// narrated one here: the script is spoken once by `tts_generate` -
+    /// one wav per emotional section, the delivery the brief's arc asks
+    /// for - and the take lands on its own lane as the run's voiceover.
+    /// A project that already carries narration skips the stage whole:
+    /// the stage is the script's door, not a tax on every run.
+    ScriptVoice,
     /// Words and timings read from the take (the third step).
     Transcribe,
     /// The take is repaired before anything reads it - `enhance_speech`,
@@ -43,6 +50,13 @@ pub enum Stage {
     /// Pauses, emphasis and delivery measured from the voice itself (the
     /// fourth step).
     VoiceSignals,
+    /// The take is surveyed as a picture and a breath: `analyze_scenes`
+    /// finds the scene boundaries in the footage that will be cut, and
+    /// `analyze_silence` reads the voiceover's own silence spans at the
+    /// sample level - the two maps the plan's cut points and B-roll slot
+    /// boundaries are anchored to, so a slot lands on a scene cut the
+    /// camera actually made rather than a word gap guessed at.
+    Survey,
     /// The take is understood: the emotional read, the footage plan the
     /// dialogue gaps ask for, the music gate (the fifth through seventh
     /// steps).
@@ -101,6 +115,12 @@ pub enum Stage {
     /// The final saved timeline and its rendered preview are independently
     /// checked before the run is accepted.
     Verify,
+    /// The delivery: the strongest measured moment is rendered at the
+    /// project's own frame as the cover, the project is saved once more
+    /// with the export beside it, and the run's records - the receipt,
+    /// the verify report, the covers - are gathered where the shipped
+    /// file lives, so what the user receives is a folder, not a path.
+    Deliver,
 }
 
 impl Stage {
@@ -111,12 +131,14 @@ impl Stage {
     /// lists before the verify and the watch it follows in the program:
     /// the run scores the open timeline before it pays for the encode, so
     /// the render lands last while its report keeps the register's place.
-    pub const ALL: [Stage; 19] = [
+    pub const ALL: [Stage; 22] = [
         Stage::Preflight,
         Stage::HandoffVoiceover,
+        Stage::ScriptVoice,
         Stage::AudioRepair,
         Stage::Transcribe,
         Stage::VoiceSignals,
+        Stage::Survey,
         Stage::Understand,
         Stage::Plan,
         Stage::Timeline,
@@ -131,6 +153,7 @@ impl Stage {
         Stage::Export,
         Stage::Verify,
         Stage::Watch,
+        Stage::Deliver,
     ];
 
     /// The stage's short name - the same word its JSON carries, the word
@@ -139,9 +162,11 @@ impl Stage {
         match self {
             Stage::Preflight => "preflight",
             Stage::HandoffVoiceover => "handoff-voiceover",
+            Stage::ScriptVoice => "script-voice",
             Stage::Transcribe => "transcribe",
             Stage::AudioRepair => "audio-repair",
             Stage::VoiceSignals => "voice-signals",
+            Stage::Survey => "survey",
             Stage::Understand => "understand",
             Stage::Plan => "plan",
             Stage::Gather => "gather",
@@ -156,6 +181,7 @@ impl Stage {
             Stage::Watch => "watch",
             Stage::Revise => "revise",
             Stage::Verify => "verify",
+            Stage::Deliver => "deliver",
         }
     }
 }
@@ -616,24 +642,35 @@ mod tests {
 
     #[test]
     fn the_register_holds_all_possible_stages_and_the_first_and_last_say_so() {
-        assert_eq!(Stage::ALL.len(), 19);
+        assert_eq!(Stage::ALL.len(), 22);
         assert_eq!(Stage::ALL.first(), Some(&Stage::Preflight));
-        // The watch is last: it scores the final timeline preview (or an
-        // explicitly requested render) after the revise has corrected it.
-        assert_eq!(Stage::ALL.last(), Some(&Stage::Watch));
-        assert_eq!(Stage::ALL[13], Stage::Preview);
-        assert_eq!(Stage::ALL[14], Stage::Revise);
-        assert_eq!(Stage::ALL[15], Stage::TimelineReady);
-        assert_eq!(Stage::ALL[16], Stage::Export);
-        assert_eq!(Stage::ALL[17], Stage::Verify);
+        // The deliver is last: the covers, the final save and the run's
+        // records land where the shipped file lives, after everything
+        // that judges the edit has already said its word.
+        assert_eq!(Stage::ALL.last(), Some(&Stage::Deliver));
+        assert_eq!(Stage::ALL[15], Stage::Preview);
+        assert_eq!(Stage::ALL[16], Stage::Revise);
+        assert_eq!(Stage::ALL[17], Stage::TimelineReady);
+        assert_eq!(Stage::ALL[18], Stage::Export);
+        assert_eq!(Stage::ALL[19], Stage::Verify);
+        assert_eq!(Stage::ALL[20], Stage::Watch);
+        assert_eq!(Stage::ALL[21], Stage::Deliver);
+        // The script's door and the survey sit where the pipeline walks
+        // them: the script becomes the take before anything reads it, and
+        // the survey's maps are read by the plan that follows it.
+        assert_eq!(Stage::ALL[2], Stage::ScriptVoice);
+        assert_eq!(Stage::ALL[6], Stage::Survey);
     }
 
     #[test]
     fn a_label_is_the_word_the_json_carries() {
         assert_eq!(Stage::Preflight.label(), "preflight");
         assert_eq!(Stage::HandoffVoiceover.label(), "handoff-voiceover");
+        assert_eq!(Stage::ScriptVoice.label(), "script-voice");
         assert_eq!(Stage::AudioRepair.label(), "audio-repair");
         assert_eq!(Stage::VoiceSignals.label(), "voice-signals");
+        assert_eq!(Stage::Survey.label(), "survey");
+        assert_eq!(Stage::Deliver.label(), "deliver");
     }
 
     #[test]

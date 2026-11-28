@@ -4635,9 +4635,11 @@ fn stage_label(stage: &Stage) -> String {
     match stage {
         Stage::Preflight => t("forge.stagePreflight"),
         Stage::HandoffVoiceover => t("forge.stageHandoffVoiceover"),
+        Stage::ScriptVoice => t("forge.stageScriptVoice"),
         Stage::Transcribe => t("forge.stageTranscribe"),
         Stage::AudioRepair => t("forge.stageAudioRepair"),
         Stage::VoiceSignals => t("forge.stageVoiceSignals"),
+        Stage::Survey => t("forge.stageSurvey"),
         Stage::Understand => t("forge.stageUnderstand"),
         Stage::Plan => t("forge.stagePlan"),
         Stage::Gather => t("forge.stageGather"),
@@ -4652,6 +4654,7 @@ fn stage_label(stage: &Stage) -> String {
         Stage::Watch => t("forge.stageWatch"),
         Stage::Revise => t("forge.stageRevise"),
         Stage::Verify => t("forge.stageVerify"),
+        Stage::Deliver => t("forge.stageDeliver"),
     }
 }
 

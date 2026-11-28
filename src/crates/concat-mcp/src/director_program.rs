@@ -17487,19 +17487,19 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // with the asked-for name never matched, the
                         // critique never ran, and the stage's gate went
                         // unanswered on a sheet that existed.
-                        let sheet = log
-                            .iter()
-                            .rev()
-                            .find(|reply| {
-                                reply.get("pngPath").and_then(Value::as_str).is_some_and(
-                                    |png| {
-                                        std::path::Path::new(png).file_name()
-                                            == std::path::Path::new(watch_sheet.as_str())
-                                                .file_name()
-                                    },
-                                )
-                            })
-                            .cloned();
+                        let sheet =
+                            log.iter()
+                                .rev()
+                                .find(|reply| {
+                                    reply.get("pngPath").and_then(Value::as_str).is_some_and(
+                                        |png| {
+                                            std::path::Path::new(png).file_name()
+                                                == std::path::Path::new(watch_sheet.as_str())
+                                                    .file_name()
+                                        },
+                                    )
+                                })
+                                .cloned();
                         let sheet = sheet?;
                         let png_path = sheet
                             .get("pngPath")
@@ -20910,8 +20910,7 @@ mod tests {
             "pngPath": "/edits/Reel/auto-edit-sheet.png",
             "craft": { "samples": 12 },
         });
-        let second =
-            (watch.next)(&[rendered]).expect("the watch's own sheet is critiqued");
+        let second = (watch.next)(&[rendered]).expect("the watch's own sheet is critiqued");
         assert_eq!(second.tool, "craft_critique");
         assert_eq!(
             second.arguments["pngPath"],
@@ -20927,8 +20926,7 @@ mod tests {
             .iter()
             .position(|step| step.stage() == Stage::Watch)
             .expect("the watch stage is in the program");
-        let ProgramStep::Derived(foreign_watch) = &mut foreign_program.steps[foreign_at]
-        else {
+        let ProgramStep::Derived(foreign_watch) = &mut foreign_program.steps[foreign_at] else {
             panic!("the watch reacts to the render it just made");
         };
         assert!(

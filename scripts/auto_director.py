@@ -3381,12 +3381,21 @@ def run_pipeline(
             index, segment = slot_segments[slot_id]
             visual = segment["visual"]
             old_id = chosen[slot_id].get("id")
-            old_int = _clip_int_id(old_id, slot_id) if old_id is not None else None
+            was_local = slot_id in local_slots
+            # A local file has no OpenVid shelf id. In particular, its
+            # empty id must not be turned into a synthetic exclude id.
+            old_int = (
+                None
+                if was_local or old_id in (None, "")
+                else _clip_int_id(old_id, slot_id)
+            )
             required_duration = float(segment["end"]) - float(segment["start"])
-            if slot_id in stock_slots:
+            if slot_id in stock_slots or (was_local and monetized):
                 # A licensed-shelf slot re-shops its own shelf, the avoid
                 # hint folded into the query - the live shelves carry no
-                # exclude list to hand an id to.
+                # exclude list to hand an id to. A local shot rejected by
+                # continuity must take this route for a monetized edit:
+                # local_slots are cleared below, never sent to OpenVid.
                 replacement = shop_licensed_stock(
                     slot_id,
                     f"{str(visual.get('query') or '').strip()}; avoid {avoid}",
@@ -3396,8 +3405,14 @@ def run_pipeline(
                     raise PipelineError(
                         f"continuity could not find a licensed replacement long enough for {slot_id}: {avoid}"
                     )
+                local_slots.discard(slot_id)
+                stock_slots.add(slot_id)
                 chosen[slot_id] = replacement
                 return
+            # A local file that continuity rejected is no longer the
+            # selected source. A non-monetized edit may re-shop OpenVid;
+            # the placement path below will then use openvid_import.
+            local_slots.discard(slot_id)
             retry = advance(
                 "openvid_rank_for_slot",
                 {
@@ -3416,9 +3431,30 @@ def run_pipeline(
                 and float(candidate["seconds"]) + 0.05 >= required_duration
             ]
             if not alternatives:
-                raise PipelineError(
-                    f"continuity could not find a replacement long enough for {slot_id}: {avoid}"
+                # A local-first shot may have no OpenVid alternative; the
+                # licensed shelf is the last safe answer, including for a
+                # non-monetized run. Never leave the slot marked local
+                # after changing its source.
+                replacement = (
+                    shop_licensed_stock(
+                        slot_id,
+                        f"{str(visual.get('query') or '').strip()}; avoid {avoid}",
+                        required_duration,
+                    )
+                    if was_local else None
                 )
+                if replacement is None:
+                    raise PipelineError(
+                        f"continuity could not find a replacement long enough for {slot_id}: {avoid}"
+                    )
+                stock_slots.add(slot_id)
+                chosen[slot_id] = replacement
+                record_fallback(
+                    "broll", "sourcing", "stock_search",
+                    f"{slot_id}: continuity rejected the local-bin shot and "
+                    f"the licensed shelf {replacement.get('provider')} supplied a replacement",
+                )
+                return
             chosen[slot_id] = alternatives[0]
             new_id = alternatives[0].get("id")
             if new_id is not None:
@@ -7930,6 +7966,121 @@ def self_test() -> int:
         print(f"FAIL: the local-bin answer was not recorded: {recorded_fallbacks(local_project)}")
         return 1
     print("LOCAL ok: the project's own bin answered the B-roll query, no shelf shopped")
+
+    # A local-first shot that continuity rejects must change import route
+    # with its replacement. A non-monetized run may use OpenVid; a
+    # monetized run must use the licensed shelf and never OpenVid.
+    def local_continuity_reject():
+        calls = {"count": 0}
+
+        def reply(_args):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                return {
+                    "count": 1,
+                    "flags": [{
+                        "slotId": "segment-1",
+                        "remedy": {"replace": {"avoid": "a leftward camera pan"}},
+                    }],
+                }
+            return {"count": 0, "flags": []}
+
+        return calls, reply
+
+    local_openvid_world = dict(local_world)
+    local_reads["project_get"] = 0
+    openvid_continuity_calls, openvid_continuity = local_continuity_reject()
+    local_openvid_world["footage_continuity"] = openvid_continuity
+    local_openvid_world["openvid_rank_for_slot"] = lambda _args: {
+        "clips": [{"id": 8, "name": "replacement skyline", "seconds": 9.0}],
+    }
+    local_openvid_world["openvid_import"] = lambda args: {
+        "mediaIds": ["m-openvid-replacement"],
+        "view": {"timeline": {"clips": [{
+            "id": "c-openvid-replacement",
+            "mediaId": "m-openvid-replacement",
+            "start": float(args.get("start") or 0.0),
+            "duration": 9.0,
+        }]}},
+    }
+    local_openvid_project = deg_project("local-continuity-openvid")
+    local_openvid_calls = run_pipeline(
+        MockMcp(local_openvid_world),
+        local_openvid_project,
+        audio,
+        local_plan,
+    )
+    local_openvid_by_tool = [(tool, args) for tool, args in local_openvid_calls]
+    openvid_import = next(
+        args for tool, args in local_openvid_by_tool if tool == "openvid_import"
+    )
+    if openvid_import.get("ids") != [8] or openvid_continuity_calls["count"] < 2:
+        print(
+            "FAIL: a continuity-rejected local shot did not become an OpenVid replacement: "
+            f"{openvid_import}, {openvid_continuity_calls}"
+        )
+        return 1
+    if any(
+        tool == "media_import" and args.get("file") == local_file
+        for tool, args in local_openvid_by_tool
+    ):
+        print("FAIL: the rejected local shot was still imported after its replacement")
+        return 1
+    print("LOCAL continuity ok: a rejected local shot is re-shopped and imported from OpenVid")
+
+    local_stock_world = dict(local_world)
+    local_reads["project_get"] = 0
+    stock_continuity_calls, stock_continuity = local_continuity_reject()
+    local_stock_world["footage_continuity"] = stock_continuity
+    local_stock_world["stock_search"] = lambda _args: {
+        "hits": [{
+            "id": "2499611",
+            "provider": "pexels",
+            "name": "licensed replacement skyline",
+            "caption": "a slow drift across a city skyline at dusk",
+            "seconds": 9.0,
+            "url": "https://videos.pexels.com/files/2499611.mp4",
+            "license": "Pexels License",
+            "width": 1920,
+            "height": 1080,
+        }],
+        "total": 1,
+        "provider": "pexels",
+        "license": "Pexels License",
+    }
+    local_stock_world["stock_import"] = lambda args: {
+        "mediaIds": ["m-licensed-replacement"],
+        "view": {"timeline": {"clips": [{
+            "id": "c-licensed-replacement",
+            "mediaId": "m-licensed-replacement",
+            "start": float(args.get("start") or 0.0),
+            "duration": 9.0,
+        }]}},
+    }
+    local_stock_plan = copy.deepcopy(SELF_TEST_PLAN)
+    local_stock_plan["creativeBrief"]["monetized"] = True
+    local_stock_project = deg_project("local-continuity-licensed")
+    local_stock_calls = run_pipeline(
+        MockMcp(local_stock_world),
+        local_stock_project,
+        audio,
+        local_stock_plan,
+    )
+    local_stock_by_tool = [(tool, args) for tool, args in local_stock_calls]
+    licensed_import = next(
+        args for tool, args in local_stock_by_tool if tool == "stock_import"
+    )
+    if (
+        licensed_import.get("id") != "2499611"
+        or stock_continuity_calls["count"] < 2
+        or any(tool in {"openvid_rank_for_slot", "openvid_import"} for tool, _ in local_stock_by_tool)
+    ):
+        print(
+            "FAIL: a monetized continuity repair of a local shot did not stay on the licensed shelf: "
+            f"{licensed_import}, {stock_continuity_calls}"
+        )
+        return 1
+    print("LOCAL licensing ok: a monetized continuity repair stays on the licensed shelf")
 
     # RISK-02: a monetized plan that names a MobyGratis bed is refused,
     # not silently swapped for another track.

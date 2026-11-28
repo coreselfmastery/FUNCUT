@@ -1542,6 +1542,11 @@ struct SlotChoice {
 /// than matching everything in it.
 fn local_bin_match(view: Option<&Value>, query: &str) -> Option<(String, String)> {
     const AUDIO: [&str; 5] = [".wav", ".mp3", ".m4a", ".flac", ".aac"];
+    // The run's own import folders are not the user's material: a clip
+    // the licensed shelf fetched is the shelf's answer wearing a local
+    // path, and the bed is never B-roll. The watcher's own matcher keeps
+    // the same rule, so the two sides of the seam never disagree.
+    const RUN_FOLDERS: [&str; 3] = ["/bgm/", "/stock/", "/openvid/"];
     let view = view?;
     let query_words: Vec<String> = query
         .split_whitespace()
@@ -1564,6 +1569,9 @@ fn local_bin_match(view: Option<&Value>, query: &str) -> Option<(String, String)
         };
         let lowered = name.to_ascii_lowercase();
         if AUDIO.iter().any(|extension| lowered.ends_with(extension)) {
+            continue;
+        }
+        if RUN_FOLDERS.iter().any(|folder| path.contains(folder)) {
             continue;
         }
         let hits = query_words

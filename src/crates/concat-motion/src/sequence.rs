@@ -3720,10 +3720,8 @@ mod tests {
     #[test]
     fn duration_uses_the_same_overlap_layout_as_the_plan() {
         let mut sequence = reel(vec![
-            Scene::new(presets::build("funcut.stats.triptych").expect("a preset"))
-                .holding(4.0),
-            Scene::new(presets::build("funcut.stats.triptych").expect("a preset"))
-                .holding(3.0),
+            Scene::new(presets::build("funcut.stats.triptych").expect("a preset")).holding(4.0),
+            Scene::new(presets::build("funcut.stats.triptych").expect("a preset")).holding(3.0),
         ]);
         sequence.with_cut(0, crate::transition::Cut::ZoomThrough { seconds: 0.35 });
 

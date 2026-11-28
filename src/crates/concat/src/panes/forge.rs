@@ -4081,7 +4081,11 @@ const DIRECTOR_PHASES: [&[&str]; 30] = [
     &["storyboard", "shot list"],
     &["motion design code", "motion_inspect"],
     &["geneva deep", "comp graph", "motion system"],
-    &["local footage mining", "the project's own bin", "local-first"],
+    &[
+        "local footage mining",
+        "the project's own bin",
+        "local-first",
+    ],
     &["gather", "stock_search", "b-roll"],
     &["stock review", "footage_continuity", "continuity"],
     &["place", "rough cut"],
@@ -5097,7 +5101,8 @@ mod tests {
         clip.media_id = "m1".to_owned();
         source.active_mut().clips.push(std::sync::Arc::new(clip));
 
-        let (_, auto) = super::build_voiceover_sibling(&source, &source_root, true, None, None).unwrap();
+        let (_, auto) =
+            super::build_voiceover_sibling(&source, &source_root, true, None, None).unwrap();
         let auto = auto.expect("the AUTO EDIT's paths");
         assert_eq!(auto.takes.len(), 1);
         let row = &auto.takes[0];
@@ -5168,7 +5173,8 @@ mod tests {
 
         let frame_of = |orientation: Option<&str>| {
             let (_, auto) =
-                super::build_voiceover_sibling(&source, &source_root, true, orientation, None).unwrap();
+                super::build_voiceover_sibling(&source, &source_root, true, orientation, None)
+                    .unwrap();
             let auto = auto.expect("the AUTO EDIT's paths");
             let document =
                 std::fs::read_to_string(std::path::Path::new(&auto.project).join("concat.json"))
@@ -5198,7 +5204,8 @@ mod tests {
         clip.media_id = "m1".to_owned();
         four_k.active_mut().clips.push(std::sync::Arc::new(clip));
         let (_, auto) =
-            super::build_voiceover_sibling(&four_k, &source_root, true, Some("vertical"), None).unwrap();
+            super::build_voiceover_sibling(&four_k, &source_root, true, Some("vertical"), None)
+                .unwrap();
         let auto = auto.expect("the AUTO EDIT's paths");
         let document =
             std::fs::read_to_string(std::path::Path::new(&auto.project).join("concat.json"))

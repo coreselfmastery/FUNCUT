@@ -8042,13 +8042,11 @@ fn auto_plan(log: &[Value], takes: &[TakePaths], source: &AutoEditProgramSource)
     // the irony the door measured, not the words alone.
     if let Some(reply) = door_row("detect_sarcasm")
         && reply.get("ok").and_then(Value::as_bool) == Some(true)
-        && let Some(flagged) = reply["perLine"]
-            .as_array()
-            .filter(|lines| {
-                lines
-                    .iter()
-                    .any(|line| line["sarcasm"].as_bool() == Some(true))
-            })
+        && let Some(flagged) = reply["perLine"].as_array().filter(|lines| {
+            lines
+                .iter()
+                .any(|line| line["sarcasm"].as_bool() == Some(true))
+        })
     {
         let count = flagged
             .iter()
@@ -8107,9 +8105,7 @@ fn auto_plan(log: &[Value], takes: &[TakePaths], source: &AutoEditProgramSource)
     // captioned and carded as the one beat it is.
     if let Some(reply) = door_row("detect_cross_lingual_emotion")
         && reply.get("ok").and_then(Value::as_bool) == Some(true)
-        && let Some(spans) = reply["spans"]
-            .as_array()
-            .filter(|spans| !spans.is_empty())
+        && let Some(spans) = reply["spans"].as_array().filter(|spans| !spans.is_empty())
     {
         let at = spans
             .first()
@@ -10425,7 +10421,10 @@ pub fn auto_edit_source_from_view(
 /// so the two can never disagree about what counts as narration.
 fn narration_takes_from_view(view: &Value) -> (Vec<TakePaths>, Vec<TakePlacement>) {
     let media = media_paths(view);
-    let clips = view["timeline"]["clips"].as_array().cloned().unwrap_or_default();
+    let clips = view["timeline"]["clips"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     let mut ordered: Vec<&Value> = clips.iter().collect();
     ordered.sort_by(|a, b| {
         a["start"]
@@ -10626,10 +10625,7 @@ fn words_calls(take: &TakePaths) -> Vec<ToolCall> {
 /// source carried none because the run speaks its script - the ones the
 /// run's own replies placed. A run that carried takes never reads the
 /// log's, so a pre-narrated project keeps today's exact behaviour.
-fn run_takes<'a>(
-    takes: &'a [TakePaths],
-    log: &[Value],
-) -> std::borrow::Cow<'a, [TakePaths]> {
+fn run_takes<'a>(takes: &'a [TakePaths], log: &[Value]) -> std::borrow::Cow<'a, [TakePaths]> {
     if !takes.is_empty() {
         return std::borrow::Cow::Borrowed(takes);
     }
@@ -11580,10 +11576,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     move |log| {
                         if !asked {
                             asked = true;
-                            queue = takes_from_log(log)
-                                .iter()
-                                .flat_map(repair_calls)
-                                .collect();
+                            queue = takes_from_log(log).iter().flat_map(repair_calls).collect();
                         }
                         if queue.is_empty() {
                             return None;
@@ -11619,10 +11612,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     move |log| {
                         if !asked {
                             asked = true;
-                            queue = takes_from_log(log)
-                                .iter()
-                                .flat_map(words_calls)
-                                .collect();
+                            queue = takes_from_log(log).iter().flat_map(words_calls).collect();
                         }
                         if queue.is_empty() {
                             return None;
@@ -18785,10 +18775,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             let voice = voice_reads(log, &deliver_takes);
                             let candidates = thumbnail_candidates(&voice, latest_view(log));
                             if candidates.is_empty() {
-                                Some(call(
-                                    "project_save",
-                                    json!({ "path": deliver_project }),
-                                ))
+                                Some(call("project_save", json!({ "path": deliver_project })))
                             } else {
                                 let (width, height) = frame_dimensions(latest_view(log));
                                 let cover = std::path::Path::new(&deliver_export)
@@ -18929,7 +18916,10 @@ mod tests {
             true,
         )
         .expect("a script is the narration");
-        assert!(source.takes.is_empty(), "the script's voice is not spoken yet");
+        assert!(
+            source.takes.is_empty(),
+            "the script's voice is not spoken yet"
+        );
         assert_eq!(
             source.script.as_deref(),
             Some("The opening hook.\n\nThe body of the story.\n\nThe call.")
@@ -18963,8 +18953,7 @@ mod tests {
         });
         let view = Some(&view);
         assert_eq!(
-            local_bin_match(view, "rain falling on a window at night")
-                .map(|(_, path)| path),
+            local_bin_match(view, "rain falling on a window at night").map(|(_, path)| path),
             Some("/edits/Reel/media/rain-window-timelapse.mp4".to_owned())
         );
         assert_eq!(
@@ -19001,9 +18990,7 @@ mod tests {
             export: "/edits/Scripted/export/auto-edit.mp4".to_owned(),
             sheet: "auto-edit-sheet.png".to_owned(),
             stock_provider: "pexels".to_owned(),
-            script: Some(
-                "The hook that opens.\n\nThe body.\n\nThe close.".to_owned(),
-            ),
+            script: Some("The hook that opens.\n\nThe body.\n\nThe close.".to_owned()),
             orientation: None,
             frame_rate: None,
             monetized: false,

@@ -5501,11 +5501,11 @@ mod tests {
         assert!(narrated(&mixed), "the bed does not unarm a real take");
         // And the sibling build takes the same side: the bed is not a
         // segment of the voiceover.
-        let (built, _) = super::build_voiceover_sibling(&mixed, &root, false, None).unwrap();
+        let (built, _) = super::build_voiceover_sibling(&mixed, &root, false, None, None).unwrap();
         assert_eq!(built.segments.len(), 1, "only the take is the voiceover");
         // A project whose only audio is the bed refuses the handoff with
         // the no-voiceover notice, not a sibling of its music.
-        assert!(super::build_voiceover_sibling(&bed_only, &root, false, None).is_err());
+        assert!(super::build_voiceover_sibling(&bed_only, &root, false, None, None).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 

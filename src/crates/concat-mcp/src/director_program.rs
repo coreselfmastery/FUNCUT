@@ -7871,9 +7871,97 @@ fn auto_plan(log: &[Value], takes: &[TakePaths], source: &AutoEditProgramSource)
         signal_log.push(json!({
             "at": 0.0,
             "decision": "caption",
-            "signals": ["language", "words"],
+            "signals": ["codeSwitching", "language", "words"],
             "note": format!(
                 "the take switches language {switches} time(s); the caption style turns with the language the delivery turned to"
+            ),
+        }));
+    }
+    // The sarcasm read: a flagged line is never captioned straight - the
+    // caption's tone and the graphic that carries the line both answer
+    // the irony the door measured, not the words alone.
+    if let Some(reply) = door_row("detect_sarcasm")
+        && reply.get("ok").and_then(Value::as_bool) == Some(true)
+        && let Some(flagged) = reply["perLine"]
+            .as_array()
+            .filter(|lines| {
+                lines
+                    .iter()
+                    .any(|line| line["sarcasm"].as_bool() == Some(true))
+            })
+    {
+        let count = flagged
+            .iter()
+            .filter(|line| line["sarcasm"].as_bool() == Some(true))
+            .count();
+        let at = flagged
+            .iter()
+            .find(|line| line["sarcasm"].as_bool() == Some(true))
+            .and_then(|line| line["start"].as_f64())
+            .unwrap_or(0.0);
+        signal_log.push(json!({
+            "at": round3(at),
+            "decision": "caption",
+            "signals": ["sarcasm", "sentence"],
+            "note": format!(
+                "the discourse door flagged {count} sarcastic line(s); the caption's tone never reads them straight"
+            ),
+        }));
+    }
+    // The reading level: a script the door graded hard is captioned in
+    // smaller groups and held longer, and the pacing slows to let a
+    // dense argument land.
+    if let Some(reply) = door_row("score_readability")
+        && reply.get("ok").and_then(Value::as_bool) == Some(true)
+        && let Some(grade) = reply
+            .pointer("/grades/fleschKincaidGrade")
+            .and_then(Value::as_f64)
+            .filter(|grade| *grade > 0.0)
+    {
+        signal_log.push(json!({
+            "at": 0.0,
+            "decision": "caption",
+            "signals": ["readability", "speechRate"],
+            "note": format!(
+                "the script reads at grade {grade:.1}; the caption groups and the pacing answer the load the door measured"
+            ),
+        }));
+    }
+    // The script's own craft: a weak argument is paced differently - the
+    // pattern breaks carry it where the words cannot.
+    if let Some(reply) = door_row("score_script_quality")
+        && reply.get("ok").and_then(Value::as_bool) == Some(true)
+        && let Some(score) = reply["score"].as_f64().filter(|score| *score > 0.0)
+    {
+        signal_log.push(json!({
+            "at": 0.0,
+            "decision": "pacing",
+            "signals": ["scriptQuality", "arc"],
+            "note": format!(
+                "the script's own craft scored {score:.1}/10; the pacing and the pattern breaks answer the strength the door measured"
+            ),
+        }));
+    }
+    // The emotion across a language switch: the arc is continuous even
+    // when the language is not, so a turn that lands mid-switch is
+    // captioned and carded as the one beat it is.
+    if let Some(reply) = door_row("detect_cross_lingual_emotion")
+        && reply.get("ok").and_then(Value::as_bool) == Some(true)
+        && let Some(spans) = reply["spans"]
+            .as_array()
+            .filter(|spans| !spans.is_empty())
+    {
+        let at = spans
+            .first()
+            .and_then(|span| span["start"].as_f64())
+            .unwrap_or(0.0);
+        signal_log.push(json!({
+            "at": round3(at),
+            "decision": "caption",
+            "signals": ["crossLingualEmotion", "codeSwitching", "arc"],
+            "note": format!(
+                "the emotion carries across {} language switch span(s); the caption and the card read the beat, not the boundary",
+                spans.len()
             ),
         }));
     }
@@ -8663,6 +8751,13 @@ fn auto_plan(log: &[Value], takes: &[TakePaths], source: &AutoEditProgramSource)
                 // A pivot is a marker the lexicon matched; the profile
                 // rates the marker family at 0.65, like the fillers.
                 "discourseMarkers" => 0.65,
+                // The discourse door's own five: readability and script
+                // quality are deterministic text statistics (the same
+                // fixed rating the room's window statistics carry), and
+                // sarcasm, code switching and cross-lingual emotion are
+                // lexical scans (the marker lexicon's own class).
+                "readability" | "scriptQuality" => 0.7,
+                "sarcasm" | "codeSwitching" | "crossLingualEmotion" => 0.65,
                 // The voice-quality door's own families: deterministic
                 // window statistics and a lexical scan, the same class
                 // of instrument the marker lexicon is. A fixed rating
@@ -9150,6 +9245,29 @@ fn decision_for(family: &str) -> &'static [&'static str] {
         // `assemble` decision that names which attempt survives.
         "room" => &["mix"],
         "restarts" => &["assemble"],
+        // The sound doors' own families: the role fit and the shape are
+        // the SFX pick and its placement - the measured peak, not the
+        // manifest's claim - so both drive `sfx` and the placement's
+        // `mix`; the bed's CLAP similarity chose the bed, so it drives
+        // `bgm` and the `mix` that levels it; YAMNet's labels vetoed
+        // the mislabelled hit (`sfx`, `bgm`); and the accent plan is
+        // the per-moment design the accents stage spent (`sfx`).
+        "soundRole" => &["sfx"],
+        "soundShape" => &["sfx", "mix"],
+        "bedSimilarity" => &["bgm", "mix"],
+        "soundLabels" => &["sfx", "bgm"],
+        "accentPlan" => &["sfx"],
+        // The discourse door's own families: readability sizes the
+        // caption groups and the pacing they can hold; script quality
+        // is the pacing verdict on the argument's own shape; sarcasm is
+        // a caption and graphic tone decision; and a bilingual take's
+        // code switches and cross-lingual emotion are the caption
+        // script and the arc's own words.
+        "readability" => &["caption", "pacing"],
+        "scriptQuality" => &["pacing"],
+        "sarcasm" => &["caption", "graphic"],
+        "codeSwitching" => &["caption"],
+        "crossLingualEmotion" => &["caption", "graphic"],
         _ => &[],
     }
 }
@@ -19670,15 +19788,58 @@ mod tests {
             // The delivery's rhythm, measured by the prosody door: the
             // syllable period and whether the beat is real.
             "rhythmMeter",
+            // The discourse door's own five, each measured before the
+            // plan is written: the reading level sizes the caption
+            // groups, the script's craft paces the pattern breaks, the
+            // sarcasm flags set the caption tone, and a bilingual take's
+            // switches and cross-lingual emotion are the caption's own
+            // script decisions.
+            "readability",
+            "scriptQuality",
+            "sarcasm",
+            "codeSwitching",
+            "crossLingualEmotion",
         ];
         // Families the vocabulary names but this program deliberately does
         // not spend, and why. Each is a real reading the profile makes; the
         // entry is the reason the edit is better without it.
-        const NOT_SPENT: &[(&str, &str)] = &[(
-            "formants",
-            "a vocal-tract reading describes the speaker, not the cut: no \
+        const NOT_SPENT: &[(&str, &str)] = &[
+            (
+                "formants",
+                "a vocal-tract reading describes the speaker, not the cut: no \
                  timeline decision follows from it",
-        )];
+            ),
+            (
+                "soundRole",
+                "the spine writes its plan before the Sfx stage shops the \
+                 shelf, so the role fits are spent by the receipt the run \
+                 writes, not the plan; the creative Director's own plan is \
+                 where the family is cited",
+            ),
+            (
+                "soundShape",
+                "the accent placement is verified against the measured peak \
+                 after the plan is written, so the placement proof lives in \
+                 the run's receipt; the family is the Director's own to cite",
+            ),
+            (
+                "bedSimilarity",
+                "the bed is ranked by CLAP in the Music stage, after the \
+                 plan; the ranking's evidence rides the receipt",
+            ),
+            (
+                "soundLabels",
+                "the YAMNet veto runs on the shelf's cached files in the \
+                 Sfx stage, after the plan; the veto's evidence rides the \
+                 receipt",
+            ),
+            (
+                "accentPlan",
+                "the sound model's per-moment design is asked by the Sfx \
+                 stage, after the plan is written; the design the run spent \
+                 is in the receipt",
+            ),
+        ];
         let mut unaccounted: Vec<&str> = Vec::new();
         for family in crate::tools::signal_vocabulary() {
             if READ.contains(family) || NOT_SPENT.iter().any(|(name, _)| name == family) {

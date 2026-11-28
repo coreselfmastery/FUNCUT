@@ -129,6 +129,20 @@ placement cites the reading that earned it:
   per-moment accent design. Consumers: SFX selection, BGM candidate
   ranking, the accent plan, the music change points.
 
+### Cite a sound reading by the family the gate accepts
+
+`plan_validate` takes five sound families. A reading in this section
+rolls up into one of them, and the evidence note names the reading
+itself:
+
+| Accepted family | Readings that roll up into it | The decision it earns |
+|---|---|---|
+| `soundRole` | the six role fits (`roleFit.*`), `rank` hits by role | `sfx`: which shelf sound this moment is |
+| `soundShape` | `peakAt`, `attack`, `body`, `decay`, spectral shape, `check_placement` verdicts | `sfx` + `mix`: where the accent actually lands — the measured peak, never the manifest's `syncAt` claim |
+| `bedSimilarity` | CLAP similarity of a bed candidate to the description the read gave | `bgm` + `mix`: which bed this edit carries, and the level it sits at |
+| `soundLabels` | YAMNet labels (`labels.*`, `topLabels`) | `sfx` + `bgm`: the veto — a hit labelled nothing like its shelf word is not spent |
+| `accentPlan` | the `plan` action's per-moment accent design (beats, arc turns, visual events, bed structure) | `sfx`: the designed accent moments, before any file is shopped |
+
 Their schemas and exact arguments are in `prompts/tool_reference.md`;
 their doctrine is `prompts/sfx_design.md` (SFX) and
 `prompts/music_and_duck.md` (BGM).
@@ -293,18 +307,18 @@ rule: cite the reading, name the decision, or say why it did not apply.
 
 ### Discourse - what the script is doing
 
-| Reading | What it answers | The decision it earns |
-|---|---|---|
-| `analyze_discourse` | the argument's shape | `pacing`, `transition`, the arc |
-| `segment_topics` | where the subject changes | chapter cards, `cut` at a topic turn |
-| `detect_speech_acts` | asserting, asking, promising | `caption` punctuation, `transition` on a question |
-| `classify_speech_acts` | the act's treatment | shot choice and hold length |
-| `score_readability` | how hard the script is to follow | caption density, shot duration |
-| `extract_claim_graph` | claims and what supports them | `graphic`: which claim gets a card |
-| `score_script_quality` | the script's own strength | `critique`: what the edit cannot fix |
-| `detect_sarcasm` | irony | `caption` and `critique`: never read a sarcastic line straight |
-| `detect_code_switching` | language switches | caption script and font per span |
-| `detect_cross_lingual_emotion` | emotion across a language switch | `arc` continuity across languages |
+| Reading | What it answers | The decision it earns | Gate family |
+|---|---|---|---|
+| `analyze_discourse` | the argument's shape | `pacing`, `transition`, the arc | `discourseMarkers` |
+| `segment_topics` | where the subject changes | chapter cards, `cut` at a topic turn | `topics` |
+| `detect_speech_acts` | asserting, asking, promising | `caption` punctuation, `transition` on a question | `speechActs` |
+| `classify_speech_acts` | the act's treatment | shot choice and hold length | `speechActs` |
+| `score_readability` | how hard the script is to follow | caption density, shot duration | `readability` |
+| `extract_claim_graph` | claims and what supports them | `graphic`: which claim gets a card | `claims` |
+| `score_script_quality` | the script's own strength | `critique`: what the edit cannot fix | `scriptQuality` |
+| `detect_sarcasm` | irony | `caption` and `critique`: never read a sarcastic line straight | `sarcasm` |
+| `detect_code_switching` | language switches | caption script and font per span | `codeSwitching` |
+| `detect_cross_lingual_emotion` | emotion across a language switch | `arc` continuity across languages | `crossLingualEmotion` |
 
 ### Sound - the file and the bed
 

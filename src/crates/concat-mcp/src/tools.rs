@@ -3972,6 +3972,31 @@ const SIGNAL_VOCABULARY: &[&str] = &[
     // variability that tells stress-timed from syllable-timed, and the
     // regularity that says whether the beat is one a cut can sit on.
     "rhythmMeter",
+    // The sound doors' own families, measured by `sense_sound` and
+    // `sense_sound_model` rather than the voice profile. The role fit
+    // says what a shelf hit IS (the six roles); the shape says where its
+    // peak actually falls and how its attack, body and decay are built -
+    // the manifest's syncAt claim is wrong by >100 ms in 30% of the
+    // shelf, so the measured peak is the placement's truth. The bed's
+    // similarity is the CLAP distance to the description the read gave;
+    // the labels are YAMNet's own taxonomy; and the accent plan is the
+    // sound model's per-moment design. All five are spent by the SFX
+    // placement, the bed choice and the mix.
+    "soundRole",
+    "soundShape",
+    "bedSimilarity",
+    "soundLabels",
+    "accentPlan",
+    // The discourse door's own families the voice table does not name:
+    // readability and script quality size the caption reading load and
+    // the pacing; sarcasm is a caption and graphic tone decision, never
+    // a literal read; code switching and cross-lingual emotion are the
+    // caption script and the arc's own words in a bilingual take.
+    "readability",
+    "scriptQuality",
+    "sarcasm",
+    "codeSwitching",
+    "crossLingualEmotion",
 ];
 
 /// Every family the profile answers, in the profile's own names. Exposed

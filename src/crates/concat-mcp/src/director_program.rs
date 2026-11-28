@@ -10524,6 +10524,21 @@ fn spoken_wav(output: &str) -> Option<(String, f64)> {
     Some((path.to_owned(), duration))
 }
 
+/// The media reader's duration, used by older speech servers whose job
+/// output is only the WAV path rather than the JSON-encoded SpeakResult.
+/// The MCP media_probe wraps Geneva's report under "probe".
+fn probed_wav_duration(reply: &Value) -> Option<f64> {
+    let probe = reply.get("probe").unwrap_or(reply);
+    ["duration", "durationSeconds", "seconds", "length"]
+        .iter()
+        .find_map(|field| {
+            probe
+                .get(*field)
+                .and_then(Value::as_f64)
+                .filter(|duration| duration.is_finite() && *duration > 0.0)
+        })
+}
+
 /// Where the timeline the log's latest view carries ends, in its own
 /// seconds: the butt-join position the script's next section lands at.
 fn timeline_end(log: &[Value]) -> f64 {
@@ -11444,6 +11459,18 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             Some(call("media_probe", json!({ "path": wav })))
                         }
                         2 => {
+                            // The current speech job carries its measured
+                            // duration in SpeakResult. Older servers only
+                            // return a path, so use the reader's measured
+                            // duration here before the next section is
+                            // butt-joined; a zero-length cursor would
+                            // stack every section at the same instant.
+                            if length <= 0.0 {
+                                let Some(duration) = log.last().and_then(probed_wav_duration) else {
+                                    return None;
+                                };
+                                length = duration;
+                            }
                             // The wav probed - a file the reader cannot
                             // open is a script the run cannot speak - and
                             // into the bin it goes.
@@ -18982,6 +19009,117 @@ mod tests {
             None,
         );
         assert_eq!(spoken_wav("/tmp/voice.wav"), None);
+    }
+
+    /// Older speech servers return only the WAV path. The media reader's
+    /// wrapped probe duration must advance the cursor so sections are
+    /// placed consecutively rather than all at the same timestamp.
+    #[test]
+    fn legacy_speech_paths_use_the_media_probe_duration_for_section_placement() {
+        use concat_director::ProgramStep;
+
+        let source = AutoEditProgramSource {
+            project: "/edits/Scripted".to_owned(),
+            takes: Vec::new(),
+            placements: Vec::new(),
+            export: "/edits/Scripted/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some("First section.\\n\\nSecond section.".to_owned()),
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::ScriptVoice)
+            .expect("the script voice stage is in the program");
+        let ProgramStep::Derived(script_voice) = &mut program.steps[at] else {
+            panic!("the script voice stage is driven by the generated take");
+        };
+        let timeline = json!({ "timeline": { "clips": [] }, "media": [] });
+
+        let first = (script_voice.next)(&[timeline.clone()]).expect("the hook is spoken");
+        assert_eq!(first.tool, "tts_generate");
+        let wait = (script_voice.next)(&[
+            timeline.clone(),
+            json!({ "job": "hook", "state": "running" }),
+        ])
+        .expect("the hook job is waited");
+        assert_eq!(wait.tool, "export_wait");
+        let probe = (script_voice.next)(&[
+            timeline.clone(),
+            json!({
+                "job": "hook",
+                "state": "done",
+                "output": "/edits/Scripted/audio/legacy-hook.wav"
+            }),
+        ])
+        .expect("the legacy WAV path is probed");
+        assert_eq!(probe.tool, "media_probe");
+        let import = (script_voice.next)(&[
+            timeline.clone(),
+            json!({
+                "file": "/edits/Scripted/audio/legacy-hook.wav",
+                "probe": { "duration": 3.25 }
+            }),
+        ])
+        .expect("the measured WAV is imported");
+        assert_eq!(import.tool, "media_import");
+        let track = (script_voice.next)(&[
+            timeline.clone(),
+            json!({ "createdId": "hook-media" }),
+        ])
+        .expect("the voice lane is created");
+        assert_eq!(track.tool, "track_add");
+        let place_first = (script_voice.next)(&[
+            timeline.clone(),
+            json!({ "createdId": "voice-lane" }),
+        ])
+        .expect("the hook is placed");
+        assert_eq!(place_first.tool, "clip_add");
+        assert_eq!(place_first.arguments["start"], 0.0);
+
+        let second = (script_voice.next)(&[
+            timeline.clone(),
+            json!({ "createdId": "hook-clip" }),
+        ])
+        .expect("the body is spoken after the hook");
+        assert_eq!(second.tool, "tts_generate");
+        let wait = (script_voice.next)(&[
+            timeline.clone(),
+            json!({ "job": "body", "state": "running" }),
+        ])
+        .expect("the body job is waited");
+        assert_eq!(wait.tool, "export_wait");
+        let probe = (script_voice.next)(&[
+            timeline.clone(),
+            json!({
+                "job": "body",
+                "state": "done",
+                "output": "/edits/Scripted/audio/legacy-body.wav"
+            }),
+        ])
+        .expect("the body WAV is probed");
+        assert_eq!(probe.tool, "media_probe");
+        let import = (script_voice.next)(&[
+            timeline.clone(),
+            json!({
+                "file": "/edits/Scripted/audio/legacy-body.wav",
+                "probe": { "duration": 2.5 }
+            }),
+        ])
+        .expect("the measured body is imported");
+        assert_eq!(import.tool, "media_import");
+        let place_second = (script_voice.next)(&[
+            timeline,
+            json!({ "createdId": "body-media" }),
+        ])
+        .expect("the body is placed after the hook");
+        assert_eq!(place_second.tool, "clip_add");
+        assert_eq!(place_second.arguments["start"], 3.25);
     }
 
     /// The local shelf's own matcher: a bin file whose name answers the

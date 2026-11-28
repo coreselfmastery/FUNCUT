@@ -287,14 +287,14 @@ pub struct AutoEditPane {
     /// own accepted end does.
     stage_index: Option<usize>,
     stage_events: usize,
-    /// Which of the Director skill's twenty-five phases the harness's
+    /// Which of the Director skill's thirty phases the harness's
     /// own output named, one flag per phase. A handed-over run has no
     /// runner to receipt its stages, so the phases it printed are the
     /// only evidence each one ran - evidence the acceptance gate reads
     /// before the pane may call the edit finished. The fixed spine's
     /// runs leave it empty: their nineteen stages carry their own
     /// receipts, and the two systems are not confused.
-    phases_seen: [bool; 25],
+    phases_seen: [bool; 30],
     /// A waiting job's own reading of its progress - the export's
     /// frames, as a fraction of a thousand - shared with the wait that
     /// reports it and read by the tick: the one piece of a run that
@@ -411,7 +411,7 @@ impl ForgePane {
                 // A handed-over run has no runner to report a stage, so the
                 // stage is read from the harness's own words as they come:
                 // the phase names the director skill prints, mapped onto
-                // the fraction of its twenty-five phases they sit at. A line
+                // the fraction of its thirty phases they sit at. A line
                 // that names no phase moves nothing, and a line naming an
                 // earlier phase than the one the run is in - a recap, a
                 // quoted plan - moves it backwards neither: the bar only
@@ -981,7 +981,7 @@ impl ForgePane {
             self.auto.outcome = 0;
             self.auto.stage_index = None;
             self.auto.stage_events = 0;
-            self.auto.phases_seen = [false; 25];
+            self.auto.phases_seen = [false; 30];
             self.auto.started = Some(Instant::now());
             self.set_status(t("forge.probing"));
             if !self.probing {
@@ -1052,7 +1052,7 @@ impl ForgePane {
             self.auto.visible = true;
             self.auto.outcome = 0;
             self.auto.check_cancel = None;
-            self.auto.phases_seen = [false; 25];
+            self.auto.phases_seen = [false; 30];
             self.auto.started = Some(Instant::now());
             self.auto.project = Some(source.project.clone());
             self.auto.source = Some(source.clone());
@@ -1158,7 +1158,7 @@ impl ForgePane {
                 pending: None,
                 stage_index: None,
                 stage_events: 0,
-                phases_seen: [false; 25],
+                phases_seen: [false; 30],
                 job: Some(Arc::clone(&job)),
             };
             self.set_status(t("forge.autoEditRunning"));
@@ -1317,7 +1317,7 @@ impl ForgePane {
                     pending: None,
                     stage_index: None,
                     stage_events: 0,
-                    phases_seen: [false; 25],
+                    phases_seen: [false; 30],
                     job: None,
                 };
                 self.set_status(t("forge.autoEditDirectorStage"));
@@ -1375,7 +1375,7 @@ impl ForgePane {
             pending: None,
             stage_index: None,
             stage_events: 0,
-            phases_seen: [false; 25],
+            phases_seen: [false; 30],
             job: Some(Arc::clone(&job)),
         };
         self.set_status(t("forge.autoEditRunning"));
@@ -1482,7 +1482,7 @@ impl ForgePane {
                     !export.trim().is_empty() && std::path::Path::new(export).is_file()
                 });
             // The phases the harness's own output named, one flag per
-            // phase of the skill's twenty-five: the only evidence a
+            // phase of the skill's thirty: the only evidence a
             // handed-over run has that each phase ran, now the
             // acceptance's to weigh. Copied before the thread takes the
             // closure, because the pane's state is not Send.
@@ -3554,7 +3554,7 @@ fn director_run_prompt(
         )
     };
     format!(
-        "Use the funcut-director skill and follow its 25 phases IN ORDER. You are directing a \
+        "Use the funcut-director skill and follow its 30 phases IN ORDER. You are directing a \
          video, not assembling clips. The skill rides with two judgment shelves you MUST \
          consult, not decorate with: maestro (design, motion and film judgment - its shot \
          cards, its 157-shot vocabulary, its sound-design method) and clip-skills (the \
@@ -3726,7 +3726,7 @@ fn auto_director_prompt(source: &AutoEditSource, studio: &Studio) -> String {
             .to_owned()
     };
     format!(
-        "Use the funcut-director skill and follow its 25 phases IN ORDER. This is an \
+        "Use the funcut-director skill and follow its 30 phases IN ORDER. This is an \
          UNATTENDED one-click edit: nobody is watching to answer a question, so make every \
          creative decision yourself and record it.\n\n\
          {frame}{licence}\
@@ -4059,7 +4059,7 @@ fn read_the_director_run(mut child: Child, kill: Arc<AtomicBool>) {
 /// The words are the *fallback*: the skill numbers every heading, so the
 /// numbered match in `director_phase` decides almost every line, and a
 /// word here only places a line the harness emitted without its number.
-const DIRECTOR_PHASES: [&[&str]; 25] = [
+const DIRECTOR_PHASES: [&[&str]; 30] = [
     &["creative direction", "creative_brief"],
     &["understand the material"],
     &["emotion"],
@@ -4072,6 +4072,7 @@ const DIRECTOR_PHASES: [&[&str]; 25] = [
     &["storyboard", "shot list"],
     &["motion design code", "motion_inspect"],
     &["geneva deep", "comp graph", "motion system"],
+    &["local footage mining", "the project's own bin", "local-first"],
     &["gather", "stock_search", "b-roll"],
     &["stock review", "footage_continuity", "continuity"],
     &["place", "rough cut"],
@@ -4082,6 +4083,8 @@ const DIRECTOR_PHASES: [&[&str]; 25] = [
     &["grade proof", "preview_frame"],
     &["watch_render", "craft_critique"],
     &["independent critique", "revise"],
+    &["hook bake-off", "the hook bake", "variant b"],
+    &["loudness master", "lufs", "true-peak ceiling"],
     &[
         "project_save",
         "timeline ready",
@@ -4096,14 +4099,16 @@ const DIRECTOR_PHASES: [&[&str]; 25] = [
         "timeline acceptance",
     ],
     &["delivery", "receipt", "wow bar"],
+    &["cover", "thumbnail", "cover.png"],
+    &["rights", "provenance", "rights.md"],
 ];
 
 /// The skill's numbered ladder: the number each heading prints, the
-/// numbers 1 through 25, and the pane's phase index for each one. A
+/// numbers 1 through 30, and the pane's phase index for each one. A
 /// number the ladder does not carry - a "phase 99" an older prompt might
 /// still echo - matches nothing by number, so it can never be read as
 /// "phase 1".
-const DIRECTOR_PHASE_LADDER: [(u32, &str, usize); 25] = [
+const DIRECTOR_PHASE_LADDER: [(u32, &str, usize); 30] = [
     (1, "", 0),
     (2, "", 1),
     (3, "", 2),
@@ -4129,6 +4134,11 @@ const DIRECTOR_PHASE_LADDER: [(u32, &str, usize); 25] = [
     (23, "", 22),
     (24, "", 23),
     (25, "", 24),
+    (26, "", 25),
+    (27, "", 26),
+    (28, "", 27),
+    (29, "", 28),
+    (30, "", 29),
 ];
 
 /// The stage the pane shows for a phase. The words are spelled out here
@@ -4149,25 +4159,28 @@ fn director_phase_stage(index: usize) -> String {
         9 => t("forge.directorPhasePlan"),
         10 => t("forge.directorPhaseMotion"),
         11 => t("forge.directorPhaseMotion"),
-        12 => t("forge.directorPhaseFootage"),
-        13 => t("forge.directorPhaseFootage"),
-        14 => t("forge.directorPhaseCut"),
-        15 => t("forge.directorPhaseMotion"),
-        16 => t("forge.directorPhaseCut"),
-        17 => t("forge.directorPhaseAudio"),
-        18 => t("forge.directorPhaseGrade"),
-        19 => t("forge.directorPhaseGrade"),
-        20 => t("forge.directorPhaseReview"),
-        21 => t("forge.directorPhaseReview"),
-        22 => t("forge.directorPhaseExport"),
-        23 => t("forge.directorPhaseExport"),
+        // The local shelf and the gather are the picture's own work.
+        12 | 13 | 14 => t("forge.directorPhaseFootage"),
+        15 => t("forge.directorPhaseCut"),
+        16 => t("forge.directorPhaseMotion"),
+        17 => t("forge.directorPhaseCut"),
+        18 => t("forge.directorPhaseAudio"),
+        19 | 20 => t("forge.directorPhaseGrade"),
+        21 | 22 => t("forge.directorPhaseReview"),
+        // The hook bake-off is the review's own last word; the master is
+        // the mix's.
+        23 => t("forge.directorPhaseReview"),
+        24 => t("forge.directorPhaseAudio"),
+        // The save, the acceptance, the delivery, the cover and the
+        // rights record are the shipped thing's own stages.
+        25 | 26 | 27 | 28 | 29 => t("forge.directorPhaseExport"),
         _ => t("forge.directorPhaseExport"),
     }
 }
 
 /// The phase a line of the harness's output names, and how far through
-/// the skill's twenty-five phases that is. A phase sits halfway through
-/// its own slot while it runs - the last phase is 24.5/25, never 1.0, which
+/// the skill's thirty phases that is. A phase sits halfway through
+/// its own slot while it runs - the last phase is 29.5/30, never 1.0, which
 /// only the accepted end of the run may show. A line that mentions two
 /// phases is a sentence about them, not a stage, so only the earliest
 /// match is taken and the fraction is that phase's own position.

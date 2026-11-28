@@ -200,7 +200,7 @@ retention findings and rotates shot scale, entrance and B-roll category
 so no two neighbours repeat.
 
 Progress is read from the harness's own output. Each line that names one
-of the skill's twenty-five phase headings (1 through 25) moves the pane's
+of the skill's thirty phase headings (1 through 30) moves the pane's
 stage and bar to that phase - and only forward; a
 line that names no phase moves nothing, so the bar cannot show work the
 Director has not reached. The stop button kills the harness at

@@ -45,13 +45,13 @@ pub struct DirectorCheck<'a> {
     pub project: &'a str,
     /// The file the run was told to land, when it was asked to render one.
     pub export: Option<&'a str>,
-    /// Which of the director skill's twenty-five phases the harness's own
+    /// Which of the director skill's thirty phases the harness's own
     /// output named, one flag per phase: `Some` for a handed-over Director
     /// run, whose phases are the only process evidence it has. `None` for
     /// a run whose stages carry their own receipts (the fixed AUTO EDIT
     /// spine): the two systems are not confused, and the gate skips with
     /// that reason rather than guessing.
-    pub phases: Option<[bool; 25]>,
+    pub phases: Option<[bool; 30]>,
 }
 
 /// The check's answer: the receipt, and whether the pane may present the
@@ -512,7 +512,7 @@ pub fn check(
         true,
     ));
     // The phase receipt: a handed-over Director run's only process
-    // evidence is the twenty-five numbered headings its own output
+    // evidence is the thirty numbered headings its own output
     // printed, and a run that never named a phase cannot prove it ran
     // one. The gate refuses with the missing phases named - the skill
     // runs its phases IN ORDER, so a gap is a phase skipped, not a
@@ -551,12 +551,12 @@ pub fn check(
 }
 
 /// The director skill's phase receipt, as a gate: a handed-over run's
-/// twenty-five phases are proven by the numbered headings its own output
+/// thirty phases are proven by the numbered headings its own output
 /// printed - a phase that never appeared is a phase the run cannot prove
 /// it ran, named in the refusal. A run with no phase record is the fixed
 /// AUTO EDIT spine, whose nineteen stages carry their own receipts; its
 /// gate skips with that reason, required by nobody.
-fn phase_gate(phases: Option<[bool; 25]>) -> GateRecord {
+fn phase_gate(phases: Option<[bool; 30]>) -> GateRecord {
     match phases {
         Some(seen) => {
             let missing: Vec<String> = seen
@@ -569,7 +569,7 @@ fn phase_gate(phases: Option<[bool; 25]>) -> GateRecord {
                 GateRecord::new(
                     "phases",
                     GateStatus::Pass,
-                    "the run's own output named all twenty-five director phases".to_owned(),
+                    "the run's own output named all thirty director phases".to_owned(),
                     true,
                 )
             } else {
@@ -578,7 +578,7 @@ fn phase_gate(phases: Option<[bool; 25]>) -> GateRecord {
                     GateStatus::Fail,
                     format!(
                         "the run's output never named phase{} {} of the director skill's \
-                         twenty-five - a phase the run cannot prove it ran",
+                         thirty - a phase the run cannot prove it ran",
                         if missing.len() == 1 { "" } else { "s" },
                         missing.join(", "),
                     ),
@@ -942,7 +942,7 @@ mod tests {
     /// the reason the two systems are not confused.
     #[test]
     fn the_phase_receipt_names_the_phases_the_run_never_proved() {
-        let all = [true; 25];
+        let all = [true; 30];
         let passed = phase_gate(Some(all));
         assert_eq!(passed.status, GateStatus::Pass);
         assert!(passed.required);
@@ -958,21 +958,21 @@ mod tests {
 
         let mut gapped = all;
         gapped[6] = false; // Phase 7, the tighten
-        gapped[12] = false; // Phase 13, the gather
+        gapped[13] = false; // Phase 14, the gather
         let refused = phase_gate(Some(gapped));
         assert_eq!(refused.status, GateStatus::Fail);
         assert!(refused.required);
         assert!(refused.evidence.contains("7"), "{}", refused.evidence);
-        assert!(refused.evidence.contains("13"), "{}", refused.evidence);
+        assert!(refused.evidence.contains("14"), "{}", refused.evidence);
         assert!(refused.evidence.contains("phases"), "{}", refused.evidence);
 
         // A single missing phase reads in the singular.
         let mut one = all;
-        one[24] = false;
+        one[29] = false;
         let singular = phase_gate(Some(one));
         assert_eq!(singular.status, GateStatus::Fail);
         assert!(
-            singular.evidence.contains("phase 25"),
+            singular.evidence.contains("phase 30"),
             "{}",
             singular.evidence
         );

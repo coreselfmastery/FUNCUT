@@ -3666,6 +3666,26 @@ fn director_ready(
             &[&unserved.join(", ")],
         ));
     }
+    // A read-only editor hands the harness a server that refuses every
+    // mutating call mid-edit - the same class of run-stopper as an
+    // unserved tool, refused before the sibling is built. The word
+    // rides the surface's own line: nothing the run writes is served.
+    if concat_mcp::protocol::Serving::from_environment().read_only {
+        return Err(tf(
+            "forge.autoEditDirectorSurfaceUnserved",
+            &["every write tool (the editor is running in read-only mode)"],
+        ));
+    }
+    // The transport, not just the registration: the harness's server is
+    // `concat --mcp window`, which connects to the window's own API -
+    // and a window whose automation is off answers nothing. A
+    // registration that says connected while the transport is dead is
+    // a run that fails after the sibling is built and retries forever;
+    // the connect here is the one that server would make itself, paid
+    // once before anything is cut.
+    if let Err(why) = concat_mcp::backend::open(concat_mcp::backend::Mode::Window) {
+        return Err(tf("forge.autoEditNeedServer", &[&why]));
+    }
     Ok(())
 }
 
@@ -4105,8 +4125,8 @@ const DIRECTOR_PHASES: [&[&str]; 30] = [
     &["emotion"],
     &["voice_signals", "voice signal"],
     &["story map", "shot budget"],
-    &["scene", "beat map", "transition map"],
-    &["tighten", "clip_cut_spans"],
+    &["beat map", "transition map"],
+    &["clip_cut_spans"],
     &["voice edit proof"],
     &["plan_validate", "the edit plan"],
     &["storyboard", "shot list"],
@@ -4117,18 +4137,18 @@ const DIRECTOR_PHASES: [&[&str]; 30] = [
         "the project's own bin",
         "local-first",
     ],
-    &["gather", "stock_search", "b-roll"],
-    &["stock review", "footage_continuity", "continuity"],
-    &["place", "rough cut"],
-    &["motion_bake", "motion design", "geneva"],
+    &["stock_search", "b-roll"],
+    &["stock review", "footage_continuity"],
+    &["rough cut"],
+    &["motion_bake", "motion design"],
     &["caption choreography", "captions_animate", "captions_add"],
-    &["sound design", "sounds_add", "duck"],
-    &["grade (required)", "the look", "effect_layer"],
+    &["sound design", "sounds_add"],
+    &["grade (required)", "effect_layer"],
     &["grade proof", "preview_frame"],
     &["watch_render", "craft_critique"],
-    &["independent critique", "revise"],
+    &["independent critique"],
     &["hook bake-off", "the hook bake", "variant b"],
-    &["loudness master", "lufs", "true-peak ceiling"],
+    &["loudness master", "true-peak ceiling"],
     &[
         "project_save",
         "timeline ready",
@@ -4142,9 +4162,9 @@ const DIRECTOR_PHASES: [&[&str]; 30] = [
         "measure_loudness",
         "timeline acceptance",
     ],
-    &["delivery", "receipt", "wow bar"],
-    &["cover", "thumbnail", "cover.png"],
-    &["rights", "provenance", "rights.md"],
+    &["wow bar"],
+    &["cover.png", "thumbnail pack"],
+    &["rights.md", "the rights record"],
 ];
 
 /// The skill's numbered ladder: the number each heading prints, the
@@ -4263,11 +4283,30 @@ fn director_phase(line: &str) -> Option<(usize, f32)> {
         }
         cursor += found + "phase ".len();
     }
-    // A phase the harness names by a tool or a word instead of a number.
+    // A phase the harness names by a tool or a word instead of a
+    // number. The word must be a WHOLE word of the line: a substring
+    // match let ordinary chatter mark phases - "the emotional arc"
+    // named the emotion phase, "covered" named the cover phase - and a
+    // receipt of mention that chatter can satisfy is not a receipt.
+    // The words kept below are tool names and distinctive phrases: the
+    // things a harness actually prints while doing the phase.
     DIRECTOR_PHASES
         .iter()
         .enumerate()
-        .find(|(_, words)| words.iter().any(|word| lower.contains(word)))
+        .find(|(_, words)| {
+            words.iter().any(|word| {
+                // A plain English word must be a whole word of the line;
+                // an identifier (a tool, a file, a hyphenated term) or a
+                // phrase keeps its substring match - those spellings do
+                // not occur in ordinary chatter.
+                let identifier = word.contains(['_', '.', '-']);
+                identifier && lower.contains(word)
+                    || (!identifier
+                        && lower
+                            .split(|c: char| !c.is_alphanumeric())
+                            .any(|token| token == word))
+            })
+        })
         .map(|(index, _)| at(index))
 }
 

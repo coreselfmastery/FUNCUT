@@ -573,12 +573,30 @@ fn phase_gate(phases: Option<[bool; 30]>) -> GateRecord {
                     true,
                 )
             } else {
+                // The most likely cause of a tail-wide gap is a stale
+                // install: the skill is installed from the repository,
+                // and an editor whose ladder grew past the installed
+                // copy's can never prove the phases it added. The hint
+                // names the remedy before the user reads a refusal that
+                // retries forever.
+                let stale = missing
+                    .iter()
+                    .filter_map(|phase| phase.parse::<usize>().ok())
+                    .filter(|phase| *phase > 25)
+                    .count()
+                    >= 3;
+                let hint = if stale {
+                    " - the installed skill looks older than this editor; press Install \
+                     on the Forge page to update it"
+                } else {
+                    ""
+                };
                 GateRecord::new(
                     "phases",
                     GateStatus::Fail,
                     format!(
                         "the run's output never named phase{} {} of the director skill's \
-                         thirty - a phase the run cannot prove it ran",
+                         thirty - a phase the run cannot prove it ran{hint}",
                         if missing.len() == 1 { "" } else { "s" },
                         missing.join(", "),
                     ),

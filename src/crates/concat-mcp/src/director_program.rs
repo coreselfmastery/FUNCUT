@@ -18505,14 +18505,19 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // carries no plan, leaves the peaks exactly
                             // as the measurement made them: an
                             // unanswered design is not a veto.
-                            if let Some(peaks) = peaks.as_mut() {
-                                merge_design_into_peaks(
-                                    peaks,
-                                    placed,
-                                    log.last(),
-                                    &design_take,
-                                );
-                            }
+                            // `peaks` here is the get_or_insert shadow:
+                            // the &mut Vec itself, merged in place. The
+                            // mid-shop peak is protected by the +1 - the
+                            // shop already resolved its moment, and the
+                            // peak that slides into its slot when a
+                            // silence window retires an earlier one must
+                            // not be skipped by the cursor.
+                            merge_design_into_peaks(
+                                peaks,
+                                placed + 1,
+                                log.last(),
+                                &design_take,
+                            );
                             // The first rank, exactly as the index
                             // handler would have issued it: the design
                             // is spent, the shopping stands on the same
@@ -19774,6 +19779,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // the voiceover clips of the final view, each
                         // mapped as the take it plays, so the comparison
                         // is against the timeline's own coordinates.
+                        // This is the stage's last call: the phase
+                        // advances past it so the next ask answers
+                        // nothing and the stage completes - a phase
+                        // machine that re-issued its final call forever
+                        // would hold the run until the runner's own
+                        // call bound failed it.
                         let rows = verify_expected_takes(log, &export_takes);
                         if rows.is_empty() {
                             // No narration spans to compare: the
@@ -19783,6 +19794,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // nothing.
                             return None;
                         }
+                        phase = 9;
                         return Some(call(
                             "emotion",
                             json!({
@@ -19792,6 +19804,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 "toleranceMs": 60,
                             }),
                         ));
+                    }
+                    // The verify's reply is in the log and the gate holds
+                    // it: the stage has nothing left to ask.
+                    if phase == 9 {
+                        return None;
                     }
                     None
                 }
@@ -19961,11 +19978,6 @@ mod tests {
         assert!(refused.contains("no narration audio"), "{refused}");
     }
 
-    /// A script is the narration a project lacks: the same empty view that
-    /// refuses a scriptless call builds a source for one with a script,
-    /// honestly empty of takes - the script-voice stage speaks them, and
-    /// every later stage resolves the take it placed.
-    #[test]
     /// The spoken repair lane is ordered by the diagnosis its own
     /// reading made: a take the measurement names noise on gets the
     /// explicit hiss/hum/rumble removal the register's stage doc has
@@ -20196,6 +20208,11 @@ mod tests {
         assert_eq!((words.next)(&log), None, "the spoken lane ends at the score");
     }
 
+    /// A script is the narration a project lacks: the same empty view that
+    /// refuses a scriptless call builds a source for one with a script,
+    /// honestly empty of takes - the script-voice stage speaks them, and
+    /// every later stage resolves the take it placed.
+    #[test]
     fn a_script_without_a_take_is_spoken_not_refused() {
         let empty = json!({ "media": [], "timeline": { "clips": [] } });
         let source = auto_edit_source_from_view(
@@ -21364,16 +21381,6 @@ mod tests {
         assert_eq!(coverage.status, concat_director::GateStatus::Pass);
     }
 
-    /// The export stage's own walk: the render is started on the fixed
-    /// path with the plan's own codec and crf, waited to its `done` word
-    /// under a bounded budget of waits, and the file it wrote is then
-    /// proved three ways - opened by the media reader, measured for
-    /// loudness, and its words re-read and compared with the takes the
-    /// edit placed, mapped through the view the run saved. A render that
-    /// outlasts its four waits ends the stage on the last wait's own
-    /// word, so the done gate - never a fifth wait - is what fails the
-    /// run.
-    #[test]
     /// A mix that missed the platform target buys one measured
     /// normalize pass: the door's own rule - one gain, never a stack -
     /// landing the platform-ready master beside the export with its
@@ -21460,6 +21467,16 @@ mod tests {
         assert_eq!(words.arguments["path"], master);
     }
 
+    /// The export stage's own walk: the render is started on the fixed
+    /// path with the plan's own codec and crf, waited to its `done` word
+    /// under a bounded budget of waits, and the file it wrote is then
+    /// proved three ways - opened by the media reader, measured for
+    /// loudness, and its words re-read and compared with the takes the
+    /// edit placed, mapped through the view the run saved. A render that
+    /// outlasts its four waits ends the stage on the last wait's own
+    /// word, so the done gate - never a fifth wait - is what fails the
+    /// run.
+    #[test]
     fn the_export_stage_renders_waits_and_proves_the_file_it_wrote() {
         use concat_director::{ErrorPolicy, ProgramStep};
 
@@ -23544,11 +23561,6 @@ mod tests {
         assert!(mix(None).is_empty(), "an unmeasured take logs no level");
     }
 
-    /// The accents stage steps over a peak the timeline does not play
-    /// instead of ending on it: the runner reads a derive's `None` as
-    /// "the stage is done", so answering `None` for one unplayed peak
-    /// would drop every peak after it.
-    #[test]
     /// The design's reply, merged into the peaks the stage shops: the
     /// silence windows retire the unshopped peaks of the design's own
     /// take (never a peak the shop is already placing, never another
@@ -23603,6 +23615,11 @@ mod tests {
         assert_eq!(found[3].3, "designed");
     }
 
+    /// The accents stage steps over a peak the timeline does not play
+    /// instead of ending on it: the runner reads a derive's `None` as
+    /// "the stage is done", so answering `None` for one unplayed peak
+    /// would drop every peak after it.
+    #[test]
     fn the_accents_step_over_a_peak_the_timeline_does_not_play() {
         // Two takes whose clips play overlapping file ranges: take A
         // spans file seconds 0..10, take B 0..8 at timeline 10..18 - so
@@ -24440,6 +24457,122 @@ mod tests {
     /// one thing, the file itself said another. A bed that IS music and
     /// carries the asked-for mood stays.
     #[test]
+    /// The kept bed's structure is the trim's own landing surface and
+    /// its measured energy is the level gate's last word: a cut that
+    /// ends between two bars keeps the whole bar the structure measured
+    /// (the trim lands on 4.0, not the raw 2.3), and a bed that
+    /// measures hot sits deeper - the number the descriptor read off
+    /// the file the mix actually plays.
+    #[test]
+    fn the_bed_s_structure_lands_the_trim_and_its_energy_deepens_the_level() {
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(music) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "music")
+            .expect("the program has a music stage")
+        else {
+            panic!("the music stage is derived");
+        };
+        let mut log = vec![json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.3,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [{ "id": "m1", "path": take }],
+        })];
+        // The shelf serves one long bed; the models are absent, so the
+        // duration-best bed is kept without a listen.
+        let _ = (music.next)(&log).expect("the bed is asked for");
+        log.push(json!({ "tool": "generate", "ok": true, "model": "absent", "generated": false }));
+        let _ = (music.next)(&log).expect("the shelf's state");
+        log.push(json!({ "freepd": "missing", "lofi": "missing" }));
+        let _ = (music.next)(&log).expect("the shelf is prepared");
+        log.push(json!({ "freepd": "ready", "lofi": "missing" }));
+        let _ = (music.next)(&log).expect("the shelf is searched");
+        log.push(json!({ "tracks": [{ "id": "freepd-one", "seconds": 8.0 }] }));
+        let _ = (music.next)(&log).expect("the bed is imported");
+        log.push(json!({ "mediaIds": ["m9"], "view": { "project": {} } }));
+        let _ = (music.next)(&log).expect("the timeline is read");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
+            ]},
+            "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-one.mp3" }],
+        }));
+        // The structure: bars at 2.0 and 4.0 - the cut's 2.3 s end sits
+        // between them, and the trim keeps the whole bar.
+        let structure = (music.next)(&log).expect("the bed's structure is read");
+        assert_eq!(structure.tool, "sense_audio_repair");
+        assert_eq!(structure.arguments["action"], "analyze_music_structure");
+        assert_eq!(structure.arguments["audio"], "/edits/Reel/bgm/track-one.mp3");
+        log.push(json!({
+            "tool": "analyze_music_structure", "ok": true,
+            "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
+            "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the structure");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
+            ]},
+            "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-one.mp3" }],
+        }));
+        // The descriptor: a HOT bed - its measured energy deepens the
+        // level it sits at.
+        let descriptor = (music.next)(&log).expect("the bed is identified");
+        assert_eq!(descriptor.arguments["action"], "identify_music");
+        log.push(json!({
+            "tool": "identify_music", "ok": true,
+            "tempo": { "bpm": 96, "strength": 0.7 },
+            "moodTags": ["cinematic"],
+            "energyDbfs": -12.0,
+            "libraryQuery": "96 bpm cinematic",
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the descriptor");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
+            ]},
+            "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-one.mp3" }],
+        }));
+        // The trim lands on the BAR: 4.0, not the raw 2.3 the runtime
+        // asked for - the bed's end falls on a boundary the music drew.
+        let trim = (music.next)(&log).expect("the bed is trimmed to the bar");
+        assert_eq!(trim.tool, "edit_apply");
+        assert_eq!(trim.arguments["command"]["op"], "trimClip");
+        assert_eq!(trim.arguments["command"]["clipId"], "bed1");
+        assert_eq!(trim.arguments["command"]["delta"], -4.0);
+        // The trimmed view: the level carries the descriptor's own
+        // verdict - the act's -20 deepened by the measured heat.
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 4.0 }
+            ]},
+            "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-one.mp3" }],
+        }));
+        let level = (music.next)(&log).expect("the bed is levelled");
+        assert_eq!(level.tool, "clip_audio_levels_db");
+        assert_eq!(level.arguments["baseDb"], -21.5);
+    }
+
     fn a_bed_that_is_not_music_gives_the_next_candidate_its_turn() {
         let take = "/edits/Reel/voiceover/take-000-a.wav";
         let source = AutoEditProgramSource {
@@ -24561,6 +24694,45 @@ mod tests {
             ]},
             "media": [{ "id": "m10", "path": "/edits/Reel/bgm/track-two.mp3" }],
         }));
+        // The kept bed's own structure, then its own descriptor: one ask
+        // each, the timeline read back between them, before the trim
+        // lands on the bar the structure measured. The energy the
+        // descriptor measures is quiet here (-20 dBFS) so the level
+        // gate's own verdicts stay the ones the assertions below read.
+        let structure = (music.next)(&log).expect("the bed's structure is read");
+        assert_eq!(structure.tool, "sense_audio_repair");
+        assert_eq!(structure.arguments["action"], "analyze_music_structure");
+        assert_eq!(structure.arguments["audio"], json!("/edits/Reel/bgm/track-two.mp3"));
+        log.push(json!({
+            "tool": "analyze_music_structure", "ok": true,
+            "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
+            "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the structure");
+        log.push(json!({
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "bed2", "media": "m10", "start": 0.0, "duration": 4.0 }
+                ]},
+                "media": [{ "id": "m10", "path": "/edits/Reel/bgm/track-two.mp3" }],
+            }));
+        let descriptor = (music.next)(&log).expect("the bed is identified");
+        assert_eq!(descriptor.tool, "sense_audio_repair");
+        assert_eq!(descriptor.arguments["action"], "identify_music");
+        assert_eq!(descriptor.arguments["audio"], json!("/edits/Reel/bgm/track-two.mp3"));
+        log.push(json!({
+            "tool": "identify_music", "ok": true,
+            "tempo": { "bpm": 120, "strength": 0.8 },
+            "moodTags": ["cinematic"],
+            "energyDbfs": -20.0,
+            "libraryQuery": "120 bpm cinematic",
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the descriptor");
+        log.push(json!({
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "bed2", "media": "m10", "start": 0.0, "duration": 4.0 }
+                ]},
+                "media": [{ "id": "m10", "path": "/edits/Reel/bgm/track-two.mp3" }],
+            }));
         // The kept bed is trimmed (4 s over a 2 s cut) and ducked: the
         // stage treats it exactly as the one it would have kept blind.
         let trim = (music.next)(&log).expect("the kept bed is trimmed");
@@ -24683,6 +24855,45 @@ mod tests {
             ]},
             "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" }],
         }));
+        // The kept bed's own structure, then its own descriptor: one ask
+        // each, the timeline read back between them, before the trim
+        // lands on the bar the structure measured. The energy the
+        // descriptor measures is quiet here (-20 dBFS) so the level
+        // gate's own verdicts stay the ones the assertions below read.
+        let structure = (music.next)(log.as_slice()).expect("the bed's structure is read");
+        assert_eq!(structure.tool, "sense_audio_repair");
+        assert_eq!(structure.arguments["action"], "analyze_music_structure");
+        assert_eq!(structure.arguments["audio"], json!("/edits/Reel/bgm/track-abc123.mp3"));
+        log.push(json!({
+            "tool": "analyze_music_structure", "ok": true,
+            "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
+            "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
+        }));
+        let _ = (music.next)(log.as_slice()).expect("the timeline is read after the structure");
+        log.push(json!({
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
+                ]},
+                "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" }],
+            }));
+        let descriptor = (music.next)(log.as_slice()).expect("the bed is identified");
+        assert_eq!(descriptor.tool, "sense_audio_repair");
+        assert_eq!(descriptor.arguments["action"], "identify_music");
+        assert_eq!(descriptor.arguments["audio"], json!("/edits/Reel/bgm/track-abc123.mp3"));
+        log.push(json!({
+            "tool": "identify_music", "ok": true,
+            "tempo": { "bpm": 120, "strength": 0.8 },
+            "moodTags": ["cinematic"],
+            "energyDbfs": -20.0,
+            "libraryQuery": "120 bpm cinematic",
+        }));
+        let _ = (music.next)(log.as_slice()).expect("the timeline is read after the descriptor");
+        log.push(json!({
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
+                ]},
+                "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" }],
+            }));
         let trim = (music.next)(log.as_slice()).expect("the bed is trimmed to the cut");
         assert_eq!(trim.tool, "edit_apply");
         assert_eq!(trim.arguments["command"]["op"], "trimClip");
@@ -24797,6 +25008,45 @@ mod tests {
             ]},
             "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" }],
         }));
+        // The kept bed's own structure, then its own descriptor: one ask
+        // each, the timeline read back between them, before the trim
+        // lands on the bar the structure measured. The energy the
+        // descriptor measures is quiet here (-20 dBFS) so the level
+        // gate's own verdicts stay the ones the assertions below read.
+        let structure = (music.next)(&log).expect("the bed's structure is read");
+        assert_eq!(structure.tool, "sense_audio_repair");
+        assert_eq!(structure.arguments["action"], "analyze_music_structure");
+        assert_eq!(structure.arguments["audio"], json!("/edits/Reel/bgm/track-abc123.mp3"));
+        log.push(json!({
+            "tool": "analyze_music_structure", "ok": true,
+            "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
+            "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the structure");
+        log.push(json!({
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
+                ]},
+                "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" }],
+            }));
+        let descriptor = (music.next)(&log).expect("the bed is identified");
+        assert_eq!(descriptor.tool, "sense_audio_repair");
+        assert_eq!(descriptor.arguments["action"], "identify_music");
+        assert_eq!(descriptor.arguments["audio"], json!("/edits/Reel/bgm/track-abc123.mp3"));
+        log.push(json!({
+            "tool": "identify_music", "ok": true,
+            "tempo": { "bpm": 120, "strength": 0.8 },
+            "moodTags": ["cinematic"],
+            "energyDbfs": -20.0,
+            "libraryQuery": "120 bpm cinematic",
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the descriptor");
+        log.push(json!({
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
+                ]},
+                "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" }],
+            }));
         let trim = (music.next)(&log).expect("the bed is trimmed to the cut");
         assert_eq!(trim.arguments["command"]["op"], "trimClip");
         log.push(json!({
@@ -24922,6 +25172,55 @@ mod tests {
                 { "id": "m1", "path": take },
             ],
         }));
+        // The kept bed's own structure, then its own descriptor: one ask
+        // each, the timeline read back between them, before the trim
+        // lands on the bar the structure measured. The energy the
+        // descriptor measures is quiet here (-20 dBFS) so the level
+        // gate's own verdicts stay the ones the assertions below read.
+        let structure = (music.next)(&log).expect("the bed's structure is read");
+        assert_eq!(structure.tool, "sense_audio_repair");
+        assert_eq!(structure.arguments["action"], "analyze_music_structure");
+        assert_eq!(structure.arguments["audio"], json!("/edits/Reel/bgm/track-abc123.mp3"));
+        log.push(json!({
+            "tool": "analyze_music_structure", "ok": true,
+            "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
+            "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the structure");
+        log.push(json!({
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                    { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                      "sourceStart": 0.0, "speed": 1.0 }
+                ]},
+                "media": [
+                    { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                    { "id": "m1", "path": take },
+                ],
+            }));
+        let descriptor = (music.next)(&log).expect("the bed is identified");
+        assert_eq!(descriptor.tool, "sense_audio_repair");
+        assert_eq!(descriptor.arguments["action"], "identify_music");
+        assert_eq!(descriptor.arguments["audio"], json!("/edits/Reel/bgm/track-abc123.mp3"));
+        log.push(json!({
+            "tool": "identify_music", "ok": true,
+            "tempo": { "bpm": 120, "strength": 0.8 },
+            "moodTags": ["cinematic"],
+            "energyDbfs": -20.0,
+            "libraryQuery": "120 bpm cinematic",
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the descriptor");
+        log.push(json!({
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                    { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                      "sourceStart": 0.0, "speed": 1.0 }
+                ]},
+                "media": [
+                    { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                    { "id": "m1", "path": take },
+                ],
+            }));
         let _ = (music.next)(&log).expect("the bed is trimmed to the cut");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
@@ -25054,6 +25353,55 @@ mod tests {
                 { "id": "m1", "path": take },
             ],
         }));
+        // The kept bed's own structure, then its own descriptor: one ask
+        // each, the timeline read back between them, before the trim
+        // lands on the bar the structure measured. The energy the
+        // descriptor measures is quiet here (-20 dBFS) so the level
+        // gate's own verdicts stay the ones the assertions below read.
+        let structure = (music.next)(&log).expect("the bed's structure is read");
+        assert_eq!(structure.tool, "sense_audio_repair");
+        assert_eq!(structure.arguments["action"], "analyze_music_structure");
+        assert_eq!(structure.arguments["audio"], json!("/edits/Reel/bgm/track-abc123.mp3"));
+        log.push(json!({
+            "tool": "analyze_music_structure", "ok": true,
+            "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
+            "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the structure");
+        log.push(json!({
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                    { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                      "sourceStart": 0.0, "speed": 1.0 }
+                ]},
+                "media": [
+                    { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                    { "id": "m1", "path": take },
+                ],
+            }));
+        let descriptor = (music.next)(&log).expect("the bed is identified");
+        assert_eq!(descriptor.tool, "sense_audio_repair");
+        assert_eq!(descriptor.arguments["action"], "identify_music");
+        assert_eq!(descriptor.arguments["audio"], json!("/edits/Reel/bgm/track-abc123.mp3"));
+        log.push(json!({
+            "tool": "identify_music", "ok": true,
+            "tempo": { "bpm": 120, "strength": 0.8 },
+            "moodTags": ["cinematic"],
+            "energyDbfs": -20.0,
+            "libraryQuery": "120 bpm cinematic",
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the descriptor");
+        log.push(json!({
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                    { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                      "sourceStart": 0.0, "speed": 1.0 }
+                ]},
+                "media": [
+                    { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                    { "id": "m1", "path": take },
+                ],
+            }));
         let _ = (music.next)(&log).expect("the bed is trimmed to the cut");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [

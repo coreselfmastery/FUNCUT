@@ -11381,7 +11381,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "voice": 8,
                                     "delivery": delivery,
                                 }),
-                            ));
+                            ))
                         }
                         1 => {
                             // The job the start named, waited to its end:
@@ -11472,7 +11472,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "trackId": lane,
                                     "start": round3(cursor),
                                 }),
-                            ));
+                            ))
                         }
                         4 => {
                             let created = log
@@ -11493,7 +11493,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "trackId": lane,
                                     "start": round3(cursor),
                                 }),
-                            ));
+                            ))
                         }
                         5 => {
                             // The clip the placement returned ends the
@@ -11536,7 +11536,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "voice": 8,
                                     "delivery": delivery,
                                 }),
-                            ));
+                            ))
                         }
                         _ => {
                             // The read-back's view is in the log: the
@@ -13219,7 +13219,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             ) {
                                 local_hit = Some(path);
                                 phase = GatherPhase::ReadLocal;
-                                Some(call(
+                                return Some(call(
                                     "media_probe",
                                     json!({ "path": local_hit.clone().unwrap_or_default() }),
                                 ))

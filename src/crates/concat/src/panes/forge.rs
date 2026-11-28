@@ -4879,8 +4879,7 @@ mod tests {
         // The final phase never completes the bar: 1.0 is the accepted
         // end's alone.
         let (cover, at_cover) =
-            director_phase("Phase 29 — The cover and thumbnail pack")
-                .expect("phase twenty-nine");
+            director_phase("Phase 29 — The cover and thumbnail pack").expect("phase twenty-nine");
         assert_eq!(cover, 28);
         assert!(at_cover < 1.0 && at_cover > 0.8);
     }

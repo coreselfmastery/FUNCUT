@@ -11297,8 +11297,6 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
         DerivedStep::react(
             Stage::ScriptVoice,
             Box::new({
-                let script_voice_script = script_voice_script;
-                let script_voice_project = script_voice_project;
                 // The state machine's own position: which ask the stage
                 // makes next. 0 generates, 1 waits the job, 2 probes the
                 // wav, 3 imports it, 4 makes the lane (once), 5 places
@@ -11428,17 +11426,17 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 })
                                 .unwrap_or(0.0);
                             phase = 2;
-                            return Some(call("media_probe", json!({ "path": wav })));
+                            Some(call("media_probe", json!({ "path": wav })))
                         }
                         2 => {
                             // The wav probed - a file the reader cannot
                             // open is a script the run cannot speak - and
                             // into the bin it goes.
                             phase = 3;
-                            return Some(call(
+                            Some(call(
                                 "media_import",
                                 json!({ "path": script_voice_project, "file": wav }),
-                            ));
+                            ))
                         }
                         3 => {
                             if !cursor_started {
@@ -11567,10 +11565,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //    the export ships the sound the repair made; one file's failure
     //    warns and skips the rest - the take ships as recorded.
     let script_spoken = takes.is_empty() && source.script.is_some();
-    let repair: Vec<Vec<ToolCall>> = takes
-        .iter()
-        .map(|take| repair_calls(take))
-        .collect();
+    let repair: Vec<Vec<ToolCall>> = takes.iter().map(repair_calls).collect();
     if script_spoken {
         // The script's own repair: the takes the speaking stage placed,
         // resolved from the run's replies at the moment the stage opens -
@@ -11607,7 +11602,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //    each - the transcriptions of a five-take voiceover land in the
     //    time of the slowest, not the sum. Two waits per lane cover the
     //    transcriber's own 900-second budget.
-    let words: Vec<Vec<ToolCall>> = takes.iter().map(|take| words_calls(take)).collect();
+    let words: Vec<Vec<ToolCall>> = takes.iter().map(words_calls).collect();
     // The waits give up with "still running" rather than an error when
     // their budget ends; without a gate the stage then "completes" over a
     // transcription that never arrived, and every word-derived stage
@@ -18780,9 +18775,6 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
         DerivedStep::react(
             Stage::Deliver,
             Box::new({
-                let deliver_project = deliver_project;
-                let deliver_takes = deliver_takes;
-                let deliver_export = deliver_export;
                 let mut phase = 0u8;
                 move |log| {
                     match phase {
@@ -18791,47 +18783,39 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // The cover: the strongest measured moment, at
                             // the frame the project actually ships.
                             let voice = voice_reads(log, &deliver_takes);
-                            let candidates =
-                                thumbnail_candidates(&voice, latest_view(log));
+                            let candidates = thumbnail_candidates(&voice, latest_view(log));
                             if candidates.is_empty() {
-                                return Some(call(
+                                Some(call(
                                     "project_save",
                                     json!({ "path": deliver_project }),
-                                ));
+                                ))
+                            } else {
+                                let (width, height) = frame_dimensions(latest_view(log));
+                                let cover = std::path::Path::new(&deliver_export)
+                                    .parent()
+                                    .map(|folder| folder.join("cover.png"))
+                                    .unwrap_or_else(|| std::path::PathBuf::from("cover.png"))
+                                    .to_string_lossy()
+                                    .into_owned();
+                                Some(call(
+                                    "preview_frame",
+                                    json!({
+                                        "path": deliver_project,
+                                        "time": round3(candidates[0]),
+                                        "output": cover,
+                                        "width": width as i64,
+                                        "height": height as i64,
+                                    }),
+                                ))
                             }
-                            let (width, height) = frame_dimensions(latest_view(log));
-                            let cover = std::path::Path::new(&deliver_export)
-                                .parent()
-                                .map(|folder| folder.join("cover.png"))
-                                .unwrap_or_else(|| {
-                                    std::path::PathBuf::from("cover.png")
-                                })
-                                .to_string_lossy()
-                                .into_owned();
-                            return Some(call(
-                                "preview_frame",
-                                json!({
-                                    "path": deliver_project,
-                                    "time": round3(candidates[0]),
-                                    "output": cover,
-                                    "width": width as i64,
-                                    "height": height as i64,
-                                }),
-                            ));
                         }
                         1 => {
                             phase = 2;
-                            return Some(call(
-                                "project_save",
-                                json!({ "path": deliver_project }),
-                            ));
+                            Some(call("project_save", json!({ "path": deliver_project })))
                         }
                         2 => {
                             phase = 3;
-                            return Some(call(
-                                "timeline_read",
-                                json!({ "path": deliver_project }),
-                            ));
+                            Some(call("timeline_read", json!({ "path": deliver_project })))
                         }
                         _ => None,
                     }

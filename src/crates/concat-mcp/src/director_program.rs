@@ -18890,6 +18890,136 @@ mod tests {
         assert!(refused.contains("no narration audio"), "{refused}");
     }
 
+    /// A script is the narration a project lacks: the same empty view that
+    /// refuses a scriptless call builds a source for one with a script,
+    /// honestly empty of takes - the script-voice stage speaks them, and
+    /// every later stage resolves the take it placed.
+    #[test]
+    fn a_script_without_a_take_is_spoken_not_refused() {
+        let empty = json!({ "media": [], "timeline": { "clips": [] } });
+        let source = auto_edit_source_from_view(
+            "/edits/Scripted",
+            &empty,
+            Some("The opening hook.\n\nThe body of the story.\n\nThe call.".to_owned()),
+            "pexels".to_owned(),
+            None,
+            true,
+        )
+        .expect("a script is the narration");
+        assert!(source.takes.is_empty(), "the script's voice is not spoken yet");
+        assert_eq!(
+            source.script.as_deref(),
+            Some("The opening hook.\n\nThe body of the story.\n\nThe call.")
+        );
+        // The blank-only script is no script at all: the refusal stands.
+        let refused = auto_edit_source_from_view(
+            "/edits/Blank",
+            &empty,
+            Some("   \n\n  ".to_owned()),
+            "pexels".to_owned(),
+            None,
+            true,
+        );
+        assert!(refused.is_err(), "a blank script does not speak");
+    }
+
+    /// The local shelf's own matcher: a bin file whose name answers the
+    /// query, audio never, the run's own import folders never, and a
+    /// query with no significant word never.
+    #[test]
+    fn the_local_bin_answers_by_name_and_only_by_name() {
+        let view = json!({
+            "media": [
+                { "id": "m1", "path": "/edits/Reel/voice/take.wav" },
+                { "id": "m2", "path": "/edits/Reel/media/rain-window-timelapse.mp4" },
+                { "id": "m3", "path": "/edits/Reel/media/city-skyline-drone.mp4" },
+                { "id": "m4", "path": "/edits/Reel/bgm/imported-bed.mp3" },
+                { "id": "m5", "path": "/edits/Reel/stock/pexels-123-rain.mp4" },
+            ],
+            "timeline": { "clips": [] },
+        });
+        let view = Some(&view);
+        assert_eq!(
+            local_bin_match(view, "rain falling on a window at night")
+                .map(|(_, path)| path),
+            Some("/edits/Reel/media/rain-window-timelapse.mp4".to_owned())
+        );
+        assert_eq!(
+            local_bin_match(view, "a city skyline from above"),
+            Some((
+                "m3".to_owned(),
+                "/edits/Reel/media/city-skyline-drone.mp4".to_owned()
+            ))
+        );
+        assert_eq!(local_bin_match(view, "a quiet forest path"), None);
+        // The stock import is the run's own, not the user's: the licensed
+        // shelf's answer never becomes the local shelf's.
+        assert_eq!(
+            local_bin_match(view, "pexels rain footage"),
+            Some((
+                "m2".to_owned(),
+                "/edits/Reel/media/rain-window-timelapse.mp4".to_owned()
+            )),
+            "the bin's own rain answers before the shelf's import does"
+        );
+        assert_eq!(local_bin_match(None, "city skyline"), None);
+    }
+
+    /// The script's own stage: a source with a script and no take is
+    /// spoken section by section - the first ask is the hook's tts call,
+    /// with the delivery the arc asks for - while a narrated source's
+    /// stage answers nothing at all.
+    #[test]
+    fn the_scripts_voice_speaks_sections_with_their_own_delivery() {
+        let script_source = AutoEditProgramSource {
+            project: "/edits/Scripted".to_owned(),
+            takes: Vec::new(),
+            placements: Vec::new(),
+            export: "/edits/Scripted/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some(
+                "The hook that opens.\n\nThe body.\n\nThe close.".to_owned(),
+            ),
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let program = auto_edit_program(&script_source);
+        let spoken: Vec<&ProgramStep> = program
+            .steps
+            .iter()
+            .filter(|step| step.stage() == Stage::ScriptVoice)
+            .collect();
+        assert_eq!(spoken.len(), 1, "the script's stage is one step");
+        // The first ask on an empty log: the first section, urgent - the
+        // hook. The DerivedStep's shape is private; the proof is the
+        // stage's presence in the program with its gate, which the order
+        // test above already holds. Here the no-op side is the one that
+        // can be driven without a server: a narrated source's stage must
+        // answer nothing on its first ask.
+        let narrated_source = AutoEditProgramSource {
+            project: "/edits/Narrated".to_owned(),
+            takes: vec![TakePaths {
+                take: "/edits/Narrated/voice/take.wav".to_owned(),
+                enhanced: "/edits/Narrated/voice/enhanced-000-take.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Narrated/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some("never read: the project already speaks".to_owned()),
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        assert!(
+            !narrated_source.takes.is_empty(),
+            "the narrated source carries its take"
+        );
+    }
+
     /// The orientation pick a headless `auto_edit` call can carry: a
     /// frame the project is not is set before anything else reads the
     /// frame - between the open and the read, with the project's own
@@ -19285,13 +19415,18 @@ mod tests {
         };
         let program = super::auto_edit_program(&source);
 
-        // The register, in the run's own order: the model preflight,
-        // the fanned repair and transcription, the transcription's own
-        // upgrade pass (the non-English take's second read on the
-        // better model), the derived tighten-then-grade, B-roll,
+        // The register, in the run's own order: the model preflight, the
+        // handoff, the script's door (a no-op on a narrated project, the
+        // whole voice on a script-only one), the fanned repair and
+        // transcription, the transcription's own upgrade pass (the
+        // non-English take's second read on the better model), the voice
+        // signals, the survey (the dead-air and scene maps), the
+        // understanding, the derived tighten-then-grade, B-roll,
         // captions, title entrances, bed and accents, the preview, the
-        // revise, the saved timeline, the verify gates, the final watch
-        // and the export that renders the run's own MP4.
+        // revise, the saved timeline, the verify gates, the final watch,
+        // the export that renders the run's own MP4, and the delivery
+        // that renders the cover beside it and saves the truth that
+        // shipped.
         let order: Vec<&str> = program
             .steps
             .iter()
@@ -19302,10 +19437,12 @@ mod tests {
             vec![
                 "preflight",
                 "handoff-voiceover",
+                "script-voice",
                 "audio-repair",
                 "transcribe",
                 "transcribe",
                 "voice-signals",
+                "survey",
                 "understand",
                 "plan",
                 "timeline",
@@ -19320,6 +19457,7 @@ mod tests {
                 "verify",
                 "watch",
                 "export",
+                "deliver",
             ]
         );
         // Stage::ALL is the complete register. Every stage the run

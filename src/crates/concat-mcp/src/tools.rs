@@ -344,8 +344,8 @@ pub fn catalogue() -> Vec<Tool> {
         Tool {
             name: "auto_edit",
             title: "Auto Edit a narration timeline",
-            description: "Run the one-click AUTO EDIT spine on narration audio. `copy` defaults true; `monetized` \
-             defaults true (set false only for personal/research use, to permit non-commercial beds and OpenVid); no export.",
+            description: "Run the one-click AUTO EDIT spine on narration audio - or on a script, spoken by the run. `copy` defaults true; `monetized` \
+             defaults true (set false only for personal/research use, to permit non-commercial beds and OpenVid); the run renders its own export.",
             read_only: false,
             destructive: true,
             idempotent: false,

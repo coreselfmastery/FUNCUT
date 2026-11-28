@@ -121,6 +121,44 @@ enum Command {
         path: PathBuf,
     },
 
+    /// Run the one-click AUTO EDIT spine - the window's button as one
+    /// command: the 22-stage program over a narration project (or a
+    /// script the run speaks itself), editing a sibling copy by default,
+    /// leaving an editable timeline, the stage receipt and report, and
+    /// the MP4 the run renders. Prints the run's JSON reply; a failed or
+    /// cancelled run exits non-zero. Ctrl-C stops the process: the
+    /// source project is never touched (the edit lands on the sibling).
+    AutoEdit {
+        /// The project folder: narration audio inside it, or none when a
+        /// script is given for the run to speak.
+        path: PathBuf,
+        /// The authoritative wording. Spoken by the run itself when the
+        /// project carries no narration; aligned against when it does.
+        #[arg(long)]
+        script: Option<String>,
+        /// The live stock shelf the B-roll shops: pexels or pixabay.
+        #[arg(long, default_value = "pexels")]
+        stock_provider: String,
+        /// Edit the project itself instead of a sibling copy. The sibling
+        /// is the safe default: the source is never touched.
+        #[arg(long)]
+        no_copy: bool,
+        /// The frame the edit is built for: horizontal, vertical or
+        /// square. Absent keeps the frame the project already has.
+        #[arg(long)]
+        orientation: Option<String>,
+        /// Refuse the non-commercial beds and the research-only shelf
+        /// (the default, licence-safe for monetized work) or spend them
+        /// for personal and research use.
+        #[arg(long, default_value_t = true)]
+        monetized: bool,
+        /// The author's creative intent as JSON, merged into the
+        /// project's creative-brief.json before the run: audience,
+        /// platform, goal, tone and the rest.
+        #[arg(long)]
+        brief: Option<String>,
+    },
+
     /// Record one effect as a short clip - the effect in motion, at speed:
     /// a plate drifting under it, the package's own shader drawing every
     /// frame on the GPU, its animated knobs running at their own clock,
@@ -209,6 +247,23 @@ fn main() -> Result<(), Box<dyn Error>> {
             height,
             sweep.as_deref(),
             drift,
+        ),
+        Command::AutoEdit {
+            path,
+            script,
+            stock_provider,
+            no_copy,
+            orientation,
+            monetized,
+            brief,
+        } => auto_edit(
+            &path,
+            script.as_deref(),
+            &stock_provider,
+            !no_copy,
+            orientation.as_deref(),
+            monetized,
+            brief.as_deref(),
         ),
     }
 }
@@ -687,4 +742,69 @@ mod tests {
         assert_eq!(timeline.frame_count(), 90);
         assert_eq!(timeline.clip_count(), 1);
     }
+}
+
+/// The window's one-click AUTO EDIT spine as one command: the tool the
+/// MCP server serves, driven over the headless backend with the run's
+/// own stage lines on standard error and its JSON reply on standard
+/// out. A failed or cancelled run is the tool's own error outcome, and
+/// the exit code says so; the source project is never touched when the
+/// sibling copy is kept (the default).
+fn auto_edit(
+    path: &Path,
+    script: Option<&str>,
+    stock_provider: &str,
+    copy: bool,
+    orientation: Option<&str>,
+    monetized: bool,
+    brief: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
+    let mut backend = concat_mcp::backend::open(concat_mcp::backend::Mode::Headless)?;
+    let toolbox = concat_mcp::tools::Toolbox::new();
+    let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut arguments = serde_json::json!({
+        "path": path.display().to_string(),
+        "stockProvider": stock_provider,
+        "copy": copy,
+        "monetized": monetized,
+    });
+    if let Some(script) = script {
+        arguments["script"] = serde_json::json!(script);
+    }
+    if let Some(orientation) = orientation {
+        arguments["orientation"] = serde_json::json!(orientation);
+    }
+    if let Some(brief) = brief {
+        let parsed: serde_json::Value = serde_json::from_str(brief)
+            .map_err(|error| format!("--brief is not valid JSON: {error}"))?;
+        arguments["brief"] = parsed;
+    }
+    // The run's own stage lines, on the error stream: the JSON reply on
+    // standard out stays machine-readable while a person watching the
+    // command still sees the spine walk.
+    let progress = |done: f64, total: f64, message: String| {
+        if total > 0.0 {
+            eprintln!("[{done:.0}/{total:.0}] {message}");
+        } else {
+            eprintln!("{message}");
+        }
+    };
+    let outcome = concat_mcp::auto_edit::run(
+        &toolbox,
+        arguments,
+        concat_mcp::tools::Context {
+            backend: backend.as_mut(),
+            cancelled: &cancelled,
+            progress: Some(&progress),
+        },
+    )?;
+    let reply = outcome
+        .structured
+        .clone()
+        .unwrap_or_else(|| serde_json::json!({}));
+    println!("{}", serde_json::to_string_pretty(&reply)?);
+    if outcome.is_error {
+        return Err("the auto edit did not complete".into());
+    }
+    Ok(())
 }

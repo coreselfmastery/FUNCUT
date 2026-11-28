@@ -921,12 +921,13 @@ impl ForgePane {
             .iter()
             .map(|clip| clip.as_ref())
             .collect();
-        // A script in the box is the other door: the run speaks it
-        // itself, so the Rust predicate answers the same word the Slint
-        // layer already lights the button on - the two layers must not
-        // disagree about what the button is for.
-        !self.script.trim().is_empty()
-            || clips.iter().any(|clip| is_narration(clip, project, root))
+        // This predicate answers what the TIMELINE offers: narration, or
+        // a talking head the handoff can rebuild. The script box is the
+        // other door, and it is the Slint layer's own word - the button
+        // lights from `Forge.script != ""` there, the pane never holds
+        // the text (it arrives with the press) - so the two answers are
+        // two doors, not a disagreement.
+        clips.iter().any(|clip| is_narration(clip, project, root))
             || (clips.iter().all(|clip| !is_narration(clip, project, root))
                 && clips
                     .iter()
@@ -3678,7 +3679,7 @@ fn director_ready(
     if concat_mcp::protocol::Serving::from_environment().read_only {
         return Err(tf(
             "forge.autoEditDirectorSurfaceUnserved",
-            &["every write tool (the editor is running in read-only mode)"],
+            &[&"every write tool (the editor is running in read-only mode)"],
         ));
     }
     // The transport, not just the registration: the harness's server is
@@ -4305,11 +4306,11 @@ fn director_phase(line: &str) -> Option<(usize, f32)> {
                 // phrase keeps its substring match - those spellings do
                 // not occur in ordinary chatter.
                 let identifier = word.contains(['_', '.', '-']);
-                identifier && lower.contains(word)
+                identifier && lower.contains(*word)
                     || (!identifier
                         && lower
                             .split(|c: char| !c.is_alphanumeric())
-                            .any(|token| token == word))
+                            .any(|token| token == *word))
             })
         })
         .map(|(index, _)| at(index))

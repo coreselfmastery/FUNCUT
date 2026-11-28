@@ -3097,6 +3097,10 @@ def run_pipeline(
     # index could not answer. They import through stock_import, and their
     # shelf ids never join the index's exclude list.
     stock_slots: set[str] = set()
+    # The slots the project's own bin answered: their import is
+    # media_import of the file itself, and their provenance is the
+    # project's own media - no shelf, no licence question.
+    local_slots: set[str] = set()
     # DEG-03: a keyword-tier ranking is recorded once per run, not once
     # per slot - the first reply that says the vision rerank did not run
     # speaks for every search after it.
@@ -3179,7 +3183,39 @@ def run_pipeline(
             queries = [query]
         target_duration = float(segment["end"]) - float(segment["start"])
         candidate = None
-        if monetized:
+        # The local shelf first, before any network: the project's own
+        # bin, a file whose own name answers the query. The user's bytes
+        # beat any shelf's, and a name that answers the query is the one
+        # honest match a shelf-free run can make.
+        local_file = _local_bin_match(media, query)
+        if local_file is not None:
+            probe = advance("media_probe", {"path": local_file})
+            probed = probe.get("duration") if isinstance(probe, dict) else None
+            if isinstance(probed, (int, float)) and not isinstance(probed, bool) and float(probed) + 0.05 >= target_duration:
+                candidate = {
+                    "provider": "local",
+                    "file": local_file,
+                    "name": local_file.rsplit("/", 1)[-1],
+                    "id": "",
+                    "seconds": float(probed),
+                }
+                local_slots.add(slot_id)
+                record_fallback(
+                    "broll", "sourcing", "media_import",
+                    f"{slot_id}: the project's own bin answered the query "
+                    f"({local_file.rsplit('/', 1)[-1]}, {float(probed):.2f}s) - "
+                    "no shelf was shopped for this slot",
+                )
+                log(
+                    f"{slot_id}: local bin match {local_file.rsplit('/', 1)[-1]} "
+                    f"({float(probed):.2f}s) covers the {target_duration:.2f}s beat"
+                )
+            else:
+                log(
+                    f"{slot_id}: local bin match {local_file.rsplit('/', 1)[-1]} "
+                    "is shorter than its beat - the shelves are shopped instead"
+                )
+        if candidate is None and monetized:
             # RISK-01: a monetized brief never shops the OpenVid index -
             # its clips carry no per-clip licence record a commercial
             # edit can stand on - so the slot goes straight to the
@@ -3262,7 +3298,7 @@ def run_pipeline(
                 )
         chosen[slot_id] = candidate
         slot_segments[slot_id] = (index, segment)
-        if slot_id not in stock_slots:
+        if slot_id not in stock_slots and slot_id not in local_slots:
             clip_id = candidate.get("id")
             if isinstance(clip_id, (int, str)) and not isinstance(clip_id, bool):
                 excluded.append(_clip_int_id(clip_id, slot_id))
@@ -3272,7 +3308,7 @@ def run_pipeline(
     if chosen and "stock_contact_sheet" in served:
         ids = []
         for slot_id, clip in chosen.items():
-            if slot_id in stock_slots:
+            if slot_id in stock_slots or slot_id in local_slots:
                 # The sheet reads the OpenVid index's own clips; a
                 # live-shelf hit is not in it, and its own reply carries
                 # the preview the shelf shows.
@@ -3466,6 +3502,17 @@ def run_pipeline(
                     "provider": str(clip.get("provider") or _stock_provider()),
                     "id": str(clip.get("id") or ""),
                     "url": str(clip.get("url") or ""),
+                    "start": start_at,
+                },
+            )
+        elif slot_id in local_slots:
+            # The project's own media: the file itself into the bin, the
+            # same mediaIds reply shape every import answers.
+            imported = advance(
+                "media_import",
+                {
+                    "path": project,
+                    "file": str(clip.get("file") or ""),
                     "start": start_at,
                 },
             )
@@ -5691,6 +5738,43 @@ def _record_run(project: str, entry: dict[str, Any]) -> None:
 
 
 # ---------------------------------------------------------------- the watcher
+
+
+def _local_bin_match(media: list[dict[str, Any]], query: str) -> str | None:
+    """The project's own answer to a B-roll query: a media file already in
+    the bin whose own name carries one of the query's significant words.
+
+    The user's bytes beat any shelf's, and a name that answers the query
+    is the one honest match a shelf-free run can make - no semantic claims
+    over files nobody indexed. Audio is not B-roll (the narration's own
+    files answer nothing here), the bgm/stock folders are the run's own
+    imports rather than the user's material, and a query with no
+    significant word passes the bin by rather than matching everything
+    in it."""
+    audio = (".wav", ".mp3", ".m4a", ".flac", ".aac")
+    words = [
+        "".join(ch for ch in word.lower() if ch.isalnum())
+        for word in query.split()
+    ]
+    words = [word for word in words if len(word) >= 4]
+    if not words:
+        return None
+    best: tuple[int, str] | None = None
+    for item in media:
+        path = item.get("path")
+        if not isinstance(path, str) or not path.strip():
+            continue
+        lowered = path.rsplit("/", 1)[-1].lower()
+        if lowered.endswith(audio):
+            continue
+        if "/bgm/" in path or "/stock/" in path or "/openvid/" in path:
+            continue
+        hits = sum(1 for word in words if word in lowered)
+        if hits == 0:
+            continue
+        if best is None or hits > best[0]:
+            best = (hits, path)
+    return best[1] if best is not None else None
 
 
 def _view_media(view: Any) -> list[dict[str, Any]]:

@@ -3715,6 +3715,24 @@ mod tests {
         );
     }
 
+    /// The convenience duration must use the same overlap arithmetic
+    /// as the plan, rather than adding every scene's hold end-to-end.
+    #[test]
+    fn duration_uses_the_same_overlap_layout_as_the_plan() {
+        let mut sequence = reel(vec![
+            Scene::new(presets::build("funcut.stats.triptych").expect("a preset"))
+                .holding(4.0),
+            Scene::new(presets::build("funcut.stats.triptych").expect("a preset"))
+                .holding(3.0),
+        ]);
+        sequence.with_cut(0, crate::transition::Cut::ZoomThrough { seconds: 0.35 });
+
+        assert!(
+            (sequence.duration() - 6.65).abs() < 1e-9,
+            "the second scene overlaps the first by 0.35 s"
+        );
+    }
+
     /// The storyboard names a cut on the scene that enters by it, and
     /// the plan carries both sides; an `exit` on the last scene is the
     /// reel's own closing.

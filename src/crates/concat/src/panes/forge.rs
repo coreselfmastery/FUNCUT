@@ -5159,10 +5159,9 @@ mod tests {
         assert!(auto.takes.is_empty());
         assert!(auto.placements.is_empty());
         assert!(std::path::Path::new(&auto.project).join("export").is_dir());
-        let document = std::fs::read_to_string(
-            std::path::Path::new(&auto.project).join("concat.json"),
-        )
-        .unwrap();
+        let document =
+            std::fs::read_to_string(std::path::Path::new(&auto.project).join("concat.json"))
+                .unwrap();
         let sibling = concat_project::doc::from_document(
             &serde_json::from_str::<serde_json::Value>(&document).unwrap(),
         )

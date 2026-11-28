@@ -941,6 +941,12 @@ pub struct Studio {
     /// Unsaved changes, and the timer that writes them.
     dirty: bool,
     autosave: slint::Timer,
+    autosave_floor: slint::Timer,
+    /// When the document last reached disk, whatever scheduled the
+    /// write: the floor under the debounce - a sustained edit burst
+    /// without a 1.5 s pause used to defer the save indefinitely, and
+    /// a native crash then lost the whole burst.
+    last_autosave_write: Option<std::time::Instant>,
 
     // ── the bin ──
     pub media: crate::panes::media_bin::MediaBin,
@@ -2541,6 +2547,8 @@ impl Studio {
             empty: Project::new(),
             dirty: false,
             autosave: slint::Timer::default(),
+            autosave_floor: slint::Timer::default(),
+            last_autosave_write: None,
             media: crate::panes::media_bin::MediaBin::default(),
             peaks: HashMap::new(),
             strips: HashMap::new(),
@@ -3191,6 +3199,30 @@ impl Studio {
                 });
             },
         );
+        // The floor: an edit burst that never pauses - typing, a drag
+        // that keeps committing - restarts the debounce above on every
+        // change and would defer the save forever. Ten seconds after
+        // the last WRITE, the document reaches disk whether the burst
+        // paused or not, so a native crash costs seconds, not the
+        // whole sitting.
+        self.autosave_floor.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_secs(2),
+            || {
+                crate::host::Shell::with(|shell, app| {
+                    let mut studio = shell.studio.borrow_mut();
+                    let due = studio.dirty
+                        && studio
+                            .last_autosave_write
+                            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(10));
+                    if due {
+                        studio.save(false);
+                    }
+                    drop(studio);
+                    shell.studio.borrow().publish(&app, &shell.models);
+                });
+            },
+        );
     }
 
     /// Writes the document on this thread, for the panic hook: the
@@ -3226,9 +3258,13 @@ impl Studio {
             }
         };
         // Capture the write order with the snapshot, not later when a
-        // worker happens to pick it up.
+        // worker happens to pick it up. The floor's clock starts here
+        // too: the snapshot is what a crash can no longer lose, so the
+        // moment it is handed to the writer is the moment the floor
+        // stops being due.
         let ticket = projects::ticket();
         self.dirty = false;
+        self.last_autosave_write = Some(std::time::Instant::now());
         spawn_in_project(
             move || projects::save_ordered(&path, &document, ticket),
             move |studio, _, _, result| match result {

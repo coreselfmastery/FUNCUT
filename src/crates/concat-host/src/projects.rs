@@ -150,8 +150,14 @@ pub fn create(
 
     let encoded = serde_json::to_vec_pretty(&document)
         .map_err(|error| format!("could not encode the manifest: {error}"))?;
-    std::fs::write(&manifest, encoded)
-        .map_err(|error| format!("could not write {}: {error}", manifest.display()))?;
+    // Atomic, the way every later save is: a plain write here left a
+    // truncated manifest when the process died mid-create - refused at
+    // open, so nothing was lost, but the project was born broken. The
+    // temporary beside it and the rename at the end make a crash leave
+    // either no manifest at all or a whole one.
+    let mut temporary = Temporary::open(&root)?;
+    temporary.write(&encoded)?;
+    temporary.commit(&manifest)?;
 
     Ok(ProjectInfo {
         path: root.to_string_lossy().into_owned(),

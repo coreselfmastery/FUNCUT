@@ -3,6 +3,24 @@
 Legend: each unit is a coherent implementation with tests, committed and
 pushed separately. Status: done / in-progress / planned / dropped(why).
 
+## Addendum — 2026-11-29, the corners pass
+
+The audits the user asked for kept coming - UI/UX, the export
+pipeline, the persistence system - and their smallest-biggest fixes
+landed with the same discipline: the title bar's status is localized
+(26 keys, the last hard-coded English in the chrome), zoom-to-fit and
+Escape-deselect are rebindable actions with View-menu rows, the
+desktop timeline carries the empty-lanes hint the phone always had,
+fg-dim passes AA on both themes, and the export sheet pre-flights the
+media before the render slot is paid for. The window's autosave gained
+the floor the audit asked for: a burst that never pauses now reaches
+disk within ten seconds of the last write, whatever the debounce
+says, and a native crash costs seconds instead of the sitting. A
+fresh project's manifest is written atomically the way every save is
+- a crash mid-create leaves no manifest or a whole one, never a
+project born broken. The pane's own tests are CI's (the window crate
+outgrows this box); the host's 226 run green here.
+
 ## Addendum — 2026-11-29, the seventy-six asked (PR #250's branch)
 
 Branch `forge/all-signals-wired-2026-11-28`, continuing the spine's own

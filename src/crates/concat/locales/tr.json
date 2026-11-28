@@ -215,6 +215,7 @@
   "common.right": "Sağ",
   "common.rotation": "Döndürme",
   "common.saved": "kaydedildi",
+  "common.unsavedChanges": "Kaydedilmemiş değişiklikler",
   "common.scale": "Ölçek",
   "common.script": "Metin",
   "common.searchKind": "{0} ara",
@@ -289,6 +290,7 @@
   "export.hardware": "donanım",
   "export.mixingAudio": "Ses karıştırılıyor",
   "export.nameNeedsToBeAFileName": "Ad bir dosya adı olmalı: boş olmamalı ve / \\ : * ? \" < > | içermemeli",
+  "export.mediaMissing": "{0} ortam dosyası diskte değil — dışa aktarmadan önce yeniden bağlayın",
   "export.notOnThisDevice": "Bu cihazda yok",
   "export.nothingTimelineExport": "Zaman çizelgesinde dışa aktarılacak bir şey yok",
   "export.nothingToExport": "Dışa aktarılacak bir şey yok",
@@ -1230,5 +1232,8 @@
   "voices.styles": "Stiller",
   "voices.stylesHint": "Stil, efekt uygulanmış bir sestir. Onunla yazmak için birini seçin: efektler konuşma klibine eklenir, orada değiştirebilirsiniz.",
   "voices.voices": "Ses tonları",
-  "voices.yours": "Sizin sesleriniz"
+  "voices.yours": "Sizin sesleriniz",
+  "shortcuts.zoomFit": "Yakınlaştırmayı sığdır",
+  "shortcuts.deselect": "Seçimi kaldır",
+  "timeline.emptyLanes": "Başlamak için medyayı buraya bırakın"
 }

@@ -289,6 +289,7 @@
   "export.hardware": "hardver",
   "export.mixingAudio": "Miksanje zvuka",
   "export.nameNeedsToBeAFileName": "Naziv mora biti naziv datoteke: ne prazan i bez / \\ : * ? \" < > |",
+  "export.mediaMissing": "{0} medijskih datoteka nema na disku — ponovno ih povežite prije izvoza",
   "export.notOnThisDevice": "Nije na ovom uređaju",
   "export.nothingTimelineExport": "Na vremenskoj liniji nema ničega za izvoz",
   "export.nothingToExport": "Ništa za izvoz",
@@ -695,6 +696,8 @@
   "settings.default": "Zadano",
   "settings.deletingClipPullsWhat": "Uključeno, brisanje klipa povlači ono što slijedi na istoj traci u prazninu, a skraćivanje ruba pomiče ostatak trake s njim. Isključeno, brisanje ostavlja prazninu, a skraćivanje pomiče samo rub. Shift-Delete zatvara prazninu u oba slučaja.",
   "settings.download": "Preuzmi",
+  "settings.downloadAll": "Preuzmi sve modele",
+  "settings.downloadAllHint": "Sve što ovo izdanje može koristiti, jedan model odjednom (~5 GB)",
   "settings.downloadBlocked": "Nešto na ovom računalu spriječilo je Concat da pristupi internetu: vatrozid, antivirus ili VPN. Dopustite tamo Concat ili preuzmite datoteku u pregledniku.",
   "settings.downloadCertificate": "Sigurnoj vezi nije se moglo vjerovati: nešto na ovoj mreži ponovno je potpisuje.",
   "settings.downloadDns": "Poslužitelji za preuzimanje nisu pronađeni. Veza možda ne radi ili ih mreža blokira.",
@@ -707,8 +710,6 @@
   "settings.downloadStatus": "Poslužitelji za preuzimanje odgovorili su pogreškom (HTTP {0}).",
   "settings.downloadingVersion": "Preuzimanje Concata {0}…",
   "settings.downloads": "Preuzimanja",
-  "settings.downloadAll": "Preuzmi sve modele",
-  "settings.downloadAllHint": "Sve što ovo izdanje može koristiti, jedan model odjednom (~5 GB)",
   "settings.exposedAddressWarning": "Ova adresa dostupna je s mreže. Sve što do nje dođe s tokenom može čitati i pisati datoteke kao vi, a veza nije šifrirana.",
   "settings.forMainlandChina": "Za kontinentalnu Kinu",
   "settings.fromFlatpak": "Instalirano kao Flatpak: ažuriranja dolaze putem Flatpaka.",
@@ -1230,5 +1231,8 @@
   "voices.styles": "Stilovi",
   "voices.stylesHint": "Stil je glas s efektima. Odaberite jedan da biste njime pisali: efekti idu na govorni isječak, gdje ih možete mijenjati.",
   "voices.voices": "Glasovi",
-  "voices.yours": "Vaši glasovi"
+  "voices.yours": "Vaši glasovi",
+  "shortcuts.zoomFit": "Ukupni prikaz",
+  "shortcuts.deselect": "Poništi odabir",
+  "timeline.emptyLanes": "Ovdje ispustite medij za početak"
 }

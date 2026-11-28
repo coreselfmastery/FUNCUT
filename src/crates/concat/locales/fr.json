@@ -289,6 +289,7 @@
   "export.hardware": "matériel",
   "export.mixingAudio": "Mixage de l'audio",
   "export.nameNeedsToBeAFileName": "Le nom doit être un nom de fichier : non vide et sans / \\ : * ? \" < > |",
+  "export.mediaMissing": "{0} fichier(s) média introuvable(s) sur le disque — reliez-les avant d'exporter",
   "export.notOnThisDevice": "Pas sur cet appareil",
   "export.nothingTimelineExport": "Il n'y a rien à exporter sur la timeline",
   "export.nothingToExport": "Rien à exporter",
@@ -695,6 +696,8 @@
   "settings.default": "Par défaut",
   "settings.deletingClipPullsWhat": "Activé, supprimer un clip tire ce qui le suit sur la même piste dans l'espace laissé, et rogner un bord déplace le reste de la piste avec lui. Désactivé, une suppression laisse un espace et un rognage ne déplace que le bord. Maj-Suppr referme l'espace dans les deux cas.",
   "settings.download": "Télécharger",
+  "settings.downloadAll": "Télécharger tous les modèles",
+  "settings.downloadAllHint": "Tout ce que cette version peut utiliser, un modèle à la fois (~5 Go)",
   "settings.downloadBlocked": "Quelque chose sur cet ordinateur a empêché Concat d'accéder à Internet : un pare-feu, un antivirus ou un VPN. Autorisez Concat, ou téléchargez le fichier dans votre navigateur.",
   "settings.downloadCertificate": "La connexion sécurisée n'était pas fiable : quelque chose sur ce réseau la signe à nouveau.",
   "settings.downloadDns": "Les serveurs de téléchargement sont introuvables. La connexion est peut-être coupée, ou le réseau les bloque.",
@@ -707,8 +710,6 @@
   "settings.downloadStatus": "Les serveurs de téléchargement ont répondu par une erreur (HTTP {0}).",
   "settings.downloadingVersion": "Téléchargement de Concat {0}…",
   "settings.downloads": "Téléchargements",
-  "settings.downloadAll": "Télécharger tous les modèles",
-  "settings.downloadAllHint": "Tout ce que cette version peut utiliser, un modèle à la fois (~5 Go)",
   "settings.exposedAddressWarning": "Cette adresse est joignable depuis le réseau. Tout ce qui l'atteint avec le jeton peut lire et écrire des fichiers comme vous, et la connexion n'est pas chiffrée.",
   "settings.forMainlandChina": "Pour la Chine continentale",
   "settings.fromFlatpak": "Installé en Flatpak : les mises à jour passent par Flatpak.",
@@ -1230,5 +1231,8 @@
   "voices.styles": "Styles",
   "voices.stylesHint": "Un style est une voix avec des effets. Choisissez-en un pour écrire avec : les effets vont sur le clip de parole, où vous pouvez les modifier.",
   "voices.voices": "Voix",
-  "voices.yours": "Vos voix"
+  "voices.yours": "Vos voix",
+  "shortcuts.zoomFit": "Zoom d'ajustement",
+  "shortcuts.deselect": "Désélectionner",
+  "timeline.emptyLanes": "Déposez des médias ici pour commencer"
 }

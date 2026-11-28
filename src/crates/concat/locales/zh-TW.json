@@ -215,6 +215,7 @@
   "common.right": "右",
   "common.rotation": "旋轉",
   "common.saved": "已儲存",
+  "common.unsavedChanges": "未儲存的變更",
   "common.scale": "縮放",
   "common.script": "文稿",
   "common.searchKind": "搜尋{0}",
@@ -289,6 +290,7 @@
   "export.hardware": "硬體",
   "export.mixingAudio": "正在混合音訊",
   "export.nameNeedsToBeAFileName": "名稱必須是檔案名稱：不能為空，也不能含有 / \\ : * ? \" < > |",
+  "export.mediaMissing": "{0} 個媒體檔案不在磁碟上——匯出前請重新連結",
   "export.notOnThisDevice": "此裝置不支援",
   "export.nothingTimelineExport": "時間軸上沒有可匯出的內容",
   "export.nothingToExport": "沒有可匯出的內容",
@@ -1230,5 +1232,8 @@
   "voices.styles": "風格",
   "voices.stylesHint": "風格就是加了效果的嗓音。選一個用它來寫：效果會加在語音片段上，之後可以修改。",
   "voices.voices": "嗓音",
-  "voices.yours": "你的嗓音"
+  "voices.yours": "你的嗓音",
+  "shortcuts.zoomFit": "縮放以適合",
+  "shortcuts.deselect": "取消選取",
+  "timeline.emptyLanes": "拖放媒體到此處開始"
 }

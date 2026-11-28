@@ -215,6 +215,7 @@
   "common.right": "Destra",
   "common.rotation": "Rotazione",
   "common.saved": "salvato",
+  "common.unsavedChanges": "Modifiche non salvate",
   "common.scale": "Scala",
   "common.script": "Testo",
   "common.searchKind": "Cerca {0}",
@@ -289,6 +290,7 @@
   "export.hardware": "hardware",
   "export.mixingAudio": "Mixaggio dell'audio",
   "export.nameNeedsToBeAFileName": "Il nome deve essere un nome di file: non vuoto e senza / \\ : * ? \" < > |",
+  "export.mediaMissing": "{0} file multimediali non sono sul disco: ricollegali prima di esportare",
   "export.notOnThisDevice": "Non su questo dispositivo",
   "export.nothingTimelineExport": "Non c'è nulla sulla timeline da esportare",
   "export.nothingToExport": "Niente da esportare",
@@ -1230,5 +1232,8 @@
   "voices.styles": "Stili",
   "voices.stylesHint": "Uno stile è una voce con effetti. Scegline uno per scrivere con esso: gli effetti vanno sulla clip vocale, dove puoi cambiarli.",
   "voices.voices": "Voci",
-  "voices.yours": "Le tue voci"
+  "voices.yours": "Le tue voci",
+  "shortcuts.zoomFit": "Zoom per adattare",
+  "shortcuts.deselect": "Deseleziona",
+  "timeline.emptyLanes": "Trascina qui i media per iniziare"
 }

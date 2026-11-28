@@ -289,6 +289,7 @@
   "export.hardware": "عتاد",
   "export.mixingAudio": "جارٍ مزج الصوت",
   "export.nameNeedsToBeAFileName": "يجب أن يكون الاسم اسم ملف: غير فارغ، ولا يحتوي أيًّا من / \\ : * ? \" < > |",
+  "export.mediaMissing": "‏{0} من ملفات الوسائط غير موجودة على القرص - أعد ربطها (Media ‏> Relink‏) قبل التصدير",
   "export.notOnThisDevice": "غير متوفر على هذا الجهاز",
   "export.nothingTimelineExport": "لا يوجد شيء على المخطط الزمني لتصديره",
   "export.nothingToExport": "لا شيء للتصدير",
@@ -695,6 +696,8 @@
   "settings.default": "افتراضي",
   "settings.deletingClipPullsWhat": "عند التفعيل، يسحب حذف مقطع ما يليه على المسار نفسه إلى الفجوة، ويحرّك قصّ حافة بقية المسار معه. عند الإيقاف، يترك الحذف فجوة ولا يحرّك القصّ إلا الحافة. يُغلق Shift-Delete الفجوة في الحالتين.",
   "settings.download": "تنزيل",
+  "settings.downloadAll": "تنزيل جميع النماذج",
+  "settings.downloadAllHint": "كل ما يمكن لهذه النسخة استخدامه، نموذج واحد في كل مرة (~5 غيغابايت)",
   "settings.downloadBlocked": "منع شيء ما على هذا الحاسوب Concat من الوصول إلى الإنترنت: جدار حماية أو برنامج مكافحة فيروسات أو VPN. اسمح لـ Concat هناك، أو نزّل الملف في متصفحك.",
   "settings.downloadCertificate": "لم يُوثق بالاتصال الآمن: شيء ما على هذه الشبكة يعيد توقيعه.",
   "settings.downloadDns": "تعذّر العثور على خوادم التنزيل. ربما انقطع الاتصال، أو تحجبها الشبكة.",
@@ -707,8 +710,6 @@
   "settings.downloadStatus": "ردّت خوادم التنزيل بخطأ (HTTP {0}).",
   "settings.downloadingVersion": "جارٍ تنزيل Concat {0}…",
   "settings.downloads": "التنزيلات",
-  "settings.downloadAll": "تنزيل جميع النماذج",
-  "settings.downloadAllHint": "كل ما يمكن لهذه النسخة استخدامه، نموذج واحد في كل مرة (~5 غيغابايت)",
   "settings.exposedAddressWarning": "يمكن الوصول إلى هذا العنوان من الشبكة. أي شيء يصل إليه ومعه الرمز المميّز يمكنه قراءة الملفات وكتابتها كما تفعل أنت، والاتصال غير مشفّر.",
   "settings.forMainlandChina": "للبر الرئيسي الصيني",
   "settings.fromFlatpak": "مثبّت كحزمة Flatpak: تصل التحديثات عبر Flatpak.",
@@ -1230,5 +1231,8 @@
   "voices.styles": "الأنماط",
   "voices.stylesHint": "النمط صوت عليه مؤثرات. اختر واحدًا لتكتب به: توضع المؤثرات على مقطع الكلام، حيث يمكنك تغييرها.",
   "voices.voices": "الأصوات البشرية",
-  "voices.yours": "أصواتك"
+  "voices.yours": "أصواتك",
+  "shortcuts.zoomFit": "ملاءمة الزوم",
+  "shortcuts.deselect": "إلغاء التحديد",
+  "timeline.emptyLanes": "أفلت الوسائط هنا لتبدأ"
 }

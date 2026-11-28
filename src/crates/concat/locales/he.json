@@ -289,6 +289,7 @@
   "export.hardware": "חומרה",
   "export.mixingAudio": "מערבב שמע",
   "export.nameNeedsToBeAFileName": "השם חייב להיות שם קובץ: לא ריק, ובלי אף אחד מהתווים / \\ : * ? \" < > |",
+  "export.mediaMissing": "‏{0} קובצי מדיה אינם בכונן — קשרו אותם מחדש לפני הייצוא",
   "export.notOnThisDevice": "לא במכשיר הזה",
   "export.nothingTimelineExport": "אין בציר הזמן שום דבר לייצוא",
   "export.nothingToExport": "אין מה לייצא",
@@ -695,6 +696,8 @@
   "settings.default": "ברירת מחדל",
   "settings.deletingClipPullsWhat": "כשמופעל, מחיקת קליפ מושכת את מה שאחריו באותו ערוץ אל הרווח, וקיצוץ קצה מזיז איתו את שאר הערוץ. כשכבוי, מחיקה משאירה רווח וקיצוץ מזיז רק את הקצה. Shift-Delete סוגר את הרווח בכל מקרה.",
   "settings.download": "הורדה",
+  "settings.downloadAll": "הורדת כל המודלים",
+  "settings.downloadAllHint": "כל מה שהגרסה הזו יכולה להשתמש בו, מודל אחד בכל פעם (~5 ג'יגהבייט)",
   "settings.downloadBlocked": "משהו במחשב הזה חסם את Concat מהאינטרנט: חומת אש, אנטי-וירוס או VPN. אפשרו שם את Concat, או הורידו את הקובץ בדפדפן.",
   "settings.downloadCertificate": "החיבור המאובטח לא היה אמין: משהו ברשת הזו חותם עליו מחדש.",
   "settings.downloadDns": "שרתי ההורדה לא נמצאו. ייתכן שהחיבור מנותק, או שהרשת חוסמת אותם.",
@@ -707,8 +710,6 @@
   "settings.downloadStatus": "שרתי ההורדה ענו בשגיאה (HTTP {0}).",
   "settings.downloadingVersion": "מוריד את Concat {0}…",
   "settings.downloads": "הורדות",
-  "settings.downloadAll": "הורדת כל המודלים",
-  "settings.downloadAllHint": "כל מה שהגרסה הזו יכולה להשתמש בו, מודל אחד בכל פעם (~5 ג'יגהבייט)",
   "settings.exposedAddressWarning": "הכתובת הזו נגישה מהרשת. כל מה שמגיע אליה עם האסימון יכול לקרוא ולכתוב קבצים כמוך, והחיבור אינו מוצפן.",
   "settings.forMainlandChina": "לסין היבשתית",
   "settings.fromFlatpak": "מותקן כ-Flatpak: העדכונים מגיעים דרך Flatpak.",
@@ -1230,5 +1231,8 @@
   "voices.styles": "סגנונות",
   "voices.stylesHint": "סגנון הוא קול עם אפקטים. בחרו אחד כדי לכתוב בו: האפקטים נוספים לקליפ הדיבור, ושם אפשר לשנות אותם.",
   "voices.voices": "קולות",
-  "voices.yours": "הקולות שלכם"
+  "voices.yours": "הקולות שלכם",
+  "shortcuts.zoomFit": "מלא את התצוגה",
+  "shortcuts.deselect": "בטל בחירה",
+  "timeline.emptyLanes": "גררו מדיה לכאן כדי להתחיל"
 }

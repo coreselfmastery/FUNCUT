@@ -12259,9 +12259,9 @@ impl Studio {
         app.set_project_name(self.project_name.as_str().into());
         app.set_project_status(
             if self.dirty {
-                "unsaved changes"
+                t("common.unsavedChanges")
             } else {
-                "saved"
+                t("common.saved")
             }
             .into(),
         );
@@ -13294,6 +13294,13 @@ impl Studio {
                     t("common.zoomOut"),
                     Glyph::Minus,
                     &keymap::label(&self.prefs, "zoom-out"),
+                    true,
+                ),
+                row(
+                    "zoom-fit",
+                    t("shortcuts.zoomFit"),
+                    Glyph::Maximize,
+                    &keymap::label(&self.prefs, "zoom-fit"),
                     true,
                 ),
                 rule(),

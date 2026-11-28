@@ -215,6 +215,7 @@
   "common.right": "Праворуч",
   "common.rotation": "Обертання",
   "common.saved": "збережено",
+  "common.unsavedChanges": "Незбережені зміни",
   "common.scale": "Масштаб",
   "common.script": "Сценарій",
   "common.searchKind": "Пошук: {0}",
@@ -289,6 +290,7 @@
   "export.hardware": "апаратно",
   "export.mixingAudio": "Зведення аудіо",
   "export.nameNeedsToBeAFileName": "Назва має бути іменем файлу: не порожньою й без символів / \\ : * ? \" < > |",
+  "export.mediaMissing": "{0} медіафайлів немає на диску — переприв'яжіть їх перед експортом",
   "export.notOnThisDevice": "Недоступно на цьому пристрої",
   "export.nothingTimelineExport": "На часовій шкалі немає нічого для експорту",
   "export.nothingToExport": "Нічого експортувати",
@@ -1230,5 +1232,8 @@
   "voices.styles": "Стилі",
   "voices.stylesHint": "Стиль — це голос з ефектами. Виберіть стиль, щоб писати ним: ефекти ляжуть на мовний кліп, де їх можна змінити.",
   "voices.voices": "Голоси",
-  "voices.yours": "Ваші голоси"
+  "voices.yours": "Ваші голоси",
+  "shortcuts.zoomFit": "Масштаб за розміром",
+  "shortcuts.deselect": "Скасувати вибір",
+  "timeline.emptyLanes": "Перетягніть медіа сюди, щоб почати"
 }

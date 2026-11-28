@@ -215,6 +215,7 @@
   "common.right": "Kanan",
   "common.rotation": "Rotasi",
   "common.saved": "tersimpan",
+  "common.unsavedChanges": "Perubahan belum disimpan",
   "common.scale": "Skala",
   "common.script": "Naskah",
   "common.searchKind": "Cari {0}",
@@ -289,6 +290,7 @@
   "export.hardware": "perangkat keras",
   "export.mixingAudio": "Mencampur audio",
   "export.nameNeedsToBeAFileName": "Nama harus berupa nama file: tidak kosong, dan tanpa / \\ : * ? \" < > |",
+  "export.mediaMissing": "{0} berkas media tidak ada di disk — tautkan ulang sebelum mengekspor",
   "export.notOnThisDevice": "Tidak tersedia di perangkat ini",
   "export.nothingTimelineExport": "Tidak ada apa pun di linimasa untuk diekspor",
   "export.nothingToExport": "Tidak ada yang bisa diekspor",
@@ -1230,5 +1232,8 @@
   "voices.styles": "Gaya",
   "voices.stylesHint": "Gaya adalah suara dengan efek. Pilih satu untuk menulis dengannya: efeknya dipasang di klip ucapan, tempat kamu bisa mengubahnya.",
   "voices.voices": "Suara narator",
-  "voices.yours": "Suaramu"
+  "voices.yours": "Suaramu",
+  "shortcuts.zoomFit": "Perbesar agar pas",
+  "shortcuts.deselect": "Batalkan pilihan",
+  "timeline.emptyLanes": "Jatuhkan media di sini untuk mulai"
 }

@@ -289,6 +289,7 @@
   "export.hardware": "hardware",
   "export.mixingAudio": "Mixing audio",
   "export.nameNeedsToBeAFileName": "The name has to be a file name: not empty, and none of / \\ : * ? \" < > |",
+  "export.mediaMissing": "{0} media file(s) are not on disk - relink them before exporting",
   "export.notOnThisDevice": "Not on this device",
   "export.nothingTimelineExport": "There is nothing on the timeline to export",
   "export.nothingToExport": "Nothing to export",
@@ -1230,5 +1231,9 @@
   "voices.styles": "Styles",
   "voices.stylesHint": "A style is a voice with effects on it. Pick one to write in it: the effects go on the speech clip, where you can change them.",
   "voices.voices": "Voices",
-  "voices.yours": "Your voices"
+  "voices.yours": "Your voices",
+  "common.unsavedChanges": "Unsaved changes",
+  "shortcuts.zoomFit": "Zoom to fit",
+  "shortcuts.deselect": "Deselect",
+  "timeline.emptyLanes": "Drop media here to begin"
 }

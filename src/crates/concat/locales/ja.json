@@ -215,6 +215,7 @@
   "common.right": "右",
   "common.rotation": "回転",
   "common.saved": "保存済み",
+  "common.unsavedChanges": "未保存の変更",
   "common.scale": "スケール",
   "common.script": "原稿",
   "common.searchKind": "{0} を検索",
@@ -289,6 +290,7 @@
   "export.hardware": "ハードウェア",
   "export.mixingAudio": "オーディオをミックス中",
   "export.nameNeedsToBeAFileName": "名前はファイル名にしてください。空にせず、/ \\ : * ? \" < > | は使えません",
+  "export.mediaMissing": "{0}個のメディアファイルがディスク上に見つかりません。書き出す前に再リンクしてください",
   "export.notOnThisDevice": "このデバイスでは使用不可",
   "export.nothingTimelineExport": "タイムラインに書き出すものがありません",
   "export.nothingToExport": "書き出すものがありません",
@@ -1230,5 +1232,8 @@
   "voices.styles": "スタイル",
   "voices.stylesHint": "スタイルはエフェクト付きのボイスです。選ぶとその声で書けます。エフェクトは音声クリップに付き、あとから変更できます。",
   "voices.voices": "ボイス",
-  "voices.yours": "あなたのボイス"
+  "voices.yours": "あなたのボイス",
+  "shortcuts.zoomFit": "全体表示",
+  "shortcuts.deselect": "選択を解除",
+  "timeline.emptyLanes": "メディアをここにドロップして開始"
 }

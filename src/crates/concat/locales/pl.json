@@ -215,6 +215,7 @@
   "common.right": "Prawo",
   "common.rotation": "Obrót",
   "common.saved": "zapisano",
+  "common.unsavedChanges": "Niezapisane zmiany",
   "common.scale": "Skala",
   "common.script": "Tekst",
   "common.searchKind": "Szukaj: {0}",
@@ -289,6 +290,7 @@
   "export.hardware": "sprzętowo",
   "export.mixingAudio": "Miksowanie dźwięku",
   "export.nameNeedsToBeAFileName": "Nazwa musi być nazwą pliku: niepusta i bez znaków / \\ : * ? \" < > |",
+  "export.mediaMissing": "{0} plików multimedialnych brakuje na dysku — podłącz je ponownie przed eksportem",
   "export.notOnThisDevice": "Niedostępne na tym urządzeniu",
   "export.nothingTimelineExport": "Na osi czasu nie ma nic do wyeksportowania",
   "export.nothingToExport": "Nic do wyeksportowania",
@@ -1230,5 +1232,8 @@
   "voices.styles": "Style",
   "voices.stylesHint": "Styl to głos z efektami. Wybierz jeden, aby nim pisać: efekty trafią na klip mowy, gdzie możesz je zmienić.",
   "voices.voices": "Głosy",
-  "voices.yours": "Twoje głosy"
+  "voices.yours": "Twoje głosy",
+  "shortcuts.zoomFit": "Dopasuj widok",
+  "shortcuts.deselect": "Odznacz",
+  "timeline.emptyLanes": "Upuść multimedia tutaj, aby zacząć"
 }

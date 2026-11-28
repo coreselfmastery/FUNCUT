@@ -215,6 +215,7 @@
   "common.right": "دائیں",
   "common.rotation": "گردش",
   "common.saved": "محفوظ",
+  "common.unsavedChanges": "غیر محفوظ تبدیلیاں",
   "common.scale": "اسکیل",
   "common.script": "اسکرپٹ",
   "common.searchKind": "{0} تلاش کریں",
@@ -289,6 +290,7 @@
   "export.hardware": "ہارڈویئر",
   "export.mixingAudio": "آڈیو مکس ہو رہا ہے",
   "export.nameNeedsToBeAFileName": "نام فائل کا نام ہونا چاہیے: خالی نہ ہو، اور اس میں / \\ : * ? \" < > | میں سے کچھ نہ ہو",
+  "export.mediaMissing": "{0} میڈیا فائلیں ڈسک پر نہیں ہیں — برآمد کرنے سے پہلے دوبارہ لنک کریں",
   "export.notOnThisDevice": "اس ڈیوائس پر نہیں",
   "export.nothingTimelineExport": "ٹائم لائن پر ایکسپورٹ کرنے کے لیے کچھ نہیں",
   "export.nothingToExport": "ایکسپورٹ کے لیے کچھ نہیں",
@@ -1230,5 +1232,8 @@
   "voices.styles": "انداز",
   "voices.stylesHint": "انداز ایفیکٹس والی صوت ہے۔ اس میں لکھنے کے لیے کوئی ایک چنیں: ایفیکٹس تقریر کی کلپ پر لگتے ہیں، جہاں آپ انہیں بدل سکتے ہیں۔",
   "voices.voices": "صوتیں",
-  "voices.yours": "آپ کی صوتیں"
+  "voices.yours": "آپ کی صوتیں",
+  "shortcuts.zoomFit": "زوم فٹ کریں",
+  "shortcuts.deselect": "انتخاب ختم کریں",
+  "timeline.emptyLanes": "شروع کرنے کے لیے میڈیا یہاں چھوڑیں"
 }

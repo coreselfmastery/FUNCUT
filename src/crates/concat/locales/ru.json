@@ -215,6 +215,7 @@
   "common.right": "Справа",
   "common.rotation": "Поворот",
   "common.saved": "сохранено",
+  "common.unsavedChanges": "Несохранённые изменения",
   "common.scale": "Масштаб",
   "common.script": "Текст",
   "common.searchKind": "Поиск: {0}",
@@ -289,6 +290,7 @@
   "export.hardware": "аппаратно",
   "export.mixingAudio": "Сведение звука",
   "export.nameNeedsToBeAFileName": "Имя должно быть именем файла: не пустым и без / \\ : * ? \" < > |",
+  "export.mediaMissing": "{0} медиафайлов нет на диске — перепривяжите их перед экспортом",
   "export.notOnThisDevice": "Недоступно на этом устройстве",
   "export.nothingTimelineExport": "На таймлайне нечего экспортировать",
   "export.nothingToExport": "Нечего экспортировать",
@@ -1230,5 +1232,8 @@
   "voices.styles": "Стили",
   "voices.stylesHint": "Стиль — это голос с эффектами. Выберите стиль, чтобы писать им: эффекты лягут на речевой клип, где их можно изменить.",
   "voices.voices": "Голоса",
-  "voices.yours": "Ваши голоса"
+  "voices.yours": "Ваши голоса",
+  "shortcuts.zoomFit": "Масштаб по размеру",
+  "shortcuts.deselect": "Снять выделение",
+  "timeline.emptyLanes": "Перетащите медиа сюда, чтобы начать"
 }

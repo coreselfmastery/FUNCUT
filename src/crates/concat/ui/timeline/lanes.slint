@@ -3,6 +3,7 @@
 
 import { Wave } from "../primitives/wave.slint";
 import { Theme } from "../theme/theme.slint";
+import { I18n } from "../i18n.slint";
 import { Fmt, Payload } from "../util.slint";
 import { Glyph, Icon } from "../icons.slint";
 import { ClipData, ClipKind, DropData, TimelineTool, TrackData } from "model.slint";
@@ -1251,6 +1252,20 @@ export component Lanes inherits Rectangle {
 
     property <length> px-per-second: 1px / Math.max(root.seconds-per-pixel, 0.000001);
     property <length> lanes-h: Math.max(0px, root.height - root.ruler-height);
+
+    // An empty timeline says so: the phone's shell carries this hint and
+    // the desk never did - a fresh project opened onto bare lanes with
+    // no word about where media goes.
+    if root.clips.length == 0: Text {
+        x: 16px;
+        y: root.ruler-height + 14px;
+        width: parent.width - 32px;
+        text: I18n.t("timeline.emptyLanes");
+        color: Theme.fg-dim;
+        font-size: Theme.fs;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
     /// x of a moment, in the lanes' own coordinates
     pure function at(seconds: float) -> length {
         return (seconds - root.scroll-left) * root.px-per-second;

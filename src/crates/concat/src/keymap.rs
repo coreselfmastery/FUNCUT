@@ -150,6 +150,18 @@ pub const ACTIONS: &[Action] = &[
         id: "zoom-out",
         defaults: &["ctrl+-"],
     },
+    // The whole cut in one key: the tray's own fit button, reachable
+    // from the keyboard the way every paid editor reaches it.
+    Action {
+        id: "zoom-fit",
+        defaults: &["shift+z"],
+    },
+    // Escape, when no sheet or card is open above the editor, clears
+    // the selection the way a press on an empty lane does.
+    Action {
+        id: "deselect",
+        defaults: &["escape"],
+    },
     // The playhead.
     Action {
         id: "play",
@@ -220,6 +232,8 @@ pub fn name(id: &str) -> String {
         "preview-axis" => i18n::t("shortcuts.previewAxis"),
         "zoom-in" => i18n::t("common.zoomIn"),
         "zoom-out" => i18n::t("common.zoomOut"),
+        "zoom-fit" => i18n::t("shortcuts.zoomFit"),
+        "deselect" => i18n::t("shortcuts.deselect"),
         "play" => i18n::t("previewPane.play"),
         "start" => i18n::t("common.goToStart"),
         "end" => i18n::t("common.goToEnd"),

@@ -114,7 +114,9 @@ export global Dark {
     // text
     out property <color> fg: #f5f5f7;
     out property <color> fg-muted: #a1a1a6;
-    out property <color> fg-dim: #6e6e73;
+    // Lifted from #6e6e73 (3.35:1 on page) to 4.57:1: fg-dim paints
+    // small-caps headings and fs-xs hints, and AA small text wants 4.5.
+    out property <color> fg-dim: #84848a;
     // One step past `fg`, away from the ground: pure white here, pure black
     // on the light palette. For the one button whose fill *is* the ink —
     // the launch screen's Create — where hover has to mean more contrast

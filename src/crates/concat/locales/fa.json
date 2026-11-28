@@ -289,6 +289,7 @@
   "export.hardware": "سخت‌افزار",
   "export.mixingAudio": "در حال میکس کردن صدا",
   "export.nameNeedsToBeAFileName": "نام باید نام یک فایل باشد: خالی نباشد و بدون / \\ : * ? \" < > |",
+  "export.mediaMissing": "{0} فایل رسانه روی دیسک نیست — پیش از برون‌ریزی دوباره پیوندشان کنید",
   "export.notOnThisDevice": "در این دستگاه نیست",
   "export.nothingTimelineExport": "چیزی روی تایم‌لاین برای خروجی گرفتن وجود ندارد",
   "export.nothingToExport": "چیزی برای خروجی گرفتن وجود ندارد",
@@ -695,6 +696,8 @@
   "settings.default": "پیش‌فرض",
   "settings.deletingClipPullsWhat": "در حالت On، حذف یک کلیپ هر چیزی را که بعد از آن روی همان ترک است به داخل فاصله می‌کشد و برش یک لبه بقیه ترک را همراه خود جابه‌جا می‌کند. در حالت خاموش، حذف یک فاصله باقی می‌گذارد و برش فقط لبه را جابه‌جا می‌کند. Shift-Delete در هر دو حالت فاصله را می‌بندد.",
   "settings.download": "دانلود",
+  "settings.downloadAll": "دانلود همه مدل‌ها",
+  "settings.downloadAllHint": "همه آنچه این نسخه می‌تواند استفاده کند، هر بار یک مدل (~۵ گیگابایت)",
   "settings.downloadBlocked": "چیزی روی این رایانه دسترسی Concat به اینترنت را مسدود کرد: دیوار آتش، آنتی‌ویروس یا VPN. در آن به Concat اجازه دهید، یا فایل را در مرورگر بارگیری کنید.",
   "settings.downloadCertificate": "به اتصال امن اعتماد نشد: چیزی در این شبکه آن را دوباره امضا می‌کند.",
   "settings.downloadDns": "سرورهای بارگیری پیدا نشدند. شاید اتصال قطع است یا شبکه آن‌ها را مسدود می‌کند.",
@@ -707,8 +710,6 @@
   "settings.downloadStatus": "سرورهای بارگیری با خطا پاسخ دادند (HTTP {0}).",
   "settings.downloadingVersion": "در حال بارگیری Concat {0}…",
   "settings.downloads": "دانلودها",
-  "settings.downloadAll": "دانلود همه مدل‌ها",
-  "settings.downloadAllHint": "همه آنچه این نسخه می‌تواند استفاده کند، هر بار یک مدل (~۵ گیگابایت)",
   "settings.exposedAddressWarning": "این آدرس از طریق شبکه قابل دسترسی است. هر چیزی که با Token به آن برسد می‌تواند مثل شما فایل‌ها را بخواند و بنویسد، و اتصال رمزگذاری‌شده نیست.",
   "settings.forMainlandChina": "برای چینِ سرزمین اصلی",
   "settings.fromFlatpak": "به‌صورت Flatpak نصب شده است: به‌روزرسانی‌ها از طریق Flatpak می‌آیند.",
@@ -1230,5 +1231,8 @@
   "voices.styles": "سبک‌ها",
   "voices.stylesHint": "سبک، صدایی با افکت است. یکی را برای نوشتن انتخاب کنید: افکت‌ها روی کلیپ گفتار می‌نشینند و آنجا قابل تغییرند.",
   "voices.voices": "صداهای گوینده",
-  "voices.yours": "صداهای شما"
+  "voices.yours": "صداهای شما",
+  "shortcuts.zoomFit": "بزرگنمایی برای جا شدن",
+  "shortcuts.deselect": "لغو انتخاب",
+  "timeline.emptyLanes": "برای شروع، رسانه را اینجا رها کنید"
 }

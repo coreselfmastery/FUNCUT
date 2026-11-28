@@ -57,7 +57,7 @@ reaches it.
   (`analyze_scenes`, `motion_frame`, `motion_reel`, the `motion` skill) and say
   so. A specialist run may serve the whole catalogue with
   `CONCAT_MCP_ALLOW=all`; never invent a tool that is not on the surface.
-- `prompts/power_moves.md` is the 100-move checklist across the 25 phases:
+- `prompts/power_moves.md` is the 100-move checklist across the 30 phases:
   thesis, hook, pacing, footage, motion, captions, sound, grade and timeline
   acceptance. Use the moves the story earns; record the ones you leave out.
 - `prompts/signal_matrix.md` names the decision every `voice_signals`
@@ -1183,7 +1183,7 @@ timeline) rather than rebuilding it. Export only if the user asks.
 | `prompts/style_bible.md` | the one look: palette, type, grade, motion hand, sound, footage, continuity and vertical rules |
 | `prompts/ai_media.md` | generative stills/video/3D/audio when a real generator is installed, and the honest fallback when none is |
 | `prompts/quality_loop.md` | watch_render -> craft_critique -> revise, and how to read the scores |
-| `prompts/power_moves.md` | the 100 concrete moves across the 25 phases, and where each belongs |
+| `prompts/power_moves.md` | the 100 concrete moves across the 30 phases, and where each belongs |
 | `prompts/signal_matrix.md` | all 14 signal families and 71 named readings, and the decision each informs |
 | `prompts/signal_recipes.md` | cut score, cut density, cut type and confidence fallback from the readings |
 | `prompts/evidence_store.md` | the project's `director/` store: one record shape for every reader's evidence, cited by the plan, re-read by the critic |

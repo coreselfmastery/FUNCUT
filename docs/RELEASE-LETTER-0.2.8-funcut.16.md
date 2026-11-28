@@ -35,10 +35,11 @@ already-present rows skipped - before the first stage runs. The vision
 critic's weights are part of that job now (see below), so the one call
 a cold machine makes covers everything the edit spends.
 
-The spine itself is nineteen registered stages - Preflight,
-HandoffVoiceover, AudioRepair, Transcribe, VoiceSignals, Understand,
-Plan, Timeline, Gather, Captions, Motion, Music, Sfx, Preview, Revise,
-TimelineReady, Export, Verify, Watch - with retry and resume,
+The spine itself is twenty-two registered stages - Preflight,
+HandoffVoiceover, ScriptVoice, AudioRepair, Transcribe, VoiceSignals,
+Survey, Understand, Plan, Timeline, Gather, Captions, Motion, Music,
+Sfx, Preview, Revise, TimelineReady, Export, Verify, Watch, Deliver -
+with retry and resume,
 cancellation and rollback, progress events, parallel lanes, per-stage
 receipts and idempotent edit operations. This release hardened the
 runner's own laws: progress events reach the pane again, the setup
@@ -113,12 +114,12 @@ All five are closed in this release, each with a regression test:
    document still carries - the same rule the editor applies to its
    own edits - and drops only the clips that left.
 
-And one addition the audit asked for: **the Director's twenty-five
+And one addition the audit asked for: **the Director's thirty
 phases are a receipt now, not a promise.** The pane records which
 phases the harness's own output named, and the acceptance refuses a
 run whose output never named a phase - with the missing phases
 numbered - instead of taking the exit code's word. The fixed spine's
-nineteen stages keep their own receipts; the two systems stay
+twenty-two stages keep their own receipts; the two systems stay
 distinct, and the gate says so when it skips.
 
 And one defect the release's own cold-machine run found, which no
@@ -186,8 +187,9 @@ compares them.
 ## Numbers
 
 - 2,418 tests in the workspace (up from 2,325 at `.15`)
-- 76 non-voice readings accounted for, 67 asked by the spine, 9
-  reasoned exclusions; 71 exact voice readings across 14 families
+- 76 non-voice readings accounted for, all 76 asked by the spine and
+  each one changing an edit decision; 71 exact voice readings across 14
+  families
 - 22 registered execution stages; 30 Director phases, now receipted - the
   script speaks itself when no narration exists, the take is surveyed for
   dead air and scene cuts before anything is cut, the run delivers a cover

@@ -3,6 +3,31 @@
 Legend: each unit is a coherent implementation with tests, committed and
 pushed separately. Status: done / in-progress / planned / dropped(why).
 
+## Addendum — 2026-11-29, the seventy-six asked (PR #250's branch)
+
+Branch `forge/all-signals-wired-2026-11-28`, continuing the spine's own
+work: the script-voice gate now rides only the stage that speaks (a
+narrated run's skip is not a failed stage); the four index-written
+tests walk by stage name; the preflight queues the speaking voice's own
+model for a script-only run; and the button asks all seventy-six
+readings - the nine the material used to reason away are spent with the
+decisions they earn (the spoken take scored and sealed, the diagnosis
+ordering its own explicit clean, the kept bed identified for provenance
+and its bar grid the trim's landing surface, the off-target export
+normalised into the platform master the stage then proves, the imported
+accent described before its placement is paid for, the cached
+candidates ranked by measured shape where the CLAP ear cannot hear, and
+the sound model's per-moment design asked before the first rank). The
+licence gate the generate row documents is armed by the call as well as
+the brief; the receipt vouches for the sealed voice and records the
+bed's measured descriptor; the forge pane's script-only handover tells
+the Director the truth about a sibling with no narration, its retry
+keeps a spoken sibling, and the counts every guarded document states
+are the tree's own again (twenty-two stages, thirty phases, eighty-three
+family readings). The spine tests are CI's, as always on this box; the
+Python gates (coverage `--require-button`, matrix, models) run green
+locally.
+
 ## Addendum — 2026-11-27, the all-signals pass (PR #246)
 
 Branch `audit/all-signals-2026-11-27`, one unit per commit, every
@@ -108,9 +133,9 @@ sound and picture sets - resumable, digest-pinned, cancellable, into
 the same `vlm/models/<profile>` folder the setup call reads, so
 `local_vlm setup` only starts the server; the live-follow refresh
 retains the selection's hold on the clips the refreshed document still
-carries. The Director's twenty-five phases are now a receipt the pane
+carries. The Director's thirty phases are now a receipt the pane
 keeps and the acceptance gates (a phase the run's own output never
-named refuses the receipt; the fixed spine's nineteen stages skip the
+named refuses the receipt; the fixed spine's twenty-two stages skip the
 gate with their own reason). Still open: the ~4,256-line translation
 backlog the locales gate does not fail on stands.
 # IMPLEMENTATION_LEDGER.md — what is done, what is next

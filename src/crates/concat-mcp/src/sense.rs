@@ -1916,7 +1916,7 @@ struct SenseFamilyTool {
     base: u64,
 }
 
-/// The eighty-two family readings behind eight family tools: discourse
+/// The eighty-three family readings behind eight family tools: discourse
 /// (the script as language), voiceq (the take's health), prosody (the
 /// delivery), audiorepair (the clean and the music), sound (what a sound
 /// file is), soundmodel (what it means, and what it can write), captions
@@ -3556,7 +3556,7 @@ pub fn sense_family_action(family: &str, arguments: Value) -> Result<Outcome, Ap
     })
 }
 
-/// The door the eighty-two family members come through when named
+/// The door the eighty-three family members come through when named
 /// directly (the internal dispatch `sense_family_action` lands on): the
 /// name selects the row, the row names the sidecar command and the
 /// fields that travel, and the budget scales with the lines the way

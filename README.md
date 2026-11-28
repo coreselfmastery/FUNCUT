@@ -24,7 +24,7 @@
 </div>
 
 > [!NOTE]
-> **FUNCUT is a fork of [Concat](https://github.com/jub0t/Concat)** — the native Rust + Slint video editor — tuned for small, low-memory Linux laptops (4–6 GB RAM), and extended with a full agent stack: a built-in MCP server with **117 tools**, a 25-phase director skill, emotion-driven editing, a motion-graphics engine with a **native CPU 3D scene layer**, local stock/music/sound/sticker shelves, and a Forge page that starts a whole faceless video with one click.
+> **FUNCUT is a fork of [Concat](https://github.com/jub0t/Concat)** — the native Rust + Slint video editor — tuned for small, low-memory Linux laptops (4–6 GB RAM), and extended with a full agent stack: a built-in MCP server with **117 tools**, a 30-phase director skill, emotion-driven editing, a motion-graphics engine with a **native CPU 3D scene layer**, local stock/music/sound/sticker shelves, and a Forge page that starts a whole faceless video with one click.
 >
 > It is **Linux-only** (x86_64 and aarch64). No account. No watermark. No upload. Your footage stays on your disk.
 
@@ -39,7 +39,7 @@
 | **Motion** | 33 presets and 31 authoring ops: lower thirds, kinetic captions, charts, counters, code, devices, maps, social cards, 3D showcase |
 | **AUTO EDIT** | One click or one MCP call: voice repair, transcription, voice signals, emotion, plan, picture, B-roll, captions, motion, music, SFX, preview, revise, save, verify |
 | **Local AI** | Whisper transcription, Kokoro/Pocket/Chatterbox TTS, voice cloning, MediaPipe/RVM/IS-Net/SlimSAM cutout, Real-ESRGAN enhance |
-| **Agent stack** | 117 MCP tools (109 served to a director by default), 25-phase director skill, maestro and clip-skills judgment shelves, Forge harness |
+| **Agent stack** | 117 MCP tools (109 served to a director by default), 30-phase director skill, maestro and clip-skills judgment shelves, Forge harness |
 | **Libraries** | 937,957 OpenVid clips, 1,025 CC0 + 166 MobyGratis tracks, 530 CC0 sounds, 1,285 stickers, 41 fonts |
 | **Small machines** | Caches size themselves to RAM; proxies, decode ladder, measured 4 GB editing; 3D measured at ~0.7 s per 1080p frame |
 | **Export** | H.264, HEVC, AV1; up to 4K 60; 10-bit; HDR HLG/PQ; NVENC/QSV/AMF; faststart MP4 |
@@ -241,9 +241,9 @@ Full manual: [`docs/MOTION.md`](docs/MOTION.md).
 
 The Forge page starts a whole faceless video with one click. The fixed spine is 22 stages:
 
-`Preflight`, `HandoffVoiceover`, `ScriptVoice`, `AudioRepair`, `Transcribe`, `VoiceSignals`, `Survey`, `Understand`, `Plan`, `Timeline`, `Gather`, `Captions`, `Motion`, `Music`, `Sfx`, `Preview`, `Revise`, `TimelineReady`, `Export` (optional), `Verify`, `Watch`, `Deliver`.
+`Preflight`, `HandoffVoiceover`, `ScriptVoice`, `AudioRepair`, `Transcribe`, `VoiceSignals`, `Survey`, `Understand`, `Plan`, `Timeline`, `Gather`, `Captions`, `Motion`, `Music`, `Sfx`, `Preview`, `Revise`, `TimelineReady`, `Export`, `Verify`, `Watch`, `Deliver`.
 
-It copies the project to a sibling by default, writes a stage receipt and report, and leaves an editable timeline. It does not export by default; call `export_start` for the file. A project with no narration but a script speaks the script itself (`ScriptVoice`), and the gather shops three shelves in the order the material is owned: the project's own bin, the keyless OpenVid library (research licence), and the licensed live shelves.
+It copies the project to a sibling by default, writes a stage receipt and report, and leaves an editable timeline beside the MP4 it renders itself - a failed render fails the run, and a mix that misses the platform loudness target buys one measured normalize pass whose platform master lands beside the export. A project with no narration but a script speaks the script itself (`ScriptVoice`), and the gather shops three shelves in the order the material is owned: the project's own bin, the keyless OpenVid library (research licence), and the licensed live shelves.
 
 ### Director, maestro, clip-skills
 
@@ -363,7 +363,7 @@ FUNCUT is in **beta**. It works, and it still has edges. The honest limits:
 
 - **No target-hardware acceptance yet.** The AUTO EDIT button, the 3D renderer and the director’s Verify record are unit- and CI-tested, but no real brief-to-export run on the intended low-memory Linux laptop has been recorded.
 - **3D is CPU-only.** No GPU path, no shadows, textures, normal maps or full PBR. Keep scenes to a few dozen objects at 1080p.
-- **AUTO EDIT does not export by default.** It leaves an editable timeline; call `export_start`.
+- **AUTO EDIT delivers both.** The editable timeline is the deliverable, and the run renders its own MP4 (`export/auto-edit.mp4`) with a platform-loudness master (`auto-edit-platform.mp4`) beside it when the measured mix misses the target.
 - **Headless AUTO EDIT does not extract a talking head from raw video.** That is the GUI handoff’s work.
 - **The Geneva sidecar is a pinned closed-source binary (1.6.0).** It has no path drawing, no variable-font axes, and keyframes in px and % only.
 - **Hardware video is opt-in or NVIDIA-only, and unvalidated on real GPUs.** VAAPI decode and encode are opt-in; decode is NVDEC by default on a data-centre NVIDIA part (a T4 and the rest of the `Tesla` line); and the export sheet's GPU row now reaches NVENC as well as VAAPI. None of it has been accepted on real Intel, AMD or NVIDIA hardware yet.

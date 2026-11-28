@@ -1,5 +1,18 @@
 # AGENT_STATE.md — the mission's running state
 
+## Addendum — 2026-11-29, the seventy-six asked
+
+PR #250's branch carries the spine's own continuation: the ScriptVoice
+gate fixed for narrated runs (the run-breaker), the stale test indices
+converted to stage lookups, the preflight's TTS queue for script-only
+runs, all 76 sense readings asked by the spine with decisions
+(coverage `--require-button` green locally), the seal and the bed
+descriptor in the receipt's provenance, the platform-loudness master in
+the export, and the docs truth pass (22 stages, 30 phases, 83 family
+readings, the export story). Open: the merge, the `.16` tag and its
+release workflow, the target-machine acceptance the `.15` letter still
+owes, and the demo video for the release notes.
+
 ## Addendum — 2026-11-27, main at `da544297`, PR #246 open
 
 The 20-agent all-signals audit pass: branch

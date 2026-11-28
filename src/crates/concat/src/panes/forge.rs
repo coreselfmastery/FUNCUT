@@ -292,7 +292,7 @@ pub struct AutoEditPane {
     /// runner to receipt its stages, so the phases it printed are the
     /// only evidence each one ran - evidence the acceptance gate reads
     /// before the pane may call the edit finished. The fixed spine's
-    /// runs leave it empty: their nineteen stages carry their own
+    /// runs leave it empty: their twenty-two stages carry their own
     /// receipts, and the two systems are not confused.
     phases_seen: [bool; 30],
     /// A waiting job's own reading of its progress - the export's
@@ -921,7 +921,12 @@ impl ForgePane {
             .iter()
             .map(|clip| clip.as_ref())
             .collect();
-        clips.iter().any(|clip| is_narration(clip, project, root))
+        // A script in the box is the other door: the run speaks it
+        // itself, so the Rust predicate answers the same word the Slint
+        // layer already lights the button on - the two layers must not
+        // disagree about what the button is for.
+        !self.script.trim().is_empty()
+            || clips.iter().any(|clip| is_narration(clip, project, root))
             || (clips.iter().all(|clip| !is_narration(clip, project, root))
                 && clips
                     .iter()
@@ -1426,16 +1431,6 @@ impl ForgePane {
                 log::warn!("forge: the run's session did not release: {error}");
             }
             studio.end_live_follow_back();
-            // The sibling stays for the retry, but the Director's hold on
-            // it does not: the handover opened it through the window's
-            // own server, and a session that outlives its Director
-            // leaves the sibling unopenable by hand until the retry
-            // succeeds or the app restarts.
-            if let Some(path) = self.auto.project.clone()
-                && let Err(error) = concat_mcp::backend::release_window_session(&path)
-            {
-                log::warn!("forge: the run's session did not release: {error}");
-            }
             return;
         }
         if code == 0 {
@@ -3698,6 +3693,35 @@ fn auto_director_prompt(source: &AutoEditSource, studio: &Studio) -> String {
          A critique from a model that cannot see is a guess wearing a score.\n\n"
             .to_owned()
     };
+    // The narration's own state, in the Director's words: a sibling
+    // that carries its takes hands them over placed (reconstructed clip
+    // for clip, mapped by voiceover-mapping.json), while a script-only
+    // sibling hands over a script and no voice at all - the Director
+    // speaks it first, exactly the way the Start prompt's script path
+    // teaches, and never a paragraph that claims narration that was
+    // never recorded.
+    let narration = if source.takes.is_empty() {
+        format!(
+            "THE PROJECT: open '{project}' (project_open). The narration does NOT exist \
+             yet: the sibling carries the script and no voice. Speak it FIRST - \
+             tts_generate with the script's sections (the skill's Phase 2), place the \
+             wavs on their own lane butt-joined in order, THEN run the pipeline around \
+             the take you just made. The script's own wording is authoritative.\n\n",
+            project = source.project
+        )
+    } else {
+        format!(
+            "THE PROJECT: open '{project}' (project_open). The narration is ALREADY on the \
+             timeline, reconstructed clip for clip with its own starts, in/out points, speed, \
+             volume and fades; voiceover-mapping.json maps each clip to its source. Do NOT \
+             re-import, re-place or otherwise retime the narration clips - with ONE \
+             exception: you MAY tighten measured dead air with removeSpans on the narration \
+             clips (ripple on), which the skill's own Phase 7 asks for. The WORDS must \
+             survive the tighten: never cut inside a word, and verify with emotion \
+             {{action:\"verify\"}} on the exported file before you claim success.\n\n",
+            project = source.project
+        )
+    };
     // The frame in numbers, said once at the top: the vocabulary below
     // says the shapes in words, and a Director handed a vertical reel
     // should never have to read the project to learn which number it is.
@@ -3768,14 +3792,7 @@ fn auto_director_prompt(source: &AutoEditSource, studio: &Studio) -> String {
          JSON, paths and reasons, never edits. YOU are the only writer: only this thread calls \
          edit_apply or project_save. If no subagent tool exists, parallelise \
          independent tool calls and keep every write sequential; do not pretend a fan-out.\n\n\
-         THE PROJECT: open '{project}' (project_open). The narration is ALREADY on the \
-         timeline, reconstructed clip for clip with its own starts, in/out points, speed, \
-         volume and fades; voiceover-mapping.json maps each clip to its source. Do NOT \
-         re-import, re-place or otherwise retime the narration clips - with ONE \
-         exception: you MAY tighten measured dead air with removeSpans on the narration \
-         clips (ripple on), which the skill's own Phase 7 asks for. The WORDS must \
-         survive the tighten: never cut inside a word, and verify with emotion \
-         {{action:\"verify\"}} on the exported file before you claim success.\n\n\
+         {narration}\
          {critic}\
          WHAT IS ALREADY DONE, AND WHAT IS NOT: the sibling exists and the narration is \
          placed; nothing has been MEASURED yet. The repair, the transcription, \
@@ -4062,7 +4079,7 @@ fn read_the_director_run(mut child: Child, kill: Arc<AtomicBool>) {
 /// words its own headings and tool calls carry. A handed-over AUTO EDIT
 /// has no runner to name its stage, so the pane reads the harness's
 /// output instead and advances only when a phase is actually named -
-/// the twenty-five headings the skill prints (1 through 25), which is
+/// the thirty headings the skill prints (1 through 30), which is
 /// the same sequence a Start Forge run walks.
 ///
 /// The words are the *fallback*: the skill numbers every heading, so the
@@ -4243,12 +4260,18 @@ fn director_phase(line: &str) -> Option<(usize, f32)> {
 /// Whether a failed or unaccepted AI Director run still has the exact
 /// sibling required for a safe retry. Never rebuild over a missing mapping
 /// or missing source take: acceptance would otherwise be unverifiable.
+/// A script-only run's takes are the wavs the Director itself paid to
+/// synthesise: they exist on the sibling, the mapping was written over
+/// them, and a retry that rebuilt a fresh sibling would orphan a voice
+/// already paid for - the same rule a carried-take retry stands on.
 fn director_retry_available(source: &AutoEditSource) -> bool {
-    !source.takes.is_empty()
+    let takes_readable = !source.takes.is_empty()
         && source
             .takes
             .iter()
-            .all(|take| std::path::Path::new(&take.take).is_file())
+            .all(|take| std::path::Path::new(&take.take).is_file());
+    let script_spoken = source.takes.is_empty() && source.script.is_some();
+    (takes_readable || script_spoken)
         && std::path::Path::new(&source.project)
             .join("concat.json")
             .is_file()

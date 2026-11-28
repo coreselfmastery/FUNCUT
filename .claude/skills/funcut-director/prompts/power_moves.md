@@ -1,6 +1,6 @@
 # The 100 power moves
 
-One hundred concrete moves across the 25 Director phases. They are a checklist, not a
+One hundred concrete moves across the 30 Director phases. They are a checklist, not a
 mandate: use the ones the story earns, and record the ones you deliberately
 leave out. "More effects" is not a power move; a move that answers the
 narration is.
@@ -35,7 +35,7 @@ narration is.
 12. **Payoff and CTA.** Land the promise, then make one ask; do not end on a
     second, weaker hook.
 
-## Voice and edit — phases 7, 8, 15 (13–18)
+## Voice and edit — phases 7, 8, 16 (13–18)
 
 13. **Measured word timing.** Cut and caption from the measured words, never
     interpolated segment times.
@@ -49,7 +49,7 @@ narration is.
 18. **Sentence-level pacing.** Match the cut length to the sentence, not to a
     fixed BPM; the voice is the clock.
 
-## Footage — phases 13, 14, 15 (19–26)
+## Footage — phases 14, 15, 16 (19–26)
 
 19. **Semantic B-roll.** Every shot answers its sentence; a pretty clip that
     answers nothing is a slot wasted.
@@ -68,7 +68,7 @@ narration is.
 26. **Licence triple.** Keep provider, id and url for every chosen clip; a
     monetized brief never shops an unlicensed index.
 
-## Motion — phases 11, 16 (27–34)
+## Motion — phases 11, 17 (27–34)
 
 27. **One motion system.** One type behaviour, one easing family, one
     transition logic; variety inside a system, not random presets.
@@ -87,7 +87,7 @@ narration is.
 34. **Motivated transitions.** A whip, mask or match cut must carry a change
     in place, time or argument; never decorate a straight cut.
 
-## Captions — phase 17 (35–38)
+## Captions — phase 18 (35–38)
 
 35. **Two-to-four word groups.** One breath or one thought per line; never a
     wall of transcript.

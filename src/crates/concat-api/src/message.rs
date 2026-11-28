@@ -495,8 +495,9 @@ pub enum Request {
         source: Option<String>,
     },
 
-    /// Searches the background-music library - 1,191 whole CC0 tracks
-    /// across both shelves, with titles, artists, categories and lengths -
+    /// Searches the background-music library - 1,191 whole tracks across
+    /// both shelves (FreePD CC0; the Lo-Fi shelf is MobyGratis,
+    /// non-commercial), with titles, artists, categories and lengths -
     /// and returns the best matches with everything a caller needs to pick
     /// one without hearing it: the artist, the grouping, the seconds, the
     /// fetch cost in bytes, whether it is already on this machine. Every

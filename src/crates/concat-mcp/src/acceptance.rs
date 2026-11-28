@@ -517,7 +517,7 @@ pub fn check(
     // one. The gate refuses with the missing phases named - the skill
     // runs its phases IN ORDER, so a gap is a phase skipped, not a
     // phase that ran quietly. A run with no phase record (the fixed
-    // AUTO EDIT spine) is not guessed about: its nineteen stages carry
+    // AUTO EDIT spine) is not guessed about: its twenty-two stages carry
     // their own receipts, and this gate says exactly that.
     gates.push(phase_gate(check.phases));
     let verdict = verdict_of(&gates);
@@ -554,7 +554,7 @@ pub fn check(
 /// thirty phases are proven by the numbered headings its own output
 /// printed - a phase that never appeared is a phase the run cannot prove
 /// it ran, named in the refusal. A run with no phase record is the fixed
-/// AUTO EDIT spine, whose nineteen stages carry their own receipts; its
+/// AUTO EDIT spine, whose twenty-two stages carry their own receipts; its
 /// gate skips with that reason, required by nobody.
 fn phase_gate(phases: Option<[bool; 30]>) -> GateRecord {
     match phases {
@@ -589,7 +589,7 @@ fn phase_gate(phases: Option<[bool; 30]>) -> GateRecord {
         None => GateRecord::new(
             "phases",
             GateStatus::Skipped,
-            "the run was the fixed AUTO EDIT spine, whose nineteen stages carry their \
+            "the run was the fixed AUTO EDIT spine, whose twenty-two stages carry their \
              own receipts - the director skill's phases are not its contract"
                 .to_owned(),
             false,
@@ -951,7 +951,7 @@ mod tests {
         assert_eq!(skipped.status, GateStatus::Skipped);
         assert!(!skipped.required, "a spine run is not held to the phases");
         assert!(
-            skipped.evidence.contains("nineteen stages"),
+            skipped.evidence.contains("twenty-two stages"),
             "{}",
             skipped.evidence
         );

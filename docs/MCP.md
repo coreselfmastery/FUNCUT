@@ -722,10 +722,12 @@ falls back to librosa when there is none.
 
 ### One call: AUTO EDIT
 
-`auto_edit` is the window's AUTO EDIT button as one MCP tool. It needs a
-project whose timeline already carries narration audio (an audio clip
-outside the project's `bgm/` folder); it does not generate a video from
-nothing. By default it edits a sibling copy named `<project> edit`, so
+`auto_edit` is the window's AUTO EDIT button as one MCP tool. It needs
+a project whose timeline carries narration audio (an audio clip outside
+the project's `bgm/` folder) - or a script, which the run speaks itself
+through `tts_generate` when no narration exists. A raw talking-head
+video with no separate narration audio is still the GUI handoff's work,
+and the headless tool refuses it and says so. By default it edits a sibling copy named `<project> edit`, so
 the source project is never overwritten, then runs the deterministic
 spine: preflight the transcriber (downloaded headlessly when the machine
 is cold, so the run fails fast with the model named instead of dying at
@@ -780,9 +782,11 @@ motion, captions and the B-roll query, and a plan-level `quality` report. See
 returned as an error outcome with the same state, so an agent can read
 the stage that stopped it instead of guessing.
 
-The fixed spine does not export: it leaves the finished, editable
-timeline. Call `export_start` with the returned `project` when the file
-is wanted. A talking-head video is still the GUI's AUTO EDIT path,
+The fixed spine renders its own export (`export/auto-edit.mp4`, waited
+to a terminal state and proven - a failed render fails the run) and
+leaves the finished, editable timeline beside it; a mix that misses the
+platform loudness target buys one measured normalize pass whose master
+(`auto-edit-platform.mp4`) lands beside the export. A talking-head video is still the GUI's AUTO EDIT path,
 because extracting its audio and rebuilding its picture is the handoff's
 work; the headless tool refuses a project with no narration audio and
 says so.

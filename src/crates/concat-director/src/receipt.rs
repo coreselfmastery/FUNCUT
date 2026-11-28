@@ -555,7 +555,7 @@ pub fn provenance_of(observed: &[(ToolCall, Value)]) -> Vec<AssetRecord> {
                     license,
                     author: None,
                     url: None,
-                    commercial_ok: commercial_ok.or(sha.is_some().then_some(true)),
+                    commercial_ok,
                 })
             }
             // The kept bed's own measured descriptor: an offline
@@ -2451,6 +2451,53 @@ mod tests {
         );
         assert_eq!(assets[0].license.as_deref(), Some("Apache-2.0 (Kokoro TTS)"));
         assert_eq!(assets[0].commercial_ok, Some(true));
+    }
+
+    /// A digest proves which bytes were sealed; it does not grant rights.
+    /// Unknown, defaulted, or absent policy terms must remain unknown in
+    /// the receipt so the publishing gate cannot mistake integrity for
+    /// commercial permission.
+    #[test]
+    fn an_unknown_or_missing_voice_license_is_not_commercial_permission() {
+        let policies = [
+            Some(json!({ "license": "unspecified" })),
+            Some(json!({ "license": "MPL-2.0" })),
+            None,
+        ];
+        for policy in policies {
+            let mut reply = json!({
+                "tool": "seal_voice",
+                "sealed": true,
+                "sha256": "0123456789abcdef",
+                "bytes": 12345,
+            });
+            if let Some(policy) = policy {
+                reply["policy"] = policy;
+            }
+            let observed = vec![(
+                ToolCall {
+                    tool: "sense_captions".to_owned(),
+                    arguments: json!({
+                        "action": "seal_voice",
+                        "audio": "/edits/Reel/audio/speech-x.wav",
+                    }),
+                },
+                reply,
+            )];
+            let assets = provenance_of(&observed);
+            assert_eq!(assets.len(), 1);
+            assert_eq!(assets[0].provider, "voice");
+            assert_eq!(assets[0].commercial_ok, None);
+            let receipt = AcceptanceReceipt::new(
+                "/edits/Reel",
+                "/edits/Reel/export/reel.mp4",
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            )
+            .with_assets(assets);
+            assert_eq!(receipt.unlicensed().len(), 1);
+        }
     }
 
     /// The kept bed's measured descriptor is the measurement under the

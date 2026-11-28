@@ -4822,7 +4822,7 @@ mod tests {
     /// The handed-over run's progress is read from the harness's own
     /// words, and only where a phase is actually named: a line about
     /// nothing in particular moves no bar, the ladder is the one the
-    /// skill really prints (1 through 25 - tested
+    /// skill really prints (1 through 30 - tested
     /// against the skill's own heading strings, not a paraphrase of
     /// them), and no phase - not the last - ever shows a finished bar,
     /// which only the accepted end of a run may do.
@@ -4836,8 +4836,8 @@ mod tests {
         assert_eq!(first, 0);
         assert!(at_first > 0.0 && at_first < 0.2);
 
-        // Every heading the skill prints maps to its own rung, 1 through 25.
-        for (number, index) in (1usize..=25).map(|number| (number, number - 1)) {
+        // Every heading the skill prints maps to its own rung, 1 through 30.
+        for (number, index) in (1usize..=30).map(|number| (number, number - 1)) {
             let heading = format!("Phase {number} — the skill's own heading");
             assert_eq!(
                 director_phase(&heading).map(|(at, _)| at),
@@ -4850,39 +4850,39 @@ mod tests {
         // and a number the ladder does not carry matches nothing.
         let (ten, _) = director_phase("Phase 10 — Storyboard and shot list").expect("phase ten");
         assert_eq!(ten, 9);
-        let (twenty, at_twenty) =
-            director_phase("Phase 25 — Delivery, customization and the wow bar")
+        let (master, at_master) =
+            director_phase("Phase 25 — The loudness master (a target is a wish; this is the")
                 .expect("phase twenty-five");
-        assert_eq!(twenty, 24);
-        assert!(at_twenty < 1.0 && at_twenty > 0.8);
+        assert_eq!(master, 24);
+        assert!(at_master < 1.0 && at_master > 0.8);
         assert_eq!(director_phase("Phase 99 — not on the ladder"), None);
 
         // The watch phase is where the Director reviews its own cut: the
         // tool name alone is enough to place it.
         let (review, _) = director_phase("craft_critique the sheet").expect("review");
-        assert_eq!(review, 20);
+        assert_eq!(review, 21);
 
         // A named phase advances; the one before it is behind it.
         let (place, early) =
-            director_phase("Phase 15 — Place (sequential, batched)").expect("phase fifteen");
-        assert_eq!(place, 14);
+            director_phase("Phase 16 — Place (sequential, batched)").expect("phase sixteen");
+        assert_eq!(place, 15);
         assert!(early > at_first);
 
-        // 16 is motion design, its own rung after Place.
-        let (motion, _) = director_phase("Phase 16 — Motion design").expect("phase sixteen");
-        assert_eq!(motion, 15);
+        // 17 is motion design, its own rung after Place.
+        let (motion, _) = director_phase("Phase 17 — Motion design").expect("phase seventeen");
+        assert_eq!(motion, 16);
 
         // The grade phase the skill requires is visible to the bar too.
-        let (grade, _) = director_phase("Phase 19 — Grade (required)").expect("phase nineteen");
-        assert_eq!(grade, 18);
+        let (grade, _) = director_phase("Phase 20 — Grade (required)").expect("phase twenty");
+        assert_eq!(grade, 19);
 
         // The final phase never completes the bar: 1.0 is the accepted
         // end's alone.
-        let (save, at_save) =
-            director_phase("Phase 23 — Save and hand off the timeline (no export).")
-                .expect("phase twenty-three");
-        assert_eq!(save, 22);
-        assert!(at_save < 1.0 && at_save > 0.8);
+        let (cover, at_cover) =
+            director_phase("Phase 29 — The cover and thumbnail pack")
+                .expect("phase twenty-nine");
+        assert_eq!(cover, 28);
+        assert!(at_cover < 1.0 && at_cover > 0.8);
     }
 
     /// One run at a time on the shared project: the Start is refused while

@@ -11310,6 +11310,15 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // The wav the job wrote, and the media id its import
                 // returned.
                 let mut wav = String::new();
+                // The butt-join cursor: where the next section lands, in
+                // the timeline's own seconds. It starts where the
+                // timeline already ends and advances by each placed
+                // section's own length - the log's view between
+                // placements is stale, so the cursor is the run's own
+                // arithmetic, not a re-read.
+                let mut cursor: f64 = 0.0;
+                let mut cursor_started = false;
+                let mut length = 0.0f64;
                 let mut media = String::new();
                 // The waits a job has drawn, bounded the way the export's
                 // own are.
@@ -11404,6 +11413,20 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 return None;
                             }
                             wav = output;
+                            // The waited status carries the wav's own
+                            // length beside its path: the butt-join's
+                            // arithmetic is this, not a re-read of a
+                            // stale view.
+                            length = log
+                                .last()
+                                .and_then(|reply| {
+                                    reply
+                                        .get("seconds")
+                                        .or_else(|| reply.get("length"))
+                                        .or_else(|| reply.get("duration"))
+                                        .and_then(Value::as_f64)
+                                })
+                                .unwrap_or(0.0);
                             phase = 2;
                             return Some(call("media_probe", json!({ "path": wav })));
                         }
@@ -11418,6 +11441,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             ));
                         }
                         3 => {
+                            if !cursor_started {
+                                cursor_started = true;
+                                cursor = timeline_end(log);
+                            }
                             let created = log
                                 .last()
                                 .and_then(|reply| reply.get("createdId").and_then(Value::as_str))
@@ -11441,7 +11468,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "path": script_voice_project,
                                     "mediaId": media,
                                     "trackId": lane,
-                                    "start": timeline_end(log),
+                                    "start": round3(cursor),
                                 }),
                             ));
                         }
@@ -11462,7 +11489,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "path": script_voice_project,
                                     "mediaId": media,
                                     "trackId": lane,
-                                    "start": timeline_end(log),
+                                    "start": round3(cursor),
                                 }),
                             ));
                         }
@@ -11481,6 +11508,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 return None;
                             }
                             at += 1;
+                            // The next section lands after this one: the
+                            // cursor advances by the placed section's own
+                            // measured length.
+                            cursor += length;
                             if at >= sections.len() {
                                 phase = 6;
                                 return Some(call(

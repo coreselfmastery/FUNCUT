@@ -20962,6 +20962,7 @@ mod tests {
             vec![
                 "audio-repair",
                 "transcribe",
+                "survey",
                 "understand",
                 "timeline",
                 "gather",
@@ -20971,7 +20972,8 @@ mod tests {
                 "sfx",
                 "preview",
                 "revise",
-                "watch"
+                "watch",
+                "deliver"
             ]
         );
         // The preflight, the plan and the verify are the warn-TOOLS
@@ -23597,12 +23599,14 @@ mod tests {
             .iter()
             .map(|(take, at, _, _)| (take.clone(), *at))
             .collect();
+        // retain preserves the original order: the other take's 5.0
+        // stood after the design take's 9.0 in the list all along.
         assert_eq!(
             moments,
             vec![
                 ("/take0.wav".to_owned(), 1.0),
-                ("/take1.wav".to_owned(), 5.0),
                 ("/take0.wav".to_owned(), 9.0),
+                ("/take1.wav".to_owned(), 5.0),
                 ("/take0.wav".to_owned(), 6.0),
             ]
         );
@@ -24500,6 +24504,22 @@ mod tests {
         let _ = (music.next)(&log).expect("the bed is imported");
         log.push(json!({ "mediaIds": ["m9"], "view": { "project": {} } }));
         let _ = (music.next)(&log).expect("the timeline is read");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
+            ]},
+            "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-one.mp3" }],
+        }));
+        // The listen first: the models are absent, so the duration-best
+        // bed is kept without a verdict and never asked again.
+        let listen = (music.next)(&log).expect("the bed is listened to");
+        assert_eq!(listen.tool, "sense_sound_model");
+        assert_eq!(listen.arguments["action"], "describe");
+        log.push(json!({
+            "tool": "describe", "ok": true, "action": "describe",
+            "sound": { "model": { "state": "absent" }, "soundSense": {} },
+        }));
+        let _ = (music.next)(&log).expect("the bed is read back after the listen");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
@@ -29480,6 +29500,16 @@ mod tests {
         // manifest `syncAt` that drifted is caught here, not heard.
         after.push(json!({ "mediaIds": ["m2"], "clipId": "clip-9",
                           "file": "/edits/Reel/audio/s1.ogg" }));
+        // The shape is read before the check: a passing one hands the
+        // placement over.
+        let described = (sfx.next)(&after).expect("the hit's own shape is read");
+        assert_eq!(described.tool, "sense_sound");
+        assert_eq!(described.arguments["action"], json!("describe_sound"));
+        after.push(json!({
+            "ok": true, "tool": "describe_sound", "path": "/edits/Reel/audio/s1.ogg",
+            "measured": { "silent": false, "role": "action_impact",
+                          "roles": { "action_impact": 0.6, "quick_transition": 0.12 } },
+        }));
         let check = (sfx.next)(&after).expect("the placement is checked");
         assert_eq!(check.tool, "sense_sound");
         assert_eq!(check.arguments["action"], json!("check_placement"));
@@ -29606,6 +29636,16 @@ mod tests {
         assert_eq!(add.tool, "sounds_add");
         assert_eq!(add.arguments["start"], json!(0.9));
         drift.push(json!({ "clipId": "clip-1", "file": "/edits/Reel/audio/hit-1.ogg" }));
+        // The file's own shape is read before the placement is paid for:
+        // a passing shape hands the placement to the check.
+        let described = (drift_sfx.next)(&drift).expect("the hit's own shape is read");
+        assert_eq!(described.tool, "sense_sound");
+        assert_eq!(described.arguments["action"], json!("describe_sound"));
+        drift.push(json!({
+            "ok": true, "tool": "describe_sound", "path": "/edits/Reel/audio/hit-1.ogg",
+            "measured": { "silent": false, "role": "action_impact",
+                          "roles": { "action_impact": 0.62, "quick_transition": 0.11 } },
+        }));
         let check = (drift_sfx.next)(&drift).expect("the placement is checked");
         assert_eq!(check.tool, "sense_sound");
         assert_eq!(check.arguments["intendedAt"], json!(1.0));
@@ -29653,6 +29693,17 @@ mod tests {
         let add2 = (wrong_sfx.next)(&wrong).expect("the second hit is placed");
         assert_eq!(add2.tool, "sounds_add");
         wrong.push(json!({ "clipId": "clip-2", "file": "/edits/Reel/audio/hit-2.ogg" }));
+        // The shape passes; the check's own verdict is what drops this
+        // one - the wrong-sound refusal is the placement's, not the
+        // shape's.
+        let described2 = (wrong_sfx.next)(&wrong).expect("the second hit's shape is read");
+        assert_eq!(described2.tool, "sense_sound");
+        assert_eq!(described2.arguments["action"], json!("describe_sound"));
+        wrong.push(json!({
+            "ok": true, "tool": "describe_sound", "path": "/edits/Reel/audio/hit-2.ogg",
+            "measured": { "silent": false, "role": "action_impact",
+                          "roles": { "action_impact": 0.58, "quick_transition": 0.13 } },
+        }));
         let check2 = (wrong_sfx.next)(&wrong).expect("the second placement is checked");
         assert_eq!(check2.tool, "sense_sound");
         wrong.push(json!({
@@ -29697,6 +29748,12 @@ mod tests {
         let add3 = (blind_sfx.next)(&blind).expect("the third hit is placed");
         assert_eq!(add3.tool, "sounds_add");
         blind.push(json!({ "clipId": "clip-3", "file": "/edits/Reel/audio/hit-3.ogg" }));
+        // A shape the door cannot answer is not a refusal: the
+        // placement stands on the check, exactly as before.
+        let described3 = (blind_sfx.next)(&blind).expect("the third hit's shape is asked");
+        assert_eq!(described3.tool, "sense_sound");
+        assert_eq!(described3.arguments["action"], json!("describe_sound"));
+        blind.push(json!({ "ok": false, "tool": "describe_sound", "error": "no ears" }));
         let check3 = (blind_sfx.next)(&blind).expect("the third placement is checked");
         assert_eq!(check3.tool, "sense_sound");
         blind.push(json!({ "ok": false, "error": "the sidecar could not decode it" }));
@@ -29794,6 +29851,16 @@ mod tests {
             "sounds_add"
         );
         log.push(json!({ "clipId": "clip-1", "file": "/edits/Reel/audio/hit-1.ogg" }));
+        // The shape passes; the check's wrong-sound verdict is what drops
+        // this hit.
+        let described = (sfx.next)(&log).expect("the first hit's shape is read");
+        assert_eq!(described.tool, "sense_sound");
+        assert_eq!(described.arguments["action"], json!("describe_sound"));
+        log.push(json!({
+            "ok": true, "tool": "describe_sound", "path": "/edits/Reel/audio/hit-1.ogg",
+            "measured": { "silent": false, "role": "action_impact",
+                          "roles": { "action_impact": 0.55, "quick_transition": 0.2 } },
+        }));
         let check = (sfx.next)(&log).expect("the first placement is checked");
         assert_eq!(check.tool, "sense_sound");
         assert_eq!(check.arguments["role"], json!("action_impact"));
@@ -29819,6 +29886,14 @@ mod tests {
             "sounds_add"
         );
         log.push(json!({ "clipId": "clip-2", "file": "/edits/Reel/audio/hit-2.ogg" }));
+        let reshaped = (sfx.next)(&log).expect("the replacement's shape is read");
+        assert_eq!(reshaped.tool, "sense_sound");
+        assert_eq!(reshaped.arguments["action"], json!("describe_sound"));
+        log.push(json!({
+            "ok": true, "tool": "describe_sound", "path": "/edits/Reel/audio/hit-2.ogg",
+            "measured": { "silent": false, "role": "quick_transition",
+                          "roles": { "quick_transition": 0.52, "action_impact": 0.31 } },
+        }));
         let replacement_check = (sfx.next)(&log).expect("the replacement is checked");
         assert_eq!(replacement_check.tool, "sense_sound");
         assert_eq!(
@@ -29937,6 +30012,16 @@ mod tests {
         assert_eq!(place.tool, "sounds_add");
         assert_eq!(place.arguments["id"], json!("hit-1"));
         log.push(json!({ "clipId": "clip-1", "file": "/edits/Reel/audio/hit-1.ogg" }));
+        // The shape is read before the check: a passing one hands the
+        // placement over.
+        let described = (sfx.next)(&log).expect("the hit's own shape is read");
+        assert_eq!(described.tool, "sense_sound");
+        assert_eq!(described.arguments["action"], json!("describe_sound"));
+        log.push(json!({
+            "ok": true, "tool": "describe_sound", "path": "/edits/Reel/audio/hit-1.ogg",
+            "measured": { "silent": false, "role": "action_impact",
+                          "roles": { "action_impact": 0.6, "quick_transition": 0.12 } },
+        }));
         let check = (sfx.next)(&log).expect("the placement is checked");
         assert_eq!(check.tool, "sense_sound");
         log.push(json!({ "ok": true, "issues": [], "measured": { "moveBy": 0.0 } }));
@@ -29956,7 +30041,18 @@ mod tests {
             { "id": "hit-2", "duration": 0.7, "syncAt": 0.1,
               "localPath": "/cache/hit-2.ogg" },
         ] }));
-        let direct = (sfx.next)(&log).expect("the ladder answers alone");
+        // A machine whose CLAP ear cannot hear still measures: the
+        // search's own cached candidates are ranked by their measured
+        // shape for the role, and the best fit is the hit placed.
+        let measured = (sfx.next)(&log).expect("the deaf machine still measures");
+        assert_eq!(measured.tool, "sense_sound");
+        assert_eq!(measured.arguments["action"], json!("rank_sounds"));
+        assert_eq!(measured.arguments["role"], json!("tension_build"));
+        log.push(json!({
+            "ok": true, "tool": "rank_sounds", "role": "tension_build",
+            "candidates": [{ "path": "/cache/hit-2.ogg", "fit": 0.58 }],
+        }));
+        let direct = (sfx.next)(&log).expect("the measured order answers");
         assert_eq!(direct.tool, "sounds_add");
         assert_eq!(direct.arguments["id"], json!("hit-2"));
     }
@@ -30062,6 +30158,19 @@ mod tests {
         log.push(json!({ "tool": "index", "ok": true,
                          "model": { "state": "ready" },
                          "out": "/cache/sound-model-index.json", "count": 2 }));
+        // The design is asked once, on the fresh index, before the first
+        // rank spends it: a design that carries no accents and no
+        // silence changes no peak, and the shopping stands on the ear.
+        let design = (sfx.next)(&log).expect("the design is asked before the rank");
+        assert_eq!(design.tool, "sense_sound_model");
+        assert_eq!(design.arguments["action"], json!("plan"));
+        assert_eq!(
+            design.arguments["index"],
+            json!("/cache/sound-model-index.json")
+        );
+        log.push(json!({ "tool": "plan", "ok": true,
+                         "model": { "state": "ready" },
+                         "accents": [], "silence": [] }));
         let rank = (sfx.next)(&log).expect("the ear is asked to rank");
         assert_eq!(rank.tool, "sense_sound_model");
         assert_eq!(rank.arguments["action"], json!("rank"));
@@ -30085,6 +30194,16 @@ mod tests {
         // it: the peak meets the moment the emphasis measured.
         assert_eq!(place.arguments["start"], json!(0.8));
         log.push(json!({ "clipId": "clip-1", "file": "/edits/Reel/audio/hit-2.ogg" }));
+        // The shape is read before the check: a passing one hands the
+        // placement over.
+        let described = (sfx.next)(&log).expect("the hit's own shape is read");
+        assert_eq!(described.tool, "sense_sound");
+        assert_eq!(described.arguments["action"], json!("describe_sound"));
+        log.push(json!({
+            "ok": true, "tool": "describe_sound", "path": "/edits/Reel/audio/hit-2.ogg",
+            "measured": { "silent": false, "role": "action_impact",
+                          "roles": { "action_impact": 0.6, "quick_transition": 0.12 } },
+        }));
         let check = (sfx.next)(&log).expect("the placement is checked");
         assert_eq!(check.tool, "sense_sound");
         log.push(json!({ "ok": true, "issues": [], "measured": { "moveBy": 0.0 } }));

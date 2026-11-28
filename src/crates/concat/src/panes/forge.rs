@@ -2818,7 +2818,7 @@ fn build_voiceover_sibling(
     };
     if voiced.is_empty()
         && talking_head.is_none()
-        && !script.is_some_and(|script| !script.trim().is_empty())
+        && script.is_none_or(|script| script.trim().is_empty())
     {
         return Err(t("forge.noVoiceover"));
     }
@@ -4230,7 +4230,7 @@ fn director_phase_stage(index: usize) -> String {
         10 => t("forge.directorPhaseMotion"),
         11 => t("forge.directorPhaseMotion"),
         // The local shelf and the gather are the picture's own work.
-        12 | 13 | 14 => t("forge.directorPhaseFootage"),
+        12..=14 => t("forge.directorPhaseFootage"),
         15 => t("forge.directorPhaseCut"),
         16 => t("forge.directorPhaseMotion"),
         17 => t("forge.directorPhaseCut"),
@@ -4243,7 +4243,7 @@ fn director_phase_stage(index: usize) -> String {
         24 => t("forge.directorPhaseAudio"),
         // The save, the acceptance, the delivery, the cover and the
         // rights record are the shipped thing's own stages.
-        25 | 26 | 27 | 28 | 29 => t("forge.directorPhaseExport"),
+        25..=29 => t("forge.directorPhaseExport"),
         _ => t("forge.directorPhaseExport"),
     }
 }

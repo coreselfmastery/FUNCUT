@@ -10531,6 +10531,10 @@ fn timeline_end(log: &[Value]) -> f64 {
 /// fan's per-take group and the script-voiced run's sequential queue
 /// are both this, so the two paths can never repair differently.
 fn repair_calls(take: &TakePaths) -> Vec<ToolCall> {
+    let call = |tool: &str, arguments: Value| ToolCall {
+        tool: tool.to_owned(),
+        arguments,
+    };
     vec![
         // The room before anything measures it: the verdict - broadcast,
         // clean, home, rough - with the floor, the SNR and the hum tones,
@@ -10601,6 +10605,10 @@ fn repair_calls(take: &TakePaths) -> Vec<ToolCall> {
 /// One take's transcription lane: the read, then the two waits that
 /// cover the transcriber's own budget.
 fn words_calls(take: &TakePaths) -> Vec<ToolCall> {
+    let call = |tool: &str, arguments: Value| ToolCall {
+        tool: tool.to_owned(),
+        arguments,
+    };
     vec![
         call("transcribe", json!({ "path": take.take })),
         call(

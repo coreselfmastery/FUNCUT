@@ -19025,7 +19025,7 @@ mod tests {
             export: "/edits/Scripted/export/auto-edit.mp4".to_owned(),
             sheet: "auto-edit-sheet.png".to_owned(),
             stock_provider: "pexels".to_owned(),
-            script: Some("First section.\\n\\nSecond section.".to_owned()),
+            script: Some("First section.\n\nSecond section.".to_owned()),
             orientation: None,
             frame_rate: None,
             monetized: false,

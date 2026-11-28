@@ -26,7 +26,17 @@ keeps a spoken sibling, and the counts every guarded document states
 are the tree's own again (twenty-two stages, thirty phases, eighty-three
 family readings). The spine tests are CI's, as always on this box; the
 Python gates (coverage `--require-button`, matrix, models) run green
-locally.
+locally. The audit's own second pass found three defects in the new
+code before CI could - the design merge's shadowed `peaks` (a compile
+error), the export machine's missing terminal advance (a derive that
+never answered None), and the `#[test]` attributes the new
+insertions had borrowed - all fixed with the music stage's
+structure/energy regression added. The AI path's gates hardened the
+same day: the handover refuses a dead transport, a read-only editor
+and an unserved surface before the sibling is paid for; the phase
+receipt matches whole words with tool-and-phrase evidence only; a
+tail-wide phase gap names the stale-skill remedy; and failed or
+cancelled Director runs write the report beside the edit.
 
 ## Addendum — 2026-11-27, the all-signals pass (PR #246)
 

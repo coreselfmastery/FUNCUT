@@ -1431,6 +1431,7 @@ impl ForgePane {
                 log::warn!("forge: the run's session did not release: {error}");
             }
             studio.end_live_follow_back();
+            write_director_failure_report(&self.auto.project, "cancelled", 0, &self.log);
             return;
         }
         if code == 0 {
@@ -1549,6 +1550,10 @@ impl ForgePane {
         {
             log::warn!("forge: the run's session did not release: {error}");
         }
+        // The failure is a record, not just a toast: the report beside
+        // the edit carries the exit code and the log's own tail, so a
+        // run that retried or was inspected later answers from disk.
+        write_director_failure_report(&self.auto.project, "failed", code, &self.log);
     }
 
     /// The measured check came back: the receipt decides whether the run
@@ -4366,6 +4371,54 @@ fn director_acceptance_fraction(accepted: bool) -> f32 {
 /// Whether the harness is wired to Concat and the skill is where it
 /// reads: `forge mcp get funcut` says the one, `forge commands` lists the
 /// other. Neither is a reason to fail: the buttons say what is missing.
+/// A Director run that never reached acceptance still happened: the
+/// report beside the edit carries its exit code and the log's own tail
+/// (the last lines the harness printed), the same disk answer a
+/// completed run's receipt gives. A write that fails is a warning the
+/// toast already covers - the run's outcome never rides on it.
+fn write_director_failure_report(
+    project: &Option<String>,
+    state: &str,
+    code: i32,
+    log: &[SharedString],
+) {
+    let Some(project) = project else {
+        return;
+    };
+    let tail: Vec<&str> = log
+        .iter()
+        .rev()
+        .take(25)
+        .map(|line| line.as_str())
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let report = serde_json::json!({
+        "schema": "funcut.auto-edit-report/1",
+        "state": {
+            "state": state,
+            "exitCode": code,
+        },
+        "director": {
+            "used": true,
+            "why": format!("the harness exited with code {code}"),
+            "logTail": tail,
+        },
+    });
+    let path = std::path::Path::new(project).join("auto-edit-report.json");
+    match serde_json::to_vec_pretty(&report) {
+        Ok(bytes) => {
+            if let Err(error) = std::fs::write(&path, bytes) {
+                log::warn!("forge: the failure report could not be written: {error}");
+            }
+        }
+        Err(error) => {
+            log::warn!("forge: the failure report could not be encoded: {error}");
+        }
+    }
+}
+
 fn director_skill_listed(code: i32, words: &str) -> bool {
     code == 0 && words.to_ascii_lowercase().contains("funcut-director")
 }

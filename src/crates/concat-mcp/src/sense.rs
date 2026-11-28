@@ -2256,11 +2256,17 @@ const SENSE_FAMILY_TOOLS: &[SenseFamilyTool] = &[
         // Text to audio: the three downloaded generators. The budget is
         // the longest of the three on a four-core laptop - a music bed is
         // a MusicGen decode with no cache, which is minutes, not seconds.
+        // `monetized` rides the row so the Director's own call can arm
+        // the licence gate the same call's schema documents: the flag
+        // can only tighten what the project's own brief says, never
+        // loosen it, and a row that dropped it left the gate armed by
+        // the brief file alone.
         tool: "generate",
         cmd: "soundmodel",
         base: 480,
         fields: &[
             "kind", "prompt", "seconds", "seed", "steps", "threads", "project", "models",
+            "monetized",
         ],
     },
     SenseFamilyTool {

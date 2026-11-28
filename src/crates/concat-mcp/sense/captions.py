@@ -170,9 +170,16 @@ def _evaluate_tts_quality(spec):
         fixes.append("emphasis needs SSML prosody marks or post EQ + level automation")
     verdict = ("alive" if score >= 80 and not cues else
                "workable" if score >= 60 else "robotic")
+    # A robotic verdict is a warning the run's own receipt lifts: the
+    # one-click spine asks this door for the take it just synthesised,
+    # and a flat read is a fact the outcome should carry, not one only
+    # an agent reading the log would ever find.
+    warnings = ([f"the spoken take reads {verdict}: "
+                 + "; ".join(cues[:3])] if verdict == "robotic" else None)
     return _ok(
         "evaluate_tts_quality",
         naturalness={"score": int(min(100, score)), "verdict": verdict},
+        warnings=warnings,
         measures={
             "f0MeanHz": round(f0_mean, 1) if f0_mean else None,
             "pitchRangeSemitones": round(range_semis, 1) if range_semis is not None else None,

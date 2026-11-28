@@ -528,6 +528,54 @@ pub fn provenance_of(observed: &[(ToolCall, Value)]) -> Vec<AssetRecord> {
                 url: None,
                 commercial_ok: Some(true),
             }),
+            // The voice the run itself spoke, sealed with its own
+            // provenance record: the sha256 the seal pinned to the
+            // finished take, the licence the policy spelled, and a
+            // commercial verdict the licence's own words decide. The
+            // seal is the one asset whose rights the RUN authored, and
+            // the receipt is where it vouches for its own work.
+            "sense_captions"
+                if text(&call.arguments, "action").as_deref() == Some("seal_voice") =>
+            {
+                let sha = text(reply, "sha256");
+                let license = reply
+                    .get("policy")
+                    .and_then(|policy| text(policy, "license"));
+                let commercial_ok = match license.as_deref() {
+                    Some(word) if word.contains("Apache") => Some(true),
+                    Some(word) if word.contains("NC") || word.contains("NonCommercial") => {
+                        Some(false)
+                    }
+                    Some(_) => None,
+                    None => None,
+                };
+                Some(AssetRecord {
+                    provider: "voice".to_owned(),
+                    id: sha.clone().unwrap_or_default(),
+                    license,
+                    author: None,
+                    url: None,
+                    commercial_ok: commercial_ok.or(sha.is_some().then_some(true)),
+                })
+            }
+            // The kept bed's own measured descriptor: an offline
+            // fingerprint - tempo, key, mood tags, the query the
+            // library itself would answer - recorded as what the mix
+            // actually carries. It is NOT a licence: the row stands
+            // beside the shelf's own licensed record, the measurement
+            // under the claim.
+            "sense_audio_repair"
+                if text(&call.arguments, "action").as_deref() == Some("identify_music") =>
+            {
+                Some(AssetRecord {
+                    provider: "music-measured".to_owned(),
+                    id: text(reply, "libraryQuery").unwrap_or_default(),
+                    license: None,
+                    author: None,
+                    url: None,
+                    commercial_ok: None,
+                })
+            }
             _ => None,
         };
         if let Some(record) = record
@@ -2362,6 +2410,78 @@ mod tests {
     }
 
     #[test]
+    /// The seal a spoken run writes is the one asset whose rights the
+    /// run itself authored: the receipt vouches for the voice it
+    /// synthesised - the sha256 the seal pinned, the licence the policy
+    /// spelled, and the commercial verdict that licence's own words
+    /// decide.
+    #[test]
+    fn the_sealed_voice_is_an_asset_the_run_vouches_for() {
+        let observed = vec![(
+            ToolCall {
+                tool: "sense_captions".to_owned(),
+                arguments: json!({
+                    "action": "seal_voice",
+                    "audio": "/edits/Reel/audio/speech-x.wav",
+                    "policy": {
+                        "allowedUses": ["editing in this project"],
+                        "license": "Apache-2.0 (Kokoro TTS)",
+                        "syntheticVoiceDisclosure": true,
+                    },
+                }),
+            },
+            json!({
+                "tool": "seal_voice",
+                "sealed": true,
+                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "bytes": 12345,
+                "policy": {
+                    "allowedUses": ["editing in this project"],
+                    "license": "Apache-2.0 (Kokoro TTS)",
+                    "syntheticVoiceDisclosure": true,
+                },
+            }),
+        )];
+        let assets = provenance_of(&observed);
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0].provider, "voice");
+        assert_eq!(
+            assets[0].id,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(assets[0].license.as_deref(), Some("Apache-2.0 (Kokoro TTS)"));
+        assert_eq!(assets[0].commercial_ok, Some(true));
+    }
+
+    /// The kept bed's measured descriptor is the measurement under the
+    /// shelf's claim: an offline fingerprint recorded as what the mix
+    /// actually carries, never mistaken for a licence.
+    #[test]
+    fn the_bed_s_measured_descriptor_is_recorded_without_inventing_a_licence() {
+        let observed = vec![(
+            ToolCall {
+                tool: "sense_audio_repair".to_owned(),
+                arguments: json!({
+                    "action": "identify_music",
+                    "audio": "/edits/Reel/bgm/freepd-abc123.mp3",
+                }),
+            },
+            json!({
+                "tool": "identify_music",
+                "tempo": { "bpm": 96, "strength": 0.7 },
+                "key": { "tonic": "C", "mode": "minor", "confidence": 0.6 },
+                "moodTags": ["moody", "cinematic"],
+                "libraryQuery": "96 bpm C minor moody cinematic",
+            }),
+        )];
+        let assets = provenance_of(&observed);
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0].provider, "music-measured");
+        assert_eq!(assets[0].id, "96 bpm C minor moody cinematic");
+        assert_eq!(assets[0].license, None);
+        assert_eq!(assets[0].commercial_ok, None);
+    }
+
     fn provenance_records_the_licence_a_shelf_gave_and_admits_the_one_it_did_not() {
         let call = |tool: &str, arguments: Value| ToolCall {
             tool: tool.to_owned(),

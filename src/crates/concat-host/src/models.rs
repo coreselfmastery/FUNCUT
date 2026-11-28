@@ -224,7 +224,7 @@ fn sources_for(
         SourcePreference::Custom => custom.iter().cloned().for_each(&mut push),
     }
     if !upstream_is_home {
-        push(github);
+        push(github.clone());
     }
     hugging_face.iter().cloned().for_each(&mut push);
     push(upstream.to_owned());

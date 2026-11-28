@@ -1212,6 +1212,7 @@ dependencies = [
  "concat-core",
  "concat-effects",
  "concat-host",
+ "concat-mcp",
  "concat-media",
  "concat-render",
  "concat-server",

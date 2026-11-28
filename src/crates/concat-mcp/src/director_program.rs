@@ -11781,9 +11781,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // butt-joined; a zero-length cursor would
                             // stack every section at the same instant.
                             if length <= 0.0 {
-                                let Some(duration) = log.last().and_then(probed_wav_duration) else {
-                                    return None;
-                                };
+                                let duration = log.last().and_then(probed_wav_duration)?;
                                 length = duration;
                             }
                             // The wav probed - a file the reader cannot
@@ -18307,33 +18305,32 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 // peaks that would break a held breath,
                                 // and its designed moments ride after
                                 // the measured ones.
-                                if !designed {
-                                    if let Some((beats, arc, duration, voice_lufs, design_take)) =
+                                if !designed
+                                    && let Some((beats, arc, duration, voice_lufs, design_take)) =
                                         sfx_design_pieces(log, &sfx_source)
-                                    {
-                                        designed = true;
-                                        pending = Some(SfxPending::Design {
-                                            design_take,
-                                            at,
-                                            gain_db,
-                                            queries,
-                                            tried,
-                                            query,
-                                            context: context.clone(),
-                                            hits,
-                                        });
-                                        return Some(call(
-                                            "sense_sound_model",
-                                            json!({
-                                                "action": "plan",
-                                                "index": index,
-                                                "beats": beats,
-                                                "arc": arc,
-                                                "durationSec": duration,
-                                                "voiceLufs": voice_lufs,
-                                            }),
-                                        ));
-                                    }
+                                {
+                                    designed = true;
+                                    pending = Some(SfxPending::Design {
+                                        design_take,
+                                        at,
+                                        gain_db,
+                                        queries,
+                                        tried,
+                                        query,
+                                        context: context.clone(),
+                                        hits,
+                                    });
+                                    return Some(call(
+                                        "sense_sound_model",
+                                        json!({
+                                            "action": "plan",
+                                            "index": index,
+                                            "beats": beats,
+                                            "arc": arc,
+                                            "durationSec": duration,
+                                            "voiceLufs": voice_lufs,
+                                        }),
+                                    ));
                                 }
                                 pending = Some(SfxPending::Ranked {
                                     at,
@@ -20304,7 +20301,8 @@ mod tests {
         };
         let timeline = json!({ "timeline": { "clips": [] }, "media": [] });
 
-        let first = (script_voice.next)(&[timeline.clone()]).expect("the hook is spoken");
+        let first =
+            (script_voice.next)(std::slice::from_ref(&timeline)).expect("the hook is spoken");
         assert_eq!(first.tool, "tts_generate");
         let wait = (script_voice.next)(&[
             timeline.clone(),
@@ -20747,7 +20745,7 @@ mod tests {
             let started = json!({ "job": job, "path": path, "output": "" });
             let done = json!({ "job": job, "path": path, "state": "done" });
             monetized_log.extend([started, done]);
-            let ask = super::preflight(&monetized_log, true).expect(what);
+            let ask = super::preflight(&monetized_log, true, false).expect(what);
             assert!(
                 ask.tool == "models_download" || ask.tool == "local_vlm",
                 "the monetized queue holds only downloads and the eye: {ask:?}"
@@ -20756,7 +20754,7 @@ mod tests {
         let eye = json!({ "ok": true, "setup": true, "reused": true });
         monetized_log.push(eye);
         assert!(
-            super::preflight(&monetized_log, true).is_none(),
+            super::preflight(&monetized_log, true, false).is_none(),
             "the monetized setup queue ends without ever naming the bed"
         );
     }
@@ -24448,12 +24446,6 @@ mod tests {
         assert_eq!(duck_for(None), Some(read_duck));
     }
 
-    /// The bed is listened to before it is kept: a candidate the YAMNet
-    /// door measures as something other than music comes off the lane and
-    /// the next candidate imports - the shelf's title and duration said
-    /// one thing, the file itself said another. A bed that IS music and
-    /// carries the asked-for mood stays.
-    #[test]
     /// The kept bed's structure is the trim's own landing surface and
     /// its measured energy is the level gate's last word: a cut that
     /// ends between two bars keeps the whole bar the structure measured
@@ -24573,6 +24565,12 @@ mod tests {
         assert_eq!(level.arguments["baseDb"], -21.5);
     }
 
+    /// The bed is listened to before it is kept: a candidate the YAMNet
+    /// door measures as something other than music comes off the lane and
+    /// the next candidate imports - the shelf's title and duration said
+    /// one thing, the file itself said another. A bed that IS music and
+    /// carries the asked-for mood stays.
+    #[test]
     fn a_bed_that_is_not_music_gives_the_next_candidate_its_turn() {
         let take = "/edits/Reel/voiceover/take-000-a.wav";
         let source = AutoEditProgramSource {

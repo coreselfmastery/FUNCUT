@@ -1178,7 +1178,7 @@ impl ForgePane {
             // A script in the box is narration enough: the sibling is
             // built empty of takes, and the spine's script-voice stage
             // speaks the words into it.
-            script.as_deref().filter(|script| !script.trim().is_empty()),
+            (!script.trim().is_empty()).then_some(script.as_str()),
         );
         let (_, auto) = match built {
             Ok(built) => built,
@@ -5125,6 +5125,50 @@ mod tests {
         // one that may not spend the non-commercial beds, so the default
         // never reaches for material it may not use.
         assert!(auto.monetized);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A script alone is enough to create the AUTO EDIT sibling: the
+    /// ScriptVoice stage will synthesize its first take, so the handoff
+    /// must not reject an otherwise empty project before that stage runs.
+    #[test]
+    fn a_script_can_start_an_auto_edit_without_a_recorded_take() {
+        use concat_project::model::{Project, VideoSettings};
+
+        let dir = std::env::temp_dir().join(format!(
+            "funcut-script-only-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let source_root = dir.join("Narration");
+        std::fs::create_dir_all(&source_root).unwrap();
+        let source = Project::with_video(VideoSettings::default());
+
+        let (built, auto) = super::build_voiceover_sibling(
+            &source,
+            &source_root,
+            true,
+            None,
+            Some("A script with no recorded narration."),
+        )
+        .unwrap();
+
+        assert!(built.segments.is_empty());
+        let auto = auto.expect("the script-only AUTO EDIT sibling");
+        assert!(auto.takes.is_empty());
+        assert!(auto.placements.is_empty());
+        assert!(std::path::Path::new(&auto.project).join("export").is_dir());
+        let document = std::fs::read_to_string(
+            std::path::Path::new(&auto.project).join("concat.json"),
+        )
+        .unwrap();
+        let sibling = concat_project::doc::from_document(
+            &serde_json::from_str::<serde_json::Value>(&document).unwrap(),
+        )
+        .unwrap();
+        assert!(sibling.media.is_empty());
+        assert!(sibling.active().clips.is_empty());
 
         std::fs::remove_dir_all(&dir).ok();
     }

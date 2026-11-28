@@ -29,11 +29,16 @@ version string inside the app still reads `0.2.8`.
 ## The setup-first spine
 
 A cold machine no longer meets a missing model three stages in. The
-run's preflight downloads every registry model in one job -
-`models_download` with kind `all`, waited on with `analysis_wait`,
-already-present rows skipped - before the first stage runs. The vision
-critic's weights are part of that job now (see below), so the one call
-a cold machine makes covers everything the edit spends.
+run's preflight walks the sets its own spine spends - the
+transcriber, the ears' sound set, the visual picture set, the accents'
+two SFX sets, the written bed's set where the licence allows it, the
+speaking voice's own model on a script-only run, and the critic's eye
+last - each a `models_download` job waited on with `analysis_wait`,
+already-present rows skipped, before the first stage runs. The vision
+critic's weights are a model set behind the same registry job (see
+below), so a cold machine's one setup covers everything the edit
+spends; `models_download` with kind `all` remains the one-call way a
+person fetches the whole shelf at once.
 
 The spine itself is twenty-two registered stages - Preflight,
 HandoffVoiceover, ScriptVoice, AudioRepair, Transcribe, VoiceSignals,

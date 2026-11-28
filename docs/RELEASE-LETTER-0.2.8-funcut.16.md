@@ -188,7 +188,11 @@ compares them.
 - 2,418 tests in the workspace (up from 2,325 at `.15`)
 - 76 non-voice readings accounted for, 67 asked by the spine, 9
   reasoned exclusions; 71 exact voice readings across 14 families
-- 19 registered execution stages; 25 Director phases, now receipted
+- 22 registered execution stages; 30 Director phases, now receipted - the
+  script speaks itself when no narration exists, the take is surveyed for
+  dead air and scene cuts before anything is cut, the run delivers a cover
+  beside its export, and the gather shops the project's own bin before any
+  network shelf
 - Sound placements land on the measured peak (`syncOffset` for
   generated files), not the declared `syncAt`; the bundled library's
   declared-table inaccuracies stay documented in `AUDIO_LIBRARY.md`

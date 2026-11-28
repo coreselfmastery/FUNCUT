@@ -239,15 +239,15 @@ Full manual: [`docs/MOTION.md`](docs/MOTION.md).
 
 ### AUTO EDIT
 
-The Forge page starts a whole faceless video with one click. The fixed spine is 19 stages:
+The Forge page starts a whole faceless video with one click. The fixed spine is 22 stages:
 
-`Preflight`, `HandoffVoiceover`, `AudioRepair`, `Transcribe`, `VoiceSignals`, `Understand`, `Plan`, `Timeline`, `Gather`, `Captions`, `Motion`, `Music`, `Sfx`, `Preview`, `Revise`, `TimelineReady`, `Export` (optional), `Verify`, `Watch`.
+`Preflight`, `HandoffVoiceover`, `ScriptVoice`, `AudioRepair`, `Transcribe`, `VoiceSignals`, `Survey`, `Understand`, `Plan`, `Timeline`, `Gather`, `Captions`, `Motion`, `Music`, `Sfx`, `Preview`, `Revise`, `TimelineReady`, `Export` (optional), `Verify`, `Watch`, `Deliver`.
 
-It copies the project to a sibling by default, writes a stage receipt and report, and leaves an editable timeline. It does not export by default; call `export_start` for the file.
+It copies the project to a sibling by default, writes a stage receipt and report, and leaves an editable timeline. It does not export by default; call `export_start` for the file. A project with no narration but a script speaks the script itself (`ScriptVoice`), and the gather shops three shelves in the order the material is owned: the project's own bin, the keyless OpenVid library (research licence), and the licensed live shelves.
 
 ### Director, maestro, clip-skills
 
-- [`funcut-director`](.claude/skills/funcut-director/SKILL.md) — a **25-phase** measured pipeline from script or voiceover to finished video.
+- [`funcut-director`](.claude/skills/funcut-director/SKILL.md) — a **30-phase** measured pipeline from script or voiceover to finished video.
 - [`maestro`](docs/MAESTRO.md) — 28 reference modules over 10 corpora, 157 shot cards; design, motion and film judgment.
 - [`clip-skills`](docs/CLIPSKILLS.md) — editing craft: where to cut, audio spine, B-roll matching, pacing, grading, voice processing, export numbers.
 - [`Forge`](docs/forge/FORGE.md) — the harness that drives a director run with any vision-capable model.

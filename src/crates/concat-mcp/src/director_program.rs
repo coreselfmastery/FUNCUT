@@ -10764,7 +10764,7 @@ fn gcd(a: i64, b: i64) -> i64 {
 /// can never be read is disk spent for nothing. A `models_download`
 /// call with `kind: "all"` downloads the whole shelf for whoever wants
 /// everything at once.
-fn preflight(log: &[Value], monetized: bool) -> Option<ToolCall> {
+fn preflight(log: &[Value], monetized: bool, speaks: bool) -> Option<ToolCall> {
     let call = |tool: &str, arguments: Value| ToolCall {
         tool: tool.to_owned(),
         arguments,
@@ -10810,6 +10810,22 @@ fn preflight(log: &[Value], monetized: bool) -> Option<ToolCall> {
         queue.insert(
             queue.len() - 1,
             ("models_download", json!({ "kind": "sound", "id": "bgm" })),
+        );
+    }
+    // The voice a script-only run speaks with: the speaking stage asks
+    // the default Kokoro bundle by name and the speech engine refuses
+    // to run without it on disk, so a cold machine that never queued it
+    // walked the whole preflight only to die at the first section -
+    // the exact late failure this stage exists to prevent. A run that
+    // carries its own takes never synthesises a voice, so the 126 MiB
+    // lands only where the run will read it.
+    if speaks {
+        queue.insert(
+            queue.len() - 1,
+            (
+                "models_download",
+                json!({ "kind": "tts", "id": "kokoro-int8-multi-lang-v1_0" }),
+            ),
         );
     }
     // The download items, in queue order - the VLM starts no job.
@@ -11248,10 +11264,17 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //    ever be read, and the setup stage is where that refusal saves
     //    the download instead of the disk paying for it.
     let preflight_monetized = source.monetized;
+    // The same word the speaking stage answers: a run with no take and
+    // a script that says something will speak, and the voice it speaks
+    // with is the preflight's own material.
+    let preflight_speaks = takes.is_empty()
+        && script
+            .as_deref()
+            .is_some_and(|text| text.split("\n\n").any(|section| !section.trim().is_empty()));
     steps.push(
         DerivedStep::react(
             Stage::Preflight,
-            Box::new(move |log| preflight(log, preflight_monetized)),
+            Box::new(move |log| preflight(log, preflight_monetized, preflight_speaks)),
         )
         // Warn-tools, for the critic's eye alone: a local VLM whose
         // setup refuses (no network for its half-gigabyte, a binary
@@ -11325,8 +11348,23 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     let script_voice_script = source.script.clone();
     let script_voice_project = project.clone();
     let script_voice_carried = !takes.is_empty();
-    steps.push(
-        DerivedStep::react(
+    // Whether the stage will speak at all, known where the step is
+    // built: the gate below is the speaking stage's own contract, and a
+    // skipped stage that carries a gate is a run failing over work it
+    // never asked for - the runner reads an unanswered gate as the
+    // stage's failure, so a narrated project would die inside a stage
+    // whose honest answer was "nothing to do". The gate rides only the
+    // stage that speaks; the skip path answers nothing and completes.
+    let script_voice_speaks = !script_voice_carried
+        && script_voice_script
+            .as_deref()
+            .is_some_and(|script| {
+                script
+                    .split("\n\n")
+                    .any(|section| !section.trim().is_empty())
+            });
+    steps.push({
+        let step = DerivedStep::react(
             Stage::ScriptVoice,
             Box::new({
                 // The state machine's own position: which ask the stage
@@ -11436,10 +11474,16 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 .and_then(|reply| reply.get("output").and_then(Value::as_str))
                                 .unwrap_or_default()
                                 .to_owned();
-                            if state != "done" || output.is_empty() {
-                                // A job that ended without its wav is a
-                                // script the run cannot speak: the stage
-                                // ends, and its gate below names it.
+                            // A job still not done is the gate's own
+                            // failure - its last wait names a state the
+                            // gate refuses. A job that IS done but wrote
+                            // no wav walks on with an empty path on
+                            // purpose: the probe below cannot open it, the
+                            // tool answers an error, and the stage fails
+                            // over the job that claimed done without
+                            // delivering - instead of completing silently
+                            // over a take that was never placed.
+                            if state != "done" {
                                 return None;
                             }
                             // SpeechGenerate serializes SpeakResult into
@@ -11584,17 +11628,22 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     }
                 }
             }),
-        )
+        );
         // A script the run could not speak is a run with no voiceover:
         // the honest failure, not a silent edit over nothing. The gate
-        // holds the speaking job to its own done state.
-        .gate(ReplyGate::Word {
-            field: "state",
-            equals: "done",
-            what: "the script's voice never finished speaking: the tts job did not reach its done state",
-        })
-        .into(),
-    );
+        // holds the speaking job to its own done state - attached only
+        // where the stage speaks, per the rule above.
+        if script_voice_speaks {
+            step.gate(ReplyGate::Word {
+                field: "state",
+                equals: "done",
+                what: "the script's voice never finished speaking: the tts job did not reach its done state",
+            })
+            .into()
+        } else {
+            step.into()
+        }
+    });
     // 3. The repair, per distinct take, on its own lane: measured first,
     //    then only the chain the measurements ordered. The old spine ran
     //    the same generic clean on every take - a hum paid for a
@@ -18821,6 +18870,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             let voice = voice_reads(log, &deliver_takes);
                             let candidates = thumbnail_candidates(&voice, latest_view(log));
                             if candidates.is_empty() {
+                                // No moment measured worth a cover: the
+                                // save this phase owes is the one phase 1
+                                // makes - skip straight to it rather than
+                                // saving twice over the same project.
+                                phase = 2;
                                 Some(call("project_save", json!({ "path": deliver_project })))
                             } else {
                                 let (width, height) = frame_dimensions(latest_view(log));
@@ -19188,6 +19242,21 @@ mod tests {
             .filter(|step| step.stage() == Stage::ScriptVoice)
             .collect();
         assert_eq!(spoken.len(), 1, "the script's stage is one step");
+        // The gate is the speaking stage's own contract: attached only
+        // where the stage speaks. A narrated source's ScriptVoice step
+        // carries NO gate - the runner reads an unanswered gate as the
+        // stage's failure, so a skipped stage with a gate is a run that
+        // fails over work it never asked for, on every project that
+        // already carries its narration.
+        assert_eq!(
+            spoken[0].gates(),
+            vec![ReplyGate::Word {
+                field: "state",
+                equals: "done",
+                what: "the script's voice never finished speaking: the tts job did not reach its done state",
+            }],
+            "the speaking stage's job is held to its done state"
+        );
         // The first ask on an empty log: the first section, urgent - the
         // hook. The DerivedStep's shape is private; the proof is the
         // stage's presence in the program with its gate, which the order
@@ -19213,6 +19282,22 @@ mod tests {
         assert!(
             !narrated_source.takes.is_empty(),
             "the narrated source carries its take"
+        );
+        // The narrated program's ScriptVoice step: no gate at all. A
+        // skipped stage whose gate no reply answers is the runner's
+        // definition of a failed stage, so the gate may not ride a stage
+        // whose honest answer is "nothing to do" - this was the run-
+        // breaker on every narrated project the branch introduced and
+        // the regression this test holds closed.
+        let narrated_program = auto_edit_program(&narrated_source);
+        let narrated_step = narrated_program
+            .steps
+            .iter()
+            .find(|step| step.stage() == Stage::ScriptVoice)
+            .expect("the narrated program still carries the stage");
+        assert!(
+            narrated_step.gates().is_empty(),
+            "a narrated run's script-voice stage carries no gate: it never speaks"
         );
     }
 
@@ -19359,7 +19444,7 @@ mod tests {
         // library, bed generator included - through a local eye so the
         // call sites below read the way the queue does: one log, one
         // answer at a time.
-        let preflight = |log: &[Value]| super::preflight(log, false);
+        let preflight = |log: &[Value]| super::preflight(log, false, false);
 
         // Nothing asked yet: the transcriber itself, headlessly.
         let ask = preflight(&[]).expect("the first call");
@@ -19730,7 +19815,12 @@ mod tests {
         // offset its blocker, a muffled take a presence lift instead of
         // the denoise that would deepen it - and the room's tail last,
         // measured on the take the timeline will actually play.
-        let ProgramStep::Fanned(repair) = &program.steps[2] else {
+        let repair_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::AudioRepair)
+            .expect("the program has an audio-repair stage");
+        let ProgramStep::Fanned(repair) = &program.steps[repair_at] else {
             panic!("the repair is fanned");
         };
         assert_eq!(repair.groups.len(), 2, "one lane per take");
@@ -19775,7 +19865,12 @@ mod tests {
 
         // The transcription is fanned too: both takes transcribe at the
         // same time, each lane waiting on its own file.
-        let ProgramStep::Fanned(words) = &program.steps[3] else {
+        let words_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::Transcribe)
+            .expect("the program has a transcribe stage");
+        let ProgramStep::Fanned(words) = &program.steps[words_at] else {
             panic!("the transcription is fanned");
         };
         assert_eq!(words.groups.len(), 2);
@@ -19794,10 +19889,28 @@ mod tests {
         // keyed by the stage, so a second step sharing `Stage::Timeline`
         // was skipped the moment the first completed and the run never
         // graded.
-        for at in [6usize, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19] {
+        for stage in [
+            Stage::Timeline,
+            Stage::Gather,
+            Stage::Captions,
+            Stage::Motion,
+            Stage::Music,
+            Stage::Sfx,
+            Stage::Preview,
+            Stage::Revise,
+            Stage::Verify,
+            Stage::Watch,
+            Stage::Export,
+            Stage::Deliver,
+        ] {
+            let at = program
+                .steps
+                .iter()
+                .position(|step| step.stage() == stage)
+                .unwrap_or_else(|| panic!("the program has a {stage:?} stage"));
             assert!(
                 matches!(program.steps[at], ProgramStep::Derived(_)),
-                "step {at} is derived"
+                "the {stage:?} step is derived"
             );
         }
 
@@ -19805,28 +19918,43 @@ mod tests {
         // verify checks collisions and repairs the picture coverage, and
         // the final watch reviews the open project - the export that
         // follows renders the MP4 the run keeps as its own.
-        let ready = program.steps[16].as_static();
+        let ready_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::TimelineReady)
+            .expect("the program has a timeline-ready stage");
+        let ready = program.steps[ready_at].as_static();
         assert_eq!(ready.calls[0].tool, "project_save");
         assert_eq!(ready.calls[0].arguments["path"], source.project.as_str());
         assert_eq!(ready.calls[1].tool, "timeline_read");
         assert_eq!(ready.calls[1].arguments["path"], source.project.as_str());
         // The verify is derived now - the coverage repair reads the view
         // the run has - and its lane gate is as hard as it ever was.
-        assert!(matches!(program.steps[17], ProgramStep::Derived(_)));
+        let verify_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::Verify)
+            .expect("the program has a verify stage");
+        assert!(matches!(program.steps[verify_at], ProgramStep::Derived(_)));
         assert_eq!(
-            program.steps[17].gates(),
+            program.steps[verify_at].gates(),
             vec![ReplyGate::True {
                 field: "clean",
                 what: "clips share a lane on the saved timeline",
             }]
         );
-        assert!(matches!(program.steps[18], ProgramStep::Derived(_)));
+        let watch_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::Watch)
+            .expect("the program has a watch stage");
+        assert!(matches!(program.steps[watch_at], ProgramStep::Derived(_)));
         // The transcription's own done gate: a wait that gives up with
         // "still running" used to complete the stage over a transcript
         // that never arrived, and every word-derived stage downstream
         // silently shipped defaults.
         assert_eq!(
-            program.steps[3].gates(),
+            program.steps[words_at].gates(),
             vec![ReplyGate::Word {
                 field: "state",
                 equals: "done",
@@ -19834,7 +19962,7 @@ mod tests {
             }]
         );
         assert_eq!(
-            program.steps[18].gates(),
+            program.steps[watch_at].gates(),
             vec![ReplyGate::AtLeast {
                 field: "overall",
                 minimum: 7.0,
@@ -19845,9 +19973,14 @@ mod tests {
         // `done` - the render's, and the transcript its words are
         // verified against - or the run fails honestly instead of
         // shipping a project with the file quietly missing.
-        assert!(matches!(program.steps[19], ProgramStep::Derived(_)));
+        let export_gate_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::Export)
+            .expect("the program has an export stage");
+        assert!(matches!(program.steps[export_gate_at], ProgramStep::Derived(_)));
         assert_eq!(
-            program.steps[19].gates(),
+            program.steps[export_gate_at].gates(),
             vec![ReplyGate::Word {
                 field: "state",
                 equals: "done",
@@ -19857,8 +19990,13 @@ mod tests {
         );
         // The plan's own gate: its structure is refused before a single
         // edit lands, not warned about after the fact.
+        let plan_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::Plan)
+            .expect("the program has a plan stage");
         assert_eq!(
-            program.steps[7].gates(),
+            program.steps[plan_at].gates(),
             vec![ReplyGate::True {
                 field: "valid",
                 what: "the plan the run wrote did not validate",
@@ -19868,7 +20006,12 @@ mod tests {
         // beside the two transcription steps, the plan, verify, watch and
         // export ones.
         for (at, step) in program.steps.iter().enumerate() {
-            if at != 0 && at != 3 && at != 4 && at != 7 && at != 17 && at != 18 && at != 19 {
+            let gated = matches!(
+                step.stage(),
+                Stage::Preflight | Stage::Transcribe | Stage::Plan | Stage::Verify | Stage::Watch
+                    | Stage::Export
+            );
+            if !gated {
                 assert!(step.gates().is_empty(), "step {at} gates its replies");
             }
         }
@@ -26020,8 +26163,13 @@ mod tests {
         })];
         // No script: the transcript's own words are the lines.
         let mut program = auto_edit_program(&build(None));
-        let ProgramStep::Derived(signals) = &mut program.steps[5] else {
-            panic!("step 4 is the delivery read");
+        let signals_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::VoiceSignals)
+            .expect("the program has a voice-signals stage");
+        let ProgramStep::Derived(signals) = &mut program.steps[signals_at] else {
+            panic!("the delivery read is derived");
         };
         let mut asked: Vec<ToolCall> = Vec::new();
         while let Some(next) = (signals.next)(&log) {
@@ -26042,8 +26190,13 @@ mod tests {
         );
         // A script rides along beside the measured lines.
         let mut program = auto_edit_program(&build(Some("we found it. and it was ours.")));
-        let ProgramStep::Derived(signals) = &mut program.steps[5] else {
-            panic!("step 4 is the delivery read");
+        let signals_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::VoiceSignals)
+            .expect("the program has a voice-signals stage");
+        let ProgramStep::Derived(signals) = &mut program.steps[signals_at] else {
+            panic!("the delivery read is derived");
         };
         let first = (signals.next)(&log).expect("the first take's read");
         assert_eq!(first.arguments["script"], "we found it. and it was ours.");
@@ -26082,8 +26235,13 @@ mod tests {
             monetized: true,
         };
         let mut program = auto_edit_program(&source);
-        let ProgramStep::Derived(understand) = &mut program.steps[6] else {
-            panic!("step 5 is the understand stage");
+        let understand_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::Understand)
+            .expect("the program has an understand stage");
+        let ProgramStep::Derived(understand) = &mut program.steps[understand_at] else {
+            panic!("the understand stage is derived");
         };
         // Only the first take transcribed: one music gate per take, one
         // emotion read for the take with words.
@@ -26141,8 +26299,13 @@ mod tests {
             monetized: true,
         };
         let mut program = auto_edit_program(&source);
-        let ProgramStep::Derived(understand) = &mut program.steps[6] else {
-            panic!("step 5 is the understand stage");
+        let understand_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::Understand)
+            .expect("the program has an understand stage");
+        let ProgramStep::Derived(understand) = &mut program.steps[understand_at] else {
+            panic!("the understand stage is derived");
         };
         let word =
             |text: &str, start: f64, end: f64| json!({ "text": text, "start": start, "end": end });

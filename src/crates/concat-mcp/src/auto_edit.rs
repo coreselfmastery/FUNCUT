@@ -672,10 +672,16 @@ fn rewrite_media_paths(destination: &Path, source: &Path) -> Result<(), ApiError
             document_path.display()
         ))
     })?;
-    let media = document
-        .get_mut("media")
-        .and_then(Value::as_array_mut)
-        .ok_or_else(|| ApiError::failed("the copied project has no media array"))?;
+    let media = match document.get_mut("media").and_then(Value::as_array_mut) {
+        Some(media) => media,
+        // A fresh project's manifest carries no media array yet - the
+        // session's first save is what writes it, and a project born a
+        // moment before the run has nothing in its bin. Nothing to
+        // rewrite, nothing to fail over: the sibling is exactly as
+        // empty as its source, and the spine's own edits write the
+        // full document from their first change.
+        None => return Ok(()),
+    };
     // The containment test is made on real paths: `strip_prefix` matches
     // components literally, so the target it decides must not be joined
     // from a stored spelling that still carries `..` or a symlink.
@@ -1156,5 +1162,39 @@ mod tests {
         let report = write_report(dir.path(), &json!({}));
         assert!(report.is_err());
         assert!(report.unwrap_err().contains("auto-edit-report.json"));
+    }
+
+    #[test]
+    fn a_fresh_manifest_with_no_media_array_rewrites_nothing_and_fails_nothing() {
+        // A project born a moment before the run carries settings only:
+        // the session's first save is what writes the media array, and a
+        // manifest without one is an empty bin, not a broken copy. The
+        // rewrite used to refuse it - the whole one-click flow on a
+        // freshly created project died before its first stage.
+        let source = tempfile::tempdir().unwrap();
+        let sibling = tempfile::tempdir().unwrap();
+        std::fs::write(
+            source.path().join("concat.json"),
+            json!({
+                "concat": "0.2.8",
+                "name": "Reel",
+                "video": { "width": 1080, "height": 1920, "rateNum": 30, "rateDen": 1 }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::copy(
+            source.path().join("concat.json"),
+            sibling.path().join("concat.json"),
+        )
+        .unwrap();
+        assert!(rewrite_media_paths(sibling.path(), source.path()).is_ok());
+        // The manifest is untouched: there were no paths to rewrite.
+        let document: Value = serde_json::from_str(
+            &std::fs::read_to_string(sibling.path().join("concat.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(document.get("media"), None);
+        assert_eq!(document["name"], json!("Reel"));
     }
 }

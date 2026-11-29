@@ -2443,7 +2443,6 @@ mod tests {
         );
     }
 
-    #[test]
     /// The seal a spoken run writes is the one asset whose rights the
     /// run itself authored: the receipt vouches for the voice it
     /// synthesised - the sha256 the seal pinned, the licence the policy
@@ -2566,6 +2565,7 @@ mod tests {
         assert_eq!(assets[0].commercial_ok, None);
     }
 
+    #[test]
     fn provenance_records_the_licence_a_shelf_gave_and_admits_the_one_it_did_not() {
         let call = |tool: &str, arguments: Value| ToolCall {
             tool: tool.to_owned(),

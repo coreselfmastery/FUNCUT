@@ -131,7 +131,10 @@ enum Command {
     /// Ctrl-C kills the process where it stands (there is no cooperative
     /// cancellation to wait for): the source project is never touched -
     /// the edit lands on the sibling - and a re-run of the same command
-    /// resumes the stages the interrupted one had completed.
+    /// starts a fresh sibling and re-runs every stage, without placing a
+    /// second copy of any edit the durable idempotency ledger already
+    /// answered for; with `--no-copy` the same project is re-edited the
+    /// same way, edits already on the timeline never duplicated.
     AutoEdit {
         /// The project folder: narration audio inside it, or none when a
         /// script is given for the run to speak.

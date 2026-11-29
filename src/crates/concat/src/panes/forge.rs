@@ -1071,7 +1071,13 @@ impl ForgePane {
         // A retryable end kept its sibling, its source and its runner:
         // the resume picks up after the stages the failed run completed
         // (IDEM), instead of building a fresh sibling and paying for the
-        // repair, the transcription and every reading again.
+        // repair, the transcription and every reading again. Only a press
+        // of the same intent may take it: the sibling was built from the
+        // source's own script words and its own origin project, and a
+        // press that changed either is a new edit - re-running this
+        // sibling against changed words would silently edit with the old
+        // ones, and a press from a different project would reopen this
+        // one and edit the wrong reel.
         if let (Some(runner), Some(source), Some(events)) = (
             self.auto.runner.clone(),
             self.auto.source.clone(),
@@ -1083,6 +1089,9 @@ impl ForgePane {
             && std::path::Path::new(&source.project)
                 .join("concat.json")
                 .exists()
+            && studio.session.as_ref().is_some_and(|session| {
+                same_auto_edit_intent(&source, &script, std::path::Path::new(session.path()))
+            })
         {
             // The prior run's unread tail - events emitted between the
             // last batch its drain thread took and its end - is dropped
@@ -2718,6 +2727,29 @@ fn orientation_frame(orientation: Option<&str>, tier: (u32, u32)) -> Option<(u32
         Some("square") => Some((short_edge, short_edge)),
         _ => None,
     }
+}
+
+/// Whether a press of AUTO EDIT is the same edit a kept source already
+/// began: the same script words (the sibling was built from the source's
+/// own - a press that changed them, emptied them or filled them is a new
+/// edit, not a retry) and the same origin project (the sibling is
+/// `<name> edit` beside it - a press from a different project must build
+/// its own sibling, never reopen this one and edit the wrong reel).
+fn same_auto_edit_intent(source: &AutoEditSource, script: &str, origin: &std::path::Path) -> bool {
+    let spoken_now = (!script.trim().is_empty()).then_some(script.trim());
+    let spoken_then = source.script.as_deref().map(str::trim);
+    if spoken_now != spoken_then {
+        return false;
+    }
+    let sibling = std::path::Path::new(&source.project);
+    let Some(name) = origin.file_name() else {
+        return false;
+    };
+    let expected = format!("{} edit", name.to_string_lossy());
+    sibling.parent() == origin.parent()
+        && sibling
+            .file_stem()
+            .is_some_and(|stem| stem.to_string_lossy().starts_with(&expected))
 }
 
 /// The handoff itself, apart from the studio so a test can drive it with
@@ -4659,6 +4691,26 @@ fn run_auto_edit(
             }
             crate::host::on_ui(move |studio, _, _| {
                 studio.handle(Msg::Forge(ForgeMsg::AutoEditEvents(batch)));
+            });
+        }
+        // The last batch: the run's own end can land between this
+        // thread's final look and the flag that stopped it - the final
+        // stage lines and the terminal event ride that gap. One more
+        // sweep after the flag is down, the same final pass the
+        // headless driver makes, so the pane's log carries the run's
+        // whole story however fast the run finished.
+        let mut tail = Vec::new();
+        {
+            let receiver = events
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            while let Ok(event) = receiver.try_recv() {
+                tail.push(event);
+            }
+        }
+        if !tail.is_empty() {
+            crate::host::on_ui(move |studio, _, _| {
+                studio.handle(Msg::Forge(ForgeMsg::AutoEditEvents(tail)));
             });
         }
     });

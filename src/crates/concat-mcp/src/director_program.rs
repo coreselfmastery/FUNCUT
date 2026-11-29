@@ -11964,10 +11964,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             media = created;
                             if lane.is_empty() {
                                 phase = 4;
-                                return Some(call(
+                                return Ok(Some(call(
                                     "track_add",
                                     json!({ "path": script_voice_project, "bottom": true }),
-                                ));
+                                )));
                             }
                             phase = 5;
                             Some(call(

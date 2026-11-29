@@ -9,7 +9,7 @@
 
 <a href="https://github.com/coreselfmastery/FUNCUT/releases"><img src="https://img.shields.io/github/downloads/coreselfmastery/FUNCUT/total?style=flat&logo=github&logoColor=F8F8F8&label=Downloads&labelColor=212123&color=0568FD" alt="Total Downloads" /></a>
 <a href="https://github.com/coreselfmastery/FUNCUT/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/coreselfmastery/FUNCUT/ci.yml?style=flat&logo=githubactions&logoColor=F8F8F8&label=Build&labelColor=000000" alt="Build Status" /></a>
-<a href="https://github.com/coreselfmastery/FUNCUT/releases"><img src="https://img.shields.io/badge/Version-0.2.8--funcut.15-0568FD?style=flat&logo=semver&logoColor=F8F8F8&labelColor=212123" alt="FUNCUT Version 0.2.8-funcut.15" /></a>
+<a href="https://github.com/coreselfmastery/FUNCUT/releases"><img src="https://img.shields.io/badge/Version-0.2.8--funcut.17-0568FD?style=flat&logo=semver&logoColor=F8F8F8&labelColor=212123" alt="FUNCUT Version 0.2.8-funcut.17" /></a>
 <img src="https://img.shields.io/badge/Native_3D-CPU-7C3AED?style=flat&logo=three.js&logoColor=F8F8F8&labelColor=212123" alt="Native CPU 3D" />
 <img src="https://img.shields.io/badge/MCP-117_tools-0EA5E9?style=flat&logo=json&logoColor=F8F8F8&labelColor=212123" alt="117 MCP tools" />
 <a href="https://discord.gg/DVuPfpXfqP"><img src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?style=flat&logo=discord&logoColor=F8F8F8&labelColor=000000" alt="Join Concat Discord" /></a>
@@ -46,56 +46,37 @@
 
 ---
 
-## What's new in `0.2.8-funcut.15` — 24 November 2026
+## What's new in `0.2.8-funcut.17` — 29 November 2026
 
-`.15` is `.14` plus the native 3D scene layer, a directed AUTO EDIT fallback and a multilingual transcription repair.
+`.17` is `.16` plus the register grown to **22 stages**, a gather that walks **three shelves**, the all-signals pass, and a last-day sweep that made every promise the machinery makes mechanically honest.
 
-### Native CPU 3D scenes
+### The setup-first spine
 
-A comp can carry `NodeKind::Scene3D`:
+A cold machine no longer meets a missing model three stages in: the run's preflight walks every model set its own spine spends — transcriber, sound ears, picture set, SFX sets, the written bed where the licence allows, the speaking voice's own model on a script-only run, the critic's eye last — each a `models_download` job waited on before the first stage runs. A failed download stops the run **at the setup, with the model named**.
 
-- **Five geometries:** box, plane, sphere, cylinder, torus.
-- **Per-object:** position, rotation, scale, spin, colour, metalness, roughness, emissive.
-- **Three lights:** ambient, directional, point.
-- **Camera:** the comp’s own `Camera3D` path — `at`, `x`, `y`, `z`, plus optional pitch, yaw, roll and fov stops.
-- **Renderer:** CPU z-buffer, per-pixel Phong, near-plane clipping, point lights, specular from the real eye.
-- **No GPU path. No browser. No JavaScript runtime.**
+The register grows 19 → **22**: **ScriptVoice** speaks a script itself when no narration exists, **Survey** maps the take's dead air and the a-roll's scene cuts before anything is cut, and **Deliver** ships the folder — export, cover from the strongest measured moment, and the receipt beside it.
 
-Two authoring ops open it: `add-scene3d` and `set-scene3d`. The preset shelf grew to **33** with `funcut.scene3d.showcase`; the authoring vocabulary grew to **31** ops.
+### The three-shelf gather
 
-Measured on the reference CPU-only box: **~0.7 seconds per 1920×1080 frame** for the four-object showcase. An 8-second, 30 fps scene is roughly **2.8 minutes**; `samples: 2` costs about **4×** that. Keep scenes to a few dozen objects at 1080p.
+B-roll shopping walks the **project's own bin first** (a local clip whose name answers the query, probed for its length), then the open OpenVid index on the runs its research licence allows, then the licensed stock shelf. The local shelf is real: the probe reads the reply the server actually sends, on both the Rust spine and the Python watcher.
 
-Engine routing is explicit: a comp whose only engine-specific feature is `scene3d` resolves to **native** even when the Geneva sidecar is installed; a comp that also carries markup keeps **Geneva** and warns that it cannot draw the scene.
+### The runner's own truth
 
-### Directed AUTO EDIT
+A second review sweep closed every place the machinery could say one thing and do another: **CLI stage lines are real** (stage lines and export percent on stderr, early failures answer JSON on stdout, `--monetized=false` reachable, closed pipes don't panic), **the receipt names the file it shipped** (`renderedExport`), the words verification is the emotion verify's own reply, **the rollback only re-runs what it undid** (entry by entry, with durable per-stage key epochs), resumed runs keep their replayed warnings, and the words gate cannot pass on zero measured spans. A whole run's later measurements of a take can no longer stand in for its transcript when the export's words are verified.
 
-The one-click fallback now auditions three visual directions — documentary, kinetic explainer and cinematic essay — from the transcript’s topic words, frame, runtime and measured delivery. The strongest sets the style bible, grade, captions, motion, sound and B-roll vocabulary; all three stay in `retention.creativeAlternatives` with scores and reasons.
+### All signals spent
 
-It writes a five-beat story — hook, curiosity gap, progression, payoff, ending — plus intro, re-hook, CTA and outro for longform. A retention pass names boring stretches, repeated explanations and weak transitions and moves a pattern break to each. A variety pass rotates shot scale, entrance and B-roll category so neighbours do not repeat.
+**76 non-voice readings, all 76 asked** by the spine and each wired to a decision; 71 voice readings across 14 families, every reading spent or named with a reason. The Director's **30 phases are receipted** (`phases_seen`), and the power-moves map is renumbered to match.
 
-Beat-aware editing lands each segment’s entrance on the strongest measured stressed word inside its source span; two stressed neighbours alternate punch and whip. The Director prompt carries the same contract even for a one-line request.
+### The window's corners
 
-### Multilingual transcription
+The title bar's status word is localized in every tongue; `Shift+Z` zooms to fit and `Escape` clears the selection; an empty timeline says so; the dark theme's dimmest text passes AA small-text on the panels it sits on; the export sheet refuses before the render starts when a file the selected timeline plays has moved; and an edit burst that never pauses reaches disk within ten seconds — the autosave floor is a standing tick now.
 
-The transcriber no longer runs English-only Whisper on a non-English take. It reads the plan’s language or lets Whisper detect it, swaps an English-only `.en` model for its multilingual counterpart, and checks both the script and the detected language.
+### Licence honesty, in 26 tongues
 
-The reply carries word confidences, uncertain-word flags, the detected language, duration-aware coverage, the glossary and its misses. The planner gets the full verified transcript, and transcript-to-timeline verification checks the words the render actually speaks.
+The Music page's welcome names both shelves' licences in every locale: FreePD is **CC0**, Lo-Fi is Moby's **MobyGratis, non-commercial only** — and the module docs, the sheet and the check agree.
 
-### Crash safety and installer honesty
-
-The shipping build aborts on panic, but the panic hook now saves the open project synchronously before the process dies; a failed save goes to the log instead of being raised from the hook. The installer no longer falls back to upstream Concat when this fork has no release — it fails loudly and points at `--use-upstream`.
-
-### Everything from `.14`
-
-- **Headless AUTO EDIT** — `auto_edit` runs the fixed spine as one MCP call, copies the project to a sibling by default, returns the receipt, and leaves an editable timeline.
-- **One Geneva surface** — paths, mattes, 3D, rigs, adjustment layers and supported effects behind one name; every reply says the route.
-- **Remap, cached frames, parallel preview, timeline placement** — the programmatic-video primitive and `motion_bake { "place": true }`.
-- **Creative contract** — `plan_validate` enforces a style bible and a retention contract.
-- **The signal work** — the fifty-signal vocabulary is parsed, spent and logged; every reading has a reader, a consumer and a decision.
-- **AUTO EDIT picture work** — carried A-roll, the talking-head door, the picture floor, the beat grid, honest plans, live timeline follow.
-- **Security and CI** — stock redirect validation, the `url 2.5.9` RUSTSEC fix, CI, Geneva, Nix and RustSec release gates, a non-cancelling workflow queue.
-
-Read the full note: [`docs/RELEASE-LETTER-0.2.8-funcut.15.md`](docs/RELEASE-LETTER-0.2.8-funcut.15.md).
+Read the full note: [`docs/RELEASE-LETTER-0.2.8-funcut.17.md`](docs/RELEASE-LETTER-0.2.8-funcut.17.md). For what `.14` and `.15` shipped, read [their letters](docs/RELEASE-LETTER-0.2.8-funcut.15.md).
 
 ---
 
@@ -344,7 +325,7 @@ Read-only flags, a per-tool allowlist, per-tool timeouts, project locks between 
 |---|---|
 | [`docs/FEATURES.md`](docs/FEATURES.md) | The canonical inventory: every tool, page, engine and model, with exact counts |
 | [`docs/FUNCUT-CHANGES.md`](docs/FUNCUT-CHANGES.md) | The fork’s change ledger, newest first |
-| [`docs/RELEASE-LETTER-0.2.8-funcut.15.md`](docs/RELEASE-LETTER-0.2.8-funcut.15.md) | The `.15` release note |
+| [`docs/RELEASE-LETTER-0.2.8-funcut.17.md`](docs/RELEASE-LETTER-0.2.8-funcut.17.md) | The `.17` release note |
 | [`docs/MCP.md`](docs/MCP.md) | Connecting an agent; every tool area |
 | [`docs/SANDBOX.md`](docs/SANDBOX.md) | Install and run headless in a sandbox |
 | [`docs/MOTION.md`](docs/MOTION.md) | The Geneva comp document, its ops, presets, storyboard, farm |

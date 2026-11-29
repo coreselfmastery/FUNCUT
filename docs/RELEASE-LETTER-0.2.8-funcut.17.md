@@ -305,13 +305,18 @@ compares them.
 
 ## Numbers
 
-- 2,434 tests in the workspace (up from 2,425 at the `.16` line, from
+- 2,434 tests in the workspace (up from 2,418 at the `.16` line, from
   2,325 at `.15`): the runner-truth pass's nine more regression tests -
   the straddling rollback that keeps the half-undone stage, the epochs
   file from an unknown schema, the store that does not regress another
   runner's bump, the warned middle step, the export cancelled by its
   own job, the receipt that names its MP4, the second-step retry, the
-  durable epochs themselves, and the spoken re-hear's sweep
+  durable epochs themselves, and the spoken re-hear's sweep - and the
+  review pass's own: the transcript a verify reads can no longer be
+  shadowed by a later measurement of the same take, the local-bin
+  shelf's probe reads the reply the server actually sends, and the
+  survey's scene cuts and silences are spent by the slot builder they
+  were measured for
 - 76 non-voice readings accounted for, all 76 asked by the spine and
   each one changing an edit decision; 71 exact voice readings across 14
   families
@@ -326,9 +331,16 @@ compares them.
 
 ## Proved where it runs
 
-The engine lane was reproduced end to end on a cold machine before
-this cut: the pinned toolchain, the digest-checked FFmpeg, ONNX
-Runtime and sherpa-onnx libraries, the clippy pass with `-D
+Before this cut the whole path was driven where a person would run
+it: a sandboxed Linux machine installed the tree, built the spine,
+spoke a script through the run's own voice, transcribed it, shopped
+B-roll, laid captions and motion, mixed a bed measured to the
+platform target, rendered the MP4 and read it back - the export's
+own words verified against the edit's, the honest early failure and
+the JSON reply checked at the command line. The engine lane was
+reproduced end to end on a cold machine before this cut: the pinned
+toolchain, the digest-checked FFmpeg, ONNX Runtime and sherpa-onnx
+libraries, the clippy pass with `-D
 warnings`, the whole workspace's test build and run, the
 documentation's examples, the generated plan schemas and the gRPC
 suite - 2,231 non-window workspace tests and 30 gRPC tests green in
@@ -339,6 +351,20 @@ and YAMNet ears, the two SFX generators, the written bed, the
 critic's eye - was present and digest-checked where the run reads
 it, and the preflight's own accounting of what a cold machine
 already has is the same accounting this letter's numbers rest on.
+
+## The corners the letter almost forgot
+
+The last day also swept the window's own corners: the title bar's
+status word is localized in every tongue the editor speaks, `Shift+Z`
+zooms the timeline to fit and `Escape` clears the selection when
+nothing is open (both rebindable, both in the shortcuts table), an
+empty timeline says so instead of showing nothing, the dark theme's
+dimmest text was lifted past the AA small-text floor on the panels
+it actually sits on, the export sheet refuses before the render
+starts when a file the selected timeline plays has moved (and only
+those files), and an edit burst that never pauses reaches disk
+within ten seconds of the last write - the autosave floor is a
+standing tick now, not a timer the burst itself kept deferring.
 
 ## The known issues that remain
 

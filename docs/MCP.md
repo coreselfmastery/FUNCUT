@@ -788,8 +788,8 @@ leaves the finished, editable timeline beside it; a mix that misses the
 platform loudness target buys one measured normalize pass whose master
 (`auto-edit-platform.mp4`) lands beside the export. A talking-head video is still the GUI's AUTO EDIT path,
 because extracting its audio and rebuilding its picture is the handoff's
-work; the headless tool refuses a project with no narration audio and
-says so.
+work; the headless tool refuses a project with neither narration audio
+nor a script, and says so.
 
 ## Set it up
 

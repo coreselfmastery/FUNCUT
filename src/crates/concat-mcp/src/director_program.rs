@@ -20308,17 +20308,23 @@ mod tests {
             }),
         ];
         // Pass one: the readings, in order.
-        let room = (repair.next)(&log).expect("the room is read first");
+        let room = (repair.next)(&log)
+            .expect("the room is read first")
+            .expect("the derive owed a call");
         assert_eq!(room.tool, "sense_voice_quality");
         assert_eq!(room.arguments["action"], "classify_recording_quality");
         assert_eq!(room.arguments["audio"], take);
-        let diagnosis = (repair.next)(&log).expect("the diagnosis is asked");
+        let diagnosis = (repair.next)(&log)
+            .expect("the diagnosis is asked")
+            .expect("the derive owed a call");
         assert_eq!(diagnosis.tool, "sense_audio_repair");
         assert_eq!(diagnosis.arguments["action"], "diagnose_take");
         // Pass two: the chain the diagnosis ordered. The hum the
         // measurement named buys the explicit removal first, writing
         // the clean sibling the enhancement then reads.
-        let removal = (repair.next)(&log).expect("the named noise is removed");
+        let removal = (repair.next)(&log)
+            .expect("the named noise is removed")
+            .expect("the derive owed a call");
         assert_eq!(removal.tool, "sense_audio_repair");
         assert_eq!(removal.arguments["action"], "remove_hiss_hum_rumble");
         assert_eq!(removal.arguments["audio"], take);
@@ -20326,21 +20332,29 @@ mod tests {
             removal.arguments["out"],
             "/edits/Scripted/audio/clean-speech-af_river-1770000000.wav"
         );
-        let enhance = (repair.next)(&log).expect("the enhancement follows");
+        let enhance = (repair.next)(&log)
+            .expect("the enhancement follows")
+            .expect("the derive owed a call");
         assert_eq!(enhance.arguments["action"], "enhance_speech");
         assert_eq!(
             enhance.arguments["audio"],
             "/edits/Scripted/audio/clean-speech-af_river-1770000000.wav"
         );
-        let repair_lands = (repair.next)(&log).expect("the repair lands on the take");
+        let repair_lands = (repair.next)(&log)
+            .expect("the repair lands on the take")
+            .expect("the derive owed a call");
         assert_eq!(repair_lands.arguments["action"], "repair_by_diagnosis");
         assert_eq!(repair_lands.arguments["out"], take);
         assert_eq!(repair_lands.arguments["force"], true);
-        let reverb = (repair.next)(&log).expect("the shipped room is measured");
+        let reverb = (repair.next)(&log)
+            .expect("the shipped room is measured")
+            .expect("the derive owed a call");
         assert_eq!(reverb.tool, "sense_voice_quality");
         assert_eq!(reverb.arguments["action"], "measure_reverb");
         // The seal: the run wrote this voice, so the run seals it.
-        let seal = (repair.next)(&log).expect("the spoken voice is sealed");
+        let seal = (repair.next)(&log)
+            .expect("the spoken voice is sealed")
+            .expect("the derive owed a call");
         assert_eq!(seal.tool, "sense_captions");
         assert_eq!(seal.arguments["action"], "seal_voice");
         assert_eq!(seal.arguments["audio"], take);
@@ -20351,7 +20365,7 @@ mod tests {
         );
         assert_eq!(
             (repair.next)(&log),
-            None,
+            Ok(None),
             "the spoken lane ends at the seal"
         );
     }
@@ -20400,17 +20414,29 @@ mod tests {
             }),
         ];
         // The readings.
-        let _ = (repair.next)(&log).expect("the room is read first");
-        let _ = (repair.next)(&log).expect("the diagnosis is asked");
+        let _ = (repair.next)(&log)
+            .expect("the room is read first")
+            .expect("the derive owed a call");
+        let _ = (repair.next)(&log)
+            .expect("the diagnosis is asked")
+            .expect("the derive owed a call");
         // The chain: no removal - the enhancement reads the raw take.
-        let enhance = (repair.next)(&log).expect("the enhancement follows");
+        let enhance = (repair.next)(&log)
+            .expect("the enhancement follows")
+            .expect("the derive owed a call");
         assert_eq!(enhance.arguments["action"], "enhance_speech");
         assert_eq!(enhance.arguments["audio"], take);
-        let _ = (repair.next)(&log).expect("the repair lands");
-        let _ = (repair.next)(&log).expect("the room is measured");
-        let seal = (repair.next)(&log).expect("the seal rides last");
+        let _ = (repair.next)(&log)
+            .expect("the repair lands")
+            .expect("the derive owed a call");
+        let _ = (repair.next)(&log)
+            .expect("the room is measured")
+            .expect("the derive owed a call");
+        let seal = (repair.next)(&log)
+            .expect("the seal rides last")
+            .expect("the derive owed a call");
         assert_eq!(seal.tool, "sense_captions");
-        assert_eq!((repair.next)(&log), None);
+        assert_eq!((repair.next)(&log), Ok(None));
     }
 
     /// The spoken transcription ends by scoring the voice the run
@@ -20471,15 +20497,23 @@ mod tests {
             }),
         ];
         // The transcription lane first: read, then its two waits.
-        let read = (words.next)(&log).expect("the take is read");
+        let read = (words.next)(&log)
+            .expect("the take is read")
+            .expect("the derive owed a call");
         assert_eq!(read.tool, "transcribe");
         assert_eq!(read.arguments["path"], take);
-        let wait = (words.next)(&log).expect("the first wait");
+        let wait = (words.next)(&log)
+            .expect("the first wait")
+            .expect("the derive owed a call");
         assert_eq!(wait.tool, "analysis_wait");
-        let wait = (words.next)(&log).expect("the second wait");
+        let wait = (words.next)(&log)
+            .expect("the second wait")
+            .expect("the derive owed a call");
         assert_eq!(wait.tool, "analysis_wait");
         // Then the score: the take's own words are the timing.
-        let score = (words.next)(&log).expect("the spoken take is scored");
+        let score = (words.next)(&log)
+            .expect("the spoken take is scored")
+            .expect("the derive owed a call");
         assert_eq!(score.tool, "sense_captions");
         assert_eq!(score.arguments["action"], "evaluate_tts_quality");
         assert_eq!(score.arguments["audio"], take);
@@ -20490,7 +20524,7 @@ mod tests {
         assert_eq!(asked_segments[0]["words"].as_array().unwrap().len(), 4);
         assert_eq!(
             (words.next)(&log),
-            None,
+            Ok(None),
             "the spoken lane ends at the score"
         );
     }
@@ -20556,7 +20590,9 @@ mod tests {
         // stage's own evidence carries the words that stand and the gate
         // has an answer to judge - never the zero calls of the empty
         // static source.
-        let sweep = (re_hear.next)(&log).expect("the take the run placed is re-read");
+        let sweep = (re_hear.next)(&log)
+            .expect("the take the run placed is re-read")
+            .expect("the derive owed a call");
         assert_eq!(sweep.tool, "analysis_wait");
         assert_eq!(sweep.arguments["path"], take);
         // The plan read the same log: the spoken take heard itself in
@@ -20564,7 +20600,7 @@ mod tests {
         // with the sweep's own proof landed - not a gate left hanging.
         assert_eq!(
             (re_hear.next)(&log),
-            None,
+            Ok(None),
             "an English spoken take is not re-heard"
         );
     }
@@ -21301,7 +21337,7 @@ mod tests {
             let mut log = start;
             let mut saves = 0usize;
             let mut reads = 0usize;
-            while let Some(call) = (deliver.next)(log.as_slice()) {
+            while let Ok(Some(call)) = (deliver.next)(log.as_slice()) {
                 match call.tool.as_str() {
                     "project_save" => saves += 1,
                     "timeline_read" => reads += 1,
@@ -21986,18 +22022,26 @@ mod tests {
         let master = "/edits/Reel edit/export/auto-edit-platform.mp4";
         let mut log: Vec<Value> = Vec::new();
         // The render: started, done.
-        let start = (step.next)(&log).expect("the render starts");
+        let start = (step.next)(&log)
+            .expect("the render starts")
+            .expect("the derive owed a call");
         assert_eq!(start.tool, "export_start");
         log.push(json!({ "job": "j9", "output": rendered }));
-        let wait = (step.next)(&log).expect("the render is waited on");
+        let wait = (step.next)(&log)
+            .expect("the render is waited on")
+            .expect("the derive owed a call");
         assert_eq!(wait.tool, "export_wait");
         log.push(json!({ "job": "j9", "state": "done", "output": rendered }));
         // The probes: the reader opens it, the mix measures - and the
         // measure says the target was missed.
-        let probe = (step.next)(&log).expect("the file is opened");
+        let probe = (step.next)(&log)
+            .expect("the file is opened")
+            .expect("the derive owed a call");
         assert_eq!(probe.tool, "motion_probe");
         log.push(json!({ "file": rendered, "probe": { "duration": 12.0 } }));
-        let measure = (step.next)(&log).expect("the mix is measured");
+        let measure = (step.next)(&log)
+            .expect("the mix is measured")
+            .expect("the derive owed a call");
         assert_eq!(measure.tool, "measure_loudness");
         log.push(json!({
             "integratedLufs": -20.4,
@@ -22006,7 +22050,9 @@ mod tests {
         }));
         // One normalize pass, to the master beside the export, at the
         // spine's own target.
-        let normalize = (step.next)(&log).expect("the off-target mix is normalised");
+        let normalize = (step.next)(&log)
+            .expect("the off-target mix is normalised")
+            .expect("the derive owed a call");
         assert_eq!(normalize.tool, "sense_audio_repair");
         assert_eq!(normalize.arguments["action"], "normalize_loudness");
         assert_eq!(normalize.arguments["audio"], rendered);
@@ -22023,11 +22069,15 @@ mod tests {
             "onTarget": true,
         }));
         // The master is measured, and the words are read from IT.
-        let re_measure = (step.next)(&log).expect("the master is measured");
+        let re_measure = (step.next)(&log)
+            .expect("the master is measured")
+            .expect("the derive owed a call");
         assert_eq!(re_measure.tool, "measure_loudness");
         assert_eq!(re_measure.arguments["path"], master);
         log.push(json!({ "integratedLufs": -14.0, "platformTargetMet": true }));
-        let words = (step.next)(&log).expect("the master's words are read");
+        let words = (step.next)(&log)
+            .expect("the master's words are read")
+            .expect("the derive owed a call");
         assert_eq!(words.tool, "transcribe");
         assert_eq!(words.arguments["path"], master);
     }
@@ -22101,7 +22151,9 @@ mod tests {
 
         // The render is started on the fixed path, exactly as the plan's
         // own export block wrote it down.
-        let started = (step.next)(&log).expect("the render is started");
+        let started = (step.next)(&log)
+            .expect("the render is started")
+            .expect("the derive owed a call");
         assert_eq!(started.tool, "export_start");
         assert_eq!(
             started.arguments,
@@ -22120,7 +22172,9 @@ mod tests {
 
         // A wait the render outlasts draws another, on the job the start
         // itself named.
-        let first_wait = (step.next)(&log).expect("the render is waited on");
+        let first_wait = (step.next)(&log)
+            .expect("the render is waited on")
+            .expect("the derive owed a call");
         assert_eq!(first_wait.tool, "export_wait");
         assert_eq!(
             first_wait.arguments,
@@ -22131,7 +22185,9 @@ mod tests {
             "state": "running",
             "output": "/edits/Reel edit/export/auto-edit.mp4",
         }));
-        let second_wait = (step.next)(&log).expect("a running render is waited on again");
+        let second_wait = (step.next)(&log)
+            .expect("a running render is waited on again")
+            .expect("the derive owed a call");
         assert_eq!(
             second_wait.arguments,
             json!({ "job": "j9", "timeoutSeconds": 590 })
@@ -22148,7 +22204,9 @@ mod tests {
         // The file the render wrote, in the job's own word, is the file
         // every probe reads: opened by the reader, measured for the
         // platform target, re-heard by the transcriber.
-        let probe = (step.next)(&log).expect("the file is opened");
+        let probe = (step.next)(&log)
+            .expect("the file is opened")
+            .expect("the derive owed a call");
         assert_eq!(probe.tool, "motion_probe");
         assert_eq!(
             probe.arguments,
@@ -22158,7 +22216,9 @@ mod tests {
             "file": "/edits/Reel edit/export/auto-edit.mp4",
             "probe": { "duration": 12.0 },
         }));
-        let loudness = (step.next)(&log).expect("the mix is measured");
+        let loudness = (step.next)(&log)
+            .expect("the mix is measured")
+            .expect("the derive owed a call");
         assert_eq!(loudness.tool, "measure_loudness");
         assert_eq!(
             loudness.arguments,
@@ -22169,7 +22229,9 @@ mod tests {
             "truePeakDbtp": -1.5,
             "platformTargetMet": true,
         }));
-        let heard = (step.next)(&log).expect("the words are re-read");
+        let heard = (step.next)(&log)
+            .expect("the words are re-read")
+            .expect("the derive owed a call");
         assert_eq!(heard.tool, "transcribe");
         assert_eq!(
             heard.arguments,
@@ -22184,7 +22246,9 @@ mod tests {
         // The re-read's own wait, the fan's pattern - and once it lands
         // done, the words the file speaks are compared with the takes
         // the edit placed, as the saved view maps them.
-        let read_wait = (step.next)(&log).expect("the re-read is waited on");
+        let read_wait = (step.next)(&log)
+            .expect("the re-read is waited on")
+            .expect("the derive owed a call");
         assert_eq!(read_wait.tool, "analysis_wait");
         assert_eq!(
             read_wait.arguments,
@@ -22195,7 +22259,9 @@ mod tests {
             "state": "done",
             "output": "/transcripts/j10.json",
         }));
-        let verified = (step.next)(&log).expect("the words are compared");
+        let verified = (step.next)(&log)
+            .expect("the words are compared")
+            .expect("the derive owed a call");
         assert_eq!(verified.tool, "emotion");
         assert_eq!(
             verified.arguments,
@@ -22214,7 +22280,7 @@ mod tests {
         );
         log.push(json!({ "ok": true, "verdict": "pass", "matchRate": 1.0 }));
         assert!(
-            (step.next)(&log).is_none(),
+            (step.next)(&log).is_ok_and(Option::is_none),
             "the stage ends once every proof it owes is drawn"
         );
 
@@ -22228,7 +22294,10 @@ mod tests {
         };
         let mut log: Vec<Value> = Vec::new();
         assert_eq!(
-            (step.next)(&log).expect("the render is started").tool,
+            (step.next)(&log)
+                .expect("the render is started")
+                .expect("the derive owed a call")
+                .tool,
             "export_start"
         );
         log.push(json!({
@@ -22237,9 +22306,10 @@ mod tests {
             "output": "/edits/Reel edit/export/auto-edit.mp4",
         }));
         for wait in 1..=4 {
-            let asked = (step.next)(&log).unwrap_or_else(|| {
-                panic!("wait {wait} of the render's four is drawn before the gate is asked")
-            });
+            let asked = match (step.next)(&log) {
+                Ok(Some(asked)) => asked,
+                _ => panic!("wait {wait} of the render's four is drawn before the gate is asked"),
+            };
             assert_eq!(asked.tool, "export_wait");
             log.push(json!({
                 "job": "j9",
@@ -22248,7 +22318,7 @@ mod tests {
             }));
         }
         assert!(
-            (step.next)(&log).is_none(),
+            (step.next)(&log).is_ok_and(Option::is_none),
             "the fourth wait is the last: a render still running is the gate's, not the queue's"
         );
     }
@@ -24297,7 +24367,9 @@ mod tests {
             panic!("the preview reacts to the timeline it just read");
         };
 
-        let first = (preview.next)(&[]).expect("the preview samples the cut");
+        let first = (preview.next)(&[])
+            .expect("the preview samples the cut")
+            .expect("the derive owed a call");
         assert_eq!(first.tool, "watch_render");
         assert_eq!(
             first.arguments["project"], source.project,
@@ -24313,14 +24385,16 @@ mod tests {
             "pngPath": "/edits/Reel/auto-edit-sheet-preview.png",
             "craft": { "samples": 12 },
         });
-        let second = (preview.next)(&[sheet]).expect("the preview's sheet is scored");
+        let second = (preview.next)(&[sheet])
+            .expect("the preview's sheet is scored")
+            .expect("the derive owed a call");
         assert_eq!(second.tool, "craft_critique");
         assert_eq!(
             second.arguments["pngPath"],
             "/edits/Reel/auto-edit-sheet-preview.png"
         );
         assert_eq!(second.arguments["project"], source.project);
-        assert!((preview.next)(&[json!({}), json!({})]).is_none());
+        assert!((preview.next)(&[json!({}), json!({})]).is_ok_and(Option::is_none));
     }
 
     /// The watch's critique runs on the sheet the watch's own render
@@ -24358,7 +24432,9 @@ mod tests {
             panic!("the watch reacts to the render it just made");
         };
 
-        let first = (watch.next)(&[]).expect("the watch renders the final timeline");
+        let first = (watch.next)(&[])
+            .expect("the watch renders the final timeline")
+            .expect("the derive owed a call");
         assert_eq!(first.tool, "watch_render");
         assert_eq!(first.arguments["out"], "auto-edit-sheet.png");
 
@@ -24370,7 +24446,9 @@ mod tests {
             "pngPath": "/edits/Reel/auto-edit-sheet.png",
             "craft": { "samples": 12 },
         });
-        let second = (watch.next)(&[rendered]).expect("the watch's own sheet is critiqued");
+        let second = (watch.next)(&[rendered])
+            .expect("the watch's own sheet is critiqued")
+            .expect("the derive owed a call");
         assert_eq!(second.tool, "craft_critique");
         assert_eq!(
             second.arguments["pngPath"],
@@ -24390,7 +24468,7 @@ mod tests {
             panic!("the watch reacts to the render it just made");
         };
         assert!(
-            (foreign_watch.next)(&[]).is_some(),
+            (foreign_watch.next)(&[]).is_ok_and(Option::is_some),
             "the fresh watch renders first"
         );
         let foreign = json!({
@@ -24398,7 +24476,7 @@ mod tests {
             "pngPath": "/edits/Reel/auto-edit-sheet-preview.png",
         });
         assert!(
-            (foreign_watch.next)(&[foreign]).is_none(),
+            (foreign_watch.next)(&[foreign]).is_ok_and(Option::is_none),
             "the preview's sheet is never scored as the final timeline"
         );
     }
@@ -24516,7 +24594,7 @@ mod tests {
             "timeline": { "clips": [] },
         });
         assert!(
-            (revise.next)(&[clean]).is_none(),
+            (revise.next)(&[clean]).is_ok_and(Option::is_none),
             "a clean cut is a revise that succeeded, not one to re-watch"
         );
     }
@@ -24667,23 +24745,30 @@ mod tests {
         ];
         // The tighten and the read draw first, then the grade.
         assert_eq!(
-            (timeline.next)(log.as_slice()).map(|call| call.tool),
+            (timeline.next)(log.as_slice())
+                .ok()
+                .flatten()
+                .map(|call| call.tool),
             Some("timeline_read".to_owned())
         );
         log.push(view.clone());
-        let grade = (timeline.next)(log.as_slice()).expect("the look is laid over the cut");
+        let grade = (timeline.next)(log.as_slice())
+            .expect("the look is laid over the cut")
+            .expect("the derive owed a call");
         assert_eq!(grade.tool, "edit_apply");
         // The grade's reply is another view: the mix follows it, and the
         // gain is the measured gap to streaming's -14 LUFS.
         log.push(view.clone());
-        let mix = (timeline.next)(log.as_slice()).expect("the voice is set on target");
+        let mix = (timeline.next)(log.as_slice())
+            .expect("the voice is set on target")
+            .expect("the derive owed a call");
         assert_eq!(mix.tool, "clip_audio_levels_db");
         assert_eq!(mix.arguments["clipId"], "c1");
         assert_eq!(mix.arguments["baseDb"], 8.5);
         // The mix's own reply ends the stage: one level, never a stack of
         // gains on the same clip.
         log.push(view);
-        assert_eq!((timeline.next)(log.as_slice()), None);
+        assert_eq!((timeline.next)(log.as_slice()), Ok(None));
     }
 
     /// The A-roll fills the frame deterministically: a talking head whose
@@ -24756,7 +24841,9 @@ mod tests {
         ];
         // The fill is the stage's first edit: the one clip whose numbers
         // say bars, and no other.
-        let fill = (timeline.next)(log.as_slice()).expect("the letterboxed head is filled");
+        let fill = (timeline.next)(log.as_slice())
+            .expect("the letterboxed head is filled")
+            .expect("the derive owed a call");
         assert_eq!(fill.tool, "edit_apply");
         assert_eq!(fill.arguments["command"]["op"], "frameClip");
         assert_eq!(fill.arguments["command"]["clipId"], "head");
@@ -24766,11 +24853,16 @@ mod tests {
         // media never measured.
         log.push(view.clone());
         assert_eq!(
-            (timeline.next)(log.as_slice()).map(|call| call.tool),
+            (timeline.next)(log.as_slice())
+                .ok()
+                .flatten()
+                .map(|call| call.tool),
             Some("timeline_read".to_owned())
         );
         log.push(view.clone());
-        let grade = (timeline.next)(log.as_slice()).expect("the look is laid over the cut");
+        let grade = (timeline.next)(log.as_slice())
+            .expect("the look is laid over the cut")
+            .expect("the derive owed a call");
         assert_eq!(grade.tool, "edit_apply");
     }
 
@@ -24824,13 +24916,13 @@ mod tests {
                 "pauses": [],
             }),
         ];
-        (timeline.next)(log.as_slice());
+        let _ = (timeline.next)(log.as_slice());
         log.push(view.clone());
-        (timeline.next)(log.as_slice());
+        let _ = (timeline.next)(log.as_slice());
         log.push(view);
         assert_eq!(
             (timeline.next)(log.as_slice()),
-            None,
+            Ok(None),
             "no measurement, no gain"
         );
     }
@@ -24875,7 +24967,10 @@ mod tests {
                     "speechRatio": 0.8,
                 },
             })];
-            (music.next)(log.as_slice()).map(|call| call.tool)
+            (music.next)(log.as_slice())
+                .ok()
+                .flatten()
+                .map(|call| call.tool)
         };
         assert_eq!(
             bed_for(-60.0),
@@ -24929,7 +25024,10 @@ mod tests {
                     "bgm": { "recommendation": decision, "reason": "measured" },
                 },
             })];
-            (music.next)(log.as_slice()).map(|call| call.tool)
+            (music.next)(log.as_slice())
+                .ok()
+                .flatten()
+                .map(|call| call.tool)
         };
         assert_eq!(
             bed_for("add"),
@@ -25061,17 +25159,29 @@ mod tests {
         })];
         // The shelf serves one long bed; the models are absent, so the
         // duration-best bed is kept without a listen.
-        let _ = (music.next)(&log).expect("the bed is asked for");
+        let _ = (music.next)(&log)
+            .expect("the bed is asked for")
+            .expect("the derive owed a call");
         log.push(json!({ "tool": "generate", "ok": true, "model": "absent", "generated": false }));
-        let _ = (music.next)(&log).expect("the shelf's state");
+        let _ = (music.next)(&log)
+            .expect("the shelf's state")
+            .expect("the derive owed a call");
         log.push(json!({ "freepd": "missing", "lofi": "missing" }));
-        let _ = (music.next)(&log).expect("the shelf is prepared");
+        let _ = (music.next)(&log)
+            .expect("the shelf is prepared")
+            .expect("the derive owed a call");
         log.push(json!({ "freepd": "ready", "lofi": "missing" }));
-        let _ = (music.next)(&log).expect("the shelf is searched");
+        let _ = (music.next)(&log)
+            .expect("the shelf is searched")
+            .expect("the derive owed a call");
         log.push(json!({ "tracks": [{ "id": "freepd-one", "seconds": 8.0 }] }));
-        let _ = (music.next)(&log).expect("the bed is imported");
+        let _ = (music.next)(&log)
+            .expect("the bed is imported")
+            .expect("the derive owed a call");
         log.push(json!({ "mediaIds": ["m9"], "view": { "project": {} } }));
-        let _ = (music.next)(&log).expect("the timeline is read");
+        let _ = (music.next)(&log)
+            .expect("the timeline is read")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
@@ -25080,14 +25190,18 @@ mod tests {
         }));
         // The listen first: the models are absent, so the duration-best
         // bed is kept without a verdict and never asked again.
-        let listen = (music.next)(&log).expect("the bed is listened to");
+        let listen = (music.next)(&log)
+            .expect("the bed is listened to")
+            .expect("the derive owed a call");
         assert_eq!(listen.tool, "sense_sound_model");
         assert_eq!(listen.arguments["action"], "describe");
         log.push(json!({
             "tool": "describe", "ok": true, "action": "describe",
             "sound": { "model": { "state": "absent" }, "soundSense": {} },
         }));
-        let _ = (music.next)(&log).expect("the bed is read back after the listen");
+        let _ = (music.next)(&log)
+            .expect("the bed is read back after the listen")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
@@ -25096,7 +25210,9 @@ mod tests {
         }));
         // The structure: bars at 2.0 and 4.0 - the cut's 2.3 s end sits
         // between them, and the trim keeps the whole bar.
-        let structure = (music.next)(&log).expect("the bed's structure is read");
+        let structure = (music.next)(&log)
+            .expect("the bed's structure is read")
+            .expect("the derive owed a call");
         assert_eq!(structure.tool, "sense_audio_repair");
         assert_eq!(structure.arguments["action"], "analyze_music_structure");
         assert_eq!(
@@ -25108,7 +25224,9 @@ mod tests {
             "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
             "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
         }));
-        let _ = (music.next)(&log).expect("the timeline is read after the structure");
+        let _ = (music.next)(&log)
+            .expect("the timeline is read after the structure")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
@@ -25117,7 +25235,9 @@ mod tests {
         }));
         // The descriptor: a HOT bed - its measured energy deepens the
         // level it sits at.
-        let descriptor = (music.next)(&log).expect("the bed is identified");
+        let descriptor = (music.next)(&log)
+            .expect("the bed is identified")
+            .expect("the derive owed a call");
         assert_eq!(descriptor.arguments["action"], "identify_music");
         log.push(json!({
             "tool": "identify_music", "ok": true,
@@ -25126,7 +25246,9 @@ mod tests {
             "energyDbfs": -12.0,
             "libraryQuery": "96 bpm cinematic",
         }));
-        let _ = (music.next)(&log).expect("the timeline is read after the descriptor");
+        let _ = (music.next)(&log)
+            .expect("the timeline is read after the descriptor")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
@@ -25135,7 +25257,9 @@ mod tests {
         }));
         // The trim lands on the BAR: 4.0, not the raw 2.3 the runtime
         // asked for - the bed's end falls on a boundary the music drew.
-        let trim = (music.next)(&log).expect("the bed is trimmed to the bar");
+        let trim = (music.next)(&log)
+            .expect("the bed is trimmed to the bar")
+            .expect("the derive owed a call");
         assert_eq!(trim.tool, "edit_apply");
         assert_eq!(trim.arguments["command"]["op"], "trimClip");
         assert_eq!(trim.arguments["command"]["clipId"], "bed1");
@@ -25148,7 +25272,9 @@ mod tests {
             ]},
             "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-one.mp3" }],
         }));
-        let level = (music.next)(&log).expect("the bed is levelled");
+        let level = (music.next)(&log)
+            .expect("the bed is levelled")
+            .expect("the derive owed a call");
         assert_eq!(level.tool, "clip_audio_levels_db");
         assert_eq!(level.arguments["baseDb"], -21.5);
     }
@@ -25196,27 +25322,39 @@ mod tests {
         })];
         // The generator is absent; the shelf serves two candidates, both
         // long enough: the shorter covers with the least waste.
-        let _ = (music.next)(&log).expect("the bed is asked for");
+        let _ = (music.next)(&log)
+            .expect("the bed is asked for")
+            .expect("the derive owed a call");
         log.push(
             json!({ "tool": "generate", "ok": true, "model": "absent", "generated": false,
                       "reason": "the model is not downloaded" }),
         );
-        let _ = (music.next)(&log).expect("the shelf's state");
+        let _ = (music.next)(&log)
+            .expect("the shelf's state")
+            .expect("the derive owed a call");
         log.push(json!({ "freepd": "missing", "lofi": "missing" }));
-        let _ = (music.next)(&log).expect("the shelf is prepared");
+        let _ = (music.next)(&log)
+            .expect("the shelf is prepared")
+            .expect("the derive owed a call");
         log.push(json!({ "freepd": "ready", "lofi": "missing" }));
-        let _ = (music.next)(&log).expect("the shelf is searched");
+        let _ = (music.next)(&log)
+            .expect("the shelf is searched")
+            .expect("the derive owed a call");
         log.push(json!({
             "tracks": [
                 { "id": "freepd-one", "seconds": 3.0 },
                 { "id": "freepd-two", "seconds": 4.0 },
             ]
         }));
-        let import = (music.next)(&log).expect("the first candidate imports");
+        let import = (music.next)(&log)
+            .expect("the first candidate imports")
+            .expect("the derive owed a call");
         assert_eq!(import.tool, "bgm_import");
         assert_eq!(import.arguments["ids"], json!(["freepd-one"]));
         log.push(json!({ "mediaIds": ["m9"], "view": { "project": {} } }));
-        let _ = (music.next)(&log).expect("the timeline is read");
+        let _ = (music.next)(&log)
+            .expect("the timeline is read")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 3.0 }
@@ -25224,7 +25362,9 @@ mod tests {
             "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-one.mp3" }],
         }));
         // The listen: the file measures as something other than music.
-        let listen = (music.next)(&log).expect("the bed is listened to");
+        let listen = (music.next)(&log)
+            .expect("the bed is listened to")
+            .expect("the derive owed a call");
         assert_eq!(listen.tool, "sense_sound_model");
         assert_eq!(listen.arguments["action"], json!("describe"));
         assert_eq!(
@@ -25241,15 +25381,21 @@ mod tests {
         }));
         // The refused bed comes off the lane and the next candidate
         // imports - in that order, so two beds are never stacked.
-        let remove = (music.next)(&log).expect("the refused bed comes off");
+        let remove = (music.next)(&log)
+            .expect("the refused bed comes off")
+            .expect("the derive owed a call");
         assert_eq!(remove.tool, "clips_remove");
         assert_eq!(remove.arguments["clipIds"], json!(["bed1"]));
         log.push(json!({ "timeline": { "id": "t1", "clips": [] }, "media": [] }));
-        let swap = (music.next)(&log).expect("the next candidate imports");
+        let swap = (music.next)(&log)
+            .expect("the next candidate imports")
+            .expect("the derive owed a call");
         assert_eq!(swap.tool, "bgm_import");
         assert_eq!(swap.arguments["ids"], json!(["freepd-two"]));
         log.push(json!({ "mediaIds": ["m10"], "view": { "project": {} } }));
-        let _ = (music.next)(&log).expect("the timeline is read again");
+        let _ = (music.next)(&log)
+            .expect("the timeline is read again")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed2", "media": "m10", "start": 0.0, "duration": 4.0 }
@@ -25258,7 +25404,9 @@ mod tests {
         }));
         // The second listen: this one measures as music, in the mood the
         // read asked for - and it stays.
-        let listen = (music.next)(&log).expect("the second bed is listened to");
+        let listen = (music.next)(&log)
+            .expect("the second bed is listened to")
+            .expect("the derive owed a call");
         assert_eq!(
             listen.arguments["file"],
             json!("/edits/Reel/bgm/track-two.mp3")
@@ -25272,7 +25420,9 @@ mod tests {
                 "clap": { "moodSimilarity": 0.27 },
             },
         }));
-        let read = (music.next)(&log).expect("the kept bed is read back");
+        let read = (music.next)(&log)
+            .expect("the kept bed is read back")
+            .expect("the derive owed a call");
         assert_eq!(read.tool, "timeline_read");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
@@ -25285,7 +25435,9 @@ mod tests {
         // lands on the bar the structure measured. The energy the
         // descriptor measures is quiet here (-20 dBFS) so the level
         // gate's own verdicts stay the ones the assertions below read.
-        let structure = (music.next)(&log).expect("the bed's structure is read");
+        let structure = (music.next)(&log)
+            .expect("the bed's structure is read")
+            .expect("the derive owed a call");
         assert_eq!(structure.tool, "sense_audio_repair");
         assert_eq!(structure.arguments["action"], "analyze_music_structure");
         assert_eq!(
@@ -25297,14 +25449,18 @@ mod tests {
             "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
             "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
         }));
-        let _ = (music.next)(&log).expect("the timeline is read after the structure");
+        let _ = (music.next)(&log)
+            .expect("the timeline is read after the structure")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed2", "media": "m10", "start": 0.0, "duration": 4.0 }
             ]},
             "media": [{ "id": "m10", "path": "/edits/Reel/bgm/track-two.mp3" }],
         }));
-        let descriptor = (music.next)(&log).expect("the bed is identified");
+        let descriptor = (music.next)(&log)
+            .expect("the bed is identified")
+            .expect("the derive owed a call");
         assert_eq!(descriptor.tool, "sense_audio_repair");
         assert_eq!(descriptor.arguments["action"], "identify_music");
         assert_eq!(
@@ -25318,7 +25474,9 @@ mod tests {
             "energyDbfs": -20.0,
             "libraryQuery": "120 bpm cinematic",
         }));
-        let _ = (music.next)(&log).expect("the timeline is read after the descriptor");
+        let _ = (music.next)(&log)
+            .expect("the timeline is read after the descriptor")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed2", "media": "m10", "start": 0.0, "duration": 4.0 }
@@ -25327,7 +25485,9 @@ mod tests {
         }));
         // The kept bed is trimmed (4 s over a 2 s cut) and ducked: the
         // stage treats it exactly as the one it would have kept blind.
-        let trim = (music.next)(&log).expect("the kept bed is trimmed");
+        let trim = (music.next)(&log)
+            .expect("the kept bed is trimmed")
+            .expect("the derive owed a call");
         assert_eq!(trim.tool, "edit_apply");
         assert_eq!(trim.arguments["command"]["op"], "trimClip");
         assert_eq!(trim.arguments["command"]["clipId"], "bed2");
@@ -25378,7 +25538,9 @@ mod tests {
         // First call: the bed is written for a cut this short - and when
         // the model is not installed, the shelf's state. Either way, not
         // a duck of nothing.
-        let first = (music.next)(log.as_slice()).expect("the bed is asked for");
+        let first = (music.next)(log.as_slice())
+            .expect("the bed is asked for")
+            .expect("the derive owed a call");
         assert_eq!(first.tool, "sense_sound_model");
         assert_eq!(first.arguments["kind"], json!("bgm"));
         log.push(
@@ -25387,6 +25549,8 @@ mod tests {
         );
         assert_eq!(
             (music.next)(log.as_slice())
+                .ok()
+                .flatten()
                 .map(|call| call.tool)
                 .as_deref(),
             Some("bgm_status")
@@ -25394,6 +25558,8 @@ mod tests {
         log.push(json!({ "freepd": "missing", "lofi": "missing" }));
         assert_eq!(
             (music.next)(log.as_slice())
+                .ok()
+                .flatten()
                 .map(|call| call.tool)
                 .as_deref(),
             Some("bgm_prepare")
@@ -25401,6 +25567,8 @@ mod tests {
         log.push(json!({ "freepd": "ready", "lofi": "missing" }));
         assert_eq!(
             (music.next)(log.as_slice())
+                .ok()
+                .flatten()
                 .map(|call| call.tool)
                 .as_deref(),
             Some("bgm_search")
@@ -25408,6 +25576,8 @@ mod tests {
         log.push(json!({ "tracks": [{ "id": "freepd-abc123" }] }));
         assert_eq!(
             (music.next)(log.as_slice())
+                .ok()
+                .flatten()
                 .map(|call| call.tool)
                 .as_deref(),
             Some("bgm_import")
@@ -25416,6 +25586,8 @@ mod tests {
         log.push(json!({ "mediaIds": ["m9"], "view": { "project": {} } }));
         assert_eq!(
             (music.next)(log.as_slice())
+                .ok()
+                .flatten()
                 .map(|call| call.tool)
                 .as_deref(),
             Some("timeline_read")
@@ -25430,14 +25602,18 @@ mod tests {
             ]},
             "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" }],
         }));
-        let listen = (music.next)(log.as_slice()).expect("the bed is listened to");
+        let listen = (music.next)(log.as_slice())
+            .expect("the bed is listened to")
+            .expect("the derive owed a call");
         assert_eq!(listen.tool, "sense_sound_model");
         assert_eq!(listen.arguments["action"], json!("describe"));
         log.push(json!({
             "tool": "describe", "ok": true, "action": "describe",
             "sound": { "model": { "state": "absent" }, "soundSense": {} },
         }));
-        let _ = (music.next)(log.as_slice()).expect("the bed is read back after the listen");
+        let _ = (music.next)(log.as_slice())
+            .expect("the bed is read back after the listen")
+            .expect("the derive owed a call");
         // The bed (8 s) is longer than the cut (2 s): it is trimmed to
         // the cut before anything else, or the export would ship a
         // black, scored tail behind the last word.
@@ -25452,7 +25628,9 @@ mod tests {
         // lands on the bar the structure measured. The energy the
         // descriptor measures is quiet here (-20 dBFS) so the level
         // gate's own verdicts stay the ones the assertions below read.
-        let structure = (music.next)(log.as_slice()).expect("the bed's structure is read");
+        let structure = (music.next)(log.as_slice())
+            .expect("the bed's structure is read")
+            .expect("the derive owed a call");
         assert_eq!(structure.tool, "sense_audio_repair");
         assert_eq!(structure.arguments["action"], "analyze_music_structure");
         assert_eq!(
@@ -25464,14 +25642,18 @@ mod tests {
             "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
             "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
         }));
-        let _ = (music.next)(log.as_slice()).expect("the timeline is read after the structure");
+        let _ = (music.next)(log.as_slice())
+            .expect("the timeline is read after the structure")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
             ]},
             "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" }],
         }));
-        let descriptor = (music.next)(log.as_slice()).expect("the bed is identified");
+        let descriptor = (music.next)(log.as_slice())
+            .expect("the bed is identified")
+            .expect("the derive owed a call");
         assert_eq!(descriptor.tool, "sense_audio_repair");
         assert_eq!(descriptor.arguments["action"], "identify_music");
         assert_eq!(
@@ -25485,14 +25667,18 @@ mod tests {
             "energyDbfs": -20.0,
             "libraryQuery": "120 bpm cinematic",
         }));
-        let _ = (music.next)(log.as_slice()).expect("the timeline is read after the descriptor");
+        let _ = (music.next)(log.as_slice())
+            .expect("the timeline is read after the descriptor")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
             ]},
             "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" }],
         }));
-        let trim = (music.next)(log.as_slice()).expect("the bed is trimmed to the cut");
+        let trim = (music.next)(log.as_slice())
+            .expect("the bed is trimmed to the cut")
+            .expect("the derive owed a call");
         assert_eq!(trim.tool, "edit_apply");
         assert_eq!(trim.arguments["command"]["op"], "trimClip");
         assert_eq!(trim.arguments["command"]["clipId"], "bed1");
@@ -25505,14 +25691,16 @@ mod tests {
             ]},
             "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" }],
         }));
-        let next = (music.next)(log.as_slice()).expect("the bed is ducked");
+        let next = (music.next)(log.as_slice())
+            .expect("the bed is ducked")
+            .expect("the derive owed a call");
         assert_eq!(next.tool, "clip_audio_levels_db");
         assert_eq!(next.arguments["clipId"], "bed1");
         assert_eq!(next.arguments["baseDb"], -20.0);
         // The duck's own reply is another view: the stage is done, not
         // ducking a second time.
         log.push(json!({ "timeline": { "id": "t1", "clips": [] }, "media": [] }));
-        assert_eq!((music.next)(log.as_slice()), None);
+        assert_eq!((music.next)(log.as_slice()), Ok(None));
     }
 
     /// The recording-quality door's bed hint reaches the Music stage's
@@ -25573,33 +25761,49 @@ mod tests {
         // The same bed walk the stage always takes: the generator is
         // absent, the shelf serves one candidate, it listens as music
         // and stays.
-        let _ = (music.next)(&log).expect("the bed is asked for");
+        let _ = (music.next)(&log)
+            .expect("the bed is asked for")
+            .expect("the derive owed a call");
         log.push(
             json!({ "tool": "generate", "ok": true, "model": "absent", "generated": false,
                       "reason": "the model is not downloaded" }),
         );
-        let _ = (music.next)(&log).expect("the shelf's state");
+        let _ = (music.next)(&log)
+            .expect("the shelf's state")
+            .expect("the derive owed a call");
         log.push(json!({ "freepd": "missing", "lofi": "missing" }));
-        let _ = (music.next)(&log).expect("the shelf is prepared");
+        let _ = (music.next)(&log)
+            .expect("the shelf is prepared")
+            .expect("the derive owed a call");
         log.push(json!({ "freepd": "ready", "lofi": "missing" }));
-        let _ = (music.next)(&log).expect("the shelf is searched");
+        let _ = (music.next)(&log)
+            .expect("the shelf is searched")
+            .expect("the derive owed a call");
         log.push(json!({ "tracks": [{ "id": "freepd-abc123" }] }));
-        let _ = (music.next)(&log).expect("the bed is imported");
+        let _ = (music.next)(&log)
+            .expect("the bed is imported")
+            .expect("the derive owed a call");
         log.push(json!({ "mediaIds": ["m9"], "view": { "project": {} } }));
-        let _ = (music.next)(&log).expect("the timeline is read");
+        let _ = (music.next)(&log)
+            .expect("the timeline is read")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
             ]},
             "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" }],
         }));
-        let listen = (music.next)(&log).expect("the bed is listened to");
+        let listen = (music.next)(&log)
+            .expect("the bed is listened to")
+            .expect("the derive owed a call");
         assert_eq!(listen.tool, "sense_sound_model");
         log.push(json!({
             "tool": "describe", "ok": true, "action": "describe",
             "sound": { "model": { "state": "absent" }, "soundSense": {} },
         }));
-        let _ = (music.next)(&log).expect("the bed is read back after the listen");
+        let _ = (music.next)(&log)
+            .expect("the bed is read back after the listen")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
@@ -25611,7 +25815,9 @@ mod tests {
         // lands on the bar the structure measured. The energy the
         // descriptor measures is quiet here (-20 dBFS) so the level
         // gate's own verdicts stay the ones the assertions below read.
-        let structure = (music.next)(&log).expect("the bed's structure is read");
+        let structure = (music.next)(&log)
+            .expect("the bed's structure is read")
+            .expect("the derive owed a call");
         assert_eq!(structure.tool, "sense_audio_repair");
         assert_eq!(structure.arguments["action"], "analyze_music_structure");
         assert_eq!(
@@ -25623,14 +25829,18 @@ mod tests {
             "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
             "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
         }));
-        let _ = (music.next)(&log).expect("the timeline is read after the structure");
+        let _ = (music.next)(&log)
+            .expect("the timeline is read after the structure")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
             ]},
             "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" }],
         }));
-        let descriptor = (music.next)(&log).expect("the bed is identified");
+        let descriptor = (music.next)(&log)
+            .expect("the bed is identified")
+            .expect("the derive owed a call");
         assert_eq!(descriptor.tool, "sense_audio_repair");
         assert_eq!(descriptor.arguments["action"], "identify_music");
         assert_eq!(
@@ -25644,14 +25854,18 @@ mod tests {
             "energyDbfs": -20.0,
             "libraryQuery": "120 bpm cinematic",
         }));
-        let _ = (music.next)(&log).expect("the timeline is read after the descriptor");
+        let _ = (music.next)(&log)
+            .expect("the timeline is read after the descriptor")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
             ]},
             "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" }],
         }));
-        let trim = (music.next)(&log).expect("the bed is trimmed to the cut");
+        let trim = (music.next)(&log)
+            .expect("the bed is trimmed to the cut")
+            .expect("the derive owed a call");
         assert_eq!(trim.arguments["command"]["op"], "trimClip");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
@@ -25662,7 +25876,9 @@ mod tests {
         // The verdict in the level call: the act's -20 dB default plus
         // the door's own 2 dB - a floor graded `home` is masked by a
         // bed that sits closer, the decision the hint always named.
-        let duck = (music.next)(&log).expect("the bed is ducked");
+        let duck = (music.next)(&log)
+            .expect("the bed is ducked")
+            .expect("the derive owed a call");
         assert_eq!(duck.tool, "clip_audio_levels_db");
         assert_eq!(duck.arguments["clipId"], "bed1");
         assert_eq!(
@@ -25712,19 +25928,25 @@ mod tests {
             "media": [{ "id": "m1", "path": "/edits/Reel/voiceover/take-000-a.wav" }],
         })];
         // First: the set itself, by name, before the generator is asked.
-        let first = (music.next)(log.as_slice()).expect("the set is asked for");
+        let first = (music.next)(log.as_slice())
+            .expect("the set is asked for")
+            .expect("the derive owed a call");
         assert_eq!(first.tool, "models_download");
         assert_eq!(first.arguments["kind"], json!("sound"));
         assert_eq!(first.arguments["id"], json!("bgm"));
         // The Started reply names the job; one wait settles it.
         log.push(json!({ "job": "b1", "path": "bgm", "output": "" }));
-        let wait = (music.next)(log.as_slice()).expect("the wait");
+        let wait = (music.next)(log.as_slice())
+            .expect("the wait")
+            .expect("the derive owed a call");
         assert_eq!(wait.tool, "analysis_wait");
         assert_eq!(wait.arguments["job"], json!("b1"));
         // Settled done: the generator itself, the same ask a monetized
         // run makes without the fetch.
         log.push(json!({ "job": "b1", "path": "bgm", "state": "done" }));
-        let generate = (music.next)(log.as_slice()).expect("the bed is asked for");
+        let generate = (music.next)(log.as_slice())
+            .expect("the bed is asked for")
+            .expect("the derive owed a call");
         assert_eq!(generate.tool, "sense_sound_model");
         assert_eq!(generate.arguments["kind"], json!("bgm"));
         assert_eq!(
@@ -25771,15 +25993,21 @@ mod tests {
             ]},
             "media": [{ "id": "m1", "path": "/edits/Reel/voiceover/take-000-a.wav" }],
         })];
-        let first = (music.next)(log.as_slice()).expect("the set is asked for");
+        let first = (music.next)(log.as_slice())
+            .expect("the set is asked for")
+            .expect("the derive owed a call");
         assert_eq!(first.tool, "models_download");
         log.push(json!({ "job": "b1", "path": "bgm", "output": "" }));
-        let wait = (music.next)(log.as_slice()).expect("the wait");
+        let wait = (music.next)(log.as_slice())
+            .expect("the wait")
+            .expect("the derive owed a call");
         assert_eq!(wait.tool, "analysis_wait");
         // The job settled refused: the shelf's state is the next ask,
         // and the generator is never called on a set it cannot read.
         log.push(json!({ "job": "b1", "path": "bgm", "state": "failed" }));
-        let next = (music.next)(log.as_slice()).expect("the shelf's state");
+        let next = (music.next)(log.as_slice())
+            .expect("the shelf's state")
+            .expect("the derive owed a call");
         assert_eq!(next.tool, "bgm_status");
     }
 
@@ -25842,20 +26070,32 @@ mod tests {
         ];
         // The bed is generated, absent, and the shelf serves it instead -
         // the same walk the music stage always takes.
-        let _ = (music.next)(&log).expect("the bed is asked for");
+        let _ = (music.next)(&log)
+            .expect("the bed is asked for")
+            .expect("the derive owed a call");
         log.push(
             json!({ "tool": "generate", "ok": true, "model": "absent", "generated": false,
                       "reason": "the model is not downloaded" }),
         );
-        let _ = (music.next)(&log).expect("the shelf's state");
+        let _ = (music.next)(&log)
+            .expect("the shelf's state")
+            .expect("the derive owed a call");
         log.push(json!({ "freepd": "missing", "lofi": "missing" }));
-        let _ = (music.next)(&log).expect("the shelf is prepared");
+        let _ = (music.next)(&log)
+            .expect("the shelf is prepared")
+            .expect("the derive owed a call");
         log.push(json!({ "freepd": "ready", "lofi": "missing" }));
-        let _ = (music.next)(&log).expect("the shelf is searched");
+        let _ = (music.next)(&log)
+            .expect("the shelf is searched")
+            .expect("the derive owed a call");
         log.push(json!({ "tracks": [{ "id": "freepd-abc123" }] }));
-        let _ = (music.next)(&log).expect("the bed is imported");
+        let _ = (music.next)(&log)
+            .expect("the bed is imported")
+            .expect("the derive owed a call");
         log.push(json!({ "mediaIds": ["m9"], "view": { "project": {} } }));
-        let _ = (music.next)(&log).expect("the timeline is read");
+        let _ = (music.next)(&log)
+            .expect("the timeline is read")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
@@ -25869,14 +26109,18 @@ mod tests {
         }));
         // The bed is listened to before it is kept: the models are
         // absent on this machine, so the duration-best bed stands.
-        let listen = (music.next)(&log).expect("the bed is listened to");
+        let listen = (music.next)(&log)
+            .expect("the bed is listened to")
+            .expect("the derive owed a call");
         assert_eq!(listen.tool, "sense_sound_model");
         assert_eq!(listen.arguments["action"], json!("describe"));
         log.push(json!({
             "tool": "describe", "ok": true, "action": "describe",
             "sound": { "model": { "state": "absent" }, "soundSense": {} },
         }));
-        let _ = (music.next)(&log).expect("the bed is read back after the listen");
+        let _ = (music.next)(&log)
+            .expect("the bed is read back after the listen")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
@@ -25893,7 +26137,9 @@ mod tests {
         // lands on the bar the structure measured. The energy the
         // descriptor measures is quiet here (-20 dBFS) so the level
         // gate's own verdicts stay the ones the assertions below read.
-        let structure = (music.next)(&log).expect("the bed's structure is read");
+        let structure = (music.next)(&log)
+            .expect("the bed's structure is read")
+            .expect("the derive owed a call");
         assert_eq!(structure.tool, "sense_audio_repair");
         assert_eq!(structure.arguments["action"], "analyze_music_structure");
         assert_eq!(
@@ -25905,7 +26151,9 @@ mod tests {
             "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
             "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
         }));
-        let _ = (music.next)(&log).expect("the timeline is read after the structure");
+        let _ = (music.next)(&log)
+            .expect("the timeline is read after the structure")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
@@ -25917,7 +26165,9 @@ mod tests {
                 { "id": "m1", "path": take },
             ],
         }));
-        let descriptor = (music.next)(&log).expect("the bed is identified");
+        let descriptor = (music.next)(&log)
+            .expect("the bed is identified")
+            .expect("the derive owed a call");
         assert_eq!(descriptor.tool, "sense_audio_repair");
         assert_eq!(descriptor.arguments["action"], "identify_music");
         assert_eq!(
@@ -25931,7 +26181,9 @@ mod tests {
             "energyDbfs": -20.0,
             "libraryQuery": "120 bpm cinematic",
         }));
-        let _ = (music.next)(&log).expect("the timeline is read after the descriptor");
+        let _ = (music.next)(&log)
+            .expect("the timeline is read after the descriptor")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
@@ -25943,7 +26195,9 @@ mod tests {
                 { "id": "m1", "path": take },
             ],
         }));
-        let _ = (music.next)(&log).expect("the bed is trimmed to the cut");
+        let _ = (music.next)(&log)
+            .expect("the bed is trimmed to the cut")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 2.0 },
@@ -25955,7 +26209,9 @@ mod tests {
                 { "id": "m1", "path": take },
             ],
         }));
-        let _ = (music.next)(&log).expect("the bed is ducked");
+        let _ = (music.next)(&log)
+            .expect("the bed is ducked")
+            .expect("the derive owed a call");
         // The duck's own reply is another view carrying the same bed and
         // voice: the ride that follows keys itself on the curve.
         log.push(json!({
@@ -25969,7 +26225,9 @@ mod tests {
                 { "id": "m1", "path": take },
             ],
         }));
-        let ride = (music.next)(&log).expect("the bed's ride is keyed");
+        let ride = (music.next)(&log)
+            .expect("the bed's ride is keyed")
+            .expect("the derive owed a call");
         assert_eq!(ride.tool, "edit_apply");
         let commands = ride.arguments["command"]["commands"]
             .as_array()
@@ -26029,20 +26287,32 @@ mod tests {
         else {
             panic!("the music stage is derived");
         };
-        let _ = (music.next)(&log).expect("the bed is asked for");
+        let _ = (music.next)(&log)
+            .expect("the bed is asked for")
+            .expect("the derive owed a call");
         log.push(
             json!({ "tool": "generate", "ok": true, "model": "absent", "generated": false,
                       "reason": "the model is not downloaded" }),
         );
-        let _ = (music.next)(&log).expect("the shelf's state");
+        let _ = (music.next)(&log)
+            .expect("the shelf's state")
+            .expect("the derive owed a call");
         log.push(json!({ "freepd": "missing", "lofi": "missing" }));
-        let _ = (music.next)(&log).expect("the shelf is prepared");
+        let _ = (music.next)(&log)
+            .expect("the shelf is prepared")
+            .expect("the derive owed a call");
         log.push(json!({ "freepd": "ready", "lofi": "missing" }));
-        let _ = (music.next)(&log).expect("the shelf is searched");
+        let _ = (music.next)(&log)
+            .expect("the shelf is searched")
+            .expect("the derive owed a call");
         log.push(json!({ "tracks": [{ "id": "freepd-abc123" }] }));
-        let _ = (music.next)(&log).expect("the bed is imported");
+        let _ = (music.next)(&log)
+            .expect("the bed is imported")
+            .expect("the derive owed a call");
         log.push(json!({ "mediaIds": ["m9"], "view": { "project": {} } }));
-        let _ = (music.next)(&log).expect("the timeline is read");
+        let _ = (music.next)(&log)
+            .expect("the timeline is read")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
@@ -26056,14 +26326,18 @@ mod tests {
         }));
         // The bed is listened to before it is kept: the models are
         // absent on this machine, so the duration-best bed stands.
-        let listen = (music.next)(&log).expect("the bed is listened to");
+        let listen = (music.next)(&log)
+            .expect("the bed is listened to")
+            .expect("the derive owed a call");
         assert_eq!(listen.tool, "sense_sound_model");
         assert_eq!(listen.arguments["action"], json!("describe"));
         log.push(json!({
             "tool": "describe", "ok": true, "action": "describe",
             "sound": { "model": { "state": "absent" }, "soundSense": {} },
         }));
-        let _ = (music.next)(&log).expect("the bed is read back after the listen");
+        let _ = (music.next)(&log)
+            .expect("the bed is read back after the listen")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
@@ -26080,7 +26354,9 @@ mod tests {
         // lands on the bar the structure measured. The energy the
         // descriptor measures is quiet here (-20 dBFS) so the level
         // gate's own verdicts stay the ones the assertions below read.
-        let structure = (music.next)(&log).expect("the bed's structure is read");
+        let structure = (music.next)(&log)
+            .expect("the bed's structure is read")
+            .expect("the derive owed a call");
         assert_eq!(structure.tool, "sense_audio_repair");
         assert_eq!(structure.arguments["action"], "analyze_music_structure");
         assert_eq!(
@@ -26092,7 +26368,9 @@ mod tests {
             "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
             "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
         }));
-        let _ = (music.next)(&log).expect("the timeline is read after the structure");
+        let _ = (music.next)(&log)
+            .expect("the timeline is read after the structure")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
@@ -26104,7 +26382,9 @@ mod tests {
                 { "id": "m1", "path": take },
             ],
         }));
-        let descriptor = (music.next)(&log).expect("the bed is identified");
+        let descriptor = (music.next)(&log)
+            .expect("the bed is identified")
+            .expect("the derive owed a call");
         assert_eq!(descriptor.tool, "sense_audio_repair");
         assert_eq!(descriptor.arguments["action"], "identify_music");
         assert_eq!(
@@ -26118,7 +26398,9 @@ mod tests {
             "energyDbfs": -20.0,
             "libraryQuery": "120 bpm cinematic",
         }));
-        let _ = (music.next)(&log).expect("the timeline is read after the descriptor");
+        let _ = (music.next)(&log)
+            .expect("the timeline is read after the descriptor")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
@@ -26130,7 +26412,9 @@ mod tests {
                 { "id": "m1", "path": take },
             ],
         }));
-        let _ = (music.next)(&log).expect("the bed is trimmed to the cut");
+        let _ = (music.next)(&log)
+            .expect("the bed is trimmed to the cut")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 2.0 },
@@ -26142,7 +26426,9 @@ mod tests {
                 { "id": "m1", "path": take },
             ],
         }));
-        let _ = (music.next)(&log).expect("the bed is ducked");
+        let _ = (music.next)(&log)
+            .expect("the bed is ducked")
+            .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 2.0 },
@@ -26154,7 +26440,9 @@ mod tests {
                 { "id": "m1", "path": take },
             ],
         }));
-        let shape = (music.next)(&log).expect("the binary shape the spans carry");
+        let shape = (music.next)(&log)
+            .expect("the binary shape the spans carry")
+            .expect("the derive owed a call");
         assert_eq!(shape.tool, "edit_apply");
         let commands = shape.arguments["command"]["commands"]
             .as_array()
@@ -26225,7 +26513,7 @@ mod tests {
         log.push(json!({ "timeline": { "id": "t1", "clips": [] }, "media": [] }));
         assert_eq!(
             (captions.next)(log.as_slice()),
-            None,
+            Ok(None),
             "the captions are issued once"
         );
     }
@@ -26291,7 +26579,9 @@ mod tests {
             ];
             // The align read is asked, and answers with the drift the
             // audio measured - or with no drift at all.
-            let align = (captions.next)(log.as_slice()).expect("the align read is asked");
+            let align = (captions.next)(log.as_slice())
+                .expect("the align read is asked")
+                .expect("the derive owed a call");
             assert_eq!(align.tool, "sense_captions");
             log.push(json!({
                 "tool": "align_captions", "ok": true,
@@ -26299,14 +26589,18 @@ mod tests {
                 "audio": align.arguments["audio"].clone(),
                 "driftSeconds": drift, "cues": [],
             }));
-            let ai = (captions.next)(log.as_slice()).expect("the ai read is asked");
+            let ai = (captions.next)(log.as_slice())
+                .expect("the ai read is asked")
+                .expect("the derive owed a call");
             log.push(json!({
                 "tool": "detect_ai_voice", "ok": true,
                 "action": "detect_ai_voice",
                 "audio": ai.arguments["audio"].clone(),
                 "aiLikeness": { "score": 5, "band": "likely human" },
             }));
-            let clean = (captions.next)(log.as_slice()).expect("the clean read is asked");
+            let clean = (captions.next)(log.as_slice())
+                .expect("the clean read is asked")
+                .expect("the derive owed a call");
             let lines = clean.arguments["lines"]
                 .as_array()
                 .cloned()
@@ -26321,7 +26615,9 @@ mod tests {
                 "audio": clean.arguments["audio"].clone(),
                 "cues": cues,
             }));
-            let edit = (captions.next)(log.as_slice()).expect("the captions are placed");
+            let edit = (captions.next)(log.as_slice())
+                .expect("the captions are placed")
+                .expect("the derive owed a call");
             edit.arguments["command"]["commands"][0]["start"]
                 .as_f64()
                 .expect("the caption carries its start")
@@ -26352,7 +26648,9 @@ mod tests {
         captions: &mut concat_director::DerivedStep,
         log: &mut Vec<Value>,
     ) -> ToolCall {
-        let align = (captions.next)(log).expect("the align read is asked");
+        let align = (captions.next)(log)
+            .expect("the align read is asked")
+            .expect("the derive owed a call");
         assert_eq!(align.tool, "sense_captions");
         assert_eq!(align.arguments["action"], json!("align_captions"));
         log.push(json!({
@@ -26361,7 +26659,9 @@ mod tests {
             "audio": align.arguments["audio"].clone(),
             "driftSeconds": null, "cues": [],
         }));
-        let ai = (captions.next)(log).expect("the synthetic-voice read is asked");
+        let ai = (captions.next)(log)
+            .expect("the synthetic-voice read is asked")
+            .expect("the derive owed a call");
         assert_eq!(ai.tool, "sense_captions");
         assert_eq!(ai.arguments["action"], json!("detect_ai_voice"));
         log.push(json!({
@@ -26370,7 +26670,9 @@ mod tests {
             "audio": ai.arguments["audio"].clone(),
             "aiLikeness": { "score": 5, "band": "likely human" },
         }));
-        let clean = (captions.next)(log).expect("the clean read is asked");
+        let clean = (captions.next)(log)
+            .expect("the clean read is asked")
+            .expect("the derive owed a call");
         assert_eq!(clean.tool, "sense_captions");
         assert_eq!(clean.arguments["action"], json!("clean_subtitles"));
         let lines = clean.arguments["lines"]
@@ -26387,7 +26689,9 @@ mod tests {
             "audio": clean.arguments["audio"].clone(),
             "cues": cues,
         }));
-        (captions.next)(log).expect("the captions are placed")
+        (captions.next)(log)
+            .expect("the captions are placed")
+            .expect("the derive owed a call")
     }
 
     /// The caption groups are cut on the delivery's own seams: the
@@ -26505,7 +26809,9 @@ mod tests {
             ]},
             "media": [{ "id": "m1", "path": take }],
         }));
-        let accents = (captions.next)(log.as_slice()).expect("the accent pass runs");
+        let accents = (captions.next)(log.as_slice())
+            .expect("the accent pass runs")
+            .expect("the derive owed a call");
         assert_eq!(accents.tool, "edit_apply");
         let commands = accents.arguments["command"]["commands"]
             .as_array()
@@ -26521,7 +26827,7 @@ mod tests {
             "timeline": { "id": "t1", "clips": [] },
             "media": [],
         }));
-        assert_eq!((captions.next)(log.as_slice()), None);
+        assert_eq!((captions.next)(log.as_slice()), Ok(None));
     }
 
     /// A stretch the edit shows no picture over - the voiceover's own
@@ -26621,7 +26927,7 @@ mod tests {
             }));
             log.push(view(&titled, &media));
             let mut asked: Vec<ToolCall> = Vec::new();
-            while let Some(call) = (captions.next)(log.as_slice()) {
+            while let Ok(Some(call)) = (captions.next)(log.as_slice()) {
                 asked.push(call);
                 // The reply each ask earns, in the order the stage asks
                 // them: the accent batch's own view, the reel the engine
@@ -27485,7 +27791,9 @@ mod tests {
 
         // The coverage floor tiles the whole four-second take as one
         // shot - the words it plays under are the words it shops with.
-        let search = (gather.next)(&log).expect("the span is searched");
+        let search = (gather.next)(&log)
+            .expect("the span is searched")
+            .expect("the derive owed a call");
         assert_eq!(search.tool, "stock_search");
         assert_eq!(search.arguments["provider"], "pexels");
         assert_eq!(
@@ -27514,7 +27822,9 @@ mod tests {
         }));
         // The licensed hit is looked at before it is chosen: fetched,
         // then measured by a contact sheet.
-        let fetch = (gather.next)(&log).expect("the licensed hit is fetched");
+        let fetch = (gather.next)(&log)
+            .expect("the licensed hit is fetched")
+            .expect("the derive owed a call");
         assert_eq!(fetch.tool, "stock_fetch");
         assert_eq!(fetch.arguments["provider"], "pexels");
         assert_eq!(fetch.arguments["id"], "2499611");
@@ -27522,7 +27832,9 @@ mod tests {
             "id": "2499611", "provider": "pexels",
             "path": "/cache/stock/pexels/2499611.mp4", "bytes": 8_000_000,
         }));
-        let sheet = (gather.next)(&log).expect("the fetched clip is looked at");
+        let sheet = (gather.next)(&log)
+            .expect("the fetched clip is looked at")
+            .expect("the derive owed a call");
         assert_eq!(sheet.tool, "stock_contact_sheet");
         assert_eq!(
             sheet.arguments["paths"],
@@ -27546,7 +27858,9 @@ mod tests {
         // The picture's own read rides between the sheet and the gate:
         // the sheet looked at one tile, the read measures the frames the
         // clip actually plays.
-        let visual = (gather.next)(&log).expect("the clip's picture is measured");
+        let visual = (gather.next)(&log)
+            .expect("the clip's picture is measured")
+            .expect("the derive owed a call");
         assert_eq!(visual.tool, "sense_visual");
         assert_eq!(visual.arguments["action"], "measure_clips");
         assert_eq!(
@@ -27570,7 +27884,9 @@ mod tests {
         // The CLIP rerank rides between the picture's read and the gate;
         // this machine's pair is absent, and the refusal is the honest
         // answer the sheet's order stands through.
-        let rerank = (gather.next)(&log).expect("the candidates' frames are ranked");
+        let rerank = (gather.next)(&log)
+            .expect("the candidates' frames are ranked")
+            .expect("the derive owed a call");
         assert_eq!(rerank.tool, "sense_visual");
         assert_eq!(rerank.arguments["action"], "rank_frames");
         assert_eq!(
@@ -27588,7 +27904,9 @@ mod tests {
         // candidate it weighs carries the shelf's own caption (not the
         // slot's shared query), and the segment defaults to neutral - the
         // exact shape that used to crash the Python gate.
-        let gate = (gather.next)(&log).expect("the sheet's choice is gated");
+        let gate = (gather.next)(&log)
+            .expect("the sheet's choice is gated")
+            .expect("the derive owed a call");
         assert_eq!(gate.tool, "emotion");
         assert_eq!(gate.arguments["action"], "gate");
         assert_eq!(
@@ -27602,7 +27920,9 @@ mod tests {
             "the gate judges the shelf's own words for the clip"
         );
         log.push(json!({ "ok": true, "order": [0] }));
-        let import = (gather.next)(&log).expect("the gate-passed hit is imported");
+        let import = (gather.next)(&log)
+            .expect("the gate-passed hit is imported")
+            .expect("the derive owed a call");
         assert_eq!(import.tool, "stock_import");
         assert_eq!(import.arguments["provider"], "pexels");
         assert_eq!(import.arguments["id"], "2499611");
@@ -27621,11 +27941,15 @@ mod tests {
         // first placement: a seam's transition only renders between
         // same-lane neighbours, so the shots ride one dedicated lane
         // rather than the first-free walk.
-        let lane = (gather.next)(&log).expect("the shared B-roll lane is minted");
+        let lane = (gather.next)(&log)
+            .expect("the shared B-roll lane is minted")
+            .expect("the derive owed a call");
         assert_eq!(lane.tool, "edit_apply");
         assert_eq!(lane.arguments["command"]["op"], "addTrack");
         log.push(json!({ "createdId": "t-broll" }));
-        let place = (gather.next)(&log).expect("the clip is placed on the shared lane");
+        let place = (gather.next)(&log)
+            .expect("the clip is placed on the shared lane")
+            .expect("the derive owed a call");
         assert_eq!(place.tool, "edit_apply");
         assert_eq!(place.arguments["command"]["op"], "addClip");
         assert_eq!(place.arguments["command"]["mediaId"], "stock-media");
@@ -27657,7 +27981,9 @@ mod tests {
                 { "id": "stock-media", "path": "/edits/Reel/stock/pexels-2499611.mp4" }
             ]
         }));
-        let finish = (gather.next)(&log).expect("the placed clip is styled");
+        let finish = (gather.next)(&log)
+            .expect("the placed clip is styled")
+            .expect("the derive owed a call");
         assert_eq!(finish.tool, "edit_apply");
         let commands = finish.arguments["command"]["commands"]
             .as_array()
@@ -27666,7 +27992,7 @@ mod tests {
         assert!(commands.iter().any(|command| command["op"] == "frameClip"));
         assert!(commands.iter().any(|command| command["op"] == "updateClip"));
         assert!(
-            (gather.next)(&log).is_none(),
+            (gather.next)(&log).is_ok_and(Option::is_none),
             "one span is placed only once"
         );
     }
@@ -27769,28 +28095,36 @@ mod tests {
                 "visualScore": 74.0,
             }],
         });
-        let drive_to_gate =
-            |log: &mut Vec<Value>,
-             gather: &mut (dyn FnMut(&[Value]) -> Option<ToolCall> + Send)| {
-                let _ = (gather)(log); // stock_search
-                log.push(search_reply.clone());
-                let _ = (gather)(log); // stock_fetch
-                log.push(fetch_reply.clone());
-                let _ = (gather)(log); // stock_contact_sheet
-                log.push(sheet_reply.clone());
-                let visual = (gather)(log).expect("the clip's picture is measured");
-                assert_eq!(visual.tool, "sense_visual");
-                assert_eq!(visual.arguments["action"], "measure_clips");
-                log.push(visual_reply.clone());
-                // The CLIP pair is absent on this machine: one refusal,
-                // and the sheet's order stands through to the gate.
-                let rerank = (gather)(log).expect("the candidates' frames are ranked");
-                assert_eq!(rerank.tool, "sense_visual");
-                assert_eq!(rerank.arguments["action"], "rank_frames");
-                log.push(json!({ "ok": false, "error": "the rerank pair is not installed" }));
-                let gate = (gather)(log).expect("the gate is asked");
-                assert_eq!(gate.tool, "emotion");
-            };
+        let drive_to_gate = |log: &mut Vec<Value>,
+                             gather: &mut (
+                                      dyn FnMut(&[Value]) -> Result<Option<ToolCall>, ToolError>
+                                          + Send
+                                  )| {
+            let _ = (gather)(log); // stock_search
+            log.push(search_reply.clone());
+            let _ = (gather)(log); // stock_fetch
+            log.push(fetch_reply.clone());
+            let _ = (gather)(log); // stock_contact_sheet
+            log.push(sheet_reply.clone());
+            let visual = (gather)(log)
+                .expect("the clip's picture is measured")
+                .expect("the derive owed a call");
+            assert_eq!(visual.tool, "sense_visual");
+            assert_eq!(visual.arguments["action"], "measure_clips");
+            log.push(visual_reply.clone());
+            // The CLIP pair is absent on this machine: one refusal,
+            // and the sheet's order stands through to the gate.
+            let rerank = (gather)(log)
+                .expect("the candidates' frames are ranked")
+                .expect("the derive owed a call");
+            assert_eq!(rerank.tool, "sense_visual");
+            assert_eq!(rerank.arguments["action"], "rank_frames");
+            log.push(json!({ "ok": false, "error": "the rerank pair is not installed" }));
+            let gate = (gather)(log)
+                .expect("the gate is asked")
+                .expect("the derive owed a call");
+            assert_eq!(gate.tool, "emotion");
+        };
 
         // An answered gate that rejected every candidate: the beat is
         // dropped, nothing is imported for it, and - this take tiles
@@ -27803,7 +28137,7 @@ mod tests {
         }
         log.push(json!({ "ok": true, "order": [] }));
         assert!(
-            (step.next)(&log).is_none(),
+            (step.next)(&log).is_ok_and(Option::is_none),
             "a rejected beat is dropped, not imported, and the stage ends"
         );
 
@@ -27825,7 +28159,9 @@ mod tests {
             drive_to_gate(&mut log, gather);
         }
         log.push(json!({ "ok": false, "error": "the hosted model is unreachable" }));
-        let import = (gather.next)(&log).expect("the degraded gate falls back to the sheet");
+        let import = (gather.next)(&log)
+            .expect("the degraded gate falls back to the sheet")
+            .expect("the derive owed a call");
         assert_eq!(import.tool, "stock_import");
         assert_eq!(import.arguments["id"], "2499611");
     }
@@ -27883,7 +28219,9 @@ mod tests {
             view,
             json!({ "path": take, "output": transcript.to_string() }),
         ];
-        let search = (gather.next)(&log).expect("the span is searched");
+        let search = (gather.next)(&log)
+            .expect("the span is searched")
+            .expect("the derive owed a call");
         assert_eq!(search.tool, "stock_search");
         log.push(json!({
             "hits": [{
@@ -27894,12 +28232,14 @@ mod tests {
         }));
         // A licence-less video is not used, but the gap is not given up:
         // the shelf's stills aisle is asked once with the same words.
-        let photo = (gather.next)(&log).expect("the stills aisle is asked");
+        let photo = (gather.next)(&log)
+            .expect("the stills aisle is asked")
+            .expect("the derive owed a call");
         assert_eq!(photo.tool, "stock_search");
         assert_eq!(photo.arguments["kind"], json!("photo"));
         log.push(json!({ "hits": [] }));
         assert!(
-            (gather.next)(&log).is_none(),
+            (gather.next)(&log).is_ok_and(Option::is_none),
             "a hit without licence metadata is left unused, and an empty              stills page leaves the gap empty"
         );
     }
@@ -28050,17 +28390,29 @@ mod tests {
         // Slot one: the sheet and the gate both prefer the first hit,
         // but the CLIP pair reads the SECOND hit's frames as the one the
         // words ask for - and the choice follows the measurement.
-        let _ = (gather.next)(&log).expect("the first slot is searched");
+        let _ = (gather.next)(&log)
+            .expect("the first slot is searched")
+            .expect("the derive owed a call");
         log.push(search_hits(["110011", "88110022"]));
-        let _ = (gather.next)(&log).expect("the first hit is fetched");
+        let _ = (gather.next)(&log)
+            .expect("the first hit is fetched")
+            .expect("the derive owed a call");
         log.push(fetch_reply("110011"));
-        let _ = (gather.next)(&log).expect("the second hit is fetched");
+        let _ = (gather.next)(&log)
+            .expect("the second hit is fetched")
+            .expect("the derive owed a call");
         log.push(fetch_reply("88110022"));
-        let _ = (gather.next)(&log).expect("both are looked at");
+        let _ = (gather.next)(&log)
+            .expect("both are looked at")
+            .expect("the derive owed a call");
         log.push(sheet_reply(["110011", "88110022"]));
-        let _ = (gather.next)(&log).expect("both pictures are measured");
+        let _ = (gather.next)(&log)
+            .expect("both pictures are measured")
+            .expect("the derive owed a call");
         log.push(visual_reply(["110011", "88110022"]));
-        let rerank = (gather.next)(&log).expect("both frames are ranked");
+        let rerank = (gather.next)(&log)
+            .expect("both frames are ranked")
+            .expect("the derive owed a call");
         assert_eq!(rerank.tool, "sense_visual");
         assert_eq!(rerank.arguments["action"], "rank_frames");
         assert_eq!(
@@ -28071,7 +28423,9 @@ mod tests {
             ])
         );
         log.push(rerank_reply([0.18, 0.41], [vec![1.0, 0.0], vec![0.0, 1.0]]));
-        let gate = (gather.next)(&log).expect("the gate is asked");
+        let gate = (gather.next)(&log)
+            .expect("the gate is asked")
+            .expect("the derive owed a call");
         assert_eq!(gate.tool, "emotion");
         log.push(json!({ "ok": true, "order": [0, 1] }));
 
@@ -28079,24 +28433,38 @@ mod tests {
         // the sheet and the semantics like it best - but its embedding is
         // the clip slot one placed to within the duplicate line, and the
         // fresh alternate takes the slot instead.
-        let _ = (gather.next)(&log).expect("the second slot is searched");
+        let _ = (gather.next)(&log)
+            .expect("the second slot is searched")
+            .expect("the derive owed a call");
         log.push(search_hits(["77220033", "99002211"]));
-        let _ = (gather.next)(&log).expect("the near-duplicate is fetched");
+        let _ = (gather.next)(&log)
+            .expect("the near-duplicate is fetched")
+            .expect("the derive owed a call");
         log.push(fetch_reply("77220033"));
-        let _ = (gather.next)(&log).expect("the fresh alternate is fetched");
+        let _ = (gather.next)(&log)
+            .expect("the fresh alternate is fetched")
+            .expect("the derive owed a call");
         log.push(fetch_reply("99002211"));
-        let _ = (gather.next)(&log).expect("both are looked at");
+        let _ = (gather.next)(&log)
+            .expect("both are looked at")
+            .expect("the derive owed a call");
         log.push(sheet_reply(["77220033", "99002211"]));
-        let _ = (gather.next)(&log).expect("both pictures are measured");
+        let _ = (gather.next)(&log)
+            .expect("both pictures are measured")
+            .expect("the derive owed a call");
         log.push(visual_reply(["77220033", "99002211"]));
         // The pair is asked once more: this slot's words are its own, and
         // its candidates' looks are their own.
-        let _ = (gather.next)(&log).expect("both frames are ranked");
+        let _ = (gather.next)(&log)
+            .expect("both frames are ranked")
+            .expect("the derive owed a call");
         log.push(rerank_reply(
             [0.40, 0.22],
             [vec![0.0, 0.99], vec![0.7, 0.71]],
         ));
-        let gate = (gather.next)(&log).expect("the gate is asked");
+        let gate = (gather.next)(&log)
+            .expect("the gate is asked")
+            .expect("the derive owed a call");
         assert_eq!(gate.tool, "emotion");
         log.push(json!({ "ok": true, "order": [0, 1] }));
 
@@ -28104,10 +28472,14 @@ mod tests {
         // nothing, and the import pass spends the choices in order: the
         // semantically better clip first, the fresh alternate second -
         // never the near-duplicate the shelf offered as the top hit.
-        let continuity = (gather.next)(&log).expect("the continuity gate runs");
+        let continuity = (gather.next)(&log)
+            .expect("the continuity gate runs")
+            .expect("the derive owed a call");
         assert_eq!(continuity.tool, "footage_continuity");
         log.push(json!({ "flags": [] }));
-        let first = (gather.next)(&log).expect("the first choice is imported");
+        let first = (gather.next)(&log)
+            .expect("the first choice is imported")
+            .expect("the derive owed a call");
         assert_eq!(
             first.arguments["id"], "88110022",
             "the clip whose frames answered the slot's words takes the slot"
@@ -28117,10 +28489,14 @@ mod tests {
             "license": "Pexels License",
             "view": { "timeline": { "clips": [] }, "media": [] }
         }));
-        let lane = (gather.next)(&log).expect("the shared lane is minted");
+        let lane = (gather.next)(&log)
+            .expect("the shared lane is minted")
+            .expect("the derive owed a call");
         assert_eq!(lane.arguments["command"]["op"], "addTrack");
         log.push(json!({ "createdId": "t-broll" }));
-        let place = (gather.next)(&log).expect("the first clip is placed");
+        let place = (gather.next)(&log)
+            .expect("the first clip is placed")
+            .expect("the derive owed a call");
         assert_eq!(place.arguments["command"]["op"], "addClip");
         log.push(json!({
             "timeline": { "clips": [
@@ -28133,8 +28509,12 @@ mod tests {
                 { "id": "stock-media-1", "path": "/edits/Reel/stock/pexels-88110022.mp4" }
             ]
         }));
-        let _ = (gather.next)(&log).expect("the first clip is styled");
-        let second = (gather.next)(&log).expect("the second choice is imported");
+        let _ = (gather.next)(&log)
+            .expect("the first clip is styled")
+            .expect("the derive owed a call");
+        let second = (gather.next)(&log)
+            .expect("the second choice is imported")
+            .expect("the derive owed a call");
         assert_eq!(
             second.arguments["id"], "99002211",
             "a near-duplicate of a placed clip never takes the next slot"
@@ -28266,39 +28646,67 @@ mod tests {
 
         // Slot one: the gate REFUSES the first hit - its order names the
         // second alone - and the choice follows the gate's survivors.
-        let _ = (gather.next)(&log).expect("the first slot is searched");
+        let _ = (gather.next)(&log)
+            .expect("the first slot is searched")
+            .expect("the derive owed a call");
         log.push(search_hits(["110011", "88110022"]));
-        let _ = (gather.next)(&log).expect("the first hit is fetched");
+        let _ = (gather.next)(&log)
+            .expect("the first hit is fetched")
+            .expect("the derive owed a call");
         log.push(fetch_reply("110011"));
-        let _ = (gather.next)(&log).expect("the second hit is fetched");
+        let _ = (gather.next)(&log)
+            .expect("the second hit is fetched")
+            .expect("the derive owed a call");
         log.push(fetch_reply("88110022"));
-        let _ = (gather.next)(&log).expect("both are looked at");
+        let _ = (gather.next)(&log)
+            .expect("both are looked at")
+            .expect("the derive owed a call");
         log.push(sheet_reply(["110011", "88110022"]));
-        let _ = (gather.next)(&log).expect("both pictures are measured");
+        let _ = (gather.next)(&log)
+            .expect("both pictures are measured")
+            .expect("the derive owed a call");
         log.push(visual_reply(["110011", "88110022"]));
-        let _ = (gather.next)(&log).expect("both frames are ranked");
+        let _ = (gather.next)(&log)
+            .expect("both frames are ranked")
+            .expect("the derive owed a call");
         log.push(rerank_reply([0.18, 0.41], [vec![1.0, 0.0], vec![0.0, 1.0]]));
-        let gate = (gather.next)(&log).expect("the gate is asked");
+        let gate = (gather.next)(&log)
+            .expect("the gate is asked")
+            .expect("the derive owed a call");
         assert_eq!(gate.tool, "emotion");
         log.push(json!({ "ok": true, "order": [1] }));
 
         // Slot two: both candidates pass, the first takes the slot.
-        let _ = (gather.next)(&log).expect("the second slot is searched");
+        let _ = (gather.next)(&log)
+            .expect("the second slot is searched")
+            .expect("the derive owed a call");
         log.push(search_hits(["77220033", "99002211"]));
-        let _ = (gather.next)(&log).expect("the first hit is fetched");
+        let _ = (gather.next)(&log)
+            .expect("the first hit is fetched")
+            .expect("the derive owed a call");
         log.push(fetch_reply("77220033"));
-        let _ = (gather.next)(&log).expect("the second hit is fetched");
+        let _ = (gather.next)(&log)
+            .expect("the second hit is fetched")
+            .expect("the derive owed a call");
         log.push(fetch_reply("99002211"));
-        let _ = (gather.next)(&log).expect("both are looked at");
+        let _ = (gather.next)(&log)
+            .expect("both are looked at")
+            .expect("the derive owed a call");
         log.push(sheet_reply(["77220033", "99002211"]));
-        let _ = (gather.next)(&log).expect("both pictures are measured");
+        let _ = (gather.next)(&log)
+            .expect("both pictures are measured")
+            .expect("the derive owed a call");
         log.push(visual_reply(["77220033", "99002211"]));
-        let _ = (gather.next)(&log).expect("both frames are ranked");
+        let _ = (gather.next)(&log)
+            .expect("both frames are ranked")
+            .expect("the derive owed a call");
         log.push(rerank_reply(
             [0.40, 0.22],
             [vec![0.0, 0.99], vec![0.7, 0.71]],
         ));
-        let gate = (gather.next)(&log).expect("the gate is asked");
+        let gate = (gather.next)(&log)
+            .expect("the gate is asked")
+            .expect("the derive owed a call");
         assert_eq!(gate.tool, "emotion");
         log.push(json!({ "ok": true, "order": [0, 1] }));
 
@@ -28307,16 +28715,22 @@ mod tests {
         // so the swap finds nothing inside the rules - the flag stands,
         // recorded by the second pass, and the refused candidate stays
         // refused.
-        let continuity = (gather.next)(&log).expect("the continuity gate runs");
+        let continuity = (gather.next)(&log)
+            .expect("the continuity gate runs")
+            .expect("the derive owed a call");
         assert_eq!(continuity.tool, "footage_continuity");
         log.push(json!({ "flags": [{ "slotId": "slot-00", "rule": "colour" }] }));
-        let second = (gather.next)(&log).expect("the repair pass re-reads the manifest");
+        let second = (gather.next)(&log)
+            .expect("the repair pass re-reads the manifest")
+            .expect("the derive owed a call");
         assert_eq!(second.tool, "footage_continuity");
         log.push(json!({ "flags": [] }));
 
         // The import spends the choice the rules left standing: the
         // gate-approved clip, never the one the gate refused.
-        let first = (gather.next)(&log).expect("the first choice is imported");
+        let first = (gather.next)(&log)
+            .expect("the first choice is imported")
+            .expect("the derive owed a call");
         assert_eq!(
             first.arguments["id"], "88110022",
             "a continuity swap never seats a candidate the emotion gate refused"
@@ -28582,7 +28996,7 @@ mod tests {
             panic!("the delivery read is derived");
         };
         let mut asked: Vec<ToolCall> = Vec::new();
-        while let Some(next) = (signals.next)(&log) {
+        while let Ok(Some(next)) = (signals.next)(&log) {
             asked.push(next);
         }
         assert_eq!(asked.len(), 2, "one read per take");
@@ -28608,7 +29022,9 @@ mod tests {
         let ProgramStep::Derived(signals) = &mut program.steps[signals_at] else {
             panic!("the delivery read is derived");
         };
-        let first = (signals.next)(&log).expect("the first take's read");
+        let first = (signals.next)(&log)
+            .expect("the first take's read")
+            .expect("the derive owed a call");
         assert_eq!(first.arguments["script"], "we found it. and it was ours.");
         assert!(first.arguments["lines"].is_array());
     }
@@ -28669,7 +29085,7 @@ mod tests {
             }),
         ];
         let mut asked: Vec<ToolCall> = Vec::new();
-        while let Some(next) = (understand.next)(&log) {
+        while let Ok(Some(next)) = (understand.next)(&log) {
             asked.push(next);
         }
         let reads: Vec<&ToolCall> = asked.iter().filter(|c| c.tool == "emotion").collect();
@@ -28739,7 +29155,7 @@ mod tests {
             }),
         ];
         let mut asked: Vec<ToolCall> = Vec::new();
-        while let Some(next) = (understand.next)(&log) {
+        while let Ok(Some(next)) = (understand.next)(&log) {
             asked.push(next);
         }
         // The rhythm read carries the timed words: the nuclei it reads are
@@ -29389,7 +29805,9 @@ mod tests {
             json!({ "lines": [emotion_row(0.0, 4.0, "surprise", 0.9, "hook", "cold", "")] }),
         ];
         // The library once, before the first proof.
-        let library = (motion.next)(&log).expect("the library is asked");
+        let library = (motion.next)(&log)
+            .expect("the library is asked")
+            .expect("the derive owed a call");
         assert_eq!(library.tool, "motion_presets");
         log.push(json!({ "presets": [
             { "id": "funcut.chapter.chip", "duration": 4.0,
@@ -29397,7 +29815,9 @@ mod tests {
         ]}));
         // The proof: the preset the plan named, its text slot filled with
         // the line's own words - exactly the fields the bake spends.
-        let proof = (motion.next)(&log).expect("the proof is asked");
+        let proof = (motion.next)(&log)
+            .expect("the proof is asked")
+            .expect("the derive owed a call");
         assert_eq!(proof.tool, "motion_inspect");
         assert_eq!(proof.arguments["project"], "/edits/Reel");
         assert_eq!(proof.arguments["preset"], "funcut.chapter.chip");
@@ -29412,7 +29832,9 @@ mod tests {
             "comp": { "problems": [] },
             "route": { "renderer": "geneva" },
         }));
-        let bake = (motion.next)(&log).expect("the bake is asked");
+        let bake = (motion.next)(&log)
+            .expect("the bake is asked")
+            .expect("the derive owed a call");
         assert_eq!(bake.tool, "motion_bake");
         assert_eq!(
             bake.arguments, proof.arguments,
@@ -29421,7 +29843,9 @@ mod tests {
         // The bake's reply carries the comp's hash: the card lands as a
         // motion clip linked to it, where the line now plays.
         log.push(json!({ "hash": "ab12cd34ef56ab12", "engine": "geneva" }));
-        let place = (motion.next)(&log).expect("the card is placed");
+        let place = (motion.next)(&log)
+            .expect("the card is placed")
+            .expect("the derive owed a call");
         assert_eq!(place.tool, "edit_apply");
         assert_eq!(place.arguments["command"]["op"], "addMotionClip");
         assert_eq!(place.arguments["command"]["start"], 0.0);
@@ -29434,14 +29858,16 @@ mod tests {
             "createdId": "card-1",
             "timeline": { "clips": [ { "id": "card-1", "duration": 5.0 } ] },
         }));
-        let trim = (motion.next)(&log).expect("the card is trimmed");
+        let trim = (motion.next)(&log)
+            .expect("the card is trimmed")
+            .expect("the derive owed a call");
         assert_eq!(trim.tool, "edit_apply");
         assert_eq!(trim.arguments["command"]["op"], "trimClip");
         assert_eq!(trim.arguments["command"]["clipId"], "card-1");
         assert_eq!(trim.arguments["command"]["delta"], -1.0);
         // One card, one bake: the stage is done.
         log.push(json!({ "timeline": { "id": "t1", "clips": [] }, "media": [] }));
-        assert_eq!((motion.next)(&log), None);
+        assert_eq!((motion.next)(&log), Ok(None));
     }
 
     /// A card the proof refuses walks a bounded ladder of alternates -
@@ -29492,7 +29918,9 @@ mod tests {
             }).to_string() }),
             json!({ "lines": [emotion_row(0.0, 4.0, "surprise", 0.9, "hook", "cold", "")] }),
         ];
-        let library = (motion.next)(&log).expect("the library is asked");
+        let library = (motion.next)(&log)
+            .expect("the library is asked")
+            .expect("the derive owed a call");
         assert_eq!(library.tool, "motion_presets");
         // The library carries the whole ladder a refusal may walk.
         log.push(json!({ "presets": [
@@ -29521,7 +29949,9 @@ mod tests {
                 "route": { "renderer": "geneva" },
             }),
         ] {
-            let proof = (motion.next)(&log).expect("the ladder keeps proving");
+            let proof = (motion.next)(&log)
+                .expect("the ladder keeps proving")
+                .expect("the derive owed a call");
             assert_eq!(proof.tool, "motion_inspect");
             proofs.push(proof);
             log.push(refusal);
@@ -29551,7 +29981,7 @@ mod tests {
         // A card the whole ladder refuses is skipped, not baked.
         assert_eq!(
             (motion.next)(&log),
-            None,
+            Ok(None),
             "no bake is ever paid for a card the ladder refused"
         );
     }
@@ -29618,7 +30048,7 @@ mod tests {
                 json!({ "path": take, "output": transcript.to_string() }),
                 json!({ "tool": "detect_speech_acts", "perLine": acts["perLine"].clone() }),
             ];
-            (motion.next)(&log).map(|call| call.tool)
+            (motion.next)(&log).ok().flatten().map(|call| call.tool)
         };
         // The reel: the veto the titles held, held by the thing that
         // replaced them - two caption systems on one screen collide
@@ -30247,11 +30677,15 @@ mod tests {
         ];
         // The loud peak is inside the first three seconds: the hook asks
         // the heavier generator for its accent.
-        let mint = (sfx.next)(&log).expect("the accents' lane is minted first");
+        let mint = (sfx.next)(&log)
+            .expect("the accents' lane is minted first")
+            .expect("the derive owed a call");
         assert_eq!(mint.tool, "edit_apply");
         assert_eq!(mint.arguments["command"]["op"], json!("addTrack"));
         log.push(json!({ "createdId": "t-sfx" }));
-        let first = (sfx.next)(&log).expect("the loud peak is generated");
+        let first = (sfx.next)(&log)
+            .expect("the loud peak is generated")
+            .expect("the derive owed a call");
         assert_eq!(first.tool, "sense_sound_model");
         assert_eq!(first.arguments["kind"], json!("sfx-large"));
         // The model is not installed: the shelf takes the accent instead,
@@ -30259,13 +30693,17 @@ mod tests {
         let mut after = log.clone();
         after.push(json!({ "tool": "generate", "ok": true, "model": "absent",
                           "generated": false }));
-        let shop = (sfx.next)(&after).expect("the shelf answers when the model is absent");
+        let shop = (sfx.next)(&after)
+            .expect("the shelf answers when the model is absent")
+            .expect("the derive owed a call");
         assert_eq!(shop.tool, "sounds_search");
         // The calm line's peak is skipped: the shelf's answer for the loud
         // one is the last call, so the next ask is the add, and once that
         // is spent the stage ends rather than shopping the calm peak.
         after.push(json!({ "sounds": [{ "id": "s1" }] }));
-        let add = (sfx.next)(&after).expect("the sound is added");
+        let add = (sfx.next)(&after)
+            .expect("the sound is added")
+            .expect("the derive owed a call");
         assert_eq!(add.tool, "sounds_add");
         // The placement is held against the file before it is gained: the
         // check measures the copy the timeline will actually play, so a
@@ -30274,7 +30712,9 @@ mod tests {
                           "file": "/edits/Reel/audio/s1.ogg" }));
         // The shape is read before the check: a passing one hands the
         // placement over.
-        let described = (sfx.next)(&after).expect("the hit's own shape is read");
+        let described = (sfx.next)(&after)
+            .expect("the hit's own shape is read")
+            .expect("the derive owed a call");
         assert_eq!(described.tool, "sense_sound");
         assert_eq!(described.arguments["action"], json!("describe_sound"));
         after.push(json!({
@@ -30282,7 +30722,9 @@ mod tests {
             "measured": { "silent": false, "role": "action_impact",
                           "roles": { "action_impact": 0.6, "quick_transition": 0.12 } },
         }));
-        let check = (sfx.next)(&after).expect("the placement is checked");
+        let check = (sfx.next)(&after)
+            .expect("the placement is checked")
+            .expect("the derive owed a call");
         assert_eq!(check.tool, "sense_sound");
         assert_eq!(check.arguments["action"], json!("check_placement"));
         assert_eq!(check.arguments["role"], json!("action_impact"));
@@ -30294,14 +30736,16 @@ mod tests {
             "ok": true, "issues": [],
             "measured": { "moveBy": 0.0 },
         }));
-        let gain = (sfx.next)(&after).expect("the accent is gained");
+        let gain = (sfx.next)(&after)
+            .expect("the accent is gained")
+            .expect("the derive owed a call");
         assert_eq!(gain.tool, "clip_audio_levels_db");
         assert_eq!(gain.arguments["clipId"], json!("clip-9"));
         assert_eq!(gain.arguments["baseDb"], json!(accent_gain_db(0.9)));
         after.push(view.clone());
         assert_eq!(
             (sfx.next)(&after),
-            None,
+            Ok(None),
             "the calm line's peak never earns an accent"
         );
     }
@@ -30392,25 +30836,35 @@ mod tests {
         else {
             panic!("the sfx stage is derived");
         };
-        let mint = (drift_sfx.next)(&drift).expect("the accents' lane is minted first");
+        let mint = (drift_sfx.next)(&drift)
+            .expect("the accents' lane is minted first")
+            .expect("the derive owed a call");
         assert_eq!(mint.tool, "edit_apply");
         assert_eq!(mint.arguments["command"]["op"], json!("addTrack"));
         drift.push(json!({ "createdId": "t-sfx" }));
-        let asked = (drift_sfx.next)(&drift).expect("the generator is asked first");
+        let asked = (drift_sfx.next)(&drift)
+            .expect("the generator is asked first")
+            .expect("the derive owed a call");
         assert_eq!(asked.tool, "sense_sound_model");
         drift = shelf.clone();
-        let search = (drift_sfx.next)(&drift).expect("the shelf is asked");
+        let search = (drift_sfx.next)(&drift)
+            .expect("the shelf is asked")
+            .expect("the derive owed a call");
         assert_eq!(search.tool, "sounds_search");
         drift.push(json!({ "sounds": [
             { "id": "hit-1", "duration": 0.8, "syncAt": 0.1 },
         ] }));
-        let add = (drift_sfx.next)(&drift).expect("the hit is placed");
+        let add = (drift_sfx.next)(&drift)
+            .expect("the hit is placed")
+            .expect("the derive owed a call");
         assert_eq!(add.tool, "sounds_add");
         assert_eq!(add.arguments["start"], json!(0.9));
         drift.push(json!({ "clipId": "clip-1", "file": "/edits/Reel/audio/hit-1.ogg" }));
         // The file's own shape is read before the placement is paid for:
         // a passing shape hands the placement to the check.
-        let described = (drift_sfx.next)(&drift).expect("the hit's own shape is read");
+        let described = (drift_sfx.next)(&drift)
+            .expect("the hit's own shape is read")
+            .expect("the derive owed a call");
         assert_eq!(described.tool, "sense_sound");
         assert_eq!(described.arguments["action"], json!("describe_sound"));
         drift.push(json!({
@@ -30418,7 +30872,9 @@ mod tests {
             "measured": { "silent": false, "role": "action_impact",
                           "roles": { "action_impact": 0.62, "quick_transition": 0.11 } },
         }));
-        let check = (drift_sfx.next)(&drift).expect("the placement is checked");
+        let check = (drift_sfx.next)(&drift)
+            .expect("the placement is checked")
+            .expect("the derive owed a call");
         assert_eq!(check.tool, "sense_sound");
         assert_eq!(check.arguments["intendedAt"], json!(1.0));
         // The file's own peak sits 0.25 s later than the manifest said: the
@@ -30428,7 +30884,9 @@ mod tests {
             "issues": [{ "code": "sync_off", "severity": "fix" }],
             "measured": { "moveBy": 0.25, "peakAt": 0.35 },
         }));
-        let moved = (drift_sfx.next)(&drift).expect("the clip is moved onto the moment");
+        let moved = (drift_sfx.next)(&drift)
+            .expect("the clip is moved onto the moment")
+            .expect("the derive owed a call");
         assert_eq!(moved.tool, "clips_move");
         assert_eq!(
             moved.arguments["moves"][0]["start"],
@@ -30436,7 +30894,9 @@ mod tests {
             "the corrected start is the laid start plus the measured drift"
         );
         drift.push(json!({ "moved": 1 }));
-        let gained = (drift_sfx.next)(&drift).expect("the moved clip is gained");
+        let gained = (drift_sfx.next)(&drift)
+            .expect("the moved clip is gained")
+            .expect("the derive owed a call");
         assert_eq!(gained.tool, "clip_audio_levels_db");
 
         // A file that measures as another family's sound is not left on the
@@ -30452,23 +30912,33 @@ mod tests {
         else {
             panic!("the sfx stage is derived");
         };
-        let mint = (wrong_sfx.next)(&wrong).expect("the accents' lane is minted first");
+        let mint = (wrong_sfx.next)(&wrong)
+            .expect("the accents' lane is minted first")
+            .expect("the derive owed a call");
         assert_eq!(mint.tool, "edit_apply");
         assert_eq!(mint.arguments["command"]["op"], json!("addTrack"));
         wrong.push(json!({ "createdId": "t-sfx" }));
-        (wrong_sfx.next)(&wrong).expect("the generator is asked first");
+        (wrong_sfx.next)(&wrong)
+            .expect("the generator is asked first")
+            .expect("the derive owed a call");
         wrong = shelf.clone();
-        (wrong_sfx.next)(&wrong).expect("the shelf is asked");
+        (wrong_sfx.next)(&wrong)
+            .expect("the shelf is asked")
+            .expect("the derive owed a call");
         wrong.push(json!({ "sounds": [
             { "id": "hit-2", "duration": 0.6, "syncAt": 0.05 },
         ] }));
-        let add2 = (wrong_sfx.next)(&wrong).expect("the second hit is placed");
+        let add2 = (wrong_sfx.next)(&wrong)
+            .expect("the second hit is placed")
+            .expect("the derive owed a call");
         assert_eq!(add2.tool, "sounds_add");
         wrong.push(json!({ "clipId": "clip-2", "file": "/edits/Reel/audio/hit-2.ogg" }));
         // The shape passes; the check's own verdict is what drops this
         // one - the wrong-sound refusal is the placement's, not the
         // shape's.
-        let described2 = (wrong_sfx.next)(&wrong).expect("the second hit's shape is read");
+        let described2 = (wrong_sfx.next)(&wrong)
+            .expect("the second hit's shape is read")
+            .expect("the derive owed a call");
         assert_eq!(described2.tool, "sense_sound");
         assert_eq!(described2.arguments["action"], json!("describe_sound"));
         wrong.push(json!({
@@ -30476,18 +30946,24 @@ mod tests {
             "measured": { "silent": false, "role": "action_impact",
                           "roles": { "action_impact": 0.58, "quick_transition": 0.13 } },
         }));
-        let check2 = (wrong_sfx.next)(&wrong).expect("the second placement is checked");
+        let check2 = (wrong_sfx.next)(&wrong)
+            .expect("the second placement is checked")
+            .expect("the derive owed a call");
         assert_eq!(check2.tool, "sense_sound");
         wrong.push(json!({
             "ok": true,
             "issues": [{ "code": "wrong_sound", "severity": "fix" }],
             "measured": { "moveBy": 0.0 },
         }));
-        let removed = (wrong_sfx.next)(&wrong).expect("the wrong sound comes off");
+        let removed = (wrong_sfx.next)(&wrong)
+            .expect("the wrong sound comes off")
+            .expect("the derive owed a call");
         assert_eq!(removed.tool, "clips_remove");
         assert_eq!(removed.arguments["clipIds"], json!(["clip-2"]));
         wrong.push(json!({ "removed": 1 }));
-        let research = (wrong_sfx.next)(&wrong).expect("the family's next word is shopped");
+        let research = (wrong_sfx.next)(&wrong)
+            .expect("the family's next word is shopped")
+            .expect("the derive owed a call");
         assert_eq!(research.tool, "sounds_search");
         assert_eq!(
             research.arguments["query"],
@@ -30507,29 +30983,43 @@ mod tests {
         else {
             panic!("the sfx stage is derived");
         };
-        let mint = (blind_sfx.next)(&blind).expect("the accents' lane is minted first");
+        let mint = (blind_sfx.next)(&blind)
+            .expect("the accents' lane is minted first")
+            .expect("the derive owed a call");
         assert_eq!(mint.tool, "edit_apply");
         assert_eq!(mint.arguments["command"]["op"], json!("addTrack"));
         blind.push(json!({ "createdId": "t-sfx" }));
-        (blind_sfx.next)(&blind).expect("the generator is asked first");
+        (blind_sfx.next)(&blind)
+            .expect("the generator is asked first")
+            .expect("the derive owed a call");
         blind = shelf.clone();
-        (blind_sfx.next)(&blind).expect("the shelf is asked");
+        (blind_sfx.next)(&blind)
+            .expect("the shelf is asked")
+            .expect("the derive owed a call");
         blind.push(json!({ "sounds": [
             { "id": "hit-3", "duration": 0.9, "syncAt": 0.2 },
         ] }));
-        let add3 = (blind_sfx.next)(&blind).expect("the third hit is placed");
+        let add3 = (blind_sfx.next)(&blind)
+            .expect("the third hit is placed")
+            .expect("the derive owed a call");
         assert_eq!(add3.tool, "sounds_add");
         blind.push(json!({ "clipId": "clip-3", "file": "/edits/Reel/audio/hit-3.ogg" }));
         // A shape the door cannot answer is not a refusal: the
         // placement stands on the check, exactly as before.
-        let described3 = (blind_sfx.next)(&blind).expect("the third hit's shape is asked");
+        let described3 = (blind_sfx.next)(&blind)
+            .expect("the third hit's shape is asked")
+            .expect("the derive owed a call");
         assert_eq!(described3.tool, "sense_sound");
         assert_eq!(described3.arguments["action"], json!("describe_sound"));
         blind.push(json!({ "ok": false, "tool": "describe_sound", "error": "no ears" }));
-        let check3 = (blind_sfx.next)(&blind).expect("the third placement is checked");
+        let check3 = (blind_sfx.next)(&blind)
+            .expect("the third placement is checked")
+            .expect("the derive owed a call");
         assert_eq!(check3.tool, "sense_sound");
         blind.push(json!({ "ok": false, "error": "the sidecar could not decode it" }));
-        let gained3 = (blind_sfx.next)(&blind).expect("the unverified accent is still gained");
+        let gained3 = (blind_sfx.next)(&blind)
+            .expect("the unverified accent is still gained")
+            .expect("the derive owed a call");
         assert_eq!(gained3.tool, "clip_audio_levels_db");
         assert_eq!(gained3.arguments["clipId"], json!("clip-3"));
     }
@@ -30601,31 +31091,44 @@ mod tests {
             }),
         ];
 
-        let mint = (sfx.next)(&log).expect("the accents' lane is minted first");
+        let mint = (sfx.next)(&log)
+            .expect("the accents' lane is minted first")
+            .expect("the derive owed a call");
         assert_eq!(mint.tool, "edit_apply");
         assert_eq!(mint.arguments["command"]["op"], json!("addTrack"));
         log.push(json!({ "createdId": "t-sfx" }));
         assert_eq!(
-            (sfx.next)(&log).expect("the first generator is asked").tool,
+            (sfx.next)(&log)
+                .expect("the first generator is asked")
+                .expect("the derive owed a call")
+                .tool,
             "sense_sound_model"
         );
         log.push(json!({ "tool": "generate", "ok": true, "model": "absent",
                          "generated": false }));
         assert_eq!(
-            (sfx.next)(&log).expect("the shelf is asked").tool,
+            (sfx.next)(&log)
+                .expect("the shelf is asked")
+                .expect("the derive owed a call")
+                .tool,
             "sounds_search"
         );
         log.push(json!({ "sounds": [
             { "id": "hit-1", "duration": 0.8, "syncAt": 0.1 },
         ] }));
         assert_eq!(
-            (sfx.next)(&log).expect("the first hit is added").tool,
+            (sfx.next)(&log)
+                .expect("the first hit is added")
+                .expect("the derive owed a call")
+                .tool,
             "sounds_add"
         );
         log.push(json!({ "clipId": "clip-1", "file": "/edits/Reel/audio/hit-1.ogg" }));
         // The shape passes; the check's wrong-sound verdict is what drops
         // this hit.
-        let described = (sfx.next)(&log).expect("the first hit's shape is read");
+        let described = (sfx.next)(&log)
+            .expect("the first hit's shape is read")
+            .expect("the derive owed a call");
         assert_eq!(described.tool, "sense_sound");
         assert_eq!(described.arguments["action"], json!("describe_sound"));
         log.push(json!({
@@ -30633,7 +31136,9 @@ mod tests {
             "measured": { "silent": false, "role": "action_impact",
                           "roles": { "action_impact": 0.55, "quick_transition": 0.2 } },
         }));
-        let check = (sfx.next)(&log).expect("the first placement is checked");
+        let check = (sfx.next)(&log)
+            .expect("the first placement is checked")
+            .expect("the derive owed a call");
         assert_eq!(check.tool, "sense_sound");
         assert_eq!(check.arguments["role"], json!("action_impact"));
         log.push(json!({
@@ -30642,23 +31147,34 @@ mod tests {
             "measured": { "moveBy": 0.0 },
         }));
         assert_eq!(
-            (sfx.next)(&log).expect("the wrong hit is removed").tool,
+            (sfx.next)(&log)
+                .expect("the wrong hit is removed")
+                .expect("the derive owed a call")
+                .tool,
             "clips_remove"
         );
         log.push(json!({ "removed": 1 }));
         assert_eq!(
-            (sfx.next)(&log).expect("the same peak is re-shopped").tool,
+            (sfx.next)(&log)
+                .expect("the same peak is re-shopped")
+                .expect("the derive owed a call")
+                .tool,
             "sounds_search"
         );
         log.push(json!({ "sounds": [
             { "id": "hit-2", "duration": 0.7, "syncAt": 0.1 },
         ] }));
         assert_eq!(
-            (sfx.next)(&log).expect("the replacement is added").tool,
+            (sfx.next)(&log)
+                .expect("the replacement is added")
+                .expect("the derive owed a call")
+                .tool,
             "sounds_add"
         );
         log.push(json!({ "clipId": "clip-2", "file": "/edits/Reel/audio/hit-2.ogg" }));
-        let reshaped = (sfx.next)(&log).expect("the replacement's shape is read");
+        let reshaped = (sfx.next)(&log)
+            .expect("the replacement's shape is read")
+            .expect("the derive owed a call");
         assert_eq!(reshaped.tool, "sense_sound");
         assert_eq!(reshaped.arguments["action"], json!("describe_sound"));
         log.push(json!({
@@ -30666,7 +31182,9 @@ mod tests {
             "measured": { "silent": false, "role": "quick_transition",
                           "roles": { "quick_transition": 0.52, "action_impact": 0.31 } },
         }));
-        let replacement_check = (sfx.next)(&log).expect("the replacement is checked");
+        let replacement_check = (sfx.next)(&log)
+            .expect("the replacement is checked")
+            .expect("the derive owed a call");
         assert_eq!(replacement_check.tool, "sense_sound");
         assert_eq!(
             replacement_check.arguments["role"],
@@ -30674,13 +31192,17 @@ mod tests {
         );
         log.push(json!({ "ok": true, "issues": [], "measured": { "moveBy": 0.0 } }));
         assert_eq!(
-            (sfx.next)(&log).expect("the replacement is gained").tool,
+            (sfx.next)(&log)
+                .expect("the replacement is gained")
+                .expect("the derive owed a call")
+                .tool,
             "clip_audio_levels_db"
         );
         log.push(json!({ "ok": true }));
 
         let next_peak = (sfx.next)(&log)
-            .expect("the replacement must leave the next voiceover peak to be processed");
+            .expect("the replacement must leave the next voiceover peak to be processed")
+            .expect("the derive owed a call");
         assert_eq!(next_peak.tool, "sounds_search");
         assert_eq!(next_peak.arguments["query"], json!("ambience"));
     }
@@ -30753,18 +31275,26 @@ mod tests {
                 ],
             }),
         ];
-        let mint = (sfx.next)(&log).expect("the accents' lane is minted first");
+        let mint = (sfx.next)(&log)
+            .expect("the accents' lane is minted first")
+            .expect("the derive owed a call");
         assert_eq!(mint.tool, "edit_apply");
         assert_eq!(mint.arguments["command"]["op"], json!("addTrack"));
         log.push(json!({ "createdId": "t-sfx" }));
         assert_eq!(
-            (sfx.next)(&log).expect("the first generator is asked").tool,
+            (sfx.next)(&log)
+                .expect("the first generator is asked")
+                .expect("the derive owed a call")
+                .tool,
             "sense_sound_model"
         );
         log.push(json!({ "tool": "generate", "ok": true, "model": "absent",
                          "generated": false }));
         assert_eq!(
-            (sfx.next)(&log).expect("the shelf is asked").tool,
+            (sfx.next)(&log)
+                .expect("the shelf is asked")
+                .expect("the derive owed a call")
+                .tool,
             "sounds_search"
         );
         // A cached hit: the file is on disk, so the ear's probe is worth
@@ -30773,20 +31303,26 @@ mod tests {
             { "id": "hit-1", "duration": 0.8, "syncAt": 0.1,
               "localPath": "/cache/hit-1.ogg" },
         ] }));
-        let probe = (sfx.next)(&log).expect("the ear's probe is asked");
+        let probe = (sfx.next)(&log)
+            .expect("the ear's probe is asked")
+            .expect("the derive owed a call");
         assert_eq!(probe.tool, "sense_sound_model");
         assert_eq!(probe.arguments["action"], json!("describe"));
         assert_eq!(probe.arguments["file"], json!("/cache/hit-1.ogg"));
         // The model's own word: this machine cannot hear the shelf.
         log.push(json!({ "tool": "describe", "ok": true,
                          "sound": { "model": { "state": "absent" } } }));
-        let place = (sfx.next)(&log).expect("the ladder places its own first hit");
+        let place = (sfx.next)(&log)
+            .expect("the ladder places its own first hit")
+            .expect("the derive owed a call");
         assert_eq!(place.tool, "sounds_add");
         assert_eq!(place.arguments["id"], json!("hit-1"));
         log.push(json!({ "clipId": "clip-1", "file": "/edits/Reel/audio/hit-1.ogg" }));
         // The shape is read before the check: a passing one hands the
         // placement over.
-        let described = (sfx.next)(&log).expect("the hit's own shape is read");
+        let described = (sfx.next)(&log)
+            .expect("the hit's own shape is read")
+            .expect("the derive owed a call");
         assert_eq!(described.tool, "sense_sound");
         assert_eq!(described.arguments["action"], json!("describe_sound"));
         log.push(json!({
@@ -30794,11 +31330,16 @@ mod tests {
             "measured": { "silent": false, "role": "action_impact",
                           "roles": { "action_impact": 0.6, "quick_transition": 0.12 } },
         }));
-        let check = (sfx.next)(&log).expect("the placement is checked");
+        let check = (sfx.next)(&log)
+            .expect("the placement is checked")
+            .expect("the derive owed a call");
         assert_eq!(check.tool, "sense_sound");
         log.push(json!({ "ok": true, "issues": [], "measured": { "moveBy": 0.0 } }));
         assert_eq!(
-            (sfx.next)(&log).expect("the accent is gained").tool,
+            (sfx.next)(&log)
+                .expect("the accent is gained")
+                .expect("the derive owed a call")
+                .tool,
             "clip_audio_levels_db"
         );
         log.push(json!({ "ok": true }));
@@ -30806,7 +31347,10 @@ mod tests {
         // ear is not asked again: the spent `Some(false)` is the run's own
         // answer for every later shop.
         assert_eq!(
-            (sfx.next)(&log).expect("the next peak is shopped").tool,
+            (sfx.next)(&log)
+                .expect("the next peak is shopped")
+                .expect("the derive owed a call")
+                .tool,
             "sounds_search"
         );
         log.push(json!({ "sounds": [
@@ -30816,7 +31360,9 @@ mod tests {
         // A machine whose CLAP ear cannot hear still measures: the
         // search's own cached candidates are ranked by their measured
         // shape for the role, and the best fit is the hit placed.
-        let measured = (sfx.next)(&log).expect("the deaf machine still measures");
+        let measured = (sfx.next)(&log)
+            .expect("the deaf machine still measures")
+            .expect("the derive owed a call");
         assert_eq!(measured.tool, "sense_sound");
         assert_eq!(measured.arguments["action"], json!("rank_sounds"));
         assert_eq!(measured.arguments["role"], json!("tension_build"));
@@ -30824,7 +31370,9 @@ mod tests {
             "ok": true, "tool": "rank_sounds", "role": "tension_build",
             "candidates": [{ "path": "/cache/hit-2.ogg", "fit": 0.58 }],
         }));
-        let direct = (sfx.next)(&log).expect("the measured order answers");
+        let direct = (sfx.next)(&log)
+            .expect("the measured order answers")
+            .expect("the derive owed a call");
         assert_eq!(direct.tool, "sounds_add");
         assert_eq!(direct.arguments["id"], json!("hit-2"));
     }
@@ -30897,18 +31445,26 @@ mod tests {
                 ],
             }),
         ];
-        let mint = (sfx.next)(&log).expect("the accents' lane is minted first");
+        let mint = (sfx.next)(&log)
+            .expect("the accents' lane is minted first")
+            .expect("the derive owed a call");
         assert_eq!(mint.tool, "edit_apply");
         assert_eq!(mint.arguments["command"]["op"], json!("addTrack"));
         log.push(json!({ "createdId": "t-sfx" }));
         assert_eq!(
-            (sfx.next)(&log).expect("the first generator is asked").tool,
+            (sfx.next)(&log)
+                .expect("the first generator is asked")
+                .expect("the derive owed a call")
+                .tool,
             "sense_sound_model"
         );
         log.push(json!({ "tool": "generate", "ok": true, "model": "absent",
                          "generated": false }));
         assert_eq!(
-            (sfx.next)(&log).expect("the shelf is asked").tool,
+            (sfx.next)(&log)
+                .expect("the shelf is asked")
+                .expect("the derive owed a call")
+                .tool,
             "sounds_search"
         );
         log.push(json!({ "sounds": [
@@ -30917,13 +31473,17 @@ mod tests {
             { "id": "hit-2", "duration": 0.9, "syncAt": 0.2,
               "localPath": "/cache/b.ogg" },
         ] }));
-        let probe = (sfx.next)(&log).expect("the ear's probe is asked");
+        let probe = (sfx.next)(&log)
+            .expect("the ear's probe is asked")
+            .expect("the derive owed a call");
         assert_eq!(probe.arguments["action"], json!("describe"));
         // The pair is on this machine: the shelf is indexed before any
         // ranking question is asked.
         log.push(json!({ "tool": "describe", "ok": true,
                          "sound": { "model": { "state": "ready" } } }));
-        let index = (sfx.next)(&log).expect("the shelf is indexed");
+        let index = (sfx.next)(&log)
+            .expect("the shelf is indexed")
+            .expect("the derive owed a call");
         assert_eq!(index.tool, "sense_sound_model");
         assert_eq!(index.arguments["action"], json!("index"));
         assert_eq!(index.arguments["dir"], json!("/cache"));
@@ -30933,7 +31493,9 @@ mod tests {
         // The design is asked once, on the fresh index, before the first
         // rank spends it: a design that carries no accents and no
         // silence changes no peak, and the shopping stands on the ear.
-        let design = (sfx.next)(&log).expect("the design is asked before the rank");
+        let design = (sfx.next)(&log)
+            .expect("the design is asked before the rank")
+            .expect("the derive owed a call");
         assert_eq!(design.tool, "sense_sound_model");
         assert_eq!(design.arguments["action"], json!("plan"));
         assert_eq!(
@@ -30943,7 +31505,9 @@ mod tests {
         log.push(json!({ "tool": "plan", "ok": true,
                          "model": { "state": "ready" },
                          "accents": [], "silence": [] }));
-        let rank = (sfx.next)(&log).expect("the ear is asked to rank");
+        let rank = (sfx.next)(&log)
+            .expect("the ear is asked to rank")
+            .expect("the derive owed a call");
         assert_eq!(rank.tool, "sense_sound_model");
         assert_eq!(rank.arguments["action"], json!("rank"));
         assert_eq!(
@@ -30959,7 +31523,9 @@ mod tests {
                              { "file": "b.ogg", "fused": 1.4 },
                              { "file": "a.ogg", "fused": 0.2 },
                          ] }));
-        let place = (sfx.next)(&log).expect("the ear's own choice is placed");
+        let place = (sfx.next)(&log)
+            .expect("the ear's own choice is placed")
+            .expect("the derive owed a call");
         assert_eq!(place.tool, "sounds_add");
         assert_eq!(place.arguments["id"], json!("hit-2"));
         // The manifest's syncAt is honoured exactly as the ladder honours
@@ -30968,7 +31534,9 @@ mod tests {
         log.push(json!({ "clipId": "clip-1", "file": "/edits/Reel/audio/hit-2.ogg" }));
         // The shape is read before the check: a passing one hands the
         // placement over.
-        let described = (sfx.next)(&log).expect("the hit's own shape is read");
+        let described = (sfx.next)(&log)
+            .expect("the hit's own shape is read")
+            .expect("the derive owed a call");
         assert_eq!(described.tool, "sense_sound");
         assert_eq!(described.arguments["action"], json!("describe_sound"));
         log.push(json!({
@@ -30976,11 +31544,16 @@ mod tests {
             "measured": { "silent": false, "role": "action_impact",
                           "roles": { "action_impact": 0.6, "quick_transition": 0.12 } },
         }));
-        let check = (sfx.next)(&log).expect("the placement is checked");
+        let check = (sfx.next)(&log)
+            .expect("the placement is checked")
+            .expect("the derive owed a call");
         assert_eq!(check.tool, "sense_sound");
         log.push(json!({ "ok": true, "issues": [], "measured": { "moveBy": 0.0 } }));
         assert_eq!(
-            (sfx.next)(&log).expect("the accent is gained").tool,
+            (sfx.next)(&log)
+                .expect("the accent is gained")
+                .expect("the derive owed a call")
+                .tool,
             "clip_audio_levels_db"
         );
         log.push(json!({ "ok": true }));
@@ -30988,14 +31561,19 @@ mod tests {
         // probe and the index are spent, so the shop goes straight to the
         // rank - the steady state every later accent lives in.
         assert_eq!(
-            (sfx.next)(&log).expect("the second peak is shopped").tool,
+            (sfx.next)(&log)
+                .expect("the second peak is shopped")
+                .expect("the derive owed a call")
+                .tool,
             "sounds_search"
         );
         log.push(json!({ "sounds": [
             { "id": "hit-3", "duration": 0.6, "syncAt": 0.0,
               "localPath": "/cache/c.ogg" },
         ] }));
-        let rank_again = (sfx.next)(&log).expect("the ear is asked to rank again");
+        let rank_again = (sfx.next)(&log)
+            .expect("the ear is asked to rank again")
+            .expect("the derive owed a call");
         assert_eq!(rank_again.tool, "sense_sound_model");
         assert_eq!(rank_again.arguments["action"], json!("rank"));
         assert_eq!(
@@ -31007,7 +31585,9 @@ mod tests {
                          "candidates": [
                              { "file": "c.ogg", "fused": 0.9 },
                          ] }));
-        let place_again = (sfx.next)(&log).expect("the ear's choice is placed again");
+        let place_again = (sfx.next)(&log)
+            .expect("the ear's choice is placed again")
+            .expect("the derive owed a call");
         assert_eq!(place_again.tool, "sounds_add");
         assert_eq!(place_again.arguments["id"], json!("hit-3"));
     }
@@ -31091,17 +31671,22 @@ mod tests {
         else {
             panic!("the sfx stage is derived");
         };
-        let mint = (sfx.next)(&log).expect("the accents' lane is minted first");
+        let mint = (sfx.next)(&log)
+            .expect("the accents' lane is minted first")
+            .expect("the derive owed a call");
         assert_eq!(mint.tool, "edit_apply");
         assert_eq!(mint.arguments["command"]["op"], json!("addTrack"));
         log.push(json!({ "createdId": "t-sfx" }));
         assert_eq!(
-            (sfx.next)(&log).expect("the generator is asked").tool,
+            (sfx.next)(&log)
+                .expect("the generator is asked")
+                .expect("the derive owed a call")
+                .tool,
             "sense_sound_model"
         );
         log.push(generator_absent);
         assert!(
-            (sfx.next)(&log).is_some_and(|call| call.tool == "sounds_search"),
+            (sfx.next)(&log).is_ok_and(|ask| ask.is_some_and(|call| call.tool == "sounds_search")),
             "a dry door reading keeps the accent the estimate would retire"
         );
 
@@ -31122,7 +31707,7 @@ mod tests {
             panic!("the sfx stage is derived");
         };
         assert!(
-            (sfx.next)(&log).is_none(),
+            (sfx.next)(&log).is_ok_and(Option::is_none),
             "a reverberant door reading retires the accent the estimate kept"
         );
 
@@ -31139,7 +31724,7 @@ mod tests {
             panic!("the sfx stage is derived");
         };
         assert!(
-            (sfx.next)(&log).is_none(),
+            (sfx.next)(&log).is_ok_and(Option::is_none),
             "an estimate with no door answer retires the accent, as it always did"
         );
     }
@@ -31376,7 +31961,9 @@ mod tests {
         // A dry voiceover asks the bed question first - the bed is the
         // beat source - and a cold shelf (missing) is answered by moving
         // straight on: the planner runs without a grid.
-        let bed = (plan.next)(&log).expect("the bed question is asked");
+        let bed = (plan.next)(&log)
+            .expect("the bed question is asked")
+            .expect("the derive owed a call");
         assert_eq!(bed.tool, "bgm_status");
         let mut dry = log.clone();
         dry.push(json!({ "freepd": "missing" }));
@@ -31384,7 +31971,9 @@ mod tests {
         // The footage shopping list is planned first: the planner reads the
         // transcript and says where coverage is wanted, before the plan
         // that names the signals is validated.
-        let first = (plan.next)(&dry).expect("the footage plan is asked for");
+        let first = (plan.next)(&dry)
+            .expect("the footage plan is asked for")
+            .expect("the derive owed a call");
         assert_eq!(first.tool, "footage_plan_suggest");
         assert!(
             !first.arguments["segments"]
@@ -31393,7 +31982,9 @@ mod tests {
                 .is_empty(),
             "the planner reads the narration's own spans: {first:?}"
         );
-        let ask = (plan.next)(&dry).expect("the plan is validated");
+        let ask = (plan.next)(&dry)
+            .expect("the plan is validated")
+            .expect("the derive owed a call");
         assert_eq!(ask.tool, "plan_validate");
         let plan = &ask.arguments["plan"];
         // The frame the project is: a 1080x1920 project is a vertical reel.
@@ -31514,10 +32105,14 @@ mod tests {
         ];
 
         // The bed question, answered ready: the shelf is shopped.
-        let status = (plan.next)(&log).expect("the bed question is asked");
+        let status = (plan.next)(&log)
+            .expect("the bed question is asked")
+            .expect("the derive owed a call");
         assert_eq!(status.tool, "bgm_status");
         log.push(json!({ "freepd": "ready" }));
-        let search = (plan.next)(&log).expect("the shelf is shopped");
+        let search = (plan.next)(&log)
+            .expect("the shelf is shopped")
+            .expect("the derive owed a call");
         assert_eq!(search.tool, "bgm_search");
         assert_eq!(search.arguments["source"], "freepd");
         log.push(json!({
@@ -31528,11 +32123,15 @@ mod tests {
         // The bed's own lane is minted before the import lays it: the
         // music rides a dedicated lane the timeline can read as the bed,
         // not whichever lane the footage left a gap in.
-        let minted = (plan.next)(&log).expect("the bed's lane is minted");
+        let minted = (plan.next)(&log)
+            .expect("the bed's lane is minted")
+            .expect("the derive owed a call");
         assert_eq!(minted.tool, "edit_apply");
         assert_eq!(minted.arguments["command"]["op"], json!("addTrack"));
         log.push(json!({ "createdId": "t-bed" }));
-        let import = (plan.next)(&log).expect("the bed is imported");
+        let import = (plan.next)(&log)
+            .expect("the bed is imported")
+            .expect("the derive owed a call");
         assert_eq!(import.tool, "bgm_import");
         assert_eq!(import.arguments["ids"], json!(["warm-piano"]));
         assert_eq!(import.arguments["monetized"], json!(true));
@@ -31540,7 +32139,9 @@ mod tests {
         log.push(json!({ "mediaIds": ["m-bed"] }));
 
         // The timeline is read back for the placed bed.
-        let read = (plan.next)(&log).expect("the timeline is read for the bed");
+        let read = (plan.next)(&log)
+            .expect("the timeline is read for the bed")
+            .expect("the derive owed a call");
         assert_eq!(read.tool, "timeline_read");
         let placed = json!({
             "timeline": { "clips": [
@@ -31558,7 +32159,9 @@ mod tests {
 
         // A three-minute bed under a ten-second cut is trimmed, so no
         // later runtime read is inflated by the bed.
-        let trim = (plan.next)(&log).expect("the bed is trimmed to the cut");
+        let trim = (plan.next)(&log)
+            .expect("the bed is trimmed to the cut")
+            .expect("the derive owed a call");
         assert_eq!(trim.tool, "edit_apply");
         assert_eq!(trim.arguments["command"]["op"], "trimClip");
         assert_eq!(trim.arguments["command"]["clipId"], "bed");
@@ -31566,11 +32169,15 @@ mod tests {
         log.push(json!({ "applied": true }));
 
         // The trimmed bed is analyzed, and the grid is waited on.
-        let analyze = (plan.next)(&log).expect("the bed is analyzed");
+        let analyze = (plan.next)(&log)
+            .expect("the bed is analyzed")
+            .expect("the derive owed a call");
         assert_eq!(analyze.tool, "analyze_beats");
         assert_eq!(analyze.arguments["path"], bed);
         log.push(json!({ "job": "analysis-9", "path": bed, "output": "" }));
-        let wait = (plan.next)(&log).expect("the grid is waited on");
+        let wait = (plan.next)(&log)
+            .expect("the grid is waited on")
+            .expect("the derive owed a call");
         assert_eq!(wait.tool, "analysis_wait");
         assert_eq!(wait.arguments["path"], bed);
         log.push(json!({
@@ -31579,7 +32186,9 @@ mod tests {
         }));
 
         // The planner is handed the grid, in the take's own file clock.
-        let spec = (plan.next)(&log).expect("the planner is asked");
+        let spec = (plan.next)(&log)
+            .expect("the planner is asked")
+            .expect("the derive owed a call");
         assert_eq!(spec.tool, "footage_plan_suggest");
         assert_eq!(
             spec.arguments["beats"],
@@ -31637,7 +32246,9 @@ mod tests {
                 { "id": "m-bed", "path": "/edits/Reel/bgm/warm-piano.mp3" },
             ],
         })];
-        let first = (music.next)(&log).expect("the stage starts");
+        let first = (music.next)(&log)
+            .expect("the stage starts")
+            .expect("the derive owed a call");
         assert_eq!(
             first.tool, "timeline_read",
             "an existing bed is read back, not re-shopped"
@@ -31708,9 +32319,13 @@ mod tests {
         ];
         // Walk to the plan_validate call and run it through the real
         // validator: the same function the tool serves.
-        let mut ask = (plan.next)(&log).expect("the planner is asked");
+        let mut ask = (plan.next)(&log)
+            .expect("the planner is asked")
+            .expect("the derive owed a call");
         while ask.tool != "plan_validate" {
-            ask = (plan.next)(&log).expect("the stage keeps going");
+            ask = (plan.next)(&log)
+                .expect("the stage keeps going")
+                .expect("the derive owed a call");
         }
         assert_eq!(ask.tool, "plan_validate");
         let plan = &ask.arguments["plan"];
@@ -31919,7 +32534,9 @@ mod tests {
             ]}).to_string() }),
         ];
 
-        let beat_call = (plan.next)(&log).expect("the musical take is analysed first");
+        let beat_call = (plan.next)(&log)
+            .expect("the musical take is analysed first")
+            .expect("the derive owed a call");
         assert_eq!(beat_call.tool, "analyze_beats");
         assert_eq!(beat_call.arguments["path"], take_b);
 
@@ -31927,7 +32544,9 @@ mod tests {
         // planner is built before a single beat was measured.
         let mut started = log.clone();
         started.push(json!({ "job": "analysis-7", "path": take_b, "output": "" }));
-        let wait = (plan.next)(&started).expect("the beat job is waited on");
+        let wait = (plan.next)(&started)
+            .expect("the beat job is waited on")
+            .expect("the derive owed a call");
         assert_eq!(wait.tool, "analysis_wait");
         assert_eq!(wait.arguments["path"], take_b);
 
@@ -31938,13 +32557,17 @@ mod tests {
             "path": take_b,
             "output": json!({ "beatsMs": [1000.0, 2500.0, 4000.0], "bpm": 120.0 }).to_string(),
         }));
-        let first = (plan.next)(&measured).expect("the first take is planned");
+        let first = (plan.next)(&measured)
+            .expect("the first take is planned")
+            .expect("the derive owed a call");
         assert_eq!(first.tool, "footage_plan_suggest");
         assert_eq!(first.arguments["take"], take_a);
         assert_eq!(first.arguments["segments"].as_array().unwrap().len(), 2);
         assert!(first.arguments.get("beats").is_none());
 
-        let second = (plan.next)(&measured).expect("the second take is planned");
+        let second = (plan.next)(&measured)
+            .expect("the second take is planned")
+            .expect("the derive owed a call");
         assert_eq!(second.tool, "footage_plan_suggest");
         assert_eq!(second.arguments["take"], take_b);
         assert_eq!(second.arguments["segments"].as_array().unwrap().len(), 2);
@@ -32016,7 +32639,7 @@ mod tests {
         // at a time now that the coverage pass rides between them.
         let mut asked: Vec<String> = Vec::new();
         let mut log: Vec<Value> = Vec::new();
-        while let Some(next) = (step.next)(&log) {
+        while let Ok(Some(next)) = (step.next)(&log) {
             asked.push(next.tool.clone());
             log.push(json!({ "clean": true }));
         }

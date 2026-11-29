@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use concat_director::{
-    DerivedStep, EditProgram, FanStep, ProgramStep, ReplyGate, Stage, StageStep, ToolCall,
+    DerivedStep, EditProgram, FanStep, ProgramStep, ReplyGate, Stage, StageStep, ToolCall, ToolError,
 };
 use serde_json::{Value, json};
 
@@ -11780,7 +11780,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 .any(|section| !section.trim().is_empty())
         });
     steps.push({
-        let step = DerivedStep::react(
+        let step = DerivedStep::try_react(
             Stage::ScriptVoice,
             Box::new({
                 // The state machine's own position: which ask the stage
@@ -11807,7 +11807,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // The waits a job has drawn, bounded the way the export's
                 // own are.
                 let mut waits = 0u8;
-                move |log| {
+                move |log| -> Result<Option<ToolCall>, ToolError> {
                     // A run that carried its narration has no script to
                     // speak: the stage's honest answer is nothing to do.
                     if script_voice_carried
@@ -11817,7 +11817,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             .unwrap_or("")
                             .is_empty()
                     {
-                        return None;
+                        return Ok(None);
                     }
                     // The sections, split the way the Director splits a
                     // long script: one wav per emotional section, a blank
@@ -11831,16 +11831,16 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         .map(str::to_owned)
                         .collect();
                     if sections.is_empty() {
-                        return None;
+                        return Ok(None);
                     }
                     // A resumed run speaks only the sections it has not
                     // placed: the takes the run's own replies carry count
                     // the sections already landed.
                     let spoken = takes_from_log(log).len();
                     if phase == 0 && spoken >= sections.len() {
-                        return None;
+                        return Ok(None);
                     }
-                    match phase {
+                    Ok(match phase {
                         0 => {
                             at = spoken;
                             // The delivery follows the section's place in
@@ -11880,10 +11880,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 .to_owned();
                             if !job.is_empty() && state != "done" && waits < 4 {
                                 waits += 1;
-                                return Some(call(
+                                return Ok(Some(call(
                                     "export_wait",
                                     json!({ "job": job, "timeoutSeconds": 590 }),
-                                ));
+                                )));
                             }
                             let output = log
                                 .last()
@@ -11900,7 +11900,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // delivering - instead of completing silently
                             // over a take that was never placed.
                             if state != "done" {
-                                return None;
+                                return Ok(None);
                             }
                             // SpeechGenerate serializes SpeakResult into
                             // JobStatus.output: it is JSON text containing
@@ -11926,7 +11926,16 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // butt-joined; a zero-length cursor would
                             // stack every section at the same instant.
                             if length <= 0.0 {
-                                let duration = log.last().and_then(probed_wav_duration)?;
+                                let Some(duration) = log.last().and_then(probed_wav_duration) else {
+                                    return Err(ToolError {
+                                        message: format!(
+                                            "the media_probe reply did not report a positive duration for {wav}"
+                                        ),
+                                        retryable: Some(false),
+                                        retry_after: None,
+                                        code: None,
+                                    });
+                                };
                                 length = duration;
                             }
                             // The wav probed - a file the reader cannot
@@ -11949,7 +11958,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 .unwrap_or_default()
                                 .to_owned();
                             if created.is_empty() {
-                                return None;
+                                return Ok(None);
                             }
                             media = created;
                             if lane.is_empty() {
@@ -11977,7 +11986,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 .unwrap_or_default()
                                 .to_owned();
                             if created.is_empty() {
-                                return None;
+                                return Ok(None);
                             }
                             lane = created;
                             phase = 5;
@@ -12003,7 +12012,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 .unwrap_or_default()
                                 .to_owned();
                             if placed.is_empty() {
-                                return None;
+                                return Ok(None);
                             }
                             at += 1;
                             // The next section lands after this one: the
@@ -12012,10 +12021,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             cursor += length;
                             if at >= sections.len() {
                                 phase = 6;
-                                return Some(call(
+                                return Ok(Some(call(
                                     "timeline_read",
                                     json!({ "path": script_voice_project }),
-                                ));
+                                )));
                             }
                             phase = 1;
                             waits = 0;
@@ -12039,7 +12048,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // takes it carries are the run's own now.
                             None
                         }
-                    }
+                    })
                 }
             }),
         );
@@ -20648,13 +20657,15 @@ mod tests {
         let timeline = json!({ "timeline": { "clips": [] }, "media": [] });
 
         let first =
-            (script_voice.next)(std::slice::from_ref(&timeline)).expect("the hook is spoken");
+            (script_voice.next)(std::slice::from_ref(&timeline)).expect("the ScriptVoice derivation did not fail")
+            .expect("the hook is spoken");
         assert_eq!(first.tool, "tts_generate");
         let wait = (script_voice.next)(&[
             timeline.clone(),
             json!({ "job": "hook", "state": "running" }),
         ])
-        .expect("the hook job is waited");
+        .expect("the ScriptVoice derivation did not fail")
+            .expect("the hook job is waited");
         assert_eq!(wait.tool, "export_wait");
         let probe = (script_voice.next)(&[
             timeline.clone(),
@@ -20664,7 +20675,8 @@ mod tests {
                 "output": "/edits/Scripted/audio/legacy-hook.wav"
             }),
         ])
-        .expect("the legacy WAV path is probed");
+        .expect("the ScriptVoice derivation did not fail")
+            .expect("the legacy WAV path is probed");
         assert_eq!(probe.tool, "media_probe");
         let import = (script_voice.next)(&[
             timeline.clone(),
@@ -20673,25 +20685,30 @@ mod tests {
                 "probe": { "duration": 3.25 }
             }),
         ])
-        .expect("the measured WAV is imported");
+        .expect("the ScriptVoice derivation did not fail")
+            .expect("the measured WAV is imported");
         assert_eq!(import.tool, "media_import");
         let track = (script_voice.next)(&[timeline.clone(), json!({ "createdId": "hook-media" })])
+            .expect("the ScriptVoice derivation did not fail")
             .expect("the voice lane is created");
         assert_eq!(track.tool, "track_add");
         let place_first =
             (script_voice.next)(&[timeline.clone(), json!({ "createdId": "voice-lane" })])
-                .expect("the hook is placed");
+                .expect("the ScriptVoice derivation did not fail")
+            .expect("the hook is placed");
         assert_eq!(place_first.tool, "clip_add");
         assert_eq!(place_first.arguments["start"], 0.0);
 
         let second = (script_voice.next)(&[timeline.clone(), json!({ "createdId": "hook-clip" })])
+            .expect("the ScriptVoice derivation did not fail")
             .expect("the body is spoken after the hook");
         assert_eq!(second.tool, "tts_generate");
         let wait = (script_voice.next)(&[
             timeline.clone(),
             json!({ "job": "body", "state": "running" }),
         ])
-        .expect("the body job is waited");
+        .expect("the ScriptVoice derivation did not fail")
+            .expect("the body job is waited");
         assert_eq!(wait.tool, "export_wait");
         let probe = (script_voice.next)(&[
             timeline.clone(),
@@ -20701,7 +20718,8 @@ mod tests {
                 "output": "/edits/Scripted/audio/legacy-body.wav"
             }),
         ])
-        .expect("the body WAV is probed");
+        .expect("the ScriptVoice derivation did not fail")
+            .expect("the body WAV is probed");
         assert_eq!(probe.tool, "media_probe");
         let import = (script_voice.next)(&[
             timeline.clone(),
@@ -20710,12 +20728,72 @@ mod tests {
                 "probe": { "duration": 2.5 }
             }),
         ])
-        .expect("the measured body is imported");
+        .expect("the ScriptVoice derivation did not fail")
+            .expect("the measured body is imported");
         assert_eq!(import.tool, "media_import");
         let place_second = (script_voice.next)(&[timeline, json!({ "createdId": "body-media" })])
+            .expect("the ScriptVoice derivation did not fail")
             .expect("the body is placed after the hook");
         assert_eq!(place_second.tool, "clip_add");
         assert_eq!(place_second.arguments["start"], 3.25);
+    }
+
+    /// A legacy speech job whose WAV probe cannot report duration is a
+    /// ScriptVoice failure, not a successful stage that silently drops
+    /// the section before it is imported.
+    #[test]
+    fn a_legacy_speech_probe_without_duration_fails_script_voice() {
+        use concat_director::ProgramStep;
+
+        let source = AutoEditProgramSource {
+            project: "/edits/Scripted".to_owned(),
+            takes: Vec::new(),
+            placements: Vec::new(),
+            export: "/edits/Scripted/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some("First section.".to_owned()),
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::ScriptVoice)
+            .expect("the script voice stage is in the program");
+        let ProgramStep::Derived(script_voice) = &mut program.steps[at] else {
+            panic!("the script voice stage is derived");
+        };
+        let timeline = json!({ "timeline": { "clips": [] }, "media": [] });
+
+        let speak = (script_voice.next)(std::slice::from_ref(&timeline))
+            .expect("the first derivation succeeds")
+            .expect("the script is spoken");
+        assert_eq!(speak.tool, "tts_generate");
+        let probe = (script_voice.next)(&[
+            timeline.clone(),
+            json!({
+                "job": "hook",
+                "state": "done",
+                "output": "/edits/Scripted/audio/legacy-hook.wav"
+            }),
+        ])
+        .expect("the completed speech job is read")
+        .expect("the legacy WAV is probed");
+        assert_eq!(probe.tool, "media_probe");
+
+        let error = (script_voice.next)(&[
+            timeline,
+            json!({ "probe": { "path": "/edits/Scripted/audio/legacy-hook.wav" } }),
+        ])
+        .expect_err("a duration-less probe must fail the stage");
+        assert!(
+            error.message.contains("positive duration"),
+            "the refusal names the missing measurement: {}",
+            error.message
+        );
     }
 
     /// The local shelf's own matcher: a bin file whose name answers the

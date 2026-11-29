@@ -1141,7 +1141,18 @@ impl Runner {
                                 failed_attempt = 1;
                                 break;
                             }
-                            let next = (derived.next)(&log);
+                            let next = match (derived.next)(&log) {
+                                Ok(next) => next,
+                                Err(error) => {
+                                    failure = Some(AutoEditError::new(
+                                        stage,
+                                        last_call.clone(),
+                                        error,
+                                    ));
+                                    failed_attempt = 1;
+                                    break;
+                                }
+                            };
                             let Some(next) = next else {
                                 break;
                             };
@@ -2032,6 +2043,41 @@ mod tests {
         };
         assert_eq!(receipt.stages.len(), 1);
         assert_eq!(receipt.stages[0].outcome, StageOutcome::NotReached);
+    }
+
+    #[test]
+    fn a_derived_step_can_fail_without_fabricating_another_tool_call() {
+        let (runner, _events) = Runner::new(PathBuf::from("/edits/Reel"));
+        let mut caller = Scripted::new(vec![]);
+        let mut program = EditProgram::mixed(
+            PathBuf::from("/edits/Reel/export.mp4"),
+            vec![
+                DerivedStep::try_react(
+                    Stage::ScriptVoice,
+                    Box::new(|_| {
+                        Err(ToolError {
+                            message: "the media probe did not report a positive duration".to_owned(),
+                            retryable: Some(false),
+                            retry_after: None,
+                            code: None,
+                        })
+                    }),
+                )
+                .into(),
+            ],
+        );
+
+        let outcome = runner.run(&mut program, &mut caller);
+        assert!(matches!(
+            outcome,
+            RunOutcome::Failed(ref error) if error.message.contains("positive duration")
+        ));
+        let AutoEditState::Failed { stage, error, .. } = runner.state() else {
+            panic!("a failed derive was reported as a completed stage");
+        };
+        assert_eq!(stage, Stage::ScriptVoice);
+        assert!(error.message.contains("positive duration"));
+        assert!(caller.calls.is_empty(), "a derive failure made a fake tool call");
     }
 
     #[test]

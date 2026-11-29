@@ -176,7 +176,10 @@ pub fn download(
         let partial = path.with_extension("gguf.part");
         let base = done;
         progress(base, total);
-        crate::models::fetch(
+        // Unmirrored on purpose: the critic's GGUFs are no manifest row,
+        // so the home that has the file leads and the mirror is the last
+        // resort - a hop nobody pays for.
+        crate::models::fetch_unmirrored(
             file.file,
             &format!(
                 "https://huggingface.co/{}/resolve/main/{}",

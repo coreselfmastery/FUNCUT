@@ -9,7 +9,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use concat_director::{
-    DerivedStep, EditProgram, FanStep, ProgramStep, ReplyGate, Stage, StageStep, ToolCall, ToolError,
+    DerivedStep, EditProgram, FanStep, ProgramStep, ReplyGate, Stage, StageStep, ToolCall,
+    ToolError,
 };
 use serde_json::{Value, json};
 
@@ -20656,8 +20657,8 @@ mod tests {
         };
         let timeline = json!({ "timeline": { "clips": [] }, "media": [] });
 
-        let first =
-            (script_voice.next)(std::slice::from_ref(&timeline)).expect("the ScriptVoice derivation did not fail")
+        let first = (script_voice.next)(std::slice::from_ref(&timeline))
+            .expect("the ScriptVoice derivation did not fail")
             .expect("the hook is spoken");
         assert_eq!(first.tool, "tts_generate");
         let wait = (script_voice.next)(&[
@@ -20665,7 +20666,7 @@ mod tests {
             json!({ "job": "hook", "state": "running" }),
         ])
         .expect("the ScriptVoice derivation did not fail")
-            .expect("the hook job is waited");
+        .expect("the hook job is waited");
         assert_eq!(wait.tool, "export_wait");
         let probe = (script_voice.next)(&[
             timeline.clone(),
@@ -20676,7 +20677,7 @@ mod tests {
             }),
         ])
         .expect("the ScriptVoice derivation did not fail")
-            .expect("the legacy WAV path is probed");
+        .expect("the legacy WAV path is probed");
         assert_eq!(probe.tool, "media_probe");
         let import = (script_voice.next)(&[
             timeline.clone(),
@@ -20686,7 +20687,7 @@ mod tests {
             }),
         ])
         .expect("the ScriptVoice derivation did not fail")
-            .expect("the measured WAV is imported");
+        .expect("the measured WAV is imported");
         assert_eq!(import.tool, "media_import");
         let track = (script_voice.next)(&[timeline.clone(), json!({ "createdId": "hook-media" })])
             .expect("the ScriptVoice derivation did not fail")
@@ -20695,7 +20696,7 @@ mod tests {
         let place_first =
             (script_voice.next)(&[timeline.clone(), json!({ "createdId": "voice-lane" })])
                 .expect("the ScriptVoice derivation did not fail")
-            .expect("the hook is placed");
+                .expect("the hook is placed");
         assert_eq!(place_first.tool, "clip_add");
         assert_eq!(place_first.arguments["start"], 0.0);
 
@@ -20708,7 +20709,7 @@ mod tests {
             json!({ "job": "body", "state": "running" }),
         ])
         .expect("the ScriptVoice derivation did not fail")
-            .expect("the body job is waited");
+        .expect("the body job is waited");
         assert_eq!(wait.tool, "export_wait");
         let probe = (script_voice.next)(&[
             timeline.clone(),
@@ -20719,7 +20720,7 @@ mod tests {
             }),
         ])
         .expect("the ScriptVoice derivation did not fail")
-            .expect("the body WAV is probed");
+        .expect("the body WAV is probed");
         assert_eq!(probe.tool, "media_probe");
         let import = (script_voice.next)(&[
             timeline.clone(),
@@ -20729,7 +20730,7 @@ mod tests {
             }),
         ])
         .expect("the ScriptVoice derivation did not fail")
-            .expect("the measured body is imported");
+        .expect("the measured body is imported");
         assert_eq!(import.tool, "media_import");
         let place_second = (script_voice.next)(&[timeline, json!({ "createdId": "body-media" })])
             .expect("the ScriptVoice derivation did not fail")

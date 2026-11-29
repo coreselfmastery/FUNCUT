@@ -1144,11 +1144,8 @@ impl Runner {
                             let next = match (derived.next)(&log) {
                                 Ok(next) => next,
                                 Err(error) => {
-                                    failure = Some(AutoEditError::new(
-                                        stage,
-                                        last_call.clone(),
-                                        error,
-                                    ));
+                                    failure =
+                                        Some(AutoEditError::new(stage, last_call.clone(), error));
                                     failed_attempt = 1;
                                     break;
                                 }
@@ -2056,7 +2053,8 @@ mod tests {
                     Stage::ScriptVoice,
                     Box::new(|_| {
                         Err(ToolError {
-                            message: "the media probe did not report a positive duration".to_owned(),
+                            message: "the media probe did not report a positive duration"
+                                .to_owned(),
                             retryable: Some(false),
                             retry_after: None,
                             code: None,
@@ -2077,7 +2075,10 @@ mod tests {
         };
         assert_eq!(stage, Stage::ScriptVoice);
         assert!(error.message.contains("positive duration"));
-        assert!(caller.calls.is_empty(), "a derive failure made a fake tool call");
+        assert!(
+            caller.calls.is_empty(),
+            "a derive failure made a fake tool call"
+        );
     }
 
     #[test]

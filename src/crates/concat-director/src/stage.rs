@@ -860,7 +860,11 @@ mod tests {
         assert_eq!(step.stage, Stage::Captions);
         assert_eq!(step.policy, ErrorPolicy::Warn);
         // An empty log derives no calls; a log with segments derives one.
-        assert!((step.next)(&Vec::new()).expect("the derive succeeds").is_none());
+        assert!(
+            (step.next)(&Vec::new())
+                .expect("the derive succeeds")
+                .is_none()
+        );
         let log = vec![serde_json::json!({ "segments": [{ "text": "a" }, { "text": "b" }] })];
         assert!((step.next)(&log).expect("the derive succeeds").is_some());
     }

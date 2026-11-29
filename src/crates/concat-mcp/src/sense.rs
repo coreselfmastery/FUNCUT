@@ -1714,7 +1714,15 @@ fn resolve_verify_streams(
 /// job left there. A job that is not done is an error naming the file -
 /// a comparison that never saw one side is not a comparison.
 fn transcript_words(path: &str, backend: &mut dyn Backend) -> Result<Vec<Value>, ApiError> {
-    let status = backend.call(request("export.status", json!({ "path": path }))?)?;
+    // `transcript: true` asks for the transcriber's own job on the file,
+    // not the newest job of any kind: a whole run measures the repair,
+    // the signals and the silence on the same take after it transcribed,
+    // and a verify that read one of those as its expected words would
+    // compare nothing against nothing.
+    let status = backend.call(request(
+        "export.status",
+        json!({ "path": path, "transcript": true }),
+    )?)?;
     match status.get("state").and_then(Value::as_str) {
         Some("done") => {}
         Some(state) => {
@@ -1916,7 +1924,7 @@ struct SenseFamilyTool {
     base: u64,
 }
 
-/// The eighty-two family readings behind eight family tools: discourse
+/// The eighty-three family readings behind eight family tools: discourse
 /// (the script as language), voiceq (the take's health), prosody (the
 /// delivery), audiorepair (the clean and the music), sound (what a sound
 /// file is), soundmodel (what it means, and what it can write), captions
@@ -2256,11 +2264,24 @@ const SENSE_FAMILY_TOOLS: &[SenseFamilyTool] = &[
         // Text to audio: the three downloaded generators. The budget is
         // the longest of the three on a four-core laptop - a music bed is
         // a MusicGen decode with no cache, which is minutes, not seconds.
+        // `monetized` rides the row so the Director's own call can arm
+        // the licence gate the same call's schema documents: the flag
+        // can only tighten what the project's own brief says, never
+        // loosen it, and a row that dropped it left the gate armed by
+        // the brief file alone.
         tool: "generate",
         cmd: "soundmodel",
         base: 480,
         fields: &[
-            "kind", "prompt", "seconds", "seed", "steps", "threads", "project", "models",
+            "kind",
+            "prompt",
+            "seconds",
+            "seed",
+            "steps",
+            "threads",
+            "project",
+            "models",
+            "monetized",
         ],
     },
     SenseFamilyTool {
@@ -3550,7 +3571,7 @@ pub fn sense_family_action(family: &str, arguments: Value) -> Result<Outcome, Ap
     })
 }
 
-/// The door the eighty-two family members come through when named
+/// The door the eighty-three family members come through when named
 /// directly (the internal dispatch `sense_family_action` lands on): the
 /// name selects the row, the row names the sidecar command and the
 /// fields that travel, and the budget scales with the lines the way

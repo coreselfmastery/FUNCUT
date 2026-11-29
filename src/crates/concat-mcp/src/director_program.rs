@@ -89,8 +89,11 @@ pub struct AutoEditProgramSource {
     /// Whether the edit is monetized - the brief's own word, threaded
     /// from the run's caller. A monetized run is refused the non-
     /// commercial beds (the music model's, MobyGratis) and its stock
-    /// shopping is told so; a run that does not say gets the honest
-    /// default the bgm.import request documents: false.
+    /// shopping is told so; a caller that does not say is answered the
+    /// restrictive way - the headless default is `true`, personal and
+    /// research use an explicit `--monetized=false` opt-out rather than
+    /// an accidental licence breach by an unattended run - which is the
+    /// safer of the two defaults for a word the brief never gave.
     pub monetized: bool,
     /// The orientation the edit is built for, when the caller picked one
     /// the project's own frame is not: "horizontal" (1920x1080),
@@ -651,6 +654,11 @@ fn next_played_peak(
 /// timings is passed over: it is a filtered lab read, not a replacement
 /// for the transcript the captions are timed from.
 fn transcripts_of(log: &[Value], takes: &[TakePaths]) -> Vec<(String, Vec<Value>)> {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     let mut found: Vec<(String, Vec<Value>)> = Vec::new();
     for reply in log {
         let Some(path) = reply["path"].as_str() else {
@@ -749,6 +757,11 @@ fn align_drift_of(log: &[Value], take: &str) -> Option<f64> {
 /// original transcript stays in the log untouched - the evidence the
 /// correction was made against.
 fn drifted_transcripts(log: &[Value], takes: &[TakePaths]) -> Vec<(String, Vec<Value>)> {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     transcripts_of(log, takes)
         .into_iter()
         .map(|(take, mut segments)| {
@@ -928,6 +941,11 @@ impl StockCandidate {
 /// is never left unheard because three mood words matched no whole title.
 /// `None` in the chain is the browse door: a search with no query.
 fn bed_query_chain(log: &[Value], takes: &[TakePaths]) -> Vec<Option<String>> {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     let mut chain: Vec<Option<String>> = Vec::new();
     if let Some(line) = dominant(&emotion_lines(log, takes)) {
         chain.extend(
@@ -1413,6 +1431,25 @@ fn kinetic_caption_span(
 /// flagged slot swaps to an alternate the sheet already measured rather
 /// than re-shopping the shelf.
 enum GatherPhase {
+    /// About to ask the local shelf: the project's own bin, its files'
+    /// own names matched against the slot's query - the user's bytes
+    /// before any shelf's.
+    Local,
+    /// The local shelf's answer is in: a matching file is looked at
+    /// through the sheet like any candidate; no match passes to the open
+    /// shelf.
+    ReadLocal,
+    /// About to rank the open shelf (OpenVid) for the slot: the keyless
+    /// library, shopped on the runs its research licence allows.
+    OpenVid,
+    /// The open shelf's page is in: fitting clips are fetched into the
+    /// cache and looked at through the sheet; an empty page passes to
+    /// the licensed shelf.
+    ReadOpenVid,
+    /// About to search the licensed live shelf for the slot being
+    /// shopped - the shelf the run reaches after the local bin and (on
+    /// the runs its licence allows) the open shelf came back empty.
+    SearchShelf,
     /// About to search the shelf for the slot being shopped.
     Search,
     /// The search reply is in: the eligible hits to look at are next.
@@ -1496,6 +1533,65 @@ struct SlotChoice {
     /// drift is the remedy, so the shot pushes even though the visual
     /// read would otherwise leave an already-moving frame alone.
     force_push: bool,
+}
+
+/// The project's own answer to a slot: a media file already in the bin -
+/// placed or not - whose own name carries one of the query's significant
+/// words. The user's bytes beat any shelf's, and a name that answers the
+/// query is the one match a shelf-free run can make honestly: no semantic
+/// theatre over files nobody indexed, just the words the file itself
+/// carries. Audio is not B-roll (the narration's own files answer nothing
+/// here), and a query with no significant word passes the bin by rather
+/// than matching everything in it.
+fn local_bin_match(view: Option<&Value>, query: &str) -> Option<(String, String)> {
+    const AUDIO: [&str; 5] = [".wav", ".mp3", ".m4a", ".flac", ".aac"];
+    // The run's own import folders are not the user's material: a clip
+    // the licensed shelf fetched is the shelf's answer wearing a local
+    // path, and the bed is never B-roll. The watcher's own matcher keeps
+    // the same rule, so the two sides of the seam never disagree.
+    const RUN_FOLDERS: [&str; 3] = ["/bgm/", "/stock/", "/openvid/"];
+    let view = view?;
+    let query_words: Vec<String> = query
+        .split_whitespace()
+        .map(|word| {
+            word.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_ascii_lowercase()
+        })
+        .filter(|word| word.len() >= 4)
+        .collect();
+    if query_words.is_empty() {
+        return None;
+    }
+    let mut best: Option<(usize, String, String)> = None;
+    for (id, path) in media_paths(view) {
+        let Some(name) = std::path::Path::new(&path)
+            .file_name()
+            .and_then(|name| name.to_str())
+        else {
+            continue;
+        };
+        let lowered = name.to_ascii_lowercase();
+        if AUDIO.iter().any(|extension| lowered.ends_with(extension)) {
+            continue;
+        }
+        if RUN_FOLDERS.iter().any(|folder| path.contains(folder)) {
+            continue;
+        }
+        let hits = query_words
+            .iter()
+            .filter(|word| lowered.contains(word.as_str()))
+            .count();
+        if hits == 0 {
+            continue;
+        }
+        if best
+            .as_ref()
+            .is_none_or(|(best_hits, _, _)| hits > *best_hits)
+        {
+            best = Some((hits, id, path));
+        }
+    }
+    best.map(|(_, id, path)| (id, path))
 }
 
 impl SlotChoice {
@@ -1935,6 +2031,11 @@ fn latest_downbeats(log: &[Value]) -> Option<Vec<f64>> {
 /// reply with no echo (a sidecar older than the field) still pairs the
 /// way it always did: positionally, in `takes` order.
 fn musical_take(log: &[Value], takes: &[TakePaths]) -> Option<String> {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     for reply in log {
         let Some(path) = reply.get("audio").and_then(Value::as_str) else {
             // An echo-less reply pairs positionally, below, the way it
@@ -2072,6 +2173,11 @@ fn tail_words(text: &str, n: usize) -> String {
 /// never answered and whose view carries no take pieces (a transcript
 /// with no timeline behind it) still fills its measured gaps.
 fn broll_slots(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     let floor = coverage_slots(log, takes);
     let planned = slots_from_plan(log, takes);
     // The gap scan runs only when the planner never answered AND the view
@@ -2161,6 +2267,13 @@ fn planned_spans_overlap(log: &[Value], takes: &[TakePaths], tile: &BrollSlot) -
 /// the attack last.
 #[derive(Clone, Default)]
 struct SnapBounds {
+    /// Scene-cut times, in this take's file seconds, sorted: the
+    /// boundaries the a-roll's own camera made, where the survey found
+    /// them - the cut the camera already made is the seam nobody sees,
+    /// and a B-roll bound that lands on one reads as the take's own
+    /// editing. The take is that video's own audio, so its seconds are
+    /// the take's seconds one-for-one.
+    scene_cuts: Vec<f64>,
     /// Pause starts, in file seconds, sorted.
     pauses: Vec<f64>,
     /// Speaker-change times, in file seconds, sorted. Empty on a
@@ -2201,9 +2314,13 @@ impl SnapBounds {
                 .filter(|at| (*at - target).abs() <= win && *at > floor)
                 .min_by(|left, right| (left - target).abs().total_cmp(&(right - target).abs()))
         };
-        // A speaker change is the strongest boundary the take has: a new
-        // voice is a new scene, and the shot owes it a change of angle.
-        nearest(&self.speaker_changes, window)
+        // A scene cut the camera itself made is the strongest bound the
+        // take has: the picture already changed here, so a B-roll bound
+        // that lands on it hides a seam the viewer would otherwise feel.
+        nearest(&self.scene_cuts, window)
+            // A speaker change is the next strongest boundary: a new
+            // voice is a new scene, and the shot owes it a change of angle.
+            .or_else(|| nearest(&self.speaker_changes, window))
             // The phrase boundary: the narration's own breath-group
             // turned, so the picture can turn with it.
             .or_else(|| nearest(&self.phrases, window))
@@ -2226,6 +2343,76 @@ impl SnapBounds {
     }
 }
 
+/// The survey's scene cuts for one take, in file seconds: the
+/// `analyze_scenes` reply the survey stage left in the log for the
+/// take's a-roll, its scenes' own starts - the boundaries the camera
+/// made. The take is that video's own audio, so its seconds are the
+/// take's seconds one-for-one. Empty when the take carried no a-roll
+/// or the survey never answered.
+fn surveyed_scene_cuts(log: &[Value], aroll: Option<&str>) -> Vec<f64> {
+    let Some(aroll) = aroll else {
+        return Vec::new();
+    };
+    let mut cuts: Option<Vec<f64>> = None;
+    for reply in log {
+        if reply["path"].as_str() != Some(aroll) {
+            continue;
+        }
+        let Some(output) = reply["output"].as_str() else {
+            continue;
+        };
+        let Ok(payload) = serde_json::from_str::<Value>(output) else {
+            continue;
+        };
+        let Some(scenes) = payload["scenes"].as_array() else {
+            continue;
+        };
+        // The newest survey reply a path carries is the one that stands,
+        // the same law the transcripts follow.
+        cuts = Some(
+            scenes
+                .iter()
+                .filter_map(|scene| scene["start"].as_f64())
+                .collect(),
+        );
+    }
+    cuts.unwrap_or_default()
+}
+
+/// The survey's silence spans for one take: the `analyze_silence` reply
+/// the survey stage left in the log, its spans' own (start, end) pairs.
+/// Empty when the survey never answered.
+fn surveyed_silences(log: &[Value], take: &str) -> Vec<(f64, f64)> {
+    let mut spans: Option<Vec<(f64, f64)>> = None;
+    for reply in log {
+        if reply["path"].as_str() != Some(take) {
+            continue;
+        }
+        let Some(output) = reply["output"].as_str() else {
+            continue;
+        };
+        let Ok(payload) = serde_json::from_str::<Value>(output) else {
+            continue;
+        };
+        let Some(silences) = payload["spans"].as_array() else {
+            continue;
+        };
+        // The newest survey reply a path carries is the one that stands,
+        // the same law the transcripts follow.
+        spans = Some(
+            silences
+                .iter()
+                .filter_map(|span| {
+                    let start = span["start"].as_f64()?;
+                    let end = span["end"].as_f64()?;
+                    (end > start).then_some((start, end))
+                })
+                .collect(),
+        );
+    }
+    spans.unwrap_or_default()
+}
+
 /// The coverage floor: contiguous slots tiling every second of every
 /// placed take that the sibling's own picture does not already show, at
 /// a cadence the runtime sets. The bounds are FILE seconds - the gather
@@ -2240,6 +2427,11 @@ impl SnapBounds {
 /// stock-shelf crawl. A piece the cadence tiles into fewer shots than
 /// that simply is that short: no floor forces machine-gun cuts onto a
 /// ten-second hook.
+///
+/// The survey's two maps are spent here, one layer down from the
+/// voice's own moments: a scene cut the camera made is the first bound
+/// the snap spends, and a slot that starts inside a long silence is
+/// held to the silence's end.
 fn coverage_slots(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
     const CADENCE: f64 = 3.0;
     const CADENCE_CEILING: f64 = 6.5;
@@ -2250,6 +2442,10 @@ fn coverage_slots(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
     // is a word's attack, so a bound snapped to one from further away
     // would land inside the word the pause snap exists to protect.
     const ONSET_WINDOW: f64 = 0.3;
+    // A silence the survey's hold will sit out: shorter than this is a
+    // beat's breath, not a held one, and moving a slot's start for it
+    // would chase the voice instead of waiting for it.
+    const HELD_SILENCE: f64 = 0.4;
     const QUERY_WORDS: usize = 6;
 
     let Some(view) = latest_view(log) else {
@@ -2311,6 +2507,13 @@ fn coverage_slots(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
                 }
             }
             let mut bounds = SnapBounds {
+                scene_cuts: surveyed_scene_cuts(
+                    log,
+                    takes
+                        .iter()
+                        .find(|paths| paths.take == voice.take)
+                        .and_then(|paths| paths.aroll.as_deref()),
+                ),
                 pauses: voice.pauses.iter().map(|pause| pause.start).collect(),
                 speaker_changes,
                 phrases: voice
@@ -2328,6 +2531,9 @@ fn coverage_slots(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
                 downbeats: downbeats_of(&voice.take),
             };
             bounds.pauses.sort_by(|left, right| left.total_cmp(right));
+            bounds
+                .scene_cuts
+                .sort_by(|left, right| left.total_cmp(right));
             bounds
                 .speaker_changes
                 .sort_by(|left, right| left.total_cmp(right));
@@ -2410,9 +2616,22 @@ fn coverage_slots(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
             // an arbitrary cadence frame is the last resort, never the
             // choice, and a bed was asked for precisely so the cut
             // could land on its bar.
-            .unwrap_or_else(|| SnapBounds {
-                downbeats: downbeats_of(take),
-                ..SnapBounds::default()
+            .unwrap_or_else(|| {
+                let mut bounds = SnapBounds {
+                    scene_cuts: surveyed_scene_cuts(
+                        log,
+                        takes
+                            .iter()
+                            .find(|paths| paths.take == *take)
+                            .and_then(|paths| paths.aroll.as_deref()),
+                    ),
+                    downbeats: downbeats_of(take),
+                    ..SnapBounds::default()
+                };
+                bounds
+                    .scene_cuts
+                    .sort_by(|left, right| left.total_cmp(right));
+                bounds
             });
         let spoken = transcripts_of(log, takes)
             .into_iter()
@@ -2433,11 +2652,26 @@ fn coverage_slots(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
             .unwrap_or_default();
         for (from, to) in open.iter().copied() {
             let mut from = from;
+            // The survey's own silence map for this take: the hold below
+            // reads it, the same map the Director's phase 2 would.
+            let silences = surveyed_silences(log, take);
             // A run's tail is never left as a hole: the last tile absorbs
             // whatever is shorter than a shot of its own, and a run too
             // short to split at all is one short tile rather than an
             // uncovered second.
             while to - from > 0.5 && slots.len() < MOST {
+                // The survey's hold: a slot whose start sits inside one of
+                // the take's own long silences enters when the voice
+                // resumes - the silence's own end - rather than over the
+                // held breath. A hold that would leave less than the
+                // shortest tile is not taken: the hole it would open is
+                // the defect this tiling exists to end.
+                if let Some(&(_, end)) = silences.iter().find(|(start, silence_end)| {
+                    *start <= from && from < *silence_end && *silence_end - *start >= HELD_SILENCE
+                }) && to - end > SHORTEST_TILE
+                {
+                    from = end;
+                }
                 let mut next = (from + target).min(to);
                 // Snap the bound to the strongest measured moment near it:
                 // the shot changes where the structure is - a speaker
@@ -2728,6 +2962,11 @@ fn slots_from_plan(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
 
 /// The plain gap scan: the read the button made before it had a planner.
 fn broll_slots_from_gaps(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     const SHORTEST: f64 = 1.2;
     const LONGEST: f64 = 8.0;
     const MOST: usize = 6;
@@ -3076,6 +3315,11 @@ fn pace_from_wpm(wpm: f64) -> &'static str {
 /// a door that cannot be attributed and is stepped over, not guessed
 /// for. This was a call the whole spine made and no reader ever read.
 fn typed_emphasis(log: &[Value], takes: &[TakePaths]) -> Vec<(String, Vec<String>)> {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     let mut words: Vec<(String, Vec<String>)> = Vec::new();
     for reply in log
         .iter()
@@ -3118,6 +3362,11 @@ fn typed_emphasis(log: &[Value], takes: &[TakePaths]) -> Vec<(String, Vec<String
 }
 
 fn stressed_words(log: &[Value], takes: &[TakePaths]) -> Vec<(String, Vec<String>)> {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     voice_reads(log, takes)
         .into_iter()
         .map(|read| {
@@ -3672,6 +3921,11 @@ fn seam_blend(period: Option<f64>, meter: Option<&str>) -> f64 {
 /// play is skipped too: the profile answers about the takes this run
 /// edits, and a stale reply from another session is not evidence.
 fn voice_reads(log: &[Value], takes: &[TakePaths]) -> Vec<VoiceRead> {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     log.iter()
         .filter_map(VoiceRead::of)
         .filter(|read| takes.iter().any(|take| take.take == read.take))
@@ -3757,6 +4011,11 @@ fn discourse_replies<'a>(log: &'a [Value], action: &str) -> Vec<&'a Value> {
 /// transcript cannot resolve is dropped rather than guessed at second
 /// zero, which would put every chapter card at the head of the piece.
 fn topic_boundaries(log: &[Value], takes: &[TakePaths]) -> Vec<TopicBoundary> {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     let asked: Vec<&TakePaths> = takes
         .iter()
         .filter(|take| !spoken_lines(log, &take.take).is_empty())
@@ -3823,6 +4082,11 @@ fn topic_boundaries(log: &[Value], takes: &[TakePaths]) -> Vec<TopicBoundary> {
 /// The transition stage cuts on these, so a `but` gets a visible seam
 /// rather than a hard cut that hides the turn.
 fn discourse_pivots(log: &[Value], takes: &[TakePaths]) -> Vec<(String, f64)> {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     let asked: Vec<&TakePaths> = takes
         .iter()
         .filter(|take| !spoken_lines(log, &take.take).is_empty())
@@ -3879,6 +4143,11 @@ struct ScriptLine {
 /// and the edit owes it a card the mood alone would not justify - which
 /// is exactly why the profile's graphic policy names `speechActs`.
 fn question_acts(log: &[Value], takes: &[TakePaths]) -> Vec<ScriptLine> {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     let asked: Vec<&TakePaths> = takes
         .iter()
         .filter(|take| !spoken_lines(log, &take.take).is_empty())
@@ -3934,6 +4203,11 @@ fn question_acts(log: &[Value], takes: &[TakePaths]) -> Vec<ScriptLine> {
 /// chart - which is why the profile's graphic policy names `claims`
 /// beside `entities` and `speechActs`.
 fn uncovered_claims(log: &[Value], takes: &[TakePaths]) -> Vec<ScriptLine> {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     let asked: Vec<&TakePaths> = takes
         .iter()
         .filter(|take| !spoken_lines(log, &take.take).is_empty())
@@ -4122,6 +4396,11 @@ fn grouped_number(value: f64) -> String {
 /// cut away has nowhere to land, so both are left out here rather than
 /// discovered as a silent skip later.
 fn entity_graphics(log: &[Value], takes: &[TakePaths]) -> Vec<Entity> {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     const MOST: usize = 3;
     let view = latest_view(log);
     let media = view.map(media_paths);
@@ -4869,6 +5148,11 @@ fn alternate_transition(emotion: &str) -> &'static str {
 /// with the unclaimed takes, in program order, which is what the stage's
 /// asking order makes right when every call answered.
 fn emotion_lines(log: &[Value], takes: &[TakePaths]) -> Vec<EmotionLine> {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     let replies: Vec<&Value> = log
         .iter()
         .filter(|reply| {
@@ -5116,6 +5400,138 @@ fn grade_decision(log: &[Value], takes: &[TakePaths]) -> GradeChoice {
 /// find it. The words are the library's own categories - Whoosh, Impact,
 /// Riser, Boom is not a category, so a hard hit is searched as one - and
 /// the neutral row is the general accent vocabulary.
+/// The design ask the Sfx stage makes once, on the index its first shop
+/// wrote: the sound model's `plan`, fed the beats and the arc the run
+/// itself measured. The beats are the dominant take's own emotional
+/// lines - the same material the emphasis peaks were read from, in the
+/// same file-seconds clock, so the design's accents come back in the
+/// clock the peaks already speak. `None` when no line was ever read:
+/// nothing was measured, and a design over nothing is a guess.
+fn sfx_design_pieces(
+    log: &[Value],
+    takes: &[TakePaths],
+) -> Option<(Value, Value, f64, Value, String)> {
+    let lines = emotion_lines(log, takes);
+    let first = lines.first()?;
+    let take = first.take.clone();
+    let beats: Vec<Value> = lines
+        .iter()
+        .filter(|line| line.take == take)
+        .map(|line| {
+            json!({
+                "at": line.start,
+                "end": line.end,
+                "emotion": line.emotion,
+                "intensity": line.intensity,
+            })
+        })
+        .collect();
+    if beats.is_empty() {
+        return None;
+    }
+    // The arc the lines walk: the acts in the order they arrived,
+    // consecutive duplicates folded to one entry each.
+    let acts: Vec<Value> = lines
+        .iter()
+        .filter(|line| line.take == take)
+        .scan(String::new(), |seen, line| {
+            let act = line.act.clone();
+            if *seen == act {
+                return Some(None);
+            }
+            *seen = act.clone();
+            Some(Some(json!({ "name": act, "start": line.start })))
+        })
+        .flatten()
+        .collect();
+    let duration = lines
+        .iter()
+        .filter(|line| line.take == take)
+        .map(|line| line.end)
+        .fold(0.0_f64, f64::max);
+    // The take's own loudness when the door measured it: the plan's
+    // density rules read it, and a null is the honest no-answer.
+    let voice_lufs = voice_reads(log, takes)
+        .iter()
+        .find(|read| read.take == take)
+        .and_then(|read| read.take_wide.integrated_lufs)
+        .map(|lufs| json!(lufs))
+        .unwrap_or(Value::Null);
+    Some((
+        json!(beats),
+        json!({ "acts": acts, "emotion": first.emotion }),
+        round3(duration),
+        voice_lufs,
+        take,
+    ))
+}
+
+/// The design's reply, merged into the peaks the stage shops: the
+/// silence windows retire the unshopped peaks of the design's own take
+/// that would break a held breath (a peak the shop is already placing
+/// is never vetoed - its moment was resolved when the shop opened), and
+/// the designed moments the voice's read missed ride after the measured
+/// ones, at most two over the measured six - the budget the plan's own
+/// density rules keep honest. The design speaks the dominant take's
+/// file clock, because the beats it was asked over were that take's own
+/// lines. A reply that is not ok, or carries no plan, changes nothing:
+/// an unanswered design is not a veto.
+fn merge_design_into_peaks(
+    peaks: &mut Vec<(String, f64, f64, String)>,
+    shopped: usize,
+    reply: Option<&Value>,
+    design_take: &str,
+) {
+    let Some(reply) = reply.filter(|reply| reply.get("ok") == Some(&json!(true))) else {
+        return;
+    };
+    // The silence windows: retire the design's own take's unshopped
+    // peaks inside them. A window over another take's clock names
+    // nothing - the clocks are not shared.
+    if let Some(silences) = reply.get("silence").and_then(Value::as_array) {
+        let windows: Vec<(f64, f64)> = silences
+            .iter()
+            .filter_map(|row| {
+                let at = row.get("at").and_then(Value::as_f64)?;
+                let until = row.get("until").and_then(Value::as_f64)?;
+                (until > at).then_some((at, until))
+            })
+            .collect();
+        if !windows.is_empty() {
+            let mut index = 0usize;
+            peaks.retain(|(take, moment, _, _)| {
+                let shopped_already = index < shopped;
+                index += 1;
+                if shopped_already || take != design_take {
+                    return true;
+                }
+                !windows
+                    .iter()
+                    .any(|(at, until)| *moment >= *at && *moment < *until)
+            });
+        }
+    }
+    // The designed moments: the ones no measured peak of the design's
+    // take already sits on, appended after the measured peaks, at most
+    // two - designed moments the voice's read missed, shopped only
+    // after the measured ones have had theirs.
+    if let Some(accents) = reply.get("accents").and_then(Value::as_array) {
+        let additions: Vec<(String, f64, f64, String)> = accents
+            .iter()
+            .filter_map(|accent| accent.get("at").and_then(Value::as_f64))
+            .filter(|at| at.is_finite() && *at > 0.0)
+            .filter(|at| {
+                !peaks
+                    .iter()
+                    .any(|(take, moment, _, _)| take == design_take && (*moment - *at).abs() < 0.5)
+            })
+            .take(2)
+            .map(|at| (design_take.to_owned(), at, 0.9, "designed".to_owned()))
+            .collect();
+        peaks.extend(additions);
+    }
+}
+
 fn sfx_queries_for_emotion(emotion: &str) -> &'static [&'static str] {
     match emotion {
         "anger" => &["impact", "hit", "riser"],
@@ -5172,6 +5588,11 @@ fn sfx_prompt(queries: &[&'static str], emotion: &str) -> String {
 /// words when it named any, and otherwise the one register an unattended
 /// cut can always take.
 fn bed_prompt(log: &[Value], takes: &[TakePaths]) -> String {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     let word = bed_query_chain(log, takes)
         .into_iter()
         .flatten()
@@ -5310,6 +5731,11 @@ fn take_second_at(
 /// the words the run just landed - the one place a one-click run can
 /// give its type motion without a designer.
 fn entrance_targets(log: &[Value], takes: &[TakePaths]) -> Vec<(String, f64, f64, Vec<f64>)> {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     let Some(view) = latest_view(log) else {
         return Vec::new();
     };
@@ -7197,6 +7623,11 @@ fn vary_segments(segments: &mut [Value], direction: VisualDirection) {
 /// out loud which part of the brief no measurement answered. A stage that
 /// made up an audience would score green and be wrong.
 fn auto_plan(log: &[Value], takes: &[TakePaths], source: &AutoEditProgramSource) -> Option<Value> {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     let view = latest_view(log)?;
     let media = media_paths(view);
     // The music bed is the Music stage's own business, not a segment:
@@ -7871,9 +8302,93 @@ fn auto_plan(log: &[Value], takes: &[TakePaths], source: &AutoEditProgramSource)
         signal_log.push(json!({
             "at": 0.0,
             "decision": "caption",
-            "signals": ["language", "words"],
+            "signals": ["codeSwitching", "language", "words"],
             "note": format!(
                 "the take switches language {switches} time(s); the caption style turns with the language the delivery turned to"
+            ),
+        }));
+    }
+    // The sarcasm read: a flagged line is never captioned straight - the
+    // caption's tone and the graphic that carries the line both answer
+    // the irony the door measured, not the words alone.
+    if let Some(reply) = door_row("detect_sarcasm")
+        && reply.get("ok").and_then(Value::as_bool) == Some(true)
+        && let Some(flagged) = reply["perLine"].as_array().filter(|lines| {
+            lines
+                .iter()
+                .any(|line| line["sarcasm"].as_bool() == Some(true))
+        })
+    {
+        let count = flagged
+            .iter()
+            .filter(|line| line["sarcasm"].as_bool() == Some(true))
+            .count();
+        let at = flagged
+            .iter()
+            .find(|line| line["sarcasm"].as_bool() == Some(true))
+            .and_then(|line| line["start"].as_f64())
+            .unwrap_or(0.0);
+        signal_log.push(json!({
+            "at": round3(at),
+            "decision": "caption",
+            "signals": ["sarcasm", "sentence"],
+            "note": format!(
+                "the discourse door flagged {count} sarcastic line(s); the caption's tone never reads them straight"
+            ),
+        }));
+    }
+    // The reading level: a script the door graded hard is captioned in
+    // smaller groups and held longer, and the pacing slows to let a
+    // dense argument land.
+    if let Some(reply) = door_row("score_readability")
+        && reply.get("ok").and_then(Value::as_bool) == Some(true)
+        && let Some(grade) = reply
+            .pointer("/grades/fleschKincaidGrade")
+            .and_then(Value::as_f64)
+            .filter(|grade| *grade > 0.0)
+    {
+        signal_log.push(json!({
+            "at": 0.0,
+            "decision": "caption",
+            "signals": ["readability", "speechRate"],
+            "note": format!(
+                "the script reads at grade {grade:.1}; the caption groups and the pacing answer the load the door measured"
+            ),
+        }));
+    }
+    // The script's own craft: a weak argument is paced differently - the
+    // pattern breaks carry it where the words cannot.
+    if let Some(reply) = door_row("score_script_quality")
+        && reply.get("ok").and_then(Value::as_bool) == Some(true)
+        && let Some(score) = reply["score"].as_f64().filter(|score| *score > 0.0)
+    {
+        signal_log.push(json!({
+            "at": 0.0,
+            "decision": "pacing",
+            "signals": ["scriptQuality", "arc"],
+            "note": format!(
+                "the script's own craft scored {score:.1}/10; the pacing and the pattern breaks answer the strength the door measured"
+            ),
+        }));
+    }
+    // The emotion across a language switch: the arc is continuous even
+    // when the language is not, so a turn that lands mid-switch is
+    // captioned and carded as the one beat it is.
+    if let Some(reply) = door_row("detect_cross_lingual_emotion")
+        && reply.get("ok").and_then(Value::as_bool) == Some(true)
+        && let Some(spans) = reply["spans"].as_array().filter(|spans| !spans.is_empty())
+    {
+        let at = spans
+            .first()
+            .and_then(|span| span["start"].as_f64())
+            .unwrap_or(0.0);
+        signal_log.push(json!({
+            "at": round3(at),
+            "decision": "caption",
+            "signals": ["crossLingualEmotion", "codeSwitching", "arc"],
+            "note": format!(
+                "the emotion carries across {} language switch span(s); the caption and the card read the beat, not the boundary",
+                spans.len()
             ),
         }));
     }
@@ -8663,6 +9178,13 @@ fn auto_plan(log: &[Value], takes: &[TakePaths], source: &AutoEditProgramSource)
                 // A pivot is a marker the lexicon matched; the profile
                 // rates the marker family at 0.65, like the fillers.
                 "discourseMarkers" => 0.65,
+                // The discourse door's own five: readability and script
+                // quality are deterministic text statistics (the same
+                // fixed rating the room's window statistics carry), and
+                // sarcasm, code switching and cross-lingual emotion are
+                // lexical scans (the marker lexicon's own class).
+                "readability" | "scriptQuality" => 0.7,
+                "sarcasm" | "codeSwitching" | "crossLingualEmotion" => 0.65,
                 // The voice-quality door's own families: deterministic
                 // window statistics and a lexical scan, the same class
                 // of instrument the marker lexicon is. A fixed rating
@@ -9150,6 +9672,29 @@ fn decision_for(family: &str) -> &'static [&'static str] {
         // `assemble` decision that names which attempt survives.
         "room" => &["mix"],
         "restarts" => &["assemble"],
+        // The sound doors' own families: the role fit and the shape are
+        // the SFX pick and its placement - the measured peak, not the
+        // manifest's claim - so both drive `sfx` and the placement's
+        // `mix`; the bed's CLAP similarity chose the bed, so it drives
+        // `bgm` and the `mix` that levels it; YAMNet's labels vetoed
+        // the mislabelled hit (`sfx`, `bgm`); and the accent plan is
+        // the per-moment design the accents stage spent (`sfx`).
+        "soundRole" => &["sfx"],
+        "soundShape" => &["sfx", "mix"],
+        "bedSimilarity" => &["bgm", "mix"],
+        "soundLabels" => &["sfx", "bgm"],
+        "accentPlan" => &["sfx"],
+        // The discourse door's own families: readability sizes the
+        // caption groups and the pacing they can hold; script quality
+        // is the pacing verdict on the argument's own shape; sarcasm is
+        // a caption and graphic tone decision; and a bilingual take's
+        // code switches and cross-lingual emotion are the caption
+        // script and the arc's own words.
+        "readability" => &["caption", "pacing"],
+        "scriptQuality" => &["pacing"],
+        "sarcasm" => &["caption", "graphic"],
+        "codeSwitching" => &["caption"],
+        "crossLingualEmotion" => &["caption", "graphic"],
         _ => &[],
     }
 }
@@ -10093,10 +10638,64 @@ pub fn auto_edit_source_from_view(
     orientation: Option<String>,
     monetized: bool,
 ) -> Result<AutoEditProgramSource, String> {
+    let (mut takes, placements) = narration_takes_from_view(view);
+    if takes.is_empty() && script.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        return Err(
+            "the project has no narration audio clip on its timeline (an audio clip outside \
+             the project's bgm/ folder), and no script was given to speak: headless auto_edit \
+             edits narration audio, a script becomes narration through the run's own voice, \
+             while a talking-head video is the GUI's AUTO EDIT path"
+                .to_owned(),
+        );
+    }
+    // A run that was handed a script and no take still walks the whole
+    // program: the script-voice stage speaks the words first, and every
+    // later stage reads the take it placed. The takes the stage adds are
+    // resolved from the run's own replies (see [`run_takes`]), so the
+    // source it carries here is honestly empty.
+    let _ = &mut takes;
+    // The orientation the run was handed, when it names a frame the
+    // project's own is not: a pick that already matches the read frame
+    // sets nothing (the edit is then the one it always was), a word the
+    // run does not know is no pick at all - never a failure - and a real
+    // turn carries the project's own rate, so the frame-set cannot change
+    // it.
+    let orientation = orientation_word(orientation.as_deref())
+        .filter(|&word| orientation_aspect(word) != aspect_of(view))
+        .map(str::to_owned);
+    let frame_rate = orientation.as_ref().map(|_| rate_of(view));
+    Ok(AutoEditProgramSource {
+        project: project.to_owned(),
+        takes,
+        placements,
+        export: std::path::Path::new(project)
+            .join("export")
+            .join("auto-edit.mp4")
+            .to_string_lossy()
+            .into_owned(),
+        sheet: "auto-edit-sheet.png".to_owned(),
+        stock_provider,
+        script: script.filter(|script| !script.trim().is_empty()),
+        orientation,
+        frame_rate,
+        monetized,
+    })
+}
+
+/// The narration takes a view carries: every audio clip outside the
+/// project's own bgm/ folder, de-duplicated in first-play order, each
+/// with the enhanced sibling the repair stage will land beside it. The
+/// placements are the same clips' timeline coordinates.
+///
+/// Both the source an agent's call is built from and the takes a
+/// script-voiced run resolves from its own replies come through here,
+/// so the two can never disagree about what counts as narration.
+fn narration_takes_from_view(view: &Value) -> (Vec<TakePaths>, Vec<TakePlacement>) {
     let media = media_paths(view);
     let clips = view["timeline"]["clips"]
         .as_array()
-        .ok_or_else(|| "the timeline view carries no clips array".to_owned())?;
+        .cloned()
+        .unwrap_or_default();
     let mut ordered: Vec<&Value> = clips.iter().collect();
     ordered.sort_by(|a, b| {
         a["start"]
@@ -10157,40 +10756,320 @@ pub fn auto_edit_source_from_view(
             speed,
         });
     }
-    if takes.is_empty() {
-        return Err(
-            "the project has no narration audio clip on its timeline (an audio clip outside \
-             the project's bgm/ folder); headless auto_edit edits narration audio, while a \
-             talking-head video is the GUI's AUTO EDIT path"
-                .to_owned(),
-        );
+    (takes, placements)
+}
+
+/// The takes a run's own replies say it narrated: the latest view in the
+/// log, read the same way the source read the one it was handed. A run
+/// whose script was spoken places its voice in the script-voice stage and
+/// reads the timeline back; this is the takes that read-back carries.
+fn takes_from_log(log: &[Value]) -> Vec<TakePaths> {
+    let Some(view) = log
+        .iter()
+        .rev()
+        .find(|reply| reply.get("timeline").and_then(|t| t.get("clips")).is_some())
+    else {
+        return Vec::new();
+    };
+    narration_takes_from_view(view).0
+}
+
+/// Decode the speech job's JSON-text result into the WAV it wrote and
+/// the duration its synthesis measured. The API keeps analysis results as
+/// JSON text inside JobStatus.output, rather than flattening SpeakResult.
+fn spoken_wav(output: &str) -> Option<(String, f64)> {
+    let result: Value = serde_json::from_str(output).ok()?;
+    let path = result.get("path")?.as_str()?.trim();
+    let duration = result.get("duration")?.as_f64()?;
+    if path.is_empty() || !duration.is_finite() || duration <= 0.0 {
+        return None;
     }
-    // The orientation the run was handed, when it names a frame the
-    // project's own is not: a pick that already matches the read frame
-    // sets nothing (the edit is then the one it always was), a word the
-    // run does not know is no pick at all - never a failure - and a real
-    // turn carries the project's own rate, so the frame-set cannot change
-    // it.
-    let orientation = orientation_word(orientation.as_deref())
-        .filter(|&word| orientation_aspect(word) != aspect_of(view))
-        .map(str::to_owned);
-    let frame_rate = orientation.as_ref().map(|_| rate_of(view));
-    Ok(AutoEditProgramSource {
-        project: project.to_owned(),
-        takes,
-        placements,
-        export: std::path::Path::new(project)
-            .join("export")
-            .join("auto-edit.mp4")
-            .to_string_lossy()
-            .into_owned(),
-        sheet: "auto-edit-sheet.png".to_owned(),
-        stock_provider,
-        script: script.filter(|script| !script.trim().is_empty()),
-        orientation,
-        frame_rate,
-        monetized,
-    })
+    Some((path.to_owned(), duration))
+}
+
+/// The media reader's duration, used by older speech servers whose job
+/// output is only the WAV path rather than the JSON-encoded SpeakResult.
+/// The MCP media_probe wraps Geneva's report under "probe".
+fn probed_wav_duration(reply: &Value) -> Option<f64> {
+    let probe = reply.get("probe").unwrap_or(reply);
+    ["duration", "durationSeconds", "seconds", "length"]
+        .iter()
+        .find_map(|field| {
+            probe
+                .get(*field)
+                .and_then(Value::as_f64)
+                .filter(|duration| duration.is_finite() && *duration > 0.0)
+        })
+}
+
+/// Where the timeline the log's latest view carries ends, in its own
+/// seconds: the butt-join position the script's next section lands at.
+fn timeline_end(log: &[Value]) -> f64 {
+    log.iter()
+        .rev()
+        .find(|reply| reply.get("timeline").and_then(|t| t.get("clips")).is_some())
+        .and_then(|view| {
+            view["timeline"]["clips"].as_array().map(|clips| {
+                clips
+                    .iter()
+                    .map(|clip| {
+                        clip["start"].as_f64().unwrap_or(0.0)
+                            + clip["duration"].as_f64().unwrap_or(0.0)
+                    })
+                    .fold(0.0_f64, f64::max)
+            })
+        })
+        .unwrap_or(0.0)
+}
+
+/// One take's repair lane: the room's verdict before anything measures
+/// it, the diagnosis the repair is chosen on, the enhance-then-clean
+/// chain that lands in place on the take the timeline plays, and the
+/// room the mix will actually sit in, measured after the repair. The
+/// fan's per-take group and the script-voiced run's sequential queue
+/// are both this, so the two paths can never repair differently.
+fn repair_calls(take: &TakePaths) -> Vec<ToolCall> {
+    let call = |tool: &str, arguments: Value| ToolCall {
+        tool: tool.to_owned(),
+        arguments,
+    };
+    vec![
+        // The room before anything measures it: the verdict - broadcast,
+        // clean, home, rough - with the floor, the SNR and the hum tones,
+        // is the reading every later repair answer is read against, and
+        // the bed hint it carries is the Music stage's own floor
+        // decision. It writes nothing: a reading, never a repair.
+        call(
+            "sense_voice_quality",
+            json!({
+                "action": "classify_recording_quality",
+                "audio": take.take,
+            }),
+        ),
+        // The measurement is a call of its own so the reply - the hum
+        // frequency, the DC offset, the flatness, the rolloff - sits in
+        // the log where the critic and the signal brief can read what the
+        // repair was chosen on.
+        call(
+            "sense_audio_repair",
+            json!({
+                "action": "diagnose_take",
+                "audio": take.take,
+            }),
+        ),
+        call(
+            "sense_audio_repair",
+            json!({
+                "action": "enhance_speech",
+                "audio": take.take,
+                "out": take.enhanced,
+                "overwrite": true,
+            }),
+        ),
+        call(
+            "sense_audio_repair",
+            json!({
+                "action": "repair_by_diagnosis",
+                "audio": take.enhanced,
+                "out": take.take,
+                "overwrite": true,
+                // The same invariant the forced clean always kept: a
+                // declined repair writes nothing, and the timeline would
+                // go on playing the raw recording while the run believed
+                // it had shipped the enhanced one. Forced, the repair
+                // lands - and on a clean take what lands is the
+                // conservative 60 Hz door and nothing else, the
+                // diagnosis's own word that the take is cleaner than the
+                // cure.
+                "force": true,
+            }),
+        ),
+        // The room the mix actually sits in: the tail of the take the
+        // timeline will play, measured after the repair so the answer is
+        // the shipped room and not the recorded one. The Sfx stage's
+        // reverb gate and the Music stage's duck depth read this before
+        // they fall back to the profile's own estimate. It writes
+        // nothing.
+        call(
+            "sense_voice_quality",
+            json!({
+                "action": "measure_reverb",
+                "audio": take.take,
+            }),
+        ),
+    ]
+}
+
+/// The spoken repair lane's readings: the room's verdict the Music
+/// stage's bed floor reads, then the diagnosis the chain below is
+/// ordered by. Read-only, one lane's worth per take.
+fn repair_readings(take: &TakePaths) -> Vec<ToolCall> {
+    let call = |tool: &str, arguments: Value| ToolCall {
+        tool: tool.to_owned(),
+        arguments,
+    };
+    vec![
+        call(
+            "sense_voice_quality",
+            json!({
+                "action": "classify_recording_quality",
+                "audio": take.take,
+            }),
+        ),
+        call(
+            "sense_audio_repair",
+            json!({
+                "action": "diagnose_take",
+                "audio": take.take,
+            }),
+        ),
+    ]
+}
+
+/// The explicit clean's sibling path, named the way the enhanced
+/// intermediate is: beside the take, in the folder the repair door's
+/// own write confinement holds every output to.
+fn clean_sibling(take: &str) -> String {
+    let name = std::path::Path::new(take)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("voiceover.wav");
+    std::path::Path::new(take)
+        .parent()
+        .map(|folder| folder.to_path_buf())
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join(format!("clean-{name}"))
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The spoken repair lane's chain, ordered by the diagnosis the
+/// readings made: the explicit removal the register's stage doc names -
+/// `remove_hiss_hum_rumble` - spent only where the diagnosis's own
+/// numbers name the noise it cures (the door's own trigger thresholds:
+/// a hum tone it can hear, hiss over -18 dB, rumble over -32 dB), so a
+/// clean take never pays for a pass it does not need. The chain then
+/// reads whatever the removal left (the clean sibling where it ran, the
+/// raw take where it did not), and the repair lands on the take the
+/// timeline plays. The seal rides last, on the finished take.
+fn spoken_repair_chain(take: &TakePaths, log: &[Value]) -> Vec<ToolCall> {
+    let call = |tool: &str, arguments: Value| ToolCall {
+        tool: tool.to_owned(),
+        arguments,
+    };
+    // The diagnosis the lane's own reading made for THIS take.
+    let diagnosis = family_reply_of(log, "diagnose_take", &take.take);
+    let names_noise = diagnosis.is_some_and(|reply| {
+        let noise = reply.get("diagnosis");
+        let hum = noise
+            .and_then(|row| row.get("humHz"))
+            .and_then(Value::as_f64)
+            .is_some_and(|hz| hz > 0.0);
+        let hiss = noise
+            .and_then(|row| row.get("hissDb"))
+            .and_then(Value::as_f64)
+            .is_some_and(|db| db > -18.0);
+        let rumble = noise
+            .and_then(|row| row.get("rumbleDb"))
+            .and_then(Value::as_f64)
+            .is_some_and(|db| db > -32.0);
+        hum || hiss || rumble
+    });
+    let mut lane: Vec<ToolCall> = Vec::new();
+    // The chain's input starts as the raw take; a removal that runs
+    // hands the clean sibling to the enhancement that follows.
+    let mut chain_input = take.take.clone();
+    if names_noise {
+        let clean = clean_sibling(&take.take);
+        lane.push(call(
+            "sense_audio_repair",
+            json!({
+                "action": "remove_hiss_hum_rumble",
+                "audio": take.take,
+                "out": clean,
+                "overwrite": true,
+            }),
+        ));
+        chain_input = clean;
+    }
+    lane.push(call(
+        "sense_audio_repair",
+        json!({
+            "action": "enhance_speech",
+            "audio": chain_input,
+            "out": take.enhanced,
+            "overwrite": true,
+        }),
+    ));
+    lane.push(call(
+        "sense_audio_repair",
+        json!({
+            "action": "repair_by_diagnosis",
+            "audio": take.enhanced,
+            "out": take.take,
+            "overwrite": true,
+            "force": true,
+        }),
+    ));
+    lane.push(call(
+        "sense_voice_quality",
+        json!({
+            "action": "measure_reverb",
+            "audio": take.take,
+        }),
+    ));
+    // The provenance seal on the voice the run wrote: the policy says
+    // what the take is - a synthesized voice, its engine's licence, the
+    // uses the run's own brief allows - and any later edit to the file
+    // breaks it, by design. The verify command the reply carries is the
+    // receipt's own door back onto the proof.
+    lane.push(call(
+        "sense_captions",
+        json!({
+            "action": "seal_voice",
+            "audio": take.take,
+            "policy": {
+                "allowedUses": [
+                    "editing in this project",
+                    "publishing this project's export",
+                ],
+                "license": "Apache-2.0 (Kokoro TTS)",
+                "syntheticVoiceDisclosure": true,
+            },
+        }),
+    ));
+    lane
+}
+
+/// One take's transcription lane: the read, then the two waits that
+/// cover the transcriber's own budget.
+fn words_calls(take: &TakePaths) -> Vec<ToolCall> {
+    let call = |tool: &str, arguments: Value| ToolCall {
+        tool: tool.to_owned(),
+        arguments,
+    };
+    vec![
+        call("transcribe", json!({ "path": take.take })),
+        call(
+            "analysis_wait",
+            json!({ "path": take.take, "timeoutSeconds": 590 }),
+        ),
+        call(
+            "analysis_wait",
+            json!({ "path": take.take, "timeoutSeconds": 590 }),
+        ),
+    ]
+}
+
+/// The takes a helper reads: the ones the source carried, or - when the
+/// source carried none because the run speaks its script - the ones the
+/// run's own replies placed. A run that carried takes never reads the
+/// log's, so a pre-narrated project keeps today's exact behaviour.
+fn run_takes<'a>(takes: &'a [TakePaths], log: &[Value]) -> std::borrow::Cow<'a, [TakePaths]> {
+    if !takes.is_empty() {
+        return std::borrow::Cow::Borrowed(takes);
+    }
+    std::borrow::Cow::Owned(takes_from_log(log))
 }
 
 /// The orientation words a pick may carry: one of the three frames an
@@ -10280,16 +11159,17 @@ fn gcd(a: i64, b: i64) -> i64 {
 ///
 /// The sets the run does not preflight are the ones its spine never
 /// asks for by name: the narration and voiceover voices (the voiceover
-/// path's, not the button's), and the bigger transcribers - the words
-/// stage downloads the small model itself, once, when a take's own
-/// first read says it was heard in a language the base model hears
-/// worse, so a run of English takes never pays for it. The bed's music
-/// model is preflighted only on the runs that can spend it: a monetized
-/// edit is refused that generator's bed by licence, and a download that
-/// can never be read is disk spent for nothing. A `models_download`
+/// path's, not the button's), the bigger transcribers - the words stage
+/// downloads the small model itself, once, when a take's own first read
+/// says it was heard in a language the base model hears worse, so a run
+/// of English takes never pays for it - and the bed's music generator:
+/// its set is spent only on a cut eight seconds or shorter (a longer
+/// cut shops the shelves, which need no model on disk), so the Music
+/// stage fetches it in that branch, where a cold network degrades to
+/// the shelf instead of failing a run over a bed. A `models_download`
 /// call with `kind: "all"` downloads the whole shelf for whoever wants
 /// everything at once.
-fn preflight(log: &[Value], monetized: bool) -> Option<ToolCall> {
+fn preflight(log: &[Value], _monetized: bool, speaks: bool) -> Option<ToolCall> {
     let call = |tool: &str, arguments: Value| ToolCall {
         tool: tool.to_owned(),
         arguments,
@@ -10311,31 +11191,34 @@ fn preflight(log: &[Value], monetized: bool) -> Option<ToolCall> {
             "models_download",
             json!({ "kind": "sound", "id": "sfx-small" }),
         ),
-        // The hook accent's own generator and the written bed: the SFX
-        // stage spends the large set on the one hit that carries the
-        // hook and the Music stage writes a short bed with the BGM set,
-        // so a cold machine that stopped at the small set used to refuse
-        // both mid-run. The setup stage is where the whole spine's
-        // material belongs, not the stage that needed it first.
+        // The hook accent's own generator: the SFX stage spends the
+        // large set on the one hit that carries the hook, so a cold
+        // machine that stopped at the small set used to refuse it
+        // mid-run. The setup stage is where the whole spine's material
+        // belongs, not the stage that needed it first.
         (
             "models_download",
             json!({ "kind": "sound", "id": "sfx-large" }),
         ),
-        ("local_vlm", json!({ "action": "setup", "profile": "mini" })),
     ];
-    // The bed's own generator set, only where the run can spend it: a
-    // monetized edit is refused the music model's bed by licence - the
-    // Music stage's own generate call carries the run's monetized word
-    // and is answered with the licence, not a file - so the set's
-    // 426 MiB would land on a disk no call this run makes would ever
-    // read, the audit's downloaded-but-never-usable. A non-monetized
-    // run keeps it: the short-bed generator is the floor under the
-    // shelves it shops.
-    if !monetized {
-        queue.insert(
-            queue.len() - 1,
-            ("models_download", json!({ "kind": "sound", "id": "bgm" })),
-        );
+    // The voice a script-only run speaks with: the speaking stage asks
+    // the default Kokoro bundle by name and the speech engine refuses
+    // to run without it on disk, so a cold machine that never queued it
+    // walked the whole preflight only to die at the first section -
+    // the exact late failure this stage exists to prevent. A run that
+    // carries its own takes never synthesises a voice, so the 126 MiB
+    // lands only where the run will read it. The `_monetized` word the
+    // queue no longer reads for a bed set is still spoken by the Music
+    // stage's own generator call, and the signature keeps it for the
+    // tests that walk both sides of that gate.
+    if speaks {
+        // The queue's own last item now: the critic's eye used to stand
+        // behind it, and the eye is its own step - so the voice the run
+        // speaks with is the last download the setup waits on.
+        queue.push((
+            "models_download",
+            json!({ "kind": "tts", "id": "kokoro-int8-multi-lang-v1_0" }),
+        ));
     }
     // The download items, in queue order - the VLM starts no job.
     let download_items: Vec<usize> = queue
@@ -10399,13 +11282,26 @@ fn preflight(log: &[Value], monetized: bool) -> Option<ToolCall> {
         }
         // Settled: the next item in the queue.
     }
-    // Every download item settled: the VLM's own setup, if it has not
-    // answered yet - its reply carries `setup`, jobless.
-    if !log.iter().any(|reply| reply.get("setup").is_some()) {
-        let (tool, arguments) = &queue[queue.len() - 1];
-        return Some(call(tool, arguments.clone()));
-    }
+    // Every download item settled: the queue is whole, and the run may
+    // spend. (The critic's own eye is the step that follows this one -
+    // its own closure, its own warned policy.)
     None
+}
+
+/// The preflight's last item, its own step: the local VLM's setup, asked
+/// for once. Warned, not gated: a critic the machine cannot install (no
+/// network for its half-gigabyte, a binary the platform will not run) is
+/// a limitation the run reports and ships past - the critique falls back
+/// to its measured heuristic tier - never a run-stopper over a critic.
+/// The model sets beside it stay the hard gate their own step holds.
+fn preflight_eye(log: &[Value]) -> Option<ToolCall> {
+    if log.iter().any(|reply| reply.get("setup").is_some()) {
+        return None;
+    }
+    Some(ToolCall {
+        tool: "local_vlm".to_owned(),
+        arguments: json!({ "action": "setup", "profile": "mini" }),
+    })
 }
 
 /// The project's brand guide, when its brief carries one: the channel's
@@ -10555,6 +11451,11 @@ fn coverage_pictures(view: &Value) -> Vec<CoveragePicture> {
 /// span is the receipt's naming of it, not a background the renderer
 /// would not draw.
 fn coverage_repair(log: &[Value], takes: &[TakePaths]) -> Vec<Value> {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     let Some(view) = latest_view(log) else {
         return Vec::new();
     };
@@ -10681,6 +11582,11 @@ fn coverage_repair(log: &[Value], takes: &[TakePaths]) -> Vec<Value> {
 /// answers none, and the verify is skipped rather than compared against
 /// nothing.
 fn verify_expected_takes(log: &[Value], takes: &[TakePaths]) -> Vec<Value> {
+    // The takes this reading runs over: the source's own, or - when the
+    // run speaks its script and the source carried none - the ones the
+    // run's own replies placed.
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
     let Some(view) = latest_view(log) else {
         return Vec::new();
     };
@@ -10763,23 +11669,43 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //    ever be read, and the setup stage is where that refusal saves
     //    the download instead of the disk paying for it.
     let preflight_monetized = source.monetized;
+    // The same word the speaking stage answers: a run with no take and
+    // a script that says something will speak, and the voice it speaks
+    // with is the preflight's own material.
+    let preflight_speaks = takes.is_empty()
+        && script
+            .as_deref()
+            .is_some_and(|text| text.split("\n\n").any(|section| !section.trim().is_empty()));
     steps.push(
         DerivedStep::react(
             Stage::Preflight,
-            Box::new(move |log| preflight(log, preflight_monetized)),
+            Box::new(move |log| preflight(log, preflight_monetized, preflight_speaks)),
         )
-        // Warn-tools, for the critic's eye alone: a local VLM whose
-        // setup refuses (no network for its half-gigabyte, a binary
-        // the platform will not run) is a warning the run ships -
-        // the critique falls back to its measured heuristic tier -
-        // while the model sets' own arrival stays the gate below.
-        .warn_tools()
+        // STRICT, not warn-tools: a download that failed - the wait's
+        // own refusal because the job ended failed - fails this stage
+        // under the ordinary policy, and the run stops here, named and
+        // early. The warn-tools policy this step used to carry was
+        // exactly the swallow that shipped a warning past a dead
+        // whisper download and paid the repair stage's minutes before
+        // dying at the transcription - the late failure this stage
+        // exists to prevent. The soft critic's eye rides its own
+        // warned step below; the model sets' own arrival stays the
+        // gate.
         .gate(ReplyGate::Word {
             field: "state",
             equals: "done",
             what: "a model the run's preflight waited for did not arrive",
         })
         .into(),
+    );
+    // 1b. The critic's eye, the preflight's own second step: warned,
+    // because a local VLM the machine cannot install is a limitation
+    // the run reports and ships past, never a run-stopper over a
+    // critic - while the downloads beside it stay hard.
+    steps.push(
+        DerivedStep::react(Stage::Preflight, Box::new(preflight_eye))
+            .warn()
+            .into(),
     );
     // 2. The handoff, read back: the sibling is opened on the window's
     //    server - the same register a forge run's edit sits in - and the
@@ -10818,6 +11744,320 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     }
     handoff.push(call("timeline_read", json!({ "path": project.clone() })));
     steps.push(StageStep::run(Stage::HandoffVoiceover, handoff).into());
+    // 2b. The script's voice: a run that was handed a script and no take
+    //     speaks the words here, one wav per section, and places them on
+    //     the voiceover lane - the button's own answer to "here is what it
+    //     should say", instead of a refusal that made the caller record
+    //     the audio by hand first. A project that already carries its
+    //     narration skips the stage whole: the first ask reads the takes
+    //     the source brought, finds them, and the stage ends without a
+    //     single call - the stage is the script's door, not a tax on
+    //     every run.
+    //
+    //     The delivery follows the section's place in the arc the way the
+    //     Director's own phase 2 teaches: the opening section is the hook
+    //     (urgent), the closing one the call (authoritative), and the
+    //     middle carries the story (conversational) - a read with an arc
+    //     instead of one flat pace, which is the single most common
+    //     difference between a faceless edit that sounds cheap and one
+    //     that does not. Each wav is imported into the bin and placed
+    //     butt-joined on its own lane; the timeline is read back so every
+    //     later stage resolves the take the run just made.
+    let script_voice_script = source.script.clone();
+    let script_voice_project = project.clone();
+    let script_voice_carried = !takes.is_empty();
+    // Whether the stage will speak at all, known where the step is
+    // built: the gate below is the speaking stage's own contract, and a
+    // skipped stage that carries a gate is a run failing over work it
+    // never asked for - the runner reads an unanswered gate as the
+    // stage's failure, so a narrated project would die inside a stage
+    // whose honest answer was "nothing to do". The gate rides only the
+    // stage that speaks; the skip path answers nothing and completes.
+    let script_voice_speaks = !script_voice_carried
+        && script_voice_script.as_deref().is_some_and(|script| {
+            script
+                .split("\n\n")
+                .any(|section| !section.trim().is_empty())
+        });
+    steps.push({
+        let step = DerivedStep::react(
+            Stage::ScriptVoice,
+            Box::new({
+                // The state machine's own position: which ask the stage
+                // makes next. 0 generates, 1 waits the job, 2 probes the
+                // wav, 3 imports it, 4 makes the lane (once), 5 places
+                // the clip, 6 reads the timeline back.
+                let mut phase = 0u8;
+                // The section in flight and the lane the clips land on.
+                let mut at = 0usize;
+                let mut lane = String::new();
+                // The wav the job wrote, and the media id its import
+                // returned.
+                let mut wav = String::new();
+                // The butt-join cursor: where the next section lands, in
+                // the timeline's own seconds. It starts where the
+                // timeline already ends and advances by each placed
+                // section's own length - the log's view between
+                // placements is stale, so the cursor is the run's own
+                // arithmetic, not a re-read.
+                let mut cursor: f64 = 0.0;
+                let mut cursor_started = false;
+                let mut length = 0.0f64;
+                let mut media = String::new();
+                // The waits a job has drawn, bounded the way the export's
+                // own are.
+                let mut waits = 0u8;
+                move |log| {
+                    // A run that carried its narration has no script to
+                    // speak: the stage's honest answer is nothing to do.
+                    if script_voice_carried
+                        || script_voice_script
+                            .as_deref()
+                            .map(str::trim)
+                            .unwrap_or("")
+                            .is_empty()
+                    {
+                        return None;
+                    }
+                    // The sections, split the way the Director splits a
+                    // long script: one wav per emotional section, a blank
+                    // line the boundary.
+                    let sections: Vec<String> = script_voice_script
+                        .as_deref()
+                        .unwrap_or_default()
+                        .split("\n\n")
+                        .map(str::trim)
+                        .filter(|section| !section.is_empty())
+                        .map(str::to_owned)
+                        .collect();
+                    if sections.is_empty() {
+                        return None;
+                    }
+                    // A resumed run speaks only the sections it has not
+                    // placed: the takes the run's own replies carry count
+                    // the sections already landed.
+                    let spoken = takes_from_log(log).len();
+                    if phase == 0 && spoken >= sections.len() {
+                        return None;
+                    }
+                    match phase {
+                        0 => {
+                            at = spoken;
+                            // The delivery follows the section's place in
+                            // the arc: the opening is the hook, the close
+                            // the call, the middle the story.
+                            let delivery = if at == 0 && sections.len() > 1 {
+                                "urgent"
+                            } else if at + 1 == sections.len() && sections.len() > 1 {
+                                "authoritative"
+                            } else {
+                                "conversational"
+                            };
+                            phase = 1;
+                            waits = 0;
+                            Some(call(
+                                "tts_generate",
+                                json!({
+                                    "project": script_voice_project,
+                                    "text": sections[at],
+                                    "voice": 8,
+                                    "delivery": delivery,
+                                }),
+                            ))
+                        }
+                        1 => {
+                            // The job the start named, waited to its end:
+                            // the same generous budget the render keeps.
+                            let job = log
+                                .last()
+                                .and_then(|reply| reply.get("job").and_then(Value::as_str))
+                                .unwrap_or_default()
+                                .to_owned();
+                            let state = log
+                                .last()
+                                .and_then(|reply| reply.get("state").and_then(Value::as_str))
+                                .unwrap_or_default()
+                                .to_owned();
+                            if !job.is_empty() && state != "done" && waits < 4 {
+                                waits += 1;
+                                return Some(call(
+                                    "export_wait",
+                                    json!({ "job": job, "timeoutSeconds": 590 }),
+                                ));
+                            }
+                            let output = log
+                                .last()
+                                .and_then(|reply| reply.get("output").and_then(Value::as_str))
+                                .unwrap_or_default()
+                                .to_owned();
+                            // A job still not done is the gate's own
+                            // failure - its last wait names a state the
+                            // gate refuses. A job that IS done but wrote
+                            // no wav walks on with an empty path on
+                            // purpose: the probe below cannot open it, the
+                            // tool answers an error, and the stage fails
+                            // over the job that claimed done without
+                            // delivering - instead of completing silently
+                            // over a take that was never placed.
+                            if state != "done" {
+                                return None;
+                            }
+                            // SpeechGenerate serializes SpeakResult into
+                            // JobStatus.output: it is JSON text containing
+                            // both the WAV path and its measured duration,
+                            // not the path itself. Older servers may
+                            // answer with a path directly; media_probe
+                            // below supplies that path's duration.
+                            if let Some((path, duration)) = spoken_wav(&output) {
+                                wav = path;
+                                length = duration;
+                            } else {
+                                wav = output;
+                                length = 0.0;
+                            }
+                            phase = 2;
+                            Some(call("media_probe", json!({ "path": wav })))
+                        }
+                        2 => {
+                            // The current speech job carries its measured
+                            // duration in SpeakResult. Older servers only
+                            // return a path, so use the reader's measured
+                            // duration here before the next section is
+                            // butt-joined; a zero-length cursor would
+                            // stack every section at the same instant.
+                            if length <= 0.0 {
+                                let duration = log.last().and_then(probed_wav_duration)?;
+                                length = duration;
+                            }
+                            // The wav probed - a file the reader cannot
+                            // open is a script the run cannot speak - and
+                            // into the bin it goes.
+                            phase = 3;
+                            Some(call(
+                                "media_import",
+                                json!({ "path": script_voice_project, "file": wav }),
+                            ))
+                        }
+                        3 => {
+                            if !cursor_started {
+                                cursor_started = true;
+                                cursor = timeline_end(log);
+                            }
+                            let created = log
+                                .last()
+                                .and_then(|reply| reply.get("createdId").and_then(Value::as_str))
+                                .unwrap_or_default()
+                                .to_owned();
+                            if created.is_empty() {
+                                return None;
+                            }
+                            media = created;
+                            if lane.is_empty() {
+                                phase = 4;
+                                return Some(call(
+                                    "track_add",
+                                    json!({ "path": script_voice_project, "bottom": true }),
+                                ));
+                            }
+                            phase = 5;
+                            Some(call(
+                                "clip_add",
+                                json!({
+                                    "path": script_voice_project,
+                                    "mediaId": media,
+                                    "trackId": lane,
+                                    "start": round3(cursor),
+                                }),
+                            ))
+                        }
+                        4 => {
+                            let created = log
+                                .last()
+                                .and_then(|reply| reply.get("createdId").and_then(Value::as_str))
+                                .unwrap_or_default()
+                                .to_owned();
+                            if created.is_empty() {
+                                return None;
+                            }
+                            lane = created;
+                            phase = 5;
+                            Some(call(
+                                "clip_add",
+                                json!({
+                                    "path": script_voice_project,
+                                    "mediaId": media,
+                                    "trackId": lane,
+                                    "start": round3(cursor),
+                                }),
+                            ))
+                        }
+                        5 => {
+                            // The clip the placement returned ends the
+                            // section: the next section is spoken at
+                            // once, or - every section placed - the
+                            // timeline is read back and the stage ends
+                            // with its takes in the log.
+                            let placed = log
+                                .last()
+                                .and_then(|reply| reply.get("createdId").and_then(Value::as_str))
+                                .unwrap_or_default()
+                                .to_owned();
+                            if placed.is_empty() {
+                                return None;
+                            }
+                            at += 1;
+                            // The next section lands after this one: the
+                            // cursor advances by the placed section's own
+                            // measured length.
+                            cursor += length;
+                            if at >= sections.len() {
+                                phase = 6;
+                                return Some(call(
+                                    "timeline_read",
+                                    json!({ "path": script_voice_project }),
+                                ));
+                            }
+                            phase = 1;
+                            waits = 0;
+                            let delivery = if at + 1 == sections.len() {
+                                "authoritative"
+                            } else {
+                                "conversational"
+                            };
+                            Some(call(
+                                "tts_generate",
+                                json!({
+                                    "project": script_voice_project,
+                                    "text": sections[at],
+                                    "voice": 8,
+                                    "delivery": delivery,
+                                }),
+                            ))
+                        }
+                        _ => {
+                            // The read-back's view is in the log: the
+                            // takes it carries are the run's own now.
+                            None
+                        }
+                    }
+                }
+            }),
+        );
+        // A script the run could not speak is a run with no voiceover:
+        // the honest failure, not a silent edit over nothing. The gate
+        // holds the speaking job to its own done state - attached only
+        // where the stage speaks, per the rule above.
+        if script_voice_speaks {
+            step.gate(ReplyGate::Word {
+                field: "state",
+                equals: "done",
+                what: "the script's voice never finished speaking: the tts job did not reach its done state",
+            })
+            .into()
+        } else {
+            step.into()
+        }
+    });
     // 3. The repair, per distinct take, on its own lane: measured first,
     //    then only the chain the measurements ordered. The old spine ran
     //    the same generic clean on every take - a hum paid for a
@@ -10829,113 +12069,132 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //    enhanced chain still lands on the take the timeline plays, so
     //    the export ships the sound the repair made; one file's failure
     //    warns and skips the rest - the take ships as recorded.
-    let repair: Vec<Vec<ToolCall>> = takes
-        .iter()
-        .map(|take| {
-            vec![
-                // The room before anything measures it: the verdict -
-                // broadcast, clean, home, rough - with the floor, the
-                // SNR and the hum tones, is the reading every later
-                // repair answer is read against, and the bed hint it
-                // carries is the Music stage's own floor decision. It
-                // writes nothing: a reading, never a repair.
-                call(
-                    "sense_voice_quality",
-                    json!({
-                        "action": "classify_recording_quality",
-                        "audio": take.take,
-                    }),
-                ),
-                // The measurement is a call of its own so the reply - the
-                // hum frequency, the DC offset, the flatness, the rolloff
-                // - sits in the log where the critic and the signal brief
-                // can read what the repair was chosen on.
-                call(
-                    "sense_audio_repair",
-                    json!({
-                        "action": "diagnose_take",
-                        "audio": take.take,
-                    }),
-                ),
-                call(
-                    "sense_audio_repair",
-                    json!({
-                        "action": "enhance_speech",
-                        "audio": take.take,
-                        "out": take.enhanced,
-                        "overwrite": true,
-                    }),
-                ),
-                call(
-                    "sense_audio_repair",
-                    json!({
-                        "action": "repair_by_diagnosis",
-                        "audio": take.enhanced,
-                        "out": take.take,
-                        "overwrite": true,
-                        // The same invariant the forced clean always kept:
-                        // a declined repair writes nothing, and the
-                        // timeline would go on playing the raw recording
-                        // while the run believed it had shipped the
-                        // enhanced one. Forced, the repair lands - and on
-                        // a clean take what lands is the conservative
-                        // 60 Hz door and nothing else, the diagnosis's
-                        // own word that the take is cleaner than the cure.
-                        "force": true,
-                    }),
-                ),
-                // The room the mix actually sits in: the tail of the
-                // take the timeline will play, measured after the repair
-                // so the answer is the shipped room and not the recorded
-                // one. The Sfx stage's reverb gate and the Music stage's
-                // duck depth read this before they fall back to the
-                // profile's own estimate. It writes nothing.
-                call(
-                    "sense_voice_quality",
-                    json!({
-                        "action": "measure_reverb",
-                        "audio": take.take,
-                    }),
-                ),
-            ]
-        })
-        .collect();
-    steps.push(FanStep::fan(Stage::AudioRepair, repair).warn().into());
+    let script_spoken = takes.is_empty() && source.script.is_some();
+    let repair: Vec<Vec<ToolCall>> = takes.iter().map(repair_calls).collect();
+    if script_spoken {
+        // The script's own repair: the takes the speaking stage placed,
+        // resolved from the run's replies at the moment the stage opens,
+        // one lane's worth after another on the one caller, because a
+        // spoken script is one voice. The spoken lane is built in two
+        // passes: the readings first - the room's verdict, the diagnosis -
+        // and only then the chain the diagnosis itself ordered, read from
+        // the reply the reading made: the explicit hiss/hum/rumble
+        // removal the register's stage doc has always named, spent only
+        // where the measurement names the noise it cures; then the
+        // enhancement, the repair that lands on the take the timeline
+        // plays, the room's tail - and the seal last, on the take the
+        // repair left, so the voice the run itself wrote carries its own
+        // provenance record: a disclosure-bearing seal the receipt can
+        // vouch for. A carried take is never sealed by this run: the run
+        // did not write it, and a seal is a statement about who made a
+        // file - the spoken path is the one where the run is the author.
+        steps.push(
+            DerivedStep::react(
+                Stage::AudioRepair,
+                Box::new({
+                    let mut queue: Vec<ToolCall> = Vec::new();
+                    let mut pass = 0u8;
+                    move |log| {
+                        if pass == 0 {
+                            pass = 1;
+                            queue = takes_from_log(log)
+                                .iter()
+                                .flat_map(repair_readings)
+                                .collect();
+                        }
+                        if queue.is_empty() && pass == 1 {
+                            pass = 2;
+                            queue = takes_from_log(log)
+                                .iter()
+                                .flat_map(|take| spoken_repair_chain(take, log))
+                                .collect();
+                        }
+                        if queue.is_empty() {
+                            return None;
+                        }
+                        Some(queue.remove(0))
+                    }
+                }),
+            )
+            .warn()
+            .into(),
+        );
+    } else {
+        steps.push(FanStep::fan(Stage::AudioRepair, repair).warn().into());
+    }
     // 4. The words: every take transcribed at the same time, one lane
     //    each - the transcriptions of a five-take voiceover land in the
     //    time of the slowest, not the sum. Two waits per lane cover the
     //    transcriber's own 900-second budget.
-    let words: Vec<Vec<ToolCall>> = takes
-        .iter()
-        .map(|take| {
-            vec![
-                call("transcribe", json!({ "path": take.take })),
-                call(
-                    "analysis_wait",
-                    json!({ "path": take.take, "timeoutSeconds": 590 }),
-                ),
-                call(
-                    "analysis_wait",
-                    json!({ "path": take.take, "timeoutSeconds": 590 }),
-                ),
-            ]
-        })
-        .collect();
+    let words: Vec<Vec<ToolCall>> = takes.iter().map(words_calls).collect();
     // The waits give up with "still running" rather than an error when
     // their budget ends; without a gate the stage then "completes" over a
     // transcription that never arrived, and every word-derived stage
     // downstream silently ships defaults - no captions, no B-roll slots,
     // no emotion lines. The gate names the transcription (the job-start
     // replies carry no state, so only the waits are judged).
-    steps.push(
-        FanStep::fan(Stage::Transcribe, words)
+    if script_spoken {
+        // The spoken lane ends by scoring the voice it wrote: the
+        // transcription the run just made is the timing the quality
+        // door needs, and a take that reads robotic - flat pitch,
+        // metronomic gaps, no emphasis - is a warning the run ships in
+        // its own receipt rather than a fact nobody records. The score
+        // is asked only for the takes the run itself spoke: a caller's
+        // recorded voice is a human's, and the door's question is about
+        // a synthesis.
+        steps.push(
+            DerivedStep::react(
+                Stage::Transcribe,
+                Box::new({
+                    let mut queue: Vec<ToolCall> = Vec::new();
+                    let mut pass = 0u8;
+                    move |log| {
+                        if pass == 0 {
+                            pass = 1;
+                            queue = takes_from_log(log).iter().flat_map(words_calls).collect();
+                        }
+                        if queue.is_empty() && pass == 1 {
+                            pass = 2;
+                            queue = Vec::new();
+                            for take in takes_from_log(log) {
+                                let segments = segments_of(log, &take.take);
+                                if !segments.is_empty() {
+                                    queue.push(call(
+                                        "sense_captions",
+                                        json!({
+                                            "action": "evaluate_tts_quality",
+                                            "audio": take.take,
+                                            "transcript": { "segments": segments },
+                                        }),
+                                    ));
+                                }
+                            }
+                        }
+                        if queue.is_empty() {
+                            return None;
+                        }
+                        Some(queue.remove(0))
+                    }
+                }),
+            )
             .gate(ReplyGate::Word {
                 field: "state",
                 equals: "done",
                 what: "a take's transcription was still running when its waits ran out",
             })
             .into(),
-    );
+        );
+    } else {
+        steps.push(
+            FanStep::fan(Stage::Transcribe, words)
+                .gate(ReplyGate::Word {
+                    field: "state",
+                    equals: "done",
+                    what: "a take's transcription was still running when its waits ran out",
+                })
+                .into(),
+        );
+    }
     // 4b. The words, heard again where the first read heard a language
     //     the default model hears worse than the library can: the fan
     //     transcribes every take with `path` alone, so the API's own
@@ -10971,12 +12230,26 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //     calls re-read every take's final analysis once: the stage's
     //     own evidence - the replies a resumed run replays, the ones
     //     the gate judges - carries the words that stand, whether or
-    //     not any take was worth hearing again.
-    let upgrade_source = takes.clone();
+    //     not any take was worth hearing again. The takes it sweeps
+    //     and upgrades are the run's OWN, resolved the way every later
+    //     sibling resolves them (run_takes): a script-spoken run places
+    //     its takes after this program was built, and the static source
+    //     carries none of them - a step that swept the empty static
+    //     list drew no calls at all, and a spoken run answered its own
+    //     gate with a phantom warning on every edit. A carried-voice
+    //     run's takes are the static source's, unchanged.
     steps.push(
         DerivedStep::react(
             Stage::Transcribe,
             Box::new({
+                // The static takes, for the run that carried its voice
+                // in: the resolution below borrows them first. A spoken
+                // run's source carries none, and its takes come from
+                // the log instead.
+                let static_takes = takes.clone();
+                // The takes this step may sweep and upgrade, resolved
+                // once from the run's own state - see the comment above.
+                let mut upgrade_source: Option<Vec<TakePaths>> = None;
                 // The takes this step may upgrade, with the language
                 // each one's own first transcript detected: read once
                 // from the transcripts the fan landed, never re-read -
@@ -10997,6 +12270,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 let mut pending: Option<(String, String)> = None;
                 let mut pending_waits = 0u32;
                 move |log| {
+                    // The run's own takes, resolved once: the static
+                    // list when the voice was carried in, the ones the
+                    // speaking stage placed when it was spoken.
+                    let upgrade_source = upgrade_source
+                        .get_or_insert_with(|| run_takes(&static_takes, log).into_owned());
                     let plan = plan.get_or_insert_with(|| {
                         upgrade_source
                             .iter()
@@ -11174,7 +12452,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
             Box::new({
                 let mut next = 0usize;
                 move |log| {
-                    let take = signals_source.get(next)?;
+                    // The takes this reading walks: the source's own, or
+                    // the ones the script-voice stage placed - a spoken
+                    // script is measured exactly as a recorded take is.
+                    let spoken = run_takes(&signals_source, log);
+                    let take = spoken.get(next)?;
                     next += 1;
                     let mut arguments = json!({ "audio": take.take });
                     let worded = worded_lines(log, &take.take);
@@ -11193,6 +12475,67 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 }
             }),
         )
+        .into(),
+    );
+    // 5b. The survey: the take read as a picture and a breath.
+    //     `analyze_silence` maps the voiceover's own dead air at the
+    //     sample level - the spans where the file itself says nothing,
+    //     which is the map the Director's own phase 2 reads before any
+    //     cut is placed - and `analyze_scenes` maps the boundaries the
+    //     camera actually made in a talking-head take's carried video,
+    //     where a B-roll slot that lands on a scene cut the camera made
+    //     is a seam nobody sees, and one that lands mid-shot is a cut
+    //     the viewer feels. Both maps ride the log: the slot builder
+    //     snaps a slot boundary that falls within a beat of a measured
+    //     scene cut onto the cut, and holds a slot's start to the end of
+    //     a long silence it sits inside, so the B-roll enters when the
+    //     voice resumes instead of over the held breath.
+    //
+    //     The stage is warn-policy by design: the analysis readings are
+    //     the Python extras' own, and a machine without them is a run
+    //     whose slots keep the word-gap boundaries they always had - the
+    //     survey sharpens a run that can see, it never gates one that
+    //     cannot.
+    let survey_source = takes.clone();
+    steps.push(
+        DerivedStep::react(
+            Stage::Survey,
+            Box::new({
+                let mut queue: Option<Vec<ToolCall>> = None;
+                move |log| {
+                    let queue = queue.get_or_insert_with(|| {
+                        let mut calls: Vec<ToolCall> = Vec::new();
+                        let spoken = run_takes(&survey_source, log);
+                        for take in spoken.iter() {
+                            calls.push(call(
+                                "analyze_silence",
+                                json!({
+                                    "path": take.take,
+                                    "thresholdDb": 35,
+                                    "minSilenceMs": 500,
+                                }),
+                            ));
+                            // A talking-head's carried video is surveyed
+                            // for the scene boundaries its camera made:
+                            // the a-roll the handoff extracted the take
+                            // from, where one exists.
+                            if let Some(aroll) = take.aroll.as_deref() {
+                                calls.push(call(
+                                    "analyze_scenes",
+                                    json!({ "path": aroll, "threshold": 3.5 }),
+                                ));
+                            }
+                        }
+                        calls
+                    });
+                    if queue.is_empty() {
+                        return None;
+                    }
+                    Some(queue.remove(0))
+                }
+            }),
+        )
+        .warn()
         .into(),
     );
     // 6. The understanding: the music gate (a take that already carries
@@ -12268,6 +13611,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     let gather_emotion = takes.clone();
     let gather_brand = brand.clone();
     let gather_provider = source.stock_provider.clone();
+    // The licence word: the open shelf is the research licence's own, and
+    // a monetized run does not shop it - the licensed live shelf is the
+    // only network shelf a monetized brief may spend, exactly as the
+    // watcher's own RISK-01 rule keeps it.
+    let gather_monetized = source.monetized;
     steps.push(
         DerivedStep::react(
             Stage::Gather,
@@ -12282,6 +13630,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 let mut shopping = 0usize;
                 let mut phase = GatherPhase::Search;
                 let mut fetch_queue: Vec<Value> = Vec::new();
+                // The local shelf's matched file, held across the probe
+                // that reads its length.
+                let mut local_hit: Option<String> = None;
                 // Whether this slot already asked the photo aisle: one
                 // still search per slot, after the video page came back
                 // with nothing that fits and before the gap is left
@@ -12411,6 +13762,140 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 phase = GatherPhase::Continuity;
                                 continue;
                             }
+                            // A new slot's own shopping state: the stills
+                            // aisle is one ask PER SLOT, so the flag
+                            // resets here - the slot before's empty video
+                            // page never starved the one after of its
+                            // photo answer.
+                            photo_tried = false;
+                            // The local shelf is asked first, before any
+                            // network shelf: the project's own bin, its
+                            // files' own names matched against the slot's
+                            // query. The user's bytes beat any shelf's,
+                            // and a run whose material is already on disk
+                            // never pays a network for what it owns.
+                            phase = GatherPhase::Local;
+                            continue;
+                        }
+                        GatherPhase::Local => {
+                            // The bin is read from the view the log
+                            // already carries: no ask, just the match.
+                            if let Some((_id, path)) = local_bin_match(
+                                latest_view(log),
+                                &slots[shopping].query,
+                            ) {
+                                local_hit = Some(path);
+                                phase = GatherPhase::ReadLocal;
+                                return Some(call(
+                                    "media_probe",
+                                    json!({ "path": local_hit.clone().unwrap_or_default() }),
+                                ))
+                            }
+                            // No local answer: the open shelf on the runs
+                            // its research licence allows, the licensed
+                            // one on the runs it does not.
+                            phase = if gather_monetized {
+                                GatherPhase::SearchShelf
+                            } else {
+                                GatherPhase::OpenVid
+                            };
+                            continue;
+                        }
+                        GatherPhase::ReadLocal => {
+                            // The probe's own word for the file's length:
+                            // a local clip shorter than the gap it would
+                            // fill is not this gap's B-roll, however well
+                            // its name reads. The duration rides under
+                            // the reply's `probe` - the same nested shape
+                            // `probed_wav_duration` reads everywhere else
+                            // - and reading it from the top level threw
+                            // every local match away as "shorter than
+                            // its beat", the first shelf dead.
+                            let span = slots[shopping].to - slots[shopping].from;
+                            let seconds = log.last().and_then(probed_wav_duration).unwrap_or(0.0);
+                            if let Some(path) = local_hit.take()
+                                && seconds + 0.05 >= span
+                            {
+                                let name = std::path::Path::new(&path)
+                                    .file_name()
+                                    .and_then(|name| name.to_str())
+                                    .unwrap_or("the project's own footage")
+                                    .to_owned();
+                                fetched = vec![StockCandidate {
+                                    provider: "local".to_owned(),
+                                    id: String::new(),
+                                    url: String::new(),
+                                    caption: name,
+                                    author: "the project's own bin".to_owned(),
+                                    local_path: path,
+                                    width: 0.0,
+                                    height: 0.0,
+                                    tile: Value::Null,
+                                }];
+                                phase = GatherPhase::Sheet;
+                                continue;
+                            }
+                            phase = if gather_monetized {
+                                GatherPhase::SearchShelf
+                            } else {
+                                GatherPhase::OpenVid
+                            };
+                            continue;
+                        }
+                        GatherPhase::OpenVid => {
+                            // The open shelf: keyless, local-indexed, the
+                            // research licence's own library. The slot's
+                            // query is the rich description the ranking
+                            // CLIP-passes against - the same words the
+                            // licensed shelf would be shopped with.
+                            phase = GatherPhase::ReadOpenVid;
+                            return Some(call(
+                                "openvid_rank_for_slot",
+                                json!({
+                                    "description": slots[shopping].query.clone(),
+                                    "queries": [slots[shopping].query.clone()],
+                                }),
+                            ));
+                        }
+                        GatherPhase::ReadOpenVid => {
+                            // The page the rank built: fitting clips
+                            // (long enough for the gap, not already used)
+                            // are fetched into the cache and looked at
+                            // through the same sheet every shelf's
+                            // candidates go to.
+                            let span = slots[shopping].to - slots[shopping].from;
+                            let clips = log
+                                .last()
+                                .and_then(|reply| reply["clips"].as_array())
+                                .cloned()
+                                .unwrap_or_default();
+                            let fits: Vec<Value> = clips
+                                .into_iter()
+                                .filter(|clip| {
+                                    let seconds = clip["seconds"].as_f64().unwrap_or(0.0);
+                                    let id = clip["id"].as_i64().unwrap_or(-1);
+                                    seconds + 0.05 >= span && !used_ids.contains(&id.to_string())
+                                })
+                                .map(|mut clip| {
+                                    clip["provider"] = json!("openvid");
+                                    clip
+                                })
+                                .take(look_at)
+                                .collect();
+                            if fits.is_empty() {
+                                // The open shelf had nothing this gap can
+                                // use: the licensed shelf is asked next,
+                                // exactly as a monetized run asks it
+                                // first.
+                                phase = GatherPhase::SearchShelf;
+                                continue;
+                            }
+                            fetch_queue = fits;
+                            fetched = Vec::new();
+                            phase = GatherPhase::Fetch;
+                            continue;
+                        }
+                        GatherPhase::SearchShelf => {
                             phase = GatherPhase::ReadSearch;
                             // The shelf is shopped for the frame the
                             // project actually is: a vertical reel asks
@@ -12433,8 +13918,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         GatherPhase::ReadSearch => {
                             // Only live-shelf hits with an explicit
                             // provider licence are eligible to be looked
-                            // at. OpenVid has no per-clip licence record
-                            // and is never imported here.
+                            // at here - the open shelf's candidates came
+                            // through their own door, and the local bin's
+                            // through its.
                             let span = slots[shopping].to - slots[shopping].from;
                             let aspect = latest_view(log)
                                 .map(|view| aspect_of(view).to_owned())
@@ -12495,6 +13981,15 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 continue;
                             };
                             phase = GatherPhase::ReadFetch;
+                            // The open shelf's fetch is its own: an integer
+                            // clip id into the local library's cache, not
+                            // a provider url.
+                            if hit["provider"].as_str() == Some("openvid") {
+                                return Some(call(
+                                    "openvid_fetch",
+                                    json!({ "id": hit["id"].clone() }),
+                                ));
+                            }
                             return Some(call(
                                 "stock_fetch",
                                 json!({
@@ -12512,12 +14007,24 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 .map(str::to_owned)
                                 .filter(|path| !path.trim().is_empty());
                             if let Some(path) = path {
+                                // The hit's id, either word a shelf
+                                // spells it in: the licensed shelf's own
+                                // string, or the open library's integer.
+                                let id = hit["id"]
+                                    .as_str()
+                                    .map(str::to_owned)
+                                    .or_else(|| {
+                                        hit["id"]
+                                            .as_i64()
+                                            .map(|id| id.to_string())
+                                    })
+                                    .unwrap_or_default();
                                 fetched.push(StockCandidate {
                                     provider: hit["provider"]
                                         .as_str()
                                         .unwrap_or_default()
                                         .to_owned(),
-                                    id: hit["id"].as_str().unwrap_or_default().to_owned(),
+                                    id,
                                     url: hit["url"].as_str().unwrap_or_default().to_owned(),
                                     caption: hit["caption"]
                                         .as_str()
@@ -13160,6 +14667,31 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             };
                             let candidate = &shop.candidates[shop.chosen];
                             phase = GatherPhase::ReadImport;
+                            // The import each shelf spells its own: the
+                            // open library takes integer ids, the local
+                            // bin takes the file itself, and the licensed
+                            // shelf takes its provider's own record.
+                            if candidate.provider == "openvid" {
+                                return Some(call(
+                                    "openvid_import",
+                                    json!({
+                                        "path": gather_project,
+                                        "ids": [candidate
+                                            .id
+                                            .parse::<i64>()
+                                            .unwrap_or_default()],
+                                    }),
+                                ));
+                            }
+                            if candidate.provider == "local" {
+                                return Some(call(
+                                    "media_import",
+                                    json!({
+                                        "path": gather_project,
+                                        "file": candidate.local_path.clone(),
+                                    }),
+                                ));
+                            }
                             return Some(call(
                                 "stock_import",
                                 json!({
@@ -13172,14 +14704,23 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             ));
                         }
                         GatherPhase::ReadImport => {
-                            // The import's own reply (`{mediaIds, view}`):
-                            // the clip is in the bin, and the view maps
-                            // the gap onto the timeline. Lay the clip
-                            // there.
+                            // The import's own reply (`{mediaIds, view}`
+                            // from the shelves, `createdId` from the
+                            // local bin's media_import): the clip is in
+                            // the bin, and the view maps the gap onto the
+                            // timeline. Lay the clip there.
                             let media_id = log
                                 .last()
-                                .and_then(|reply| reply.pointer("/mediaIds/0"))
-                                .and_then(|id| id.as_str())
+                                .and_then(|reply| {
+                                    reply
+                                        .pointer("/mediaIds/0")
+                                        .and_then(|id| id.as_str())
+                                        .or_else(|| {
+                                            reply
+                                                .get("createdId")
+                                                .and_then(Value::as_str)
+                                        })
+                                })
                                 .map(str::to_owned);
                             let slot = shopped[placing].slot.clone();
                             // The bounds map through the SURVIVING pieces:
@@ -14859,6 +16400,17 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // Whether the generator was asked for a bed: one ask a run,
                 // then the shelf if it answered nothing.
                 let mut ai_bed = false;
+                // The generator's own set, fetched only in the short-cut
+                // branch that spends it: whether the download was asked,
+                // whether it settled, and whether it landed. A longer cut
+                // never reads the set (the shelves carry its beds), so
+                // the 426 MiB is not paid where it cannot be spent; a
+                // refusal here degrades to the shelf, the same door a
+                // missing model always took, instead of failing the run
+                // over a bed.
+                let mut bgm_asked = false;
+                let mut bgm_settled = false;
+                let mut bgm_ready = false;
                 // Whether the licence-clean pad was asked for, after the
                 // music model refused a monetized project: one ask, then
                 // the shelf. TinyMusician's weights are CC-BY-NC, so the
@@ -14917,6 +16469,20 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // The imported bed's listen has resolved: the trim and
                 // the duck may proceed.
                 let mut listened = false;
+                // The bed's own structure has been asked: one pass, on
+                // the kept bed, before the trim that can land on its
+                // bars.
+                let mut structured = false;
+                // The bar boundaries the structure pass measured, in
+                // seconds: the trim's own landing grid, when it has one.
+                let mut bed_cut_safe: Option<Vec<f64>> = None;
+                // The bed's own descriptor has been asked: one pass, on
+                // the kept bed, before the level it will sit at.
+                let mut identified = false;
+                // The bed's measured energy, dBFS at its own loudest:
+                // a bed that measures hot sits deeper, the number's own
+                // verdict, not the shelf row's claim.
+                let mut bed_energy_db: Option<f64> = None;
                 // The describe door refused once - models absent, file
                 // unreadable - so the run keeps the duration-best bed
                 // and never asks again: the honest floor, not a loop.
@@ -15209,7 +16775,114 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             })
                             .unwrap_or(0.0);
                         if !ai_bed && runtime > 0.5 && runtime <= 8.0 {
+                            // The generator's own set, downloaded the
+                            // moment the run is about to spend it - but
+                            // only where the licence lets the run spend
+                            // it: the monetized generate call is answered
+                            // with the licence before any model is read,
+                            // so fetching the set there is 426 MiB of
+                            // disk no call this run makes would ever
+                            // read, the audit's own standard. The
+                            // preflight used to queue the set for every
+                            // non-monetized run, but the generator is
+                            // spent only on a cut this short - a longer
+                            // cut shops the shelf, which needs no model
+                            // on disk. The download is idempotent (a set
+                            // already on disk ends at once) and the wait
+                            // below settles it; a refusal hands the bed
+                            // to the shelf, never a failed run over a bed.
+                            if music_settings.monetized {
+                                ai_bed = true;
+                                return Some(call(
+                                    "sense_sound_model",
+                                    json!({
+                                        "action": "generate",
+                                        "kind": "bgm",
+                                        "prompt": bed_prompt(log, &music_source),
+                                        "seconds": round3(runtime.min(8.0)),
+                                        "project": music_project,
+                                        // The plan this run wrote says
+                                        // monetized, and a run must not ship
+                                        // a bed its own plan would refuse:
+                                        // the music model answers with the
+                                        // licence instead of a file, and the
+                                        // pad below is written instead.
+                                        "monetized": music_settings.monetized,
+                                    }),
+                                ));
+                            }
+                            if !bgm_asked {
+                                bgm_asked = true;
+                                return Some(call(
+                                    "models_download",
+                                    json!({ "kind": "sound", "id": "bgm" }),
+                                ));
+                            }
+                            // The set was asked for; the wait phase
+                            // outside this block settles it and issues
+                            // (or declines) the generate.
+                        }
+                        // The stage's own first call: the shelf's state.
+                        return Some(call("bgm_status", json!({})));
+                    }
+                    // The generator's own set, waited where it was
+                    // asked: the download's Started reply names the job,
+                    // one wait settles it (two are the budget, the
+                    // preflight's own pattern), and the settled word
+                    // decides - done asks the generator, anything else
+                    // hands the bed to the shelf the same way a model
+                    // that was never installed always took. This phase
+                    // stands before the generate-reply handling below,
+                    // which the settled-generate ask falls into.
+                    if bgm_asked && !bgm_settled {
+                        let started = log
+                            .iter()
+                            .rev()
+                            .find(|reply| {
+                                reply.get("job").is_some() && reply.get("state").is_none()
+                            })
+                            .and_then(|reply| reply["job"].as_str())
+                            .map(str::to_owned);
+                        if let Some(job) = started {
+                            let waits: Vec<&Value> = log
+                                .iter()
+                                .filter(|reply| {
+                                    reply.get("state").is_some()
+                                        && reply.get("job").and_then(Value::as_str)
+                                            == Some(job.as_str())
+                                })
+                                .collect();
+                            let running =
+                                waits.last().is_some_and(|last| last["state"] == "running");
+                            if waits.is_empty() || (running && waits.len() < 2) {
+                                return Some(call(
+                                    "analysis_wait",
+                                    json!({ "job": job, "timeoutSeconds": 590 }),
+                                ));
+                            }
+                            bgm_ready = waits.last().is_some_and(|last| last["state"] == "done");
+                        }
+                        bgm_settled = true;
+                    }
+                    if bgm_settled && !ai_bed {
+                        if bgm_ready {
+                            // The set is on disk: the generator itself,
+                            // the same ask a monetized run makes without
+                            // the fetch.
                             ai_bed = true;
+                            let runtime = latest_view(log)
+                                .and_then(|view| {
+                                    view["timeline"]["clips"].as_array().map(|clips| {
+                                        clips
+                                            .iter()
+                                            .map(|clip| {
+                                                clip["start"].as_f64().unwrap_or(0.0)
+                                                    + clip["duration"].as_f64().unwrap_or(0.0)
+                                            })
+                                            .fold(0.0_f64, f64::max)
+                                    })
+                                })
+                                .unwrap_or(0.0);
                             return Some(call(
                                 "sense_sound_model",
                                 json!({
@@ -15218,17 +16891,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "prompt": bed_prompt(log, &music_source),
                                     "seconds": round3(runtime.min(8.0)),
                                     "project": music_project,
-                                    // The plan this run wrote says
-                                    // monetized, and a run must not ship
-                                    // a bed its own plan would refuse:
-                                    // the music model answers with the
-                                    // licence instead of a file, and the
-                                    // pad below is written instead.
                                     "monetized": music_settings.monetized,
                                 }),
                             ));
                         }
-                        // The stage's own first call: the shelf's state.
+                        // The set refused or never answered: the shelf's
+                        // own door takes the bed this run wanted. The
+                        // generator question is decided either way.
+                        ai_bed = true;
                         return Some(call("bgm_status", json!({})));
                     }
                     // The log only grows past the base this stage drew,
@@ -15568,6 +17238,15 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             {
                                 bed_try += 1;
                                 listened = false;
+                                // The replacement bed is new material: its
+                                // structure, its descriptor and its
+                                // measured energy are its own, never the
+                                // refused bed's - the asks reset with the
+                                // listen.
+                                structured = false;
+                                bed_cut_safe = None;
+                                identified = false;
+                                bed_energy_db = None;
                                 pending_import = bed_candidates.get(bed_try).cloned();
                                 if let Some(clip) = bed_clip.clone() {
                                     // The refused bed comes off the lane
@@ -15606,6 +17285,37 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 "track": bed_track.clone(),
                             }),
                         ));
+                    }
+                    // The structure pass's own reply: the cut-safe
+                    // points land in the state the trim reads, and the
+                    // timeline is read back so the branch that trims
+                    // runs on a view - the same shape the listen's
+                    // verdict takes back into the branch.
+                    if last.get("tool") == Some(&json!("analyze_music_structure"))
+                        && bed_cut_safe.is_none()
+                    {
+                        bed_cut_safe =
+                            last.get("cutSafePoints")
+                                .and_then(Value::as_array)
+                                .map(|points| {
+                                    points
+                                        .iter()
+                                        .filter_map(Value::as_f64)
+                                        .filter(|point| point.is_finite())
+                                        .collect::<Vec<f64>>()
+                                });
+                        return Some(call("timeline_read", json!({ "path": music_project })));
+                    }
+                    // The descriptor's own reply: the measured energy
+                    // lands in the state the level gate reads, and the
+                    // timeline is read back the same way.
+                    if last.get("tool") == Some(&json!("identify_music")) && bed_energy_db.is_none()
+                    {
+                        bed_energy_db = last
+                            .get("energyDbfs")
+                            .and_then(Value::as_f64)
+                            .filter(|energy| energy.is_finite());
+                        return Some(call("timeline_read", json!({ "path": music_project })));
                     }
                     if last.pointer("/timeline/clips").is_some() {
                         // The timeline read after the import: the bed is
@@ -15654,6 +17364,56 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 }),
                             ));
                         }
+                        // The kept bed's own structure, asked once
+                        // before the trim that can land on its bars: the
+                        // bar grid and the cut-safe points the door
+                        // measured on the file the mix will actually
+                        // play, so the trim the stage is about to make
+                        // lands musical - the end of the bed sits on a
+                        // bar boundary, not a frame the music never
+                        // asked for. A pass that answers nothing leaves
+                        // the raw-runtime trim standing: unmeasured is
+                        // not a grid, and the cut is still honest.
+                        if !structured {
+                            structured = true;
+                            let file = bed["media"]
+                                .as_str()
+                                .and_then(|id| media.iter().find(|(mid, _)| mid == id))
+                                .map(|(_, path)| path.to_owned())
+                                .unwrap_or_default();
+                            if !file.is_empty() {
+                                return Some(call(
+                                    "sense_audio_repair",
+                                    json!({
+                                        "action": "analyze_music_structure",
+                                        "audio": file,
+                                    }),
+                                ));
+                            }
+                        }
+                        // The kept bed's own descriptor, asked once
+                        // before the level it will sit at: the tempo,
+                        // the key, the mood tags and the measured energy
+                        // of the file the mix actually carries - the
+                        // provenance the receipt vouches for, and the
+                        // measured number the level gate below spends.
+                        if !identified {
+                            identified = true;
+                            let file = bed["media"]
+                                .as_str()
+                                .and_then(|id| media.iter().find(|(mid, _)| mid == id))
+                                .map(|(_, path)| path.to_owned())
+                                .unwrap_or_default();
+                            if !file.is_empty() {
+                                return Some(call(
+                                    "sense_audio_repair",
+                                    json!({
+                                        "action": "identify_music",
+                                        "audio": file,
+                                    }),
+                                ));
+                            }
+                        }
                         // A bed longer than the cut is trimmed to it: the
                         // export's length is the longest clip's end, so a
                         // three-minute bed under a thirty-second cut would
@@ -15661,7 +17421,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // the level so the shape's key positions are
                         // computed on the bed the cut actually keeps, and
                         // the trim's own view is what the next pass reads
-                        // the trimmed duration from.
+                        // the trimmed duration from. Where the structure
+                        // pass measured a grid, the trim lands on the
+                        // first bar boundary the runtime allows: the
+                        // bed's end falls on a bar the music itself
+                        // drew, never a frame between two.
                         let bed_start = bed["start"].as_f64().unwrap_or(0.0);
                         let bed_duration = bed["duration"].as_f64().unwrap_or(0.0);
                         // A bed the plan landed (not this stage) has no
@@ -15673,7 +17437,23 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // bed was first cut to, or the export ships the
                         // bed's scored tail past the words' last second.
                         let runtime = bed_runtime.unwrap_or_else(|| narration_runtime(log));
-                        if runtime > 0.5 && bed_duration > runtime + 0.05 {
+                        // The grid's own end: the first cut-safe point
+                        // the runtime fits inside, so the trim keeps
+                        // whole bars wherever the structure measured
+                        // them. No point past the runtime - the grid
+                        // ends before the cut does - keeps the raw
+                        // runtime, the same trim this stage always made.
+                        let cut_end = bed_cut_safe
+                            .as_ref()
+                            .and_then(|points| {
+                                points
+                                    .iter()
+                                    .copied()
+                                    .filter(|point| *point >= runtime)
+                                    .reduce(f64::min)
+                            })
+                            .unwrap_or(runtime);
+                        if cut_end > 0.5 && bed_duration > cut_end + 0.05 {
                             return Some(call(
                                 "edit_apply",
                                 json!({
@@ -15682,7 +17462,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         "op": "trimClip",
                                         "clipId": bed["id"],
                                         "edge": "end",
-                                        "delta": round3(runtime - bed_duration),
+                                        "delta": round3(cut_end - bed_duration),
                                     },
                                 }),
                             ));
@@ -15803,13 +17583,26 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         } else {
                             (0.0, 0.45)
                         };
+                        // The bed's own measured energy, spent as the
+                        // level gate's last word: a bed that measures
+                        // hot - above -15 dBFS, the energy a full-scale
+                        // master carries - sits up to 3 dB deeper, the
+                        // number the descriptor measured on the file
+                        // the mix plays, never the shelf row's claim.
+                        // Unmeasured keeps the act-and-density level:
+                        // the door never answered, and a run must not
+                        // invent a number it never read.
+                        let energy_db = bed_energy_db
+                            .map(|energy| (-(energy + 15.0) * 0.5).clamp(-3.0, 0.0))
+                            .unwrap_or(0.0);
                         let base_db = round3(
                             (act_db
                                 + density_db
                                 + conversation_db
                                 + room_db
                                 + band_db
-                                + quality_db)
+                                + quality_db
+                                + energy_db)
                                 .clamp(-30.0, -6.0),
                         );
                         // The shape's keys ride at this base: kept as
@@ -15975,6 +17768,83 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
             /// The question the CLAP ear was asked about this accent,
             /// carried for the re-shop a failed check sends it back to.
             context: String,
+        },
+        /// The describe's reply is in: the imported file's own measured
+        /// shape says whether it is the role the shelf word claimed,
+        /// before the placement is paid for - a hit that measures as
+        /// silence, or as another family's sound with no foot in the
+        /// role it was shopped as, never reaches the placement check
+        /// it would have failed, and the family's next word shops the
+        /// peak again.
+        Describe {
+            /// The peak's timeline moment, already resolved.
+            at: f64,
+            /// The level the accent lands at, in dB.
+            gain_db: f64,
+            /// Where the clip was laid: what a correction moves from.
+            start: f64,
+            /// The family the peak's emotion named, for a re-shop when
+            /// the shape drops what was placed.
+            queries: Vec<&'static str>,
+            /// How many of those words have already come back spent.
+            tried: usize,
+            /// The exact shelf word that selected this file: the role
+            /// the describe's answer is held against.
+            query: &'static str,
+            /// The clip the add placed.
+            clip_id: String,
+            /// The copy the timeline will actually play: the file the
+            /// describe measures.
+            file: String,
+            /// The question the CLAP ear was asked about this accent,
+            /// carried for the re-shop a failed shape sends it back to.
+            context: String,
+        },
+        /// The measured rank's reply is in: the sound-sense door ordered
+        /// the search's own cached candidates by their measured shape
+        /// for the role - the ranking a machine whose CLAP ear cannot
+        /// hear still earns with numbers straight off the files.
+        Measured {
+            /// The peak's timeline moment, already resolved.
+            at: f64,
+            /// The level the accent lands at, in dB.
+            gain_db: f64,
+            /// The family the peak's emotion named, walked word by word.
+            queries: Vec<&'static str>,
+            /// How many of those words have already come back spent.
+            tried: usize,
+            /// The exact shelf word whose results were measured.
+            query: &'static str,
+            /// The question the CLAP ear was asked about this accent.
+            context: String,
+            /// The search's own rows: the rank orders them, the ladder's
+            /// own order stays the floor beneath.
+            hits: Vec<Value>,
+        },
+        /// The design's reply is in: the sound model's own per-moment
+        /// accent plan, computed from the beats and the arc the run
+        /// measured - the designed moments the voice's own emphasis
+        /// read cannot see, merged into the peaks the stage shops.
+        Design {
+            /// The take the design was asked over: its lines were the
+            /// beats, so its file clock is the one the plan's accents
+            /// and silence windows speak.
+            design_take: String,
+            /// The peak's timeline moment, already resolved.
+            at: f64,
+            /// The level the accent lands at, in dB.
+            gain_db: f64,
+            /// The family the peak's emotion named, walked word by word.
+            queries: Vec<&'static str>,
+            /// How many of those words have already come back spent.
+            tried: usize,
+            /// The exact shelf word whose results are being shopped.
+            query: &'static str,
+            /// The question the CLAP ear is asked about this accent.
+            context: String,
+            /// The search's own rows, carried because this state's reply
+            /// replaces theirs at the tail of the log.
+            hits: Vec<Value>,
         },
         /// The check's reply is in: move the clip onto the moment, drop
         /// it as the wrong sound, or let it stand and gain it.
@@ -16214,6 +18084,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // on the next peak.
                 let mut shelf_index: Option<(String, u64)> = None;
                 let mut index_tried = false;
+                // The design has been asked: one `plan` call per run,
+                // on the index the first shop just wrote, before the
+                // first rank spends it.
+                let mut designed = false;
                 move |log| {
                     let peaks = peaks.get_or_insert_with(|| {
                         // Each peak carries the take it was measured on:
@@ -16431,6 +18305,44 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 })
                                 .cloned()
                                 .unwrap_or_default();
+                            // A machine the ear has already refused still
+                            // measures: the search's cached files are local
+                            // candidates the shelf handed over, and the
+                            // sound-sense door ranks them by their measured
+                            // shape for the role the family named - peak,
+                            // attack, body, decay, the numbers read
+                            // straight off the files. The measured order is
+                            // the honest ear this machine has.
+                            if clap_ear == Some(false) {
+                                let paths: Vec<String> = hits
+                                    .iter()
+                                    .filter_map(|hit| {
+                                        hit["localPath"]
+                                            .as_str()
+                                            .filter(|local| !local.trim().is_empty())
+                                            .map(str::to_owned)
+                                    })
+                                    .collect();
+                                if !paths.is_empty() {
+                                    pending = Some(SfxPending::Measured {
+                                        at,
+                                        gain_db,
+                                        queries,
+                                        tried,
+                                        query,
+                                        context: context.clone(),
+                                        hits,
+                                    });
+                                    return Some(call(
+                                        "sense_sound",
+                                        json!({
+                                            "action": "rank_sounds",
+                                            "role": sfx_role_for_query(query),
+                                            "paths": paths,
+                                        }),
+                                    ));
+                                }
+                            }
                             // The ear, when it can still be spent: a run
                             // that has not yet learned whether this machine
                             // can hear asks the one cheap question first,
@@ -16659,6 +18571,223 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 && count > 0
                             {
                                 shelf_index = Some((index.clone(), count));
+                                // The design, once per run, before the
+                                // first rank spends the index: the
+                                // sound model's own per-moment accent
+                                // plan, computed from the beats and the
+                                // arc the run measured - the designed
+                                // moments the voice's own emphasis read
+                                // cannot see. Its silence vetoes the
+                                // peaks that would break a held breath,
+                                // and its designed moments ride after
+                                // the measured ones.
+                                if !designed
+                                    && let Some((beats, arc, duration, voice_lufs, design_take)) =
+                                        sfx_design_pieces(log, &sfx_source)
+                                {
+                                    designed = true;
+                                    pending = Some(SfxPending::Design {
+                                        design_take,
+                                        at,
+                                        gain_db,
+                                        queries,
+                                        tried,
+                                        query,
+                                        context: context.clone(),
+                                        hits,
+                                    });
+                                    return Some(call(
+                                        "sense_sound_model",
+                                        json!({
+                                            "action": "plan",
+                                            "index": index,
+                                            "beats": beats,
+                                            "arc": arc,
+                                            "durationSec": duration,
+                                            "voiceLufs": voice_lufs,
+                                        }),
+                                    ));
+                                }
+                                pending = Some(SfxPending::Ranked {
+                                    at,
+                                    gain_db,
+                                    queries,
+                                    tried,
+                                    query,
+                                    context: context.clone(),
+                                    hits,
+                                });
+                                return Some(call(
+                                    "sense_sound_model",
+                                    json!({
+                                        "action": "rank",
+                                        "index": index,
+                                        "query": context,
+                                        "role": sfx_role_for_query(query),
+                                        "limit": count,
+                                    }),
+                                ));
+                            }
+                            match walk_the_ladder(
+                                &sfx_project,
+                                &hits,
+                                &used,
+                                rotation,
+                                AccentShop {
+                                    at,
+                                    gain_db,
+                                    queries: &queries,
+                                    tried,
+                                    query,
+                                    context: &context,
+                                },
+                                accent_lane.as_deref(),
+                            ) {
+                                SfxLadder::Place(next, call) | SfxLadder::Next(next, call) => {
+                                    pending = Some(next);
+                                    return Some(call);
+                                }
+                                SfxLadder::Spent => {
+                                    placed += 1;
+                                    rotation = rotation.wrapping_add(1);
+                                }
+                            }
+                        }
+                        Some(SfxPending::Measured {
+                            at,
+                            gain_db,
+                            queries,
+                            tried,
+                            query,
+                            context,
+                            hits,
+                        }) => {
+                            // The measured rank's own reply: the
+                            // candidates in the door's own order, best
+                            // fit first, each row a file the search
+                            // actually offered. A row is spent only
+                            // where it names a cached file the keyword
+                            // gate handed back - matched by the whole
+                            // path - and the same two gates the ladder
+                            // keeps (unspent, an accent and not a bed)
+                            // still apply. A reply that is not ok is no
+                            // order at all: the ladder's own order
+                            // stands, the same floor it always was.
+                            let candidates = log
+                                .last()
+                                .filter(|reply| reply.get("ok") == Some(&json!(true)))
+                                .and_then(|reply| reply.get("candidates"))
+                                .and_then(Value::as_array);
+                            if let Some(candidates) = candidates {
+                                for candidate in candidates {
+                                    let Some(path) = candidate["path"].as_str() else {
+                                        continue;
+                                    };
+                                    let Some(hit) = hits
+                                        .iter()
+                                        .find(|hit| hit["localPath"].as_str() == Some(path))
+                                    else {
+                                        continue;
+                                    };
+                                    let Some(id) = hit["id"].as_str() else {
+                                        continue;
+                                    };
+                                    if used.iter().any(|spent| spent == id) {
+                                        continue;
+                                    }
+                                    if !hit["duration"].as_f64().is_none_or(|secs| secs <= 3.0) {
+                                        continue;
+                                    }
+                                    // The hit the measurement chose:
+                                    // placed exactly as the ladder would
+                                    // place it, the manifest's own
+                                    // `syncAt` included, so the
+                                    // placement holds this pick to the
+                                    // same standard as any other.
+                                    let sync = hit["syncAt"]
+                                        .as_f64()
+                                        .filter(|sync| sync.is_finite() && *sync >= 0.0)
+                                        .unwrap_or(0.0);
+                                    let start = round3((at - sync).max(0.0));
+                                    pending = Some(SfxPending::Add {
+                                        at,
+                                        gain_db,
+                                        start,
+                                        id: id.to_owned(),
+                                        queries,
+                                        tried,
+                                        query,
+                                        context,
+                                    });
+                                    return Some(call(
+                                        "sounds_add",
+                                        json!({
+                                            "path": sfx_project,
+                                            "id": id,
+                                            "start": start,
+                                            "track": accent_lane.clone(),
+                                        }),
+                                    ));
+                                }
+                            }
+                            match walk_the_ladder(
+                                &sfx_project,
+                                &hits,
+                                &used,
+                                rotation,
+                                AccentShop {
+                                    at,
+                                    gain_db,
+                                    queries: &queries,
+                                    tried,
+                                    query,
+                                    context: &context,
+                                },
+                                accent_lane.as_deref(),
+                            ) {
+                                SfxLadder::Place(next, call) | SfxLadder::Next(next, call) => {
+                                    pending = Some(next);
+                                    return Some(call);
+                                }
+                                SfxLadder::Spent => {
+                                    placed += 1;
+                                    rotation = rotation.wrapping_add(1);
+                                }
+                            }
+                        }
+                        Some(SfxPending::Design {
+                            design_take,
+                            at,
+                            gain_db,
+                            queries,
+                            tried,
+                            query,
+                            context,
+                            hits,
+                        }) => {
+                            // The design's own reply: the per-moment
+                            // accent plan, merged into the peaks this
+                            // stage shops - the silence windows retire
+                            // the unshopped peaks that would break a
+                            // held breath, and the designed moments the
+                            // voice's read missed ride after the
+                            // measured ones. A reply that is not ok, or
+                            // carries no plan, leaves the peaks exactly
+                            // as the measurement made them: an
+                            // unanswered design is not a veto.
+                            // `peaks` here is the get_or_insert shadow:
+                            // the &mut Vec itself, merged in place. The
+                            // mid-shop peak is protected by the +1 - the
+                            // shop already resolved its moment, and the
+                            // peak that slides into its slot when a
+                            // silence window retires an earlier one must
+                            // not be skipped by the cursor.
+                            merge_design_into_peaks(peaks, placed + 1, log.last(), &design_take);
+                            // The first rank, exactly as the index
+                            // handler would have issued it: the design
+                            // is spent, the shopping stands on the same
+                            // ear it always did.
+                            if let Some((index, count)) = shelf_index.clone() {
                                 pending = Some(SfxPending::Ranked {
                                     at,
                                     gain_db,
@@ -16869,35 +18998,136 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             } else {
                                 let clip_id = clip.unwrap_or_default().to_owned();
                                 let file = file.unwrap_or_default().to_owned();
-                                // The placement is held against the file
-                                // itself: the check measures the copy the
-                                // timeline will actually play, so a manifest
-                                // `syncAt` that drifted - or was never there
-                                // - is caught here and corrected, not
-                                // inherited by the viewer.
-                                pending = Some(SfxPending::Verify {
+                                // The file's own shape is read before the
+                                // placement is paid for: the describe
+                                // measures the copy the timeline will
+                                // actually play, and a hit that measures
+                                // as silence - or as another family's
+                                // sound with no foot in the role it was
+                                // shopped as - comes off the lane before
+                                // the check ever runs, the family's next
+                                // word shopping the peak again. A
+                                // placement that survives the shape lands
+                                // on the check below, held against the
+                                // moment exactly as before.
+                                pending = Some(SfxPending::Describe {
                                     at,
                                     gain_db,
                                     start,
                                     queries,
                                     tried,
+                                    query,
                                     clip_id: clip_id.clone(),
+                                    file: file.clone(),
                                     context,
                                 });
                                 return Some(call(
                                     "sense_sound",
                                     json!({
-                                        "action": "check_placement",
-                                        "role": sfx_role_for_query(query),
+                                        "action": "describe_sound",
                                         "path": file,
-                                        "clipStart": start,
-                                        "intendedAt": at,
-                                        "gainDb": gain_db,
-                                        "toleranceMs": 40,
-                                        "clipId": clip_id,
                                     }),
                                 ));
                             }
+                        }
+                        Some(SfxPending::Describe {
+                            at,
+                            gain_db,
+                            start,
+                            queries,
+                            tried,
+                            query,
+                            clip_id,
+                            file,
+                            context,
+                        }) => {
+                            // The describe's own reply: the measured
+                            // shape of the copy the timeline will play.
+                            // A reply that is not ok - the door could
+                            // not answer - leaves the placement to the
+                            // check that follows, said plainly: an
+                            // unanswered shape is not a refusal.
+                            let described = log
+                                .last()
+                                .filter(|reply| reply.get("ok") == Some(&json!(true)));
+                            // The file's own word about itself: silent,
+                            // or a different family's sound with no foot
+                            // in the role the shelf word claimed. The
+                            // floor is deliberately low - 0.3 is a file
+                            // sitting between two jobs, not a fit - and
+                            // only a hit whose BEST role is another
+                            // family's is refused: a versatile hit that
+                            // still carries the asked role is a hit.
+                            let wrong_shape = described.is_some_and(|reply| {
+                                let measured = reply.get("measured");
+                                let silent = measured
+                                    .and_then(|row| row.get("silent"))
+                                    .and_then(Value::as_bool)
+                                    .unwrap_or(false);
+                                if silent {
+                                    return true;
+                                }
+                                let role = sfx_role_for_query(query);
+                                let fit = measured
+                                    .and_then(|row| row.get("roles"))
+                                    .and_then(|roles| roles.get(role))
+                                    .and_then(Value::as_f64);
+                                let best = measured
+                                    .and_then(|row| row.get("role"))
+                                    .and_then(Value::as_str);
+                                fit.is_some_and(|fit| fit < 0.3)
+                                    && best.is_some_and(|best| best != role)
+                            });
+                            if wrong_shape {
+                                // The shape the file measured is not the
+                                // sound the moment asked for: the clip
+                                // comes off before the check ever runs,
+                                // and the family's next word shops the
+                                // peak again - the same refusal the
+                                // check's `wrong_sound` makes, paid
+                                // before the placement instead of after.
+                                pending = Some(SfxPending::Reshop {
+                                    at,
+                                    gain_db,
+                                    queries,
+                                    tried,
+                                    context,
+                                });
+                                return Some(call(
+                                    "clips_remove",
+                                    json!({
+                                        "path": sfx_project,
+                                        "clipIds": [clip_id],
+                                        "ripple": false,
+                                    }),
+                                ));
+                            }
+                            // The shape held: the placement is checked
+                            // against the moment, the manifest's
+                            // `syncAt` held to the file's own measured
+                            // transient - exactly as it always was.
+                            pending = Some(SfxPending::Verify {
+                                at,
+                                gain_db,
+                                start,
+                                queries,
+                                tried,
+                                clip_id: clip_id.clone(),
+                                context,
+                            });
+                            return Some(call(
+                                "sense_sound",
+                                json!({
+                                    "action": "check_placement",
+                                    "role": sfx_role_for_query(query),
+                                    "path": file,
+                                    "clipStart": start,
+                                    "intendedAt": at,
+                                    "gainDb": gain_db,
+                                    "toleranceMs": 40,
+                                    "clipId": clip_id,
+                                }),
+                            ));
                         }
                         Some(SfxPending::Verify {
                             at,
@@ -17709,14 +19939,80 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         ));
                     }
                     if phase == 4 {
-                        phase = 5;
+                        // The mix the measure just read: a file that
+                        // missed the platform target gets one measured
+                        // normalize pass - the door's own rule, one
+                        // gain, never a stack - landing the
+                        // platform-ready master beside the export, its
+                        // video stream copied untouched. The master then
+                        // becomes the file every proof below reads: the
+                        // words, the verify, and the receipt's own
+                        // loudness gate judge the deliverable the
+                        // platforms will actually normalise toward the
+                        // target. A mix already on target spends
+                        // nothing here - the export is its own master.
+                        let on_target = log
+                            .last()
+                            .and_then(|reply| reply.get("platformTargetMet"))
+                            .and_then(Value::as_bool)
+                            .unwrap_or(true);
+                        if on_target {
+                            // Already on target: the export is its own
+                            // master, and the words are read from it.
+                            phase = 6;
+                        } else {
+                            phase = 5;
+                            let master = std::path::Path::new(&export_target)
+                                .parent()
+                                .map(|folder| folder.join("auto-edit-platform.mp4"))
+                                .unwrap_or_else(|| {
+                                    std::path::PathBuf::from("auto-edit-platform.mp4")
+                                })
+                                .to_string_lossy()
+                                .into_owned();
+                            return Some(call(
+                                "sense_audio_repair",
+                                json!({
+                                    "action": "normalize_loudness",
+                                    "audio": rendered.clone(),
+                                    "out": master,
+                                    "overwrite": true,
+                                    "targetLufs": -14.0,
+                                    "targetTruePeakDbtp": -1.0,
+                                }),
+                            ));
+                        }
+                    }
+                    if phase == 5 {
+                        // The normalize's own file, in its reply's own
+                        // word: the master the rest of the stage proves.
+                        // A pass that wrote nothing leaves the export as
+                        // its own master and the stage walks on - the
+                        // level the mix measured is the one the record
+                        // keeps, honestly.
+                        if let Some(file) = log
+                            .last()
+                            .and_then(|reply| reply.get("file"))
+                            .and_then(Value::as_str)
+                            .filter(|file| !file.trim().is_empty())
+                        {
+                            rendered = file.to_owned();
+                        }
+                        phase = 6;
+                        return Some(call(
+                            "measure_loudness",
+                            json!({ "path": rendered.clone() }),
+                        ));
+                    }
+                    if phase == 6 {
+                        phase = 7;
                         // The render's own words, on the transcriber the
                         // preflight already paid for: the words the
                         // verify compares are the ones the file speaks,
                         // not the ones the plan promised.
                         return Some(call("transcribe", json!({ "path": rendered.clone() })));
                     }
-                    if phase == 5 {
+                    if phase == 7 {
                         // The transcript's own waits, the fan's pattern:
                         // two 590-second waits cover the transcriber's
                         // budget, and a read that outlasts them is the
@@ -17741,14 +20037,19 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         if state != "done" {
                             return None;
                         }
-                        phase = 6;
+                        phase = 8;
                     }
-                    if phase == 6 {
-                        phase = 7;
+                    if phase == 8 {
                         // The expected words, as the edit placed them:
                         // the voiceover clips of the final view, each
                         // mapped as the take it plays, so the comparison
                         // is against the timeline's own coordinates.
+                        // This is the stage's last call: the phase
+                        // advances past it so the next ask answers
+                        // nothing and the stage completes - a phase
+                        // machine that re-issued its final call forever
+                        // would hold the run until the runner's own
+                        // call bound failed it.
                         let rows = verify_expected_takes(log, &export_takes);
                         if rows.is_empty() {
                             // No narration spans to compare: the
@@ -17758,6 +20059,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // nothing.
                             return None;
                         }
+                        phase = 9;
                         return Some(call(
                             "emotion",
                             json!({
@@ -17767,6 +20069,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 "toleranceMs": 60,
                             }),
                         ));
+                    }
+                    // The verify's reply is in the log and the gate holds
+                    // it: the stage has nothing left to ask.
+                    if phase == 9 {
+                        return None;
                     }
                     None
                 }
@@ -17778,6 +20085,74 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
             what: "the run's export, or the transcript its words are verified against, \
                    was still running when its waits ran out",
         })
+        .into(),
+    );
+    // 18. The delivery: what the user receives is a folder, not a path.
+    //     The strongest moment the voice leaned on - the same measured
+    //     peak the watch's thumbnails drew from - is rendered at the
+    //     project's own frame as the cover, beside the export itself,
+    //     where a channel's artwork asks for it; the project is saved
+    //     once more with the finished cut; and the timeline is read back
+    //     so the log the receipt is written from ends on the truth the
+    //     run shipped. A cover that cannot render is a warning the run
+    //     ships - the export is the promise, and it has already landed.
+    let deliver_project = source.project.clone();
+    let deliver_takes = source.takes.clone();
+    let deliver_export = source.export.clone();
+    steps.push(
+        DerivedStep::react(
+            Stage::Deliver,
+            Box::new({
+                let mut phase = 0u8;
+                move |log| {
+                    match phase {
+                        0 => {
+                            phase = 1;
+                            // The cover: the strongest measured moment, at
+                            // the frame the project actually ships.
+                            let voice = voice_reads(log, &deliver_takes);
+                            let candidates = thumbnail_candidates(&voice, latest_view(log));
+                            if candidates.is_empty() {
+                                // No moment measured worth a cover: the
+                                // save this phase owes is the one phase 1
+                                // makes - skip straight to it rather than
+                                // saving twice over the same project.
+                                phase = 2;
+                                Some(call("project_save", json!({ "path": deliver_project })))
+                            } else {
+                                let (width, height) = frame_dimensions(latest_view(log));
+                                let cover = std::path::Path::new(&deliver_export)
+                                    .parent()
+                                    .map(|folder| folder.join("cover.png"))
+                                    .unwrap_or_else(|| std::path::PathBuf::from("cover.png"))
+                                    .to_string_lossy()
+                                    .into_owned();
+                                Some(call(
+                                    "preview_frame",
+                                    json!({
+                                        "path": deliver_project,
+                                        "time": round3(candidates[0]),
+                                        "output": cover,
+                                        "width": width as i64,
+                                        "height": height as i64,
+                                    }),
+                                ))
+                            }
+                        }
+                        1 => {
+                            phase = 2;
+                            Some(call("project_save", json!({ "path": deliver_project })))
+                        }
+                        2 => {
+                            phase = 3;
+                            Some(call("timeline_read", json!({ "path": deliver_project })))
+                        }
+                        _ => None,
+                    }
+                }
+            }),
+        )
+        .warn()
         .into(),
     );
     EditProgram::mixed(PathBuf::from("timeline"), steps).enforcing_acceptance()
@@ -17866,6 +20241,606 @@ mod tests {
             Err(refused) => refused,
         };
         assert!(refused.contains("no narration audio"), "{refused}");
+    }
+
+    /// The spoken repair lane is ordered by the diagnosis its own
+    /// reading made: a take the measurement names noise on gets the
+    /// explicit hiss/hum/rumble removal the register's stage doc has
+    /// always promised, feeding the clean file to the enhancement that
+    /// follows; a clean take pays for no removal at all. Either way the
+    /// chain ends on the take the timeline plays, the room is measured
+    /// on the shipped file, and the seal - the provenance record of the
+    /// voice the run itself wrote - rides last.
+    #[test]
+    fn the_spoken_repair_is_ordered_by_its_own_diagnosis_and_seals_the_voice() {
+        let spoken_source = AutoEditProgramSource {
+            project: "/edits/Scripted".to_owned(),
+            takes: Vec::new(),
+            placements: Vec::new(),
+            export: "/edits/Scripted/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some("The hook.\n\nThe body.".to_owned()),
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&spoken_source);
+        let repair_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::AudioRepair)
+            .expect("the program has an audio-repair stage");
+        let ProgramStep::Derived(repair) = &mut program.steps[repair_at] else {
+            panic!("the spoken repair is derived");
+        };
+        let take = "/edits/Scripted/audio/speech-af_river-1770000000.wav";
+        // The view the speaking stage read back, and the diagnosis the
+        // lane's own reading made: a 50 Hz mains hum the door hears.
+        let log = vec![
+            json!({
+                "timeline": { "clips": [
+                    { "kind": "audio", "media": "m1", "start": 0.0, "duration": 3.25,
+                      "sourceStart": 0.0, "speed": 1.0 },
+                ] },
+                "media": [{ "id": "m1", "path": take }],
+            }),
+            json!({
+                "action": "classify_recording_quality",
+                "audio": take,
+                "verdict": "clean",
+            }),
+            json!({
+                "action": "diagnose_take",
+                "audio": take,
+                "diagnosis": { "humHz": 50.0, "hissDb": -30.0, "rumbleDb": -40.0 },
+                "verdict": "repair",
+            }),
+        ];
+        // Pass one: the readings, in order.
+        let room = (repair.next)(&log).expect("the room is read first");
+        assert_eq!(room.tool, "sense_voice_quality");
+        assert_eq!(room.arguments["action"], "classify_recording_quality");
+        assert_eq!(room.arguments["audio"], take);
+        let diagnosis = (repair.next)(&log).expect("the diagnosis is asked");
+        assert_eq!(diagnosis.tool, "sense_audio_repair");
+        assert_eq!(diagnosis.arguments["action"], "diagnose_take");
+        // Pass two: the chain the diagnosis ordered. The hum the
+        // measurement named buys the explicit removal first, writing
+        // the clean sibling the enhancement then reads.
+        let removal = (repair.next)(&log).expect("the named noise is removed");
+        assert_eq!(removal.tool, "sense_audio_repair");
+        assert_eq!(removal.arguments["action"], "remove_hiss_hum_rumble");
+        assert_eq!(removal.arguments["audio"], take);
+        assert_eq!(
+            removal.arguments["out"],
+            "/edits/Scripted/audio/clean-speech-af_river-1770000000.wav"
+        );
+        let enhance = (repair.next)(&log).expect("the enhancement follows");
+        assert_eq!(enhance.arguments["action"], "enhance_speech");
+        assert_eq!(
+            enhance.arguments["audio"],
+            "/edits/Scripted/audio/clean-speech-af_river-1770000000.wav"
+        );
+        let repair_lands = (repair.next)(&log).expect("the repair lands on the take");
+        assert_eq!(repair_lands.arguments["action"], "repair_by_diagnosis");
+        assert_eq!(repair_lands.arguments["out"], take);
+        assert_eq!(repair_lands.arguments["force"], true);
+        let reverb = (repair.next)(&log).expect("the shipped room is measured");
+        assert_eq!(reverb.tool, "sense_voice_quality");
+        assert_eq!(reverb.arguments["action"], "measure_reverb");
+        // The seal: the run wrote this voice, so the run seals it.
+        let seal = (repair.next)(&log).expect("the spoken voice is sealed");
+        assert_eq!(seal.tool, "sense_captions");
+        assert_eq!(seal.arguments["action"], "seal_voice");
+        assert_eq!(seal.arguments["audio"], take);
+        assert_eq!(seal.arguments["policy"]["syntheticVoiceDisclosure"], true);
+        assert_eq!(
+            seal.arguments["policy"]["license"],
+            "Apache-2.0 (Kokoro TTS)"
+        );
+        assert_eq!(
+            (repair.next)(&log),
+            None,
+            "the spoken lane ends at the seal"
+        );
+    }
+
+    /// A take the diagnosis measured clean buys no removal: the chain
+    /// reads the raw take, and the doc's promised call stays unspent
+    /// where the measurement says the cure would cost more than the
+    /// noise.
+    #[test]
+    fn a_clean_spoken_take_never_pays_for_the_removal_it_does_not_need() {
+        let spoken_source = AutoEditProgramSource {
+            project: "/edits/Scripted".to_owned(),
+            takes: Vec::new(),
+            placements: Vec::new(),
+            export: "/edits/Scripted/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some("The hook.\n\nThe body.".to_owned()),
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&spoken_source);
+        let repair_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::AudioRepair)
+            .expect("the program has an audio-repair stage");
+        let ProgramStep::Derived(repair) = &mut program.steps[repair_at] else {
+            panic!("the spoken repair is derived");
+        };
+        let take = "/edits/Scripted/audio/speech-af_river-1770000000.wav";
+        let log = vec![
+            json!({
+                "timeline": { "clips": [
+                    { "kind": "audio", "media": "m1", "start": 0.0, "duration": 3.25,
+                      "sourceStart": 0.0, "speed": 1.0 },
+                ] },
+                "media": [{ "id": "m1", "path": take }],
+            }),
+            json!({
+                "action": "diagnose_take",
+                "audio": take,
+                "diagnosis": { "hissDb": -30.0, "rumbleDb": -40.0 },
+                "verdict": "clean",
+            }),
+        ];
+        // The readings.
+        let _ = (repair.next)(&log).expect("the room is read first");
+        let _ = (repair.next)(&log).expect("the diagnosis is asked");
+        // The chain: no removal - the enhancement reads the raw take.
+        let enhance = (repair.next)(&log).expect("the enhancement follows");
+        assert_eq!(enhance.arguments["action"], "enhance_speech");
+        assert_eq!(enhance.arguments["audio"], take);
+        let _ = (repair.next)(&log).expect("the repair lands");
+        let _ = (repair.next)(&log).expect("the room is measured");
+        let seal = (repair.next)(&log).expect("the seal rides last");
+        assert_eq!(seal.tool, "sense_captions");
+        assert_eq!((repair.next)(&log), None);
+    }
+
+    /// The spoken transcription ends by scoring the voice the run
+    /// wrote: the take's own transcript is the timing the quality door
+    /// needs, so the evaluate ask carries the segments the
+    /// transcription just measured - and is asked for a spoken take
+    /// only, never for a caller's recorded voice.
+    #[test]
+    fn the_spoken_transcription_scores_the_voice_the_run_wrote() {
+        let spoken_source = AutoEditProgramSource {
+            project: "/edits/Scripted".to_owned(),
+            takes: Vec::new(),
+            placements: Vec::new(),
+            export: "/edits/Scripted/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some("The hook that opens.\n\nThe body.".to_owned()),
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&spoken_source);
+        let words_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::Transcribe)
+            .expect("the program has a transcribe stage");
+        let ProgramStep::Derived(words) = &mut program.steps[words_at] else {
+            panic!("the spoken transcription is derived");
+        };
+        let take = "/edits/Scripted/audio/speech-af_river-1770000000.wav";
+        let segments = json!([
+            { "start": 0.0, "end": 1.5, "text": "The hook that opens.",
+              "words": [
+                { "word": "The", "start": 0.0, "end": 0.2 },
+                { "word": "hook", "start": 0.2, "end": 0.5 },
+                { "word": "that", "start": 0.5, "end": 0.7 },
+                { "word": "opens.", "start": 0.7, "end": 1.4 },
+              ] },
+            { "start": 2.0, "end": 3.25, "text": "The body.",
+              "words": [
+                { "word": "The", "start": 2.0, "end": 2.2 },
+                { "word": "body.", "start": 2.2, "end": 2.6 },
+              ] },
+        ]);
+        let log = vec![
+            json!({
+                "timeline": { "clips": [
+                    { "kind": "audio", "media": "m1", "start": 0.0, "duration": 3.25,
+                      "sourceStart": 0.0, "speed": 1.0 },
+                ] },
+                "media": [{ "id": "m1", "path": take }],
+            }),
+            json!({
+                "path": take,
+                "output": json!({ "segments": segments }).to_string(),
+                "state": "done",
+            }),
+        ];
+        // The transcription lane first: read, then its two waits.
+        let read = (words.next)(&log).expect("the take is read");
+        assert_eq!(read.tool, "transcribe");
+        assert_eq!(read.arguments["path"], take);
+        let wait = (words.next)(&log).expect("the first wait");
+        assert_eq!(wait.tool, "analysis_wait");
+        let wait = (words.next)(&log).expect("the second wait");
+        assert_eq!(wait.tool, "analysis_wait");
+        // Then the score: the take's own words are the timing.
+        let score = (words.next)(&log).expect("the spoken take is scored");
+        assert_eq!(score.tool, "sense_captions");
+        assert_eq!(score.arguments["action"], "evaluate_tts_quality");
+        assert_eq!(score.arguments["audio"], take);
+        let asked_segments = score.arguments["transcript"]["segments"]
+            .as_array()
+            .expect("the transcript the run measured rides along");
+        assert_eq!(asked_segments.len(), 2);
+        assert_eq!(asked_segments[0]["words"].as_array().unwrap().len(), 4);
+        assert_eq!(
+            (words.next)(&log),
+            None,
+            "the spoken lane ends at the score"
+        );
+    }
+
+    /// A script is the narration a project lacks: the same empty view that
+    /// refuses a scriptless call builds a source for one with a script,
+    /// honestly empty of takes - the script-voice stage speaks them, and
+    /// every later stage resolves the take it placed.
+    #[test]
+    fn the_spoken_re_hear_sweeps_the_takes_the_run_placed_and_answers_its_gate() {
+        // A script-spoken run's takes are placed after the program was
+        // built, so the re-hear resolves them from the log the way its
+        // siblings do - a step that swept the empty static source drew
+        // no calls at all, and the gate it still carried was answered by
+        // a phantom warning on every spoken edit.
+        let spoken_source = AutoEditProgramSource {
+            project: "/edits/Scripted".to_owned(),
+            takes: Vec::new(),
+            placements: Vec::new(),
+            export: "/edits/Scripted/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some("The hook that opens.\n\nThe body.".to_owned()),
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&spoken_source);
+        let re_hear_at = program
+            .steps
+            .iter()
+            .enumerate()
+            .filter(|(_, step)| step.stage() == Stage::Transcribe)
+            .map(|(at, _)| at)
+            .nth(1)
+            .expect("the re-hear is the words stage's second step");
+        let ProgramStep::Derived(re_hear) = &mut program.steps[re_hear_at] else {
+            panic!("the re-hear derives its calls");
+        };
+        let take = "/edits/Scripted/audio/speech-af_river-1770000000.wav";
+        let log = vec![
+            json!({
+                "timeline": { "clips": [
+                    { "kind": "audio", "media": "m1", "start": 0.0, "duration": 3.25,
+                      "sourceStart": 0.0, "speed": 1.0 },
+                ] },
+                "media": [{ "id": "m1", "path": take }],
+            }),
+            json!({
+                "path": take,
+                "output": json!({
+                    "languageDetected": "en",
+                    "segments": [
+                        { "start": 0.0, "end": 1.5, "text": "The hook that opens." },
+                        { "start": 2.0, "end": 3.25, "text": "The body." },
+                    ],
+                })
+                .to_string(),
+                "state": "done",
+            }),
+        ];
+        // The sweep: the take the run placed is re-read once, so the
+        // stage's own evidence carries the words that stand and the gate
+        // has an answer to judge - never the zero calls of the empty
+        // static source.
+        let sweep = (re_hear.next)(&log).expect("the take the run placed is re-read");
+        assert_eq!(sweep.tool, "analysis_wait");
+        assert_eq!(sweep.arguments["path"], take);
+        // The plan read the same log: the spoken take heard itself in
+        // English, nothing asks to be heard again, and the step ends
+        // with the sweep's own proof landed - not a gate left hanging.
+        assert_eq!(
+            (re_hear.next)(&log),
+            None,
+            "an English spoken take is not re-heard"
+        );
+    }
+
+    #[test]
+    fn a_script_without_a_take_is_spoken_not_refused() {
+        let empty = json!({ "media": [], "timeline": { "clips": [] } });
+        let source = auto_edit_source_from_view(
+            "/edits/Scripted",
+            &empty,
+            Some("The opening hook.\n\nThe body of the story.\n\nThe call.".to_owned()),
+            "pexels".to_owned(),
+            None,
+            true,
+        )
+        .expect("a script is the narration");
+        assert!(
+            source.takes.is_empty(),
+            "the script's voice is not spoken yet"
+        );
+        assert_eq!(
+            source.script.as_deref(),
+            Some("The opening hook.\n\nThe body of the story.\n\nThe call.")
+        );
+        // The blank-only script is no script at all: the refusal stands.
+        let refused = auto_edit_source_from_view(
+            "/edits/Blank",
+            &empty,
+            Some("   \n\n  ".to_owned()),
+            "pexels".to_owned(),
+            None,
+            true,
+        );
+        assert!(refused.is_err(), "a blank script does not speak");
+    }
+
+    /// The speech job keeps SpeakResult as JSON text in JobStatus.output:
+    /// decode the WAV path and measured duration before placing sections.
+    #[test]
+    fn speech_job_output_decodes_the_written_wav_and_duration() {
+        let output = json!({
+            "path": "/edits/Scripted/audio/speech-af_river-1.wav",
+            "duration": 3.25,
+            "model": "kokoro-int8-multi-lang-v1_0",
+            "cpuFallback": false,
+        })
+        .to_string();
+        assert_eq!(
+            spoken_wav(&output),
+            Some((
+                "/edits/Scripted/audio/speech-af_river-1.wav".to_owned(),
+                3.25,
+            ))
+        );
+        assert_eq!(spoken_wav(r#"{"path":"","duration":3.25}"#), None,);
+        assert_eq!(
+            spoken_wav(r#"{"path":"/tmp/voice.wav","duration":0.0}"#),
+            None,
+        );
+        assert_eq!(spoken_wav("/tmp/voice.wav"), None);
+    }
+
+    /// Older speech servers return only the WAV path. The media reader's
+    /// wrapped probe duration must advance the cursor so sections are
+    /// placed consecutively rather than all at the same timestamp.
+    #[test]
+    fn legacy_speech_paths_use_the_media_probe_duration_for_section_placement() {
+        use concat_director::ProgramStep;
+
+        let source = AutoEditProgramSource {
+            project: "/edits/Scripted".to_owned(),
+            takes: Vec::new(),
+            placements: Vec::new(),
+            export: "/edits/Scripted/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some("First section.\n\nSecond section.".to_owned()),
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::ScriptVoice)
+            .expect("the script voice stage is in the program");
+        let ProgramStep::Derived(script_voice) = &mut program.steps[at] else {
+            panic!("the script voice stage is driven by the generated take");
+        };
+        let timeline = json!({ "timeline": { "clips": [] }, "media": [] });
+
+        let first =
+            (script_voice.next)(std::slice::from_ref(&timeline)).expect("the hook is spoken");
+        assert_eq!(first.tool, "tts_generate");
+        let wait = (script_voice.next)(&[
+            timeline.clone(),
+            json!({ "job": "hook", "state": "running" }),
+        ])
+        .expect("the hook job is waited");
+        assert_eq!(wait.tool, "export_wait");
+        let probe = (script_voice.next)(&[
+            timeline.clone(),
+            json!({
+                "job": "hook",
+                "state": "done",
+                "output": "/edits/Scripted/audio/legacy-hook.wav"
+            }),
+        ])
+        .expect("the legacy WAV path is probed");
+        assert_eq!(probe.tool, "media_probe");
+        let import = (script_voice.next)(&[
+            timeline.clone(),
+            json!({
+                "file": "/edits/Scripted/audio/legacy-hook.wav",
+                "probe": { "duration": 3.25 }
+            }),
+        ])
+        .expect("the measured WAV is imported");
+        assert_eq!(import.tool, "media_import");
+        let track = (script_voice.next)(&[timeline.clone(), json!({ "createdId": "hook-media" })])
+            .expect("the voice lane is created");
+        assert_eq!(track.tool, "track_add");
+        let place_first =
+            (script_voice.next)(&[timeline.clone(), json!({ "createdId": "voice-lane" })])
+                .expect("the hook is placed");
+        assert_eq!(place_first.tool, "clip_add");
+        assert_eq!(place_first.arguments["start"], 0.0);
+
+        let second = (script_voice.next)(&[timeline.clone(), json!({ "createdId": "hook-clip" })])
+            .expect("the body is spoken after the hook");
+        assert_eq!(second.tool, "tts_generate");
+        let wait = (script_voice.next)(&[
+            timeline.clone(),
+            json!({ "job": "body", "state": "running" }),
+        ])
+        .expect("the body job is waited");
+        assert_eq!(wait.tool, "export_wait");
+        let probe = (script_voice.next)(&[
+            timeline.clone(),
+            json!({
+                "job": "body",
+                "state": "done",
+                "output": "/edits/Scripted/audio/legacy-body.wav"
+            }),
+        ])
+        .expect("the body WAV is probed");
+        assert_eq!(probe.tool, "media_probe");
+        let import = (script_voice.next)(&[
+            timeline.clone(),
+            json!({
+                "file": "/edits/Scripted/audio/legacy-body.wav",
+                "probe": { "duration": 2.5 }
+            }),
+        ])
+        .expect("the measured body is imported");
+        assert_eq!(import.tool, "media_import");
+        let place_second = (script_voice.next)(&[timeline, json!({ "createdId": "body-media" })])
+            .expect("the body is placed after the hook");
+        assert_eq!(place_second.tool, "clip_add");
+        assert_eq!(place_second.arguments["start"], 3.25);
+    }
+
+    /// The local shelf's own matcher: a bin file whose name answers the
+    /// query, audio never, the run's own import folders never, and a
+    /// query with no significant word never.
+    #[test]
+    fn the_local_bin_answers_by_name_and_only_by_name() {
+        let view = json!({
+            "media": [
+                { "id": "m1", "path": "/edits/Reel/voice/take.wav" },
+                { "id": "m2", "path": "/edits/Reel/media/rain-window-timelapse.mp4" },
+                { "id": "m3", "path": "/edits/Reel/media/city-skyline-drone.mp4" },
+                { "id": "m4", "path": "/edits/Reel/bgm/imported-bed.mp3" },
+                { "id": "m5", "path": "/edits/Reel/stock/pexels-123-rain.mp4" },
+            ],
+            "timeline": { "clips": [] },
+        });
+        let view = Some(&view);
+        assert_eq!(
+            local_bin_match(view, "rain falling on a window at night").map(|(_, path)| path),
+            Some("/edits/Reel/media/rain-window-timelapse.mp4".to_owned())
+        );
+        assert_eq!(
+            local_bin_match(view, "a city skyline from above"),
+            Some((
+                "m3".to_owned(),
+                "/edits/Reel/media/city-skyline-drone.mp4".to_owned()
+            ))
+        );
+        assert_eq!(local_bin_match(view, "a quiet forest path"), None);
+        // The stock import is the run's own, not the user's: the licensed
+        // shelf's answer never becomes the local shelf's.
+        assert_eq!(
+            local_bin_match(view, "pexels rain footage"),
+            Some((
+                "m2".to_owned(),
+                "/edits/Reel/media/rain-window-timelapse.mp4".to_owned()
+            )),
+            "the bin's own rain answers before the shelf's import does"
+        );
+        assert_eq!(local_bin_match(None, "city skyline"), None);
+    }
+
+    /// The script's own stage: a source with a script and no take is
+    /// spoken section by section - the first ask is the hook's tts call,
+    /// with the delivery the arc asks for - while a narrated source's
+    /// stage answers nothing at all.
+    #[test]
+    fn the_scripts_voice_speaks_sections_with_their_own_delivery() {
+        let script_source = AutoEditProgramSource {
+            project: "/edits/Scripted".to_owned(),
+            takes: Vec::new(),
+            placements: Vec::new(),
+            export: "/edits/Scripted/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some("The hook that opens.\n\nThe body.\n\nThe close.".to_owned()),
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let program = auto_edit_program(&script_source);
+        let spoken: Vec<&ProgramStep> = program
+            .steps
+            .iter()
+            .filter(|step| step.stage() == Stage::ScriptVoice)
+            .collect();
+        assert_eq!(spoken.len(), 1, "the script's stage is one step");
+        // The gate is the speaking stage's own contract: attached only
+        // where the stage speaks. A narrated source's ScriptVoice step
+        // carries NO gate - the runner reads an unanswered gate as the
+        // stage's failure, so a skipped stage with a gate is a run that
+        // fails over work it never asked for, on every project that
+        // already carries its narration.
+        assert_eq!(
+            spoken[0].gates(),
+            vec![ReplyGate::Word {
+                field: "state",
+                equals: "done",
+                what: "the script's voice never finished speaking: the tts job did not reach its done state",
+            }],
+            "the speaking stage's job is held to its done state"
+        );
+        // The first ask on an empty log: the first section, urgent - the
+        // hook. The DerivedStep's shape is private; the proof is the
+        // stage's presence in the program with its gate, which the order
+        // test above already holds. Here the no-op side is the one that
+        // can be driven without a server: a narrated source's stage must
+        // answer nothing on its first ask.
+        let narrated_source = AutoEditProgramSource {
+            project: "/edits/Narrated".to_owned(),
+            takes: vec![TakePaths {
+                take: "/edits/Narrated/voice/take.wav".to_owned(),
+                enhanced: "/edits/Narrated/voice/enhanced-000-take.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Narrated/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some("never read: the project already speaks".to_owned()),
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        assert!(
+            !narrated_source.takes.is_empty(),
+            "the narrated source carries its take"
+        );
+        // The narrated program's ScriptVoice step: no gate at all. A
+        // skipped stage whose gate no reply answers is the runner's
+        // definition of a failed stage, so the gate may not ride a stage
+        // whose honest answer is "nothing to do" - this was the run-
+        // breaker on every narrated project the branch introduced and
+        // the regression this test holds closed.
+        let narrated_program = auto_edit_program(&narrated_source);
+        let narrated_step = narrated_program
+            .steps
+            .iter()
+            .find(|step| step.stage() == Stage::ScriptVoice)
+            .expect("the narrated program still carries the stage");
+        assert!(
+            narrated_step.gates().is_empty(),
+            "a narrated run's script-voice stage carries no gate: it never speaks"
+        );
     }
 
     /// The orientation pick a headless `auto_edit` call can carry: a
@@ -18007,11 +20982,13 @@ mod tests {
     /// gate reads every job's last word.
     #[test]
     fn the_preflight_shops_its_whole_setup_queue_before_the_run_spends() {
-        // The queue this test walks is the non-monetized one - the whole
-        // library, bed generator included - through a local eye so the
-        // call sites below read the way the queue does: one log, one
-        // answer at a time.
-        let preflight = |log: &[Value]| super::preflight(log, false);
+        // The queue this test walks is the non-monetized one, which is
+        // now the same queue the monetized word walks: the bed
+        // generator's set is fetched by the Music stage's own short-cut
+        // branch (the only place that spends it), never by the
+        // preflight, so no side of the licence gate pays the 426 MiB
+        // where the run cannot read it.
+        let preflight = |log: &[Value]| super::preflight(log, false, false);
 
         // Nothing asked yet: the transcriber itself, headlessly.
         let ask = preflight(&[]).expect("the first call");
@@ -18058,7 +21035,12 @@ mod tests {
         assert_eq!(ask.arguments["kind"], json!("sound"));
         assert_eq!(ask.arguments["id"], json!("sfx-small"));
 
-        // The hook's large set and the written bed follow the small set.
+        // The hook's large set follows the small set, and the queue
+        // ENDS there: the bed generator's set is not in it at all (the
+        // Music stage fetches it in the short-cut branch that spends
+        // it, so a longer cut never pays the 426 MiB and a cold network
+        // degrades to the shelf instead of failing the run over a bed),
+        // and the critic's eye is its own step, not this queue's item.
         let small_started = json!({ "job": "j4", "path": "sfx", "output": "" });
         let small_done = json!({ "job": "j4", "path": "sfx", "state": "done" });
         let log = [log, vec![small_started, small_done]].concat();
@@ -18068,25 +21050,20 @@ mod tests {
         let large_started = json!({ "job": "j5", "path": "sfx-large", "output": "" });
         let large_done = json!({ "job": "j5", "path": "sfx-large", "state": "done" });
         let log = [log, vec![large_started, large_done]].concat();
-        let ask = preflight(&log).expect("the BGM set");
-        assert_eq!(ask.arguments["kind"], json!("sound"));
-        assert_eq!(ask.arguments["id"], json!("bgm"));
-        let bgm_started = json!({ "job": "j6", "path": "bgm", "output": "" });
-        let bgm_done = json!({ "job": "j6", "path": "bgm", "state": "done" });
-        let log = [log, vec![bgm_started, bgm_done]].concat();
-
-        // Every set settled: the critic's own eye, asked for once.
-        let ask = preflight(&log).expect("the critic's eye");
-        assert_eq!(ask.tool, "local_vlm");
-        assert_eq!(ask.arguments["action"], json!("setup"));
-
-        // The eye's own reply - jobless, carrying `setup` - ends the
-        // queue: the setup is whole and the run may spend.
-        let eye = json!({ "ok": true, "setup": true, "reused": true });
-        let log = [log, vec![eye]].concat();
         assert!(
             preflight(&log).is_none(),
-            "the whole setup queue answered: the run may spend"
+            "the download queue ends when its last item settles: the eye is its own step"
+        );
+
+        // The eye's own step: asked for once, jobless, and done when its
+        // reply carries `setup`.
+        let ask = super::preflight_eye(&log).expect("the critic's eye");
+        assert_eq!(ask.tool, "local_vlm");
+        assert_eq!(ask.arguments["action"], json!("setup"));
+        let eye = json!({ "ok": true, "setup": true, "reused": true });
+        assert!(
+            super::preflight_eye(&[eye]).is_none(),
+            "the eye's own reply ends its step"
         );
 
         // A settled-but-failed job is the gate's to judge, never a
@@ -18099,35 +21076,164 @@ mod tests {
             );
         }
 
-        // A monetized run never downloads the bed generator: its licence
-        // refuses the model on every spend a monetized edit can make, so
-        // the 426 MiB of TinyMusician stays on the shelf. The queue the
-        // monetized word walks names the critic's eye right after the
-        // large SFX set, the bed's own row gone from between them.
+        // A monetized run and a non-monetized one walk the same setup
+        // queue now: the bed generator's set is the Music stage's own
+        // fetch in the short-cut branch (its licence refusal is answered
+        // there, to the shelf), so the preflight never names it for
+        // either side. The queue the monetized word walks ends with the
+        // critic's eye right after the large SFX set.
         let mut monetized_log = Vec::new();
+        // Four settles, four next asks: the fifth settle ends the
+        // download queue - the critic's eye is its own step, and no
+        // queue item follows the large SFX set.
         let jobs = [
-            ("j1", "base.bin", "whisper base"),
-            ("j2", "set", "sound-models"),
-            ("j3", "vision", "picture-models"),
-            ("j4", "sfx", "sfx-small"),
-            ("j5", "sfx-large", "sfx-large"),
+            ("j1", "base.bin", "the sound set follows the transcriber"),
+            ("j2", "set", "the picture set follows the sound set"),
+            ("j3", "vision", "the small SFX set follows the picture set"),
+            ("j4", "sfx", "the large SFX set follows the small one"),
         ];
         for (job, path, what) in jobs {
             let started = json!({ "job": job, "path": path, "output": "" });
             let done = json!({ "job": job, "path": path, "state": "done" });
             monetized_log.extend([started, done]);
-            let ask = super::preflight(&monetized_log, true).expect(what);
-            assert!(
-                ask.tool == "models_download" || ask.tool == "local_vlm",
-                "the monetized queue holds only downloads and the eye: {ask:?}"
+            let ask = super::preflight(&monetized_log, true, false).expect(what);
+            assert_eq!(
+                ask.tool, "models_download",
+                "the monetized queue holds only downloads: {ask:?}"
             );
         }
+        let (job, path) = ("j5", "sfx-large");
+        let started = json!({ "job": job, "path": path, "output": "" });
+        let done = json!({ "job": job, "path": path, "state": "done" });
+        monetized_log.extend([started, done]);
+        assert!(
+            super::preflight(&monetized_log, true, false).is_none(),
+            "the download queue ends when the large set settles: the eye is its own step"
+        );
         let eye = json!({ "ok": true, "setup": true, "reused": true });
         monetized_log.push(eye);
         assert!(
-            super::preflight(&monetized_log, true).is_none(),
+            super::preflight(&monetized_log, true, false).is_none(),
             "the monetized setup queue ends without ever naming the bed"
         );
+        assert!(
+            super::preflight_eye(&monetized_log).is_none(),
+            "the eye step reads the reply its own step already drew"
+        );
+
+        // A script-only run speaks, and the voice it speaks with is the
+        // preflight's own material: the Kokoro bundle is queued between
+        // the large SFX set and the critic's eye - the late-failure fix
+        // walked to its end, so a cold machine that speaks never dies at
+        // the first section for a model the setup could have fetched.
+        let mut speaking_log = Vec::new();
+        for (job, path) in [
+            ("k1", "base.bin"),
+            ("k2", "set"),
+            ("k3", "vision"),
+            ("k4", "sfx"),
+            ("k5", "sfx-large"),
+        ] {
+            let started = json!({ "job": job, "path": path, "output": "" });
+            let done = json!({ "job": job, "path": path, "state": "done" });
+            speaking_log.extend([started, done]);
+        }
+        // Five required sets settled: the voice is the next ask, fetched
+        // before the run can need it and before the critic's eye.
+        let ask = super::preflight(&speaking_log, false, true).expect("the voice");
+        assert_eq!(
+            ask.tool, "models_download",
+            "the voice is a download: {ask:?}"
+        );
+        assert_eq!(ask.arguments["kind"], json!("tts"));
+        assert_eq!(ask.arguments["id"], json!("kokoro-int8-multi-lang-v1_0"));
+        let voice_started = json!({ "job": "k6", "path": "voice", "output": "" });
+        let voice_done = json!({ "job": "k6", "path": "voice", "state": "done" });
+        speaking_log.extend([voice_started, voice_done]);
+        // The voice settled: the download queue is whole, and the eye
+        // is its own step's first ask.
+        assert!(
+            super::preflight(&speaking_log, false, true).is_none(),
+            "the speaking download queue ends when the voice settles"
+        );
+        let ask = super::preflight_eye(&speaking_log).expect("the eye");
+        assert_eq!(ask.tool, "local_vlm");
+        let eye = json!({ "ok": true, "setup": true, "reused": true });
+        speaking_log.push(eye);
+        assert!(
+            super::preflight_eye(&speaking_log).is_none(),
+            "the speaking setup queue ends with the eye's own answer"
+        );
+    }
+
+    /// The delivery saves the project exactly once on both of its roads:
+    /// with a cover to render (the save follows the cover), and without
+    /// one (phase 0 jumps straight to the save phase 1 would have made,
+    /// rather than saving twice over the same project). One read-back
+    /// either way, and nothing else is called.
+    #[test]
+    fn the_delivery_saves_once_whatever_it_carries() {
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: "/edits/Reel/voiceover/enhanced-000-a.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/auto-edit/auto-edit-platform.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        // The cover road's evidence: a voice read with one strong
+        // emphasis peak, and a timeline view that plays the take, so the
+        // delivery has a strongest measured moment to render.
+        let read = json!({
+            "audio": { "path": take, "durationSec": 6.0 },
+            "lines": [ { "prosody": { "emphasisWords": [
+                { "word": "peak", "t": 2.0, "strength": 0.9 }
+            ] } } ],
+        });
+        let view = json!({
+            "timeline": { "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 6.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [{ "id": "m1", "path": take }],
+        });
+        for (name, start) in [
+            ("a cover to render", vec![read.clone(), view.clone()]),
+            ("no cover worth rendering", vec![view.clone()]),
+        ] {
+            let mut program = auto_edit_program(&source);
+            let ProgramStep::Derived(deliver) = program
+                .steps
+                .iter_mut()
+                .find(|step| step.stage().label() == "deliver")
+                .expect("the program has a deliver stage")
+            else {
+                panic!("the deliver stage is derived");
+            };
+            let mut log = start;
+            let mut saves = 0usize;
+            let mut reads = 0usize;
+            while let Some(call) = (deliver.next)(log.as_slice()) {
+                match call.tool.as_str() {
+                    "project_save" => saves += 1,
+                    "timeline_read" => reads += 1,
+                    "preview_frame" => {}
+                    other => panic!("the delivery called {other} on the {name} road"),
+                }
+                log.push(json!({ "ok": true }));
+            }
+            assert_eq!(saves, 1, "the {name} road saves exactly once");
+            assert_eq!(reads, 1, "the {name} road reads the timeline back once");
+        }
     }
 
     /// A caption group never spans a speaker change: the words either
@@ -18263,13 +21369,18 @@ mod tests {
         };
         let program = super::auto_edit_program(&source);
 
-        // The register, in the run's own order: the model preflight,
-        // the fanned repair and transcription, the transcription's own
-        // upgrade pass (the non-English take's second read on the
-        // better model), the derived tighten-then-grade, B-roll,
+        // The register, in the run's own order: the model preflight, the
+        // handoff, the script's door (a no-op on a narrated project, the
+        // whole voice on a script-only one), the fanned repair and
+        // transcription, the transcription's own upgrade pass (the
+        // non-English take's second read on the better model), the voice
+        // signals, the survey (the dead-air and scene maps), the
+        // understanding, the derived tighten-then-grade, B-roll,
         // captions, title entrances, bed and accents, the preview, the
-        // revise, the saved timeline, the verify gates, the final watch
-        // and the export that renders the run's own MP4.
+        // revise, the saved timeline, the verify gates, the final watch,
+        // the export that renders the run's own MP4, and the delivery
+        // that renders the cover beside it and saves the truth that
+        // shipped.
         let order: Vec<&str> = program
             .steps
             .iter()
@@ -18278,12 +21389,20 @@ mod tests {
         assert_eq!(
             order,
             vec![
+                // The preflight rides two steps - its strict downloads
+                // and its own warned critic's eye - so the spine's step
+                // list names it twice, the same way the words stage's
+                // fan and small-model re-hear name "transcribe" twice:
+                // steps are the walk, the 22-stage register is the map.
+                "preflight",
                 "preflight",
                 "handoff-voiceover",
+                "script-voice",
                 "audio-repair",
                 "transcribe",
                 "transcribe",
                 "voice-signals",
+                "survey",
                 "understand",
                 "plan",
                 "timeline",
@@ -18298,6 +21417,7 @@ mod tests {
                 "verify",
                 "watch",
                 "export",
+                "deliver",
             ]
         );
         // Stage::ALL is the complete register. Every stage the run
@@ -18323,8 +21443,12 @@ mod tests {
         assert_eq!(
             warn,
             vec![
+                // The preflight's critic's eye: the plain-warn second
+                // step of the setup, soft where its downloads are hard.
+                "preflight",
                 "audio-repair",
                 "transcribe",
+                "survey",
                 "understand",
                 "timeline",
                 "gather",
@@ -18334,7 +21458,8 @@ mod tests {
                 "sfx",
                 "preview",
                 "revise",
-                "watch"
+                "watch",
+                "deliver"
             ]
         );
         // The preflight, the plan and the verify are the warn-TOOLS
@@ -18351,7 +21476,10 @@ mod tests {
             .filter(|step| step.policy() == ErrorPolicy::WarnTools)
             .map(|step| step.stage().label())
             .collect();
-        assert_eq!(warn_tools, vec!["preflight", "plan", "verify"]);
+        // The preflight's downloads went strict (its soft eye is the
+        // plain-warn step that follows them), so the warn-tools policy
+        // now belongs to the plan and the verify alone.
+        assert_eq!(warn_tools, vec!["plan", "verify"]);
 
         // The program's artifact is still the editable timeline - the
         // project the window opens - with the run's own MP4 rendered
@@ -18374,7 +21502,12 @@ mod tests {
         // offset its blocker, a muffled take a presence lift instead of
         // the denoise that would deepen it - and the room's tail last,
         // measured on the take the timeline will actually play.
-        let ProgramStep::Fanned(repair) = &program.steps[2] else {
+        let repair_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::AudioRepair)
+            .expect("the program has an audio-repair stage");
+        let ProgramStep::Fanned(repair) = &program.steps[repair_at] else {
             panic!("the repair is fanned");
         };
         assert_eq!(repair.groups.len(), 2, "one lane per take");
@@ -18419,7 +21552,12 @@ mod tests {
 
         // The transcription is fanned too: both takes transcribe at the
         // same time, each lane waiting on its own file.
-        let ProgramStep::Fanned(words) = &program.steps[3] else {
+        let words_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::Transcribe)
+            .expect("the program has a transcribe stage");
+        let ProgramStep::Fanned(words) = &program.steps[words_at] else {
             panic!("the transcription is fanned");
         };
         assert_eq!(words.groups.len(), 2);
@@ -18438,10 +21576,28 @@ mod tests {
         // keyed by the stage, so a second step sharing `Stage::Timeline`
         // was skipped the moment the first completed and the run never
         // graded.
-        for at in [6usize, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19] {
+        for stage in [
+            Stage::Timeline,
+            Stage::Gather,
+            Stage::Captions,
+            Stage::Motion,
+            Stage::Music,
+            Stage::Sfx,
+            Stage::Preview,
+            Stage::Revise,
+            Stage::Verify,
+            Stage::Watch,
+            Stage::Export,
+            Stage::Deliver,
+        ] {
+            let at = program
+                .steps
+                .iter()
+                .position(|step| step.stage() == stage)
+                .unwrap_or_else(|| panic!("the program has a {stage:?} stage"));
             assert!(
                 matches!(program.steps[at], ProgramStep::Derived(_)),
-                "step {at} is derived"
+                "the {stage:?} step is derived"
             );
         }
 
@@ -18449,28 +21605,43 @@ mod tests {
         // verify checks collisions and repairs the picture coverage, and
         // the final watch reviews the open project - the export that
         // follows renders the MP4 the run keeps as its own.
-        let ready = program.steps[16].as_static();
+        let ready_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::TimelineReady)
+            .expect("the program has a timeline-ready stage");
+        let ready = program.steps[ready_at].as_static();
         assert_eq!(ready.calls[0].tool, "project_save");
         assert_eq!(ready.calls[0].arguments["path"], source.project.as_str());
         assert_eq!(ready.calls[1].tool, "timeline_read");
         assert_eq!(ready.calls[1].arguments["path"], source.project.as_str());
         // The verify is derived now - the coverage repair reads the view
         // the run has - and its lane gate is as hard as it ever was.
-        assert!(matches!(program.steps[17], ProgramStep::Derived(_)));
+        let verify_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::Verify)
+            .expect("the program has a verify stage");
+        assert!(matches!(program.steps[verify_at], ProgramStep::Derived(_)));
         assert_eq!(
-            program.steps[17].gates(),
+            program.steps[verify_at].gates(),
             vec![ReplyGate::True {
                 field: "clean",
                 what: "clips share a lane on the saved timeline",
             }]
         );
-        assert!(matches!(program.steps[18], ProgramStep::Derived(_)));
+        let watch_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::Watch)
+            .expect("the program has a watch stage");
+        assert!(matches!(program.steps[watch_at], ProgramStep::Derived(_)));
         // The transcription's own done gate: a wait that gives up with
         // "still running" used to complete the stage over a transcript
         // that never arrived, and every word-derived stage downstream
         // silently shipped defaults.
         assert_eq!(
-            program.steps[3].gates(),
+            program.steps[words_at].gates(),
             vec![ReplyGate::Word {
                 field: "state",
                 equals: "done",
@@ -18478,7 +21649,7 @@ mod tests {
             }]
         );
         assert_eq!(
-            program.steps[18].gates(),
+            program.steps[watch_at].gates(),
             vec![ReplyGate::AtLeast {
                 field: "overall",
                 minimum: 7.0,
@@ -18489,9 +21660,17 @@ mod tests {
         // `done` - the render's, and the transcript its words are
         // verified against - or the run fails honestly instead of
         // shipping a project with the file quietly missing.
-        assert!(matches!(program.steps[19], ProgramStep::Derived(_)));
+        let export_gate_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::Export)
+            .expect("the program has an export stage");
+        assert!(matches!(
+            program.steps[export_gate_at],
+            ProgramStep::Derived(_)
+        ));
         assert_eq!(
-            program.steps[19].gates(),
+            program.steps[export_gate_at].gates(),
             vec![ReplyGate::Word {
                 field: "state",
                 equals: "done",
@@ -18501,8 +21680,13 @@ mod tests {
         );
         // The plan's own gate: its structure is refused before a single
         // edit lands, not warned about after the fact.
+        let plan_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::Plan)
+            .expect("the program has a plan stage");
         assert_eq!(
-            program.steps[7].gates(),
+            program.steps[plan_at].gates(),
             vec![ReplyGate::True {
                 field: "valid",
                 what: "the plan the run wrote did not validate",
@@ -18512,7 +21696,16 @@ mod tests {
         // beside the two transcription steps, the plan, verify, watch and
         // export ones.
         for (at, step) in program.steps.iter().enumerate() {
-            if at != 0 && at != 3 && at != 4 && at != 7 && at != 17 && at != 18 && at != 19 {
+            let gated = matches!(
+                step.stage(),
+                Stage::Preflight
+                    | Stage::Transcribe
+                    | Stage::Plan
+                    | Stage::Verify
+                    | Stage::Watch
+                    | Stage::Export
+            );
+            if !gated {
                 assert!(step.gates().is_empty(), "step {at} gates its replies");
             }
         }
@@ -18672,6 +21865,92 @@ mod tests {
             .find(|gate| gate.gate == "coverage")
             .expect("the receipt measures the picture over the words");
         assert_eq!(coverage.status, concat_director::GateStatus::Pass);
+    }
+
+    /// A mix that missed the platform target buys one measured
+    /// normalize pass: the door's own rule - one gain, never a stack -
+    /// landing the platform-ready master beside the export with its
+    /// video stream copied untouched, and the master then becomes the
+    /// file the stage proves: the words are read from it and the
+    /// receipt's loudness gate judges the deliverable the platforms
+    /// will actually normalise. A mix already on target spends nothing.
+    #[test]
+    fn an_off_target_mix_buys_one_normalize_pass_and_the_stage_proves_the_master() {
+        use concat_director::ProgramStep;
+
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel edit".to_owned(),
+            takes: vec![TakePaths {
+                take: "/edits/Reel edit/voiceover/take.wav".to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel edit/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let mut program = auto_edit_program(&source);
+        let export_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage().label() == "export")
+            .expect("the program has an export stage");
+        let ProgramStep::Derived(step) = &mut program.steps[export_at] else {
+            panic!("the export stage derives its calls from the render's own word");
+        };
+        let rendered = "/edits/Reel edit/export/auto-edit.mp4";
+        let master = "/edits/Reel edit/export/auto-edit-platform.mp4";
+        let mut log: Vec<Value> = Vec::new();
+        // The render: started, done.
+        let start = (step.next)(&log).expect("the render starts");
+        assert_eq!(start.tool, "export_start");
+        log.push(json!({ "job": "j9", "output": rendered }));
+        let wait = (step.next)(&log).expect("the render is waited on");
+        assert_eq!(wait.tool, "export_wait");
+        log.push(json!({ "job": "j9", "state": "done", "output": rendered }));
+        // The probes: the reader opens it, the mix measures - and the
+        // measure says the target was missed.
+        let probe = (step.next)(&log).expect("the file is opened");
+        assert_eq!(probe.tool, "motion_probe");
+        log.push(json!({ "file": rendered, "probe": { "duration": 12.0 } }));
+        let measure = (step.next)(&log).expect("the mix is measured");
+        assert_eq!(measure.tool, "measure_loudness");
+        log.push(json!({
+            "integratedLufs": -20.4,
+            "truePeakDbtp": -3.5,
+            "platformTargetMet": false,
+        }));
+        // One normalize pass, to the master beside the export, at the
+        // spine's own target.
+        let normalize = (step.next)(&log).expect("the off-target mix is normalised");
+        assert_eq!(normalize.tool, "sense_audio_repair");
+        assert_eq!(normalize.arguments["action"], "normalize_loudness");
+        assert_eq!(normalize.arguments["audio"], rendered);
+        assert_eq!(normalize.arguments["out"], master);
+        assert_eq!(normalize.arguments["overwrite"], true);
+        assert_eq!(normalize.arguments["targetLufs"], -14.0);
+        assert_eq!(normalize.arguments["targetTruePeakDbtp"], -1.0);
+        log.push(json!({
+            "tool": "normalize_loudness",
+            "file": master,
+            "mode": "linear (one gain, no dynamics touched)",
+            "before": { "integratedLufs": -20.4 },
+            "after": { "integratedLufs": -14.0 },
+            "onTarget": true,
+        }));
+        // The master is measured, and the words are read from IT.
+        let re_measure = (step.next)(&log).expect("the master is measured");
+        assert_eq!(re_measure.tool, "measure_loudness");
+        assert_eq!(re_measure.arguments["path"], master);
+        log.push(json!({ "integratedLufs": -14.0, "platformTargetMet": true }));
+        let words = (step.next)(&log).expect("the master's words are read");
+        assert_eq!(words.tool, "transcribe");
+        assert_eq!(words.arguments["path"], master);
     }
 
     /// The export stage's own walk: the render is started on the fixed
@@ -19670,15 +22949,61 @@ mod tests {
             // The delivery's rhythm, measured by the prosody door: the
             // syllable period and whether the beat is real.
             "rhythmMeter",
+            // The discourse door's own five, each measured before the
+            // plan is written: the reading level sizes the caption
+            // groups, the script's craft paces the pattern breaks, the
+            // sarcasm flags set the caption tone, and a bilingual take's
+            // switches and cross-lingual emotion are the caption's own
+            // script decisions.
+            "readability",
+            "scriptQuality",
+            "sarcasm",
+            "codeSwitching",
+            "crossLingualEmotion",
         ];
         // Families the vocabulary names but this program deliberately does
         // not spend, and why. Each is a real reading the profile makes; the
         // entry is the reason the edit is better without it.
-        const NOT_SPENT: &[(&str, &str)] = &[(
-            "formants",
-            "a vocal-tract reading describes the speaker, not the cut: no \
+        const NOT_SPENT: &[(&str, &str)] = &[
+            (
+                "formants",
+                "a vocal-tract reading describes the speaker, not the cut: no \
                  timeline decision follows from it",
-        )];
+            ),
+            (
+                "soundRole",
+                "the spine writes its plan before the Sfx stage shops the \
+                 shelf; the role fits are spent at the placement itself - \
+                 describe_sound reads the imported candidate's measured \
+                 fits and drops the wrong family's hit before the check - \
+                 and the evidence rides the receipt, not the plan; the \
+                 creative Director's own plan is where the family is cited",
+            ),
+            (
+                "soundShape",
+                "the accent placement is verified against the measured peak \
+                 after the plan is written, so the placement proof lives in \
+                 the run's receipt; the family is the Director's own to cite",
+            ),
+            (
+                "bedSimilarity",
+                "the bed is ranked by CLAP in the Music stage, after the \
+                 plan; the ranking's evidence rides the receipt",
+            ),
+            (
+                "soundLabels",
+                "the YAMNet veto runs on the imported bed in the Music \
+                 stage's listen, after the plan - a bed that measures as \
+                 another kind of sound gives the next candidate its turn; \
+                 the veto's evidence rides the receipt",
+            ),
+            (
+                "accentPlan",
+                "the sound model's per-moment design is asked by the Sfx \
+                 stage, after the plan is written; the design the run spent \
+                 is in the receipt",
+            ),
+        ];
         let mut unaccounted: Vec<&str> = Vec::new();
         for family in crate::tools::signal_vocabulary() {
             if READ.contains(family) || NOT_SPENT.iter().any(|(name, _)| name == family) {
@@ -20722,6 +24047,62 @@ mod tests {
         assert!(mix(None).is_empty(), "an unmeasured take logs no level");
     }
 
+    /// The design's reply, merged into the peaks the stage shops: the
+    /// silence windows retire the unshopped peaks of the design's own
+    /// take (never a peak the shop is already placing, never another
+    /// take's clock), and the designed moments no measured peak sits on
+    /// ride after the measured ones, at most two. A reply that is not
+    /// ok changes nothing - an unanswered design is not a veto.
+    #[test]
+    fn the_design_s_silence_retires_unshopped_peaks_and_its_moments_ride_after() {
+        let peaks = |rows: &[(usize, f64)]| -> Vec<(String, f64, f64, String)> {
+            rows.iter()
+                .map(|(index, at)| (format!("/take{index}.wav"), *at, 1.0, "word".to_owned()))
+                .collect()
+        };
+        // Three peaks on the design's take, one on another take's
+        // clock, one already shopped.
+        let design_take = "/take0.wav";
+        let mut found = peaks(&[(0, 1.0), (0, 4.0), (0, 9.0), (1, 5.0)]);
+        // The reply: a silence window over 3.5-5.5 (retires the 4.0
+        // peak of the design's take, not the 5.0 of another take), and
+        // two designed moments - 6.0 (new) and 9.2 (sits on the
+        // existing 9.0, so not added).
+        let reply = json!({
+            "tool": "plan",
+            "ok": true,
+            "accents": [
+                { "at": 6.0, "role": "impact", "gainDb": -12.0 },
+                { "at": 9.2, "role": "riser", "gainDb": -15.0 },
+            ],
+            "silence": [
+                { "at": 3.5, "until": 5.5, "why": "the held breath before the reveal" },
+            ],
+        });
+        merge_design_into_peaks(&mut found, 1, Some(&reply), design_take);
+        // The shopped peak (index 0, at 1.0) stands; the 4.0 peak of
+        // the design's take is retired by the silence; the other
+        // take's 5.0 stands; the designed 6.0 is appended; the 9.0
+        // stands and the 9.2 is not added.
+        let moments: Vec<(String, f64)> = found
+            .iter()
+            .map(|(take, at, _, _)| (take.clone(), *at))
+            .collect();
+        // retain preserves the original order: the other take's 5.0
+        // stood after the design take's 9.0 in the list all along.
+        assert_eq!(
+            moments,
+            vec![
+                ("/take0.wav".to_owned(), 1.0),
+                ("/take0.wav".to_owned(), 9.0),
+                ("/take1.wav".to_owned(), 5.0),
+                ("/take0.wav".to_owned(), 6.0),
+            ]
+        );
+        // The designed moment carries the design's own take.
+        assert_eq!(found[3].3, "designed");
+    }
+
     /// The accents stage steps over a peak the timeline does not play
     /// instead of ending on it: the runner reads a derive's `None` as
     /// "the stage is done", so answering `None` for one unplayed peak
@@ -21558,6 +24939,141 @@ mod tests {
         assert_eq!(duck_for(None), Some(read_duck));
     }
 
+    /// The kept bed's structure is the trim's own landing surface and
+    /// its measured energy is the level gate's last word: a cut that
+    /// ends between two bars keeps the whole bar the structure measured
+    /// (the trim lands on 4.0, not the raw 2.3), and a bed that
+    /// measures hot sits deeper - the number the descriptor read off
+    /// the file the mix actually plays.
+    #[test]
+    fn the_bed_s_structure_lands_the_trim_and_its_energy_deepens_the_level() {
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(music) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "music")
+            .expect("the program has a music stage")
+        else {
+            panic!("the music stage is derived");
+        };
+        let mut log = vec![json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.3,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [{ "id": "m1", "path": take }],
+        })];
+        // The shelf serves one long bed; the models are absent, so the
+        // duration-best bed is kept without a listen.
+        let _ = (music.next)(&log).expect("the bed is asked for");
+        log.push(json!({ "tool": "generate", "ok": true, "model": "absent", "generated": false }));
+        let _ = (music.next)(&log).expect("the shelf's state");
+        log.push(json!({ "freepd": "missing", "lofi": "missing" }));
+        let _ = (music.next)(&log).expect("the shelf is prepared");
+        log.push(json!({ "freepd": "ready", "lofi": "missing" }));
+        let _ = (music.next)(&log).expect("the shelf is searched");
+        log.push(json!({ "tracks": [{ "id": "freepd-one", "seconds": 8.0 }] }));
+        let _ = (music.next)(&log).expect("the bed is imported");
+        log.push(json!({ "mediaIds": ["m9"], "view": { "project": {} } }));
+        let _ = (music.next)(&log).expect("the timeline is read");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
+            ]},
+            "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-one.mp3" }],
+        }));
+        // The listen first: the models are absent, so the duration-best
+        // bed is kept without a verdict and never asked again.
+        let listen = (music.next)(&log).expect("the bed is listened to");
+        assert_eq!(listen.tool, "sense_sound_model");
+        assert_eq!(listen.arguments["action"], "describe");
+        log.push(json!({
+            "tool": "describe", "ok": true, "action": "describe",
+            "sound": { "model": { "state": "absent" }, "soundSense": {} },
+        }));
+        let _ = (music.next)(&log).expect("the bed is read back after the listen");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
+            ]},
+            "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-one.mp3" }],
+        }));
+        // The structure: bars at 2.0 and 4.0 - the cut's 2.3 s end sits
+        // between them, and the trim keeps the whole bar.
+        let structure = (music.next)(&log).expect("the bed's structure is read");
+        assert_eq!(structure.tool, "sense_audio_repair");
+        assert_eq!(structure.arguments["action"], "analyze_music_structure");
+        assert_eq!(
+            structure.arguments["audio"],
+            "/edits/Reel/bgm/track-one.mp3"
+        );
+        log.push(json!({
+            "tool": "analyze_music_structure", "ok": true,
+            "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
+            "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the structure");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
+            ]},
+            "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-one.mp3" }],
+        }));
+        // The descriptor: a HOT bed - its measured energy deepens the
+        // level it sits at.
+        let descriptor = (music.next)(&log).expect("the bed is identified");
+        assert_eq!(descriptor.arguments["action"], "identify_music");
+        log.push(json!({
+            "tool": "identify_music", "ok": true,
+            "tempo": { "bpm": 96, "strength": 0.7 },
+            "moodTags": ["cinematic"],
+            "energyDbfs": -12.0,
+            "libraryQuery": "96 bpm cinematic",
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the descriptor");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
+            ]},
+            "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-one.mp3" }],
+        }));
+        // The trim lands on the BAR: 4.0, not the raw 2.3 the runtime
+        // asked for - the bed's end falls on a boundary the music drew.
+        let trim = (music.next)(&log).expect("the bed is trimmed to the bar");
+        assert_eq!(trim.tool, "edit_apply");
+        assert_eq!(trim.arguments["command"]["op"], "trimClip");
+        assert_eq!(trim.arguments["command"]["clipId"], "bed1");
+        assert_eq!(trim.arguments["command"]["delta"], -4.0);
+        // The trimmed view: the level carries the descriptor's own
+        // verdict - the act's -20 deepened by the measured heat.
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 4.0 }
+            ]},
+            "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-one.mp3" }],
+        }));
+        let level = (music.next)(&log).expect("the bed is levelled");
+        assert_eq!(level.tool, "clip_audio_levels_db");
+        assert_eq!(level.arguments["baseDb"], -21.5);
+    }
+
     /// The bed is listened to before it is kept: a candidate the YAMNet
     /// door measures as something other than music comes off the lane and
     /// the next candidate imports - the shelf's title and duration said
@@ -21679,6 +25195,51 @@ mod tests {
         }));
         let read = (music.next)(&log).expect("the kept bed is read back");
         assert_eq!(read.tool, "timeline_read");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 4.0 }
+            ]},
+            "media": [{ "id": "m10", "path": "/edits/Reel/bgm/track-two.mp3" }],
+        }));
+        // The kept bed's own structure, then its own descriptor: one ask
+        // each, the timeline read back between them, before the trim
+        // lands on the bar the structure measured. The energy the
+        // descriptor measures is quiet here (-20 dBFS) so the level
+        // gate's own verdicts stay the ones the assertions below read.
+        let structure = (music.next)(&log).expect("the bed's structure is read");
+        assert_eq!(structure.tool, "sense_audio_repair");
+        assert_eq!(structure.arguments["action"], "analyze_music_structure");
+        assert_eq!(
+            structure.arguments["audio"],
+            json!("/edits/Reel/bgm/track-two.mp3")
+        );
+        log.push(json!({
+            "tool": "analyze_music_structure", "ok": true,
+            "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
+            "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the structure");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 4.0 }
+            ]},
+            "media": [{ "id": "m10", "path": "/edits/Reel/bgm/track-two.mp3" }],
+        }));
+        let descriptor = (music.next)(&log).expect("the bed is identified");
+        assert_eq!(descriptor.tool, "sense_audio_repair");
+        assert_eq!(descriptor.arguments["action"], "identify_music");
+        assert_eq!(
+            descriptor.arguments["audio"],
+            json!("/edits/Reel/bgm/track-two.mp3")
+        );
+        log.push(json!({
+            "tool": "identify_music", "ok": true,
+            "tempo": { "bpm": 120, "strength": 0.8 },
+            "moodTags": ["cinematic"],
+            "energyDbfs": -20.0,
+            "libraryQuery": "120 bpm cinematic",
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the descriptor");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed2", "media": "m10", "start": 0.0, "duration": 4.0 }
@@ -21807,6 +25368,51 @@ mod tests {
             ]},
             "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" }],
         }));
+        // The kept bed's own structure, then its own descriptor: one ask
+        // each, the timeline read back between them, before the trim
+        // lands on the bar the structure measured. The energy the
+        // descriptor measures is quiet here (-20 dBFS) so the level
+        // gate's own verdicts stay the ones the assertions below read.
+        let structure = (music.next)(log.as_slice()).expect("the bed's structure is read");
+        assert_eq!(structure.tool, "sense_audio_repair");
+        assert_eq!(structure.arguments["action"], "analyze_music_structure");
+        assert_eq!(
+            structure.arguments["audio"],
+            json!("/edits/Reel/bgm/track-abc123.mp3")
+        );
+        log.push(json!({
+            "tool": "analyze_music_structure", "ok": true,
+            "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
+            "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
+        }));
+        let _ = (music.next)(log.as_slice()).expect("the timeline is read after the structure");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
+            ]},
+            "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" }],
+        }));
+        let descriptor = (music.next)(log.as_slice()).expect("the bed is identified");
+        assert_eq!(descriptor.tool, "sense_audio_repair");
+        assert_eq!(descriptor.arguments["action"], "identify_music");
+        assert_eq!(
+            descriptor.arguments["audio"],
+            json!("/edits/Reel/bgm/track-abc123.mp3")
+        );
+        log.push(json!({
+            "tool": "identify_music", "ok": true,
+            "tempo": { "bpm": 120, "strength": 0.8 },
+            "moodTags": ["cinematic"],
+            "energyDbfs": -20.0,
+            "libraryQuery": "120 bpm cinematic",
+        }));
+        let _ = (music.next)(log.as_slice()).expect("the timeline is read after the descriptor");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
+            ]},
+            "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" }],
+        }));
         let trim = (music.next)(log.as_slice()).expect("the bed is trimmed to the cut");
         assert_eq!(trim.tool, "edit_apply");
         assert_eq!(trim.arguments["command"]["op"], "trimClip");
@@ -21921,6 +25527,51 @@ mod tests {
             ]},
             "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" }],
         }));
+        // The kept bed's own structure, then its own descriptor: one ask
+        // each, the timeline read back between them, before the trim
+        // lands on the bar the structure measured. The energy the
+        // descriptor measures is quiet here (-20 dBFS) so the level
+        // gate's own verdicts stay the ones the assertions below read.
+        let structure = (music.next)(&log).expect("the bed's structure is read");
+        assert_eq!(structure.tool, "sense_audio_repair");
+        assert_eq!(structure.arguments["action"], "analyze_music_structure");
+        assert_eq!(
+            structure.arguments["audio"],
+            json!("/edits/Reel/bgm/track-abc123.mp3")
+        );
+        log.push(json!({
+            "tool": "analyze_music_structure", "ok": true,
+            "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
+            "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the structure");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
+            ]},
+            "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" }],
+        }));
+        let descriptor = (music.next)(&log).expect("the bed is identified");
+        assert_eq!(descriptor.tool, "sense_audio_repair");
+        assert_eq!(descriptor.arguments["action"], "identify_music");
+        assert_eq!(
+            descriptor.arguments["audio"],
+            json!("/edits/Reel/bgm/track-abc123.mp3")
+        );
+        log.push(json!({
+            "tool": "identify_music", "ok": true,
+            "tempo": { "bpm": 120, "strength": 0.8 },
+            "moodTags": ["cinematic"],
+            "energyDbfs": -20.0,
+            "libraryQuery": "120 bpm cinematic",
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the descriptor");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 }
+            ]},
+            "media": [{ "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" }],
+        }));
         let trim = (music.next)(&log).expect("the bed is trimmed to the cut");
         assert_eq!(trim.arguments["command"]["op"], "trimClip");
         log.push(json!({
@@ -21939,6 +25590,118 @@ mod tests {
             duck.arguments["baseDb"], -18.0,
             "the recording-quality door's verdict moves the Music stage's own gate"
         );
+    }
+
+    /// The non-monetized short cut is the one place the spine spends the
+    /// bed generator's set, so it is the one place the set is fetched:
+    /// the download lands the moment the generate call is about to be
+    /// made - not in the preflight, where every run paid the 426 MiB -
+    /// and one wait settles it before the generator is asked. The
+    /// preflight's own queue has no bed row at all any more.
+    #[test]
+    fn a_short_cut_fetches_the_bed_generator_where_it_spends_it() {
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: "/edits/Reel/voiceover/take-000-a.wav".to_owned(),
+                enhanced: "/edits/Reel/voiceover/enhanced-000-a.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(music) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "music")
+            .expect("the program has a music stage")
+        else {
+            panic!("the music stage is derived");
+        };
+        let mut log = vec![json!({
+            "project": { "name": "Reel" },
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0 }
+            ]},
+            "media": [{ "id": "m1", "path": "/edits/Reel/voiceover/take-000-a.wav" }],
+        })];
+        // First: the set itself, by name, before the generator is asked.
+        let first = (music.next)(log.as_slice()).expect("the set is asked for");
+        assert_eq!(first.tool, "models_download");
+        assert_eq!(first.arguments["kind"], json!("sound"));
+        assert_eq!(first.arguments["id"], json!("bgm"));
+        // The Started reply names the job; one wait settles it.
+        log.push(json!({ "job": "b1", "path": "bgm", "output": "" }));
+        let wait = (music.next)(log.as_slice()).expect("the wait");
+        assert_eq!(wait.tool, "analysis_wait");
+        assert_eq!(wait.arguments["job"], json!("b1"));
+        // Settled done: the generator itself, the same ask a monetized
+        // run makes without the fetch.
+        log.push(json!({ "job": "b1", "path": "bgm", "state": "done" }));
+        let generate = (music.next)(log.as_slice()).expect("the bed is asked for");
+        assert_eq!(generate.tool, "sense_sound_model");
+        assert_eq!(generate.arguments["kind"], json!("bgm"));
+        assert_eq!(
+            generate.arguments["monetized"],
+            json!(false),
+            "the run's own word rides the ask: {generate:?}"
+        );
+    }
+
+    /// The same short cut, the same fetch, a job that settled refused:
+    /// the shelf's own door takes the bed - never the generator, never a
+    /// third wait, never a failed run over a bed.
+    #[test]
+    fn a_refused_bed_set_degrades_to_the_shelf_not_a_failed_run() {
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: "/edits/Reel/voiceover/take-000-a.wav".to_owned(),
+                enhanced: "/edits/Reel/voiceover/enhanced-000-a.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(music) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "music")
+            .expect("the program has a music stage")
+        else {
+            panic!("the music stage is derived");
+        };
+        let mut log = vec![json!({
+            "project": { "name": "Reel" },
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0 }
+            ]},
+            "media": [{ "id": "m1", "path": "/edits/Reel/voiceover/take-000-a.wav" }],
+        })];
+        let first = (music.next)(log.as_slice()).expect("the set is asked for");
+        assert_eq!(first.tool, "models_download");
+        log.push(json!({ "job": "b1", "path": "bgm", "output": "" }));
+        let wait = (music.next)(log.as_slice()).expect("the wait");
+        assert_eq!(wait.tool, "analysis_wait");
+        // The job settled refused: the shelf's state is the next ask,
+        // and the generator is never called on a set it cannot read.
+        log.push(json!({ "job": "b1", "path": "bgm", "state": "failed" }));
+        let next = (music.next)(log.as_slice()).expect("the shelf's state");
+        assert_eq!(next.tool, "bgm_status");
     }
 
     /// The bed's volume ride follows the measured loudness curve, not a
@@ -22035,6 +25798,61 @@ mod tests {
             "sound": { "model": { "state": "absent" }, "soundSense": {} },
         }));
         let _ = (music.next)(&log).expect("the bed is read back after the listen");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+        // The kept bed's own structure, then its own descriptor: one ask
+        // each, the timeline read back between them, before the trim
+        // lands on the bar the structure measured. The energy the
+        // descriptor measures is quiet here (-20 dBFS) so the level
+        // gate's own verdicts stay the ones the assertions below read.
+        let structure = (music.next)(&log).expect("the bed's structure is read");
+        assert_eq!(structure.tool, "sense_audio_repair");
+        assert_eq!(structure.arguments["action"], "analyze_music_structure");
+        assert_eq!(
+            structure.arguments["audio"],
+            json!("/edits/Reel/bgm/track-abc123.mp3")
+        );
+        log.push(json!({
+            "tool": "analyze_music_structure", "ok": true,
+            "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
+            "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the structure");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+        let descriptor = (music.next)(&log).expect("the bed is identified");
+        assert_eq!(descriptor.tool, "sense_audio_repair");
+        assert_eq!(descriptor.arguments["action"], "identify_music");
+        assert_eq!(
+            descriptor.arguments["audio"],
+            json!("/edits/Reel/bgm/track-abc123.mp3")
+        );
+        log.push(json!({
+            "tool": "identify_music", "ok": true,
+            "tempo": { "bpm": 120, "strength": 0.8 },
+            "moodTags": ["cinematic"],
+            "energyDbfs": -20.0,
+            "libraryQuery": "120 bpm cinematic",
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the descriptor");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
@@ -22167,6 +25985,61 @@ mod tests {
             "sound": { "model": { "state": "absent" }, "soundSense": {} },
         }));
         let _ = (music.next)(&log).expect("the bed is read back after the listen");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+        // The kept bed's own structure, then its own descriptor: one ask
+        // each, the timeline read back between them, before the trim
+        // lands on the bar the structure measured. The energy the
+        // descriptor measures is quiet here (-20 dBFS) so the level
+        // gate's own verdicts stay the ones the assertions below read.
+        let structure = (music.next)(&log).expect("the bed's structure is read");
+        assert_eq!(structure.tool, "sense_audio_repair");
+        assert_eq!(structure.arguments["action"], "analyze_music_structure");
+        assert_eq!(
+            structure.arguments["audio"],
+            json!("/edits/Reel/bgm/track-abc123.mp3")
+        );
+        log.push(json!({
+            "tool": "analyze_music_structure", "ok": true,
+            "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
+            "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the structure");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+        let descriptor = (music.next)(&log).expect("the bed is identified");
+        assert_eq!(descriptor.tool, "sense_audio_repair");
+        assert_eq!(descriptor.arguments["action"], "identify_music");
+        assert_eq!(
+            descriptor.arguments["audio"],
+            json!("/edits/Reel/bgm/track-abc123.mp3")
+        );
+        log.push(json!({
+            "tool": "identify_music", "ok": true,
+            "tempo": { "bpm": 120, "strength": 0.8 },
+            "moodTags": ["cinematic"],
+            "energyDbfs": -20.0,
+            "libraryQuery": "120 bpm cinematic",
+        }));
+        let _ = (music.next)(&log).expect("the timeline is read after the descriptor");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
@@ -24621,8 +28494,13 @@ mod tests {
         })];
         // No script: the transcript's own words are the lines.
         let mut program = auto_edit_program(&build(None));
-        let ProgramStep::Derived(signals) = &mut program.steps[5] else {
-            panic!("step 4 is the delivery read");
+        let signals_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::VoiceSignals)
+            .expect("the program has a voice-signals stage");
+        let ProgramStep::Derived(signals) = &mut program.steps[signals_at] else {
+            panic!("the delivery read is derived");
         };
         let mut asked: Vec<ToolCall> = Vec::new();
         while let Some(next) = (signals.next)(&log) {
@@ -24643,8 +28521,13 @@ mod tests {
         );
         // A script rides along beside the measured lines.
         let mut program = auto_edit_program(&build(Some("we found it. and it was ours.")));
-        let ProgramStep::Derived(signals) = &mut program.steps[5] else {
-            panic!("step 4 is the delivery read");
+        let signals_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::VoiceSignals)
+            .expect("the program has a voice-signals stage");
+        let ProgramStep::Derived(signals) = &mut program.steps[signals_at] else {
+            panic!("the delivery read is derived");
         };
         let first = (signals.next)(&log).expect("the first take's read");
         assert_eq!(first.arguments["script"], "we found it. and it was ours.");
@@ -24683,8 +28566,13 @@ mod tests {
             monetized: true,
         };
         let mut program = auto_edit_program(&source);
-        let ProgramStep::Derived(understand) = &mut program.steps[6] else {
-            panic!("step 5 is the understand stage");
+        let understand_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::Understand)
+            .expect("the program has an understand stage");
+        let ProgramStep::Derived(understand) = &mut program.steps[understand_at] else {
+            panic!("the understand stage is derived");
         };
         // Only the first take transcribed: one music gate per take, one
         // emotion read for the take with words.
@@ -24742,8 +28630,13 @@ mod tests {
             monetized: true,
         };
         let mut program = auto_edit_program(&source);
-        let ProgramStep::Derived(understand) = &mut program.steps[6] else {
-            panic!("step 5 is the understand stage");
+        let understand_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::Understand)
+            .expect("the program has an understand stage");
+        let ProgramStep::Derived(understand) = &mut program.steps[understand_at] else {
+            panic!("the understand stage is derived");
         };
         let word =
             |text: &str, start: f64, end: f64| json!({ "text": text, "start": start, "end": end });
@@ -25133,6 +29026,98 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(bounds.snap(3.1, 0.0, 0.8, 0.3), Some(3.0));
+    }
+
+    /// A coverage bound snaps to a scene cut the camera itself made ahead
+    /// of every bound the voice measured: the picture already changed
+    /// there, so the seam is the take's own.
+    #[test]
+    fn a_coverage_bound_snaps_to_the_camera_s_own_cut_first() {
+        let bounds = SnapBounds {
+            scene_cuts: vec![3.0],
+            speaker_changes: vec![3.2],
+            emphasis: vec![3.1],
+            ..Default::default()
+        };
+        assert_eq!(
+            bounds.snap(3.1, 0.0, 0.8, 0.3),
+            Some(3.0),
+            "the camera's cut outranks the voice's own moments"
+        );
+        // The cut below the floor is not taken, and the next bound above
+        // the floor answers instead: the floor is the tile's own honesty,
+        // not a veto on every other moment.
+        assert_eq!(
+            bounds.snap(3.1, 3.05, 0.8, 0.3),
+            Some(3.2),
+            "the scene cut below the floor is skipped; the speaker change above it answers"
+        );
+    }
+
+    /// The survey's two maps are spent by the coverage floor: a tile
+    /// bound snaps onto a scene cut the a-roll's own camera made, and a
+    /// slot whose start sits inside one of the take's long silences is
+    /// held to the silence's end - the B-roll enters when the voice
+    /// resumes, not over the held breath.
+    #[test]
+    fn the_coverage_floor_spends_the_survey_s_maps() {
+        let take = "/takes/a.wav";
+        let aroll = "/takes/a.mp4";
+        let takes = vec![TakePaths {
+            take: take.to_owned(),
+            enhanced: String::new(),
+            aroll: Some(aroll.to_owned()),
+        }];
+        let view = json!({
+            "timeline": { "clips": [{
+                "id": "voice", "media": "m1", "start": 0.0, "duration": 7.0,
+                "sourceStart": 0.0, "speed": 1.0
+            }]},
+            "media": [{ "id": "m1", "path": take }],
+        });
+        let transcript = json!({
+            "segments": [
+                { "start": 1.0, "end": 3.0, "text": "the city skyline at dusk tonight" },
+                { "start": 5.0, "end": 7.0, "text": "crowds crossing the bridge at night" },
+            ],
+        });
+        // The survey's own two replies, as the log carries them: the
+        // a-roll's scenes (a cut the camera made at 3.7 s - inside the
+        // snap window of the cadence's first bound once the hold has
+        // moved the tile's start to 0.9 s) and the take's dead air (a
+        // held breath from 0.0 to 0.9 s).
+        let scenes = json!({
+            "input": aroll,
+            "scenes": [
+                { "start": 0.0, "end": 3.7, "length": 3.7 },
+                { "start": 3.7, "end": 7.0, "length": 3.3 },
+            ],
+        });
+        let silences = json!({
+            "input": take,
+            "spans": [ { "start": 0.0, "end": 0.9, "length": 0.9 } ],
+        });
+        let log = vec![
+            view,
+            json!({ "path": take, "output": transcript.to_string() }),
+            json!({ "path": aroll, "output": scenes.to_string() }),
+            json!({ "path": take, "output": silences.to_string() }),
+        ];
+        let slots = coverage_slots(&log, &takes);
+        let bounds = slots
+            .iter()
+            .map(|slot| (slot.from, slot.to))
+            .collect::<Vec<_>>();
+        assert!(slots.len() >= 2, "a seven-second take tiles into shots");
+        assert!(
+            (slots[0].from - 0.9).abs() < 1e-6,
+            "the first slot starts at the silence's end, where the voice \
+             resumes: {bounds:?}"
+        );
+        assert!(
+            (slots[0].to - 3.7).abs() < 0.02,
+            "the first cut lands on the scene cut the camera made: {bounds:?}"
+        );
     }
 
     /// A coverage bound snaps to the music's downbeat when the voice
@@ -26208,6 +30193,16 @@ mod tests {
         // manifest `syncAt` that drifted is caught here, not heard.
         after.push(json!({ "mediaIds": ["m2"], "clipId": "clip-9",
                           "file": "/edits/Reel/audio/s1.ogg" }));
+        // The shape is read before the check: a passing one hands the
+        // placement over.
+        let described = (sfx.next)(&after).expect("the hit's own shape is read");
+        assert_eq!(described.tool, "sense_sound");
+        assert_eq!(described.arguments["action"], json!("describe_sound"));
+        after.push(json!({
+            "ok": true, "tool": "describe_sound", "path": "/edits/Reel/audio/s1.ogg",
+            "measured": { "silent": false, "role": "action_impact",
+                          "roles": { "action_impact": 0.6, "quick_transition": 0.12 } },
+        }));
         let check = (sfx.next)(&after).expect("the placement is checked");
         assert_eq!(check.tool, "sense_sound");
         assert_eq!(check.arguments["action"], json!("check_placement"));
@@ -26334,6 +30329,16 @@ mod tests {
         assert_eq!(add.tool, "sounds_add");
         assert_eq!(add.arguments["start"], json!(0.9));
         drift.push(json!({ "clipId": "clip-1", "file": "/edits/Reel/audio/hit-1.ogg" }));
+        // The file's own shape is read before the placement is paid for:
+        // a passing shape hands the placement to the check.
+        let described = (drift_sfx.next)(&drift).expect("the hit's own shape is read");
+        assert_eq!(described.tool, "sense_sound");
+        assert_eq!(described.arguments["action"], json!("describe_sound"));
+        drift.push(json!({
+            "ok": true, "tool": "describe_sound", "path": "/edits/Reel/audio/hit-1.ogg",
+            "measured": { "silent": false, "role": "action_impact",
+                          "roles": { "action_impact": 0.62, "quick_transition": 0.11 } },
+        }));
         let check = (drift_sfx.next)(&drift).expect("the placement is checked");
         assert_eq!(check.tool, "sense_sound");
         assert_eq!(check.arguments["intendedAt"], json!(1.0));
@@ -26381,6 +30386,17 @@ mod tests {
         let add2 = (wrong_sfx.next)(&wrong).expect("the second hit is placed");
         assert_eq!(add2.tool, "sounds_add");
         wrong.push(json!({ "clipId": "clip-2", "file": "/edits/Reel/audio/hit-2.ogg" }));
+        // The shape passes; the check's own verdict is what drops this
+        // one - the wrong-sound refusal is the placement's, not the
+        // shape's.
+        let described2 = (wrong_sfx.next)(&wrong).expect("the second hit's shape is read");
+        assert_eq!(described2.tool, "sense_sound");
+        assert_eq!(described2.arguments["action"], json!("describe_sound"));
+        wrong.push(json!({
+            "ok": true, "tool": "describe_sound", "path": "/edits/Reel/audio/hit-2.ogg",
+            "measured": { "silent": false, "role": "action_impact",
+                          "roles": { "action_impact": 0.58, "quick_transition": 0.13 } },
+        }));
         let check2 = (wrong_sfx.next)(&wrong).expect("the second placement is checked");
         assert_eq!(check2.tool, "sense_sound");
         wrong.push(json!({
@@ -26425,6 +30441,12 @@ mod tests {
         let add3 = (blind_sfx.next)(&blind).expect("the third hit is placed");
         assert_eq!(add3.tool, "sounds_add");
         blind.push(json!({ "clipId": "clip-3", "file": "/edits/Reel/audio/hit-3.ogg" }));
+        // A shape the door cannot answer is not a refusal: the
+        // placement stands on the check, exactly as before.
+        let described3 = (blind_sfx.next)(&blind).expect("the third hit's shape is asked");
+        assert_eq!(described3.tool, "sense_sound");
+        assert_eq!(described3.arguments["action"], json!("describe_sound"));
+        blind.push(json!({ "ok": false, "tool": "describe_sound", "error": "no ears" }));
         let check3 = (blind_sfx.next)(&blind).expect("the third placement is checked");
         assert_eq!(check3.tool, "sense_sound");
         blind.push(json!({ "ok": false, "error": "the sidecar could not decode it" }));
@@ -26522,6 +30544,16 @@ mod tests {
             "sounds_add"
         );
         log.push(json!({ "clipId": "clip-1", "file": "/edits/Reel/audio/hit-1.ogg" }));
+        // The shape passes; the check's wrong-sound verdict is what drops
+        // this hit.
+        let described = (sfx.next)(&log).expect("the first hit's shape is read");
+        assert_eq!(described.tool, "sense_sound");
+        assert_eq!(described.arguments["action"], json!("describe_sound"));
+        log.push(json!({
+            "ok": true, "tool": "describe_sound", "path": "/edits/Reel/audio/hit-1.ogg",
+            "measured": { "silent": false, "role": "action_impact",
+                          "roles": { "action_impact": 0.55, "quick_transition": 0.2 } },
+        }));
         let check = (sfx.next)(&log).expect("the first placement is checked");
         assert_eq!(check.tool, "sense_sound");
         assert_eq!(check.arguments["role"], json!("action_impact"));
@@ -26547,6 +30579,14 @@ mod tests {
             "sounds_add"
         );
         log.push(json!({ "clipId": "clip-2", "file": "/edits/Reel/audio/hit-2.ogg" }));
+        let reshaped = (sfx.next)(&log).expect("the replacement's shape is read");
+        assert_eq!(reshaped.tool, "sense_sound");
+        assert_eq!(reshaped.arguments["action"], json!("describe_sound"));
+        log.push(json!({
+            "ok": true, "tool": "describe_sound", "path": "/edits/Reel/audio/hit-2.ogg",
+            "measured": { "silent": false, "role": "quick_transition",
+                          "roles": { "quick_transition": 0.52, "action_impact": 0.31 } },
+        }));
         let replacement_check = (sfx.next)(&log).expect("the replacement is checked");
         assert_eq!(replacement_check.tool, "sense_sound");
         assert_eq!(
@@ -26665,6 +30705,16 @@ mod tests {
         assert_eq!(place.tool, "sounds_add");
         assert_eq!(place.arguments["id"], json!("hit-1"));
         log.push(json!({ "clipId": "clip-1", "file": "/edits/Reel/audio/hit-1.ogg" }));
+        // The shape is read before the check: a passing one hands the
+        // placement over.
+        let described = (sfx.next)(&log).expect("the hit's own shape is read");
+        assert_eq!(described.tool, "sense_sound");
+        assert_eq!(described.arguments["action"], json!("describe_sound"));
+        log.push(json!({
+            "ok": true, "tool": "describe_sound", "path": "/edits/Reel/audio/hit-1.ogg",
+            "measured": { "silent": false, "role": "action_impact",
+                          "roles": { "action_impact": 0.6, "quick_transition": 0.12 } },
+        }));
         let check = (sfx.next)(&log).expect("the placement is checked");
         assert_eq!(check.tool, "sense_sound");
         log.push(json!({ "ok": true, "issues": [], "measured": { "moveBy": 0.0 } }));
@@ -26684,7 +30734,18 @@ mod tests {
             { "id": "hit-2", "duration": 0.7, "syncAt": 0.1,
               "localPath": "/cache/hit-2.ogg" },
         ] }));
-        let direct = (sfx.next)(&log).expect("the ladder answers alone");
+        // A machine whose CLAP ear cannot hear still measures: the
+        // search's own cached candidates are ranked by their measured
+        // shape for the role, and the best fit is the hit placed.
+        let measured = (sfx.next)(&log).expect("the deaf machine still measures");
+        assert_eq!(measured.tool, "sense_sound");
+        assert_eq!(measured.arguments["action"], json!("rank_sounds"));
+        assert_eq!(measured.arguments["role"], json!("tension_build"));
+        log.push(json!({
+            "ok": true, "tool": "rank_sounds", "role": "tension_build",
+            "candidates": [{ "path": "/cache/hit-2.ogg", "fit": 0.58 }],
+        }));
+        let direct = (sfx.next)(&log).expect("the measured order answers");
         assert_eq!(direct.tool, "sounds_add");
         assert_eq!(direct.arguments["id"], json!("hit-2"));
     }
@@ -26790,6 +30851,19 @@ mod tests {
         log.push(json!({ "tool": "index", "ok": true,
                          "model": { "state": "ready" },
                          "out": "/cache/sound-model-index.json", "count": 2 }));
+        // The design is asked once, on the fresh index, before the first
+        // rank spends it: a design that carries no accents and no
+        // silence changes no peak, and the shopping stands on the ear.
+        let design = (sfx.next)(&log).expect("the design is asked before the rank");
+        assert_eq!(design.tool, "sense_sound_model");
+        assert_eq!(design.arguments["action"], json!("plan"));
+        assert_eq!(
+            design.arguments["index"],
+            json!("/cache/sound-model-index.json")
+        );
+        log.push(json!({ "tool": "plan", "ok": true,
+                         "model": { "state": "ready" },
+                         "accents": [], "silence": [] }));
         let rank = (sfx.next)(&log).expect("the ear is asked to rank");
         assert_eq!(rank.tool, "sense_sound_model");
         assert_eq!(rank.arguments["action"], json!("rank"));
@@ -26813,6 +30887,16 @@ mod tests {
         // it: the peak meets the moment the emphasis measured.
         assert_eq!(place.arguments["start"], json!(0.8));
         log.push(json!({ "clipId": "clip-1", "file": "/edits/Reel/audio/hit-2.ogg" }));
+        // The shape is read before the check: a passing one hands the
+        // placement over.
+        let described = (sfx.next)(&log).expect("the hit's own shape is read");
+        assert_eq!(described.tool, "sense_sound");
+        assert_eq!(described.arguments["action"], json!("describe_sound"));
+        log.push(json!({
+            "ok": true, "tool": "describe_sound", "path": "/edits/Reel/audio/hit-2.ogg",
+            "measured": { "silent": false, "role": "action_impact",
+                          "roles": { "action_impact": 0.6, "quick_transition": 0.12 } },
+        }));
         let check = (sfx.next)(&log).expect("the placement is checked");
         assert_eq!(check.tool, "sense_sound");
         log.push(json!({ "ok": true, "issues": [], "measured": { "moveBy": 0.0 } }));

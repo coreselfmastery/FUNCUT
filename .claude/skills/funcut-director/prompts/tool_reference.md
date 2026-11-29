@@ -33,7 +33,7 @@ rule: surface the pip hint.
 
 `motion_presets` · `motion_inspect {preset|comp, project?, ops?}` ·
 `motion_frame {project, preset|comp, at, ops?, width?}` ·
-`motion_bake {project, preset|comp, ops?, width?, height?, fps?, crf?, encode?, name?}` ·
+`motion_bake {project, preset|comp, ops?, width?, height?, fps?, crf?, encode?, name?, place?, start?, duration?}` (with `place: true` the baked comp lands on the timeline as an editable, comp-linked motion clip through the same `addMotionClip` command the window's Add button takes - `start` and `duration` place it - so the card stays editable and the export finds its bake by the comp's hash; without `place` the bake is yours to import and place) ·
 `captions_animate {project, words, preset?, wordsPerLine?, maxLineSeconds?, gapSeconds?, width?, height?, fps?, plate?, name?}` ·
 `motion_overlay {frames | hash + project, plate, at?, fps?, width?, height?, crf?, out?}` · `motion_reel {project, storyboard, name?, frame?, plan?, crf?}` (a whole storyboard as one reel — scenes carry multi-layer stacks: plates under the comp, `above` overlays over it, each with zoom/pan/offset/scale/fit/blend/opacity/fades and its own start/hold) · `motion_import {action: lottie|gsap, project, file?|timeline?, preset?|comp?|ops?, name?}` (motion made elsewhere: a bodymovin JSON become a comp, or a GSAP-style timeline applied to one; the reply's `notes` name every skip, approximation and clamp — read them to the user)
 
@@ -241,9 +241,10 @@ failure. The generator sets download headless:
 `models_download {kind: "sound", id: "sfx-small"}` — the ids are
 `sound-models`, `sfx-small`, `sfx-large`, `bgm`. The picture reader's
 first-edit set (TransNetV2, Depth Anything, DINOv2, CLIP) downloads the
-same way: `models_download {kind: "picture", id: "picture-models"}` · `magick_status/prepare/search/fetch/add` (shelves:
-`magick` 145k AI pictures **CC BY-NC — never in monetized work**, and
-`openmoji` 4,565 emoji CC-BY 4.0)
+same way: `models_download {kind: "picture", id: "picture-models"}` · `magick_status/prepare/search/fetch/add` (the sticker shelf: **Microsoft
+Fluent Emoji, 1,285 3D PNGs, MIT** — safe in monetized work; `magick_add`
+places one over the picture with full placement: `id, start, duration,
+track?, scale?, offsetX?, offsetY?, rotation?`)
 
 - `openvid_search_batch {queries, …same filters as openvid_search}` runs the
   same search once per entry of `queries` (1–8, two or three words each) in

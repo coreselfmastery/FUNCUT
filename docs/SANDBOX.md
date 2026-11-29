@@ -91,7 +91,7 @@ the voice, reads the delivery, cuts dead air, grades, adds captions,
 shops licensed B-roll, adds music and accents, previews, revises, saves,
 verifies and watches. It returns the edited project path, the terminal
 state, `auto-edit-report.json` and, on success, `auto-edit-receipt.json`.
-It does not export; pass the returned `project` to `export_start`.
+It renders its own export (`export/auto-edit.mp4`) and leaves the editable timeline beside it.
 
 Optional fields:
 

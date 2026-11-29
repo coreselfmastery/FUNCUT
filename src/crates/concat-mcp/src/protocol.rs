@@ -896,7 +896,7 @@ impl Server {
         let context = Context {
             backend,
             cancelled,
-            progress: wants_progress.then_some(&report as &dyn Fn(f64, f64, String)),
+            progress: wants_progress.then_some(&report as &(dyn Fn(f64, f64, String) + Sync)),
         };
         // The safety net first: a tool this server does not serve, or a
         // change a read-only server refuses, is answered before anything

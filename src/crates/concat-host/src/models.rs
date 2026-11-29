@@ -180,7 +180,20 @@ pub fn preference() -> (SourcePreference, String) {
 /// source they came from.
 pub fn sources(file: &str, upstream: &str) -> Vec<String> {
     let (preference, custom_base) = preference();
-    sources_for(file, upstream, preference, &custom_base)
+    sources_for(file, upstream, preference, &custom_base, true)
+}
+
+/// Where to try for a file the release mirror does not carry - the
+/// vision critic's own GGUFs, which are no manifest row: the home that
+/// actually has the file leads the walk, and the mirror stays the last
+/// resort rather than a dropped fallback. The word is the CALLER's
+/// knowledge, never the upstream's shape: a manifest row whose upstream
+/// happens to live on Hugging Face - every whisper model - keeps its
+/// mirror-first walk through [`sources`], or an upstream's shape would
+/// quietly hand the manifest's own mirror duty back to a third party.
+pub fn unmirrored_sources(file: &str, upstream: &str) -> Vec<String> {
+    let (preference, custom_base) = preference();
+    sources_for(file, upstream, preference, &custom_base, false)
 }
 
 fn sources_for(
@@ -188,6 +201,7 @@ fn sources_for(
     upstream: &str,
     preference: SourcePreference,
     custom_base: &str,
+    mirrored: bool,
 ) -> Vec<String> {
     let github = mirror(file);
     let hugging_face = (!HF_REPO.is_empty())
@@ -202,6 +216,12 @@ fn sources_for(
         .filter_map(hf_mirror)
         .collect();
 
+    // The mirror serves the manifest's own families; a file the caller
+    // knows it does not carry (`mirrored: false` - the vision critic's
+    // GGUFs, which are no manifest row) starts at its own home instead:
+    // a guaranteed miss before the source that has the file is a hop
+    // nobody pays for, on every download the run makes.
+    let mirror_carries = mirrored;
     let mut ordered: Vec<String> = Vec::new();
     let mut push = |url: String| {
         if !url.is_empty() && !ordered.contains(&url) {
@@ -214,11 +234,19 @@ fn sources_for(
         SourcePreference::Upstream => push(upstream.to_owned()),
         SourcePreference::Custom => custom.iter().cloned().for_each(&mut push),
     }
-    push(github);
+    if mirror_carries {
+        push(github.clone());
+    }
     hugging_face.iter().cloned().for_each(&mut push);
     push(upstream.to_owned());
     hf_mirrored.iter().cloned().for_each(&mut push);
     custom.iter().cloned().for_each(&mut push);
+    // A file the mirror does not carry still gets it as the last
+    // resort rather than never: dropped fallbacks are a behaviour
+    // change nobody asked for.
+    if !mirror_carries {
+        push(github);
+    }
     ordered
 }
 
@@ -309,12 +337,61 @@ pub fn fetch(
     cancelled: &str,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(u64, u64), String> {
+    fetch_walking(
+        sources(file, upstream),
+        file,
+        partial,
+        estimate,
+        sha256,
+        cancel,
+        cancelled,
+        progress,
+    )
+}
+
+/// The same fetch for a file the release mirror does not carry: the
+/// walk is [`unmirrored_sources`] - the home that has the file first,
+/// the mirror the last resort - and everything else (the supplied
+/// copy, the digest, the resumable partial, the named failure) is the
+/// same machinery. See [`fetch`].
+pub fn fetch_unmirrored(
+    file: &str,
+    upstream: &str,
+    partial: &Path,
+    estimate: u64,
+    sha256: &str,
+    cancel: &AtomicBool,
+    cancelled: &str,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<(u64, u64), String> {
+    fetch_walking(
+        unmirrored_sources(file, upstream),
+        file,
+        partial,
+        estimate,
+        sha256,
+        cancel,
+        cancelled,
+        progress,
+    )
+}
+
+fn fetch_walking(
+    walk: Vec<String>,
+    file: &str,
+    partial: &Path,
+    estimate: u64,
+    sha256: &str,
+    cancel: &AtomicBool,
+    cancelled: &str,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<(u64, u64), String> {
     record_failure(file, None);
     if let Some(chosen) = take_supplied(file) {
         return adopt(&chosen, file, partial, sha256, cancel, cancelled, progress);
     }
     let mut missed: Vec<(String, Missed)> = Vec::new();
-    for url in sources(file, upstream) {
+    for url in walk {
         match attempt(&url, partial, estimate, cancel, cancelled, progress) {
             Ok(totals) => {
                 if let Err(error) = verify(partial, sha256) {
@@ -709,6 +786,7 @@ mod tests {
             "https://elsewhere.example/model.onnx",
             SourcePreference::Auto,
             "",
+            true,
         );
         assert_eq!(
             list[0],
@@ -724,19 +802,48 @@ mod tests {
 
     #[test]
     fn a_hugging_face_upstream_is_also_offered_through_hf_mirror() {
+        // A manifest row whose upstream IS its Hugging Face home - every
+        // whisper model - keeps its mirror-first walk: the mirror's
+        // duty to the manifest never bends to the upstream's shape, or
+        // the heuristic would quietly hand it back to a third party.
+        // The hf-mirror still follows, and still leads when the
+        // preference asks for it.
         let upstream = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin";
-        let list = sources_for("ggml-tiny.bin", upstream, SourcePreference::Auto, "");
+        let list = sources_for("ggml-tiny.bin", upstream, SourcePreference::Auto, "", true);
         assert_eq!(list.len(), 3);
+        assert_eq!(
+            list[0],
+            format!("https://github.com/{REPO}/releases/download/{RELEASE}/ggml-tiny.bin"),
+            "the manifest row's mirror leads, whatever its upstream's shape"
+        );
         assert_eq!(list[1], upstream);
         assert_eq!(
             list[2],
             "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"
         );
-        // and first, when that is the preference
-        let list = sources_for("ggml-tiny.bin", upstream, SourcePreference::HfMirror, "");
+        // and the hf-mirror first, when that is the preference
+        let list = sources_for(
+            "ggml-tiny.bin",
+            upstream,
+            SourcePreference::HfMirror,
+            "",
+            true,
+        );
         assert!(list[0].starts_with("https://hf-mirror.com/"));
         assert_eq!(list.len(), 3);
         assert_eq!(hf_mirror("https://github.com/x/y"), None);
+    }
+
+    #[test]
+    fn the_vision_critic_s_own_files_walk_straight_to_their_home() {
+        // The critic's GGUFs are not manifest rows - the caller says so
+        // with `mirrored: false`: no mirror hop leads their walk, or
+        // every download of the half-gigabyte pair pays a 404 before
+        // the bytes it actually wanted.
+        let upstream = "https://huggingface.co/yyy/SmolVLM2/resolve/main/model-q8.gguf";
+        let list = sources_for("model-q8.gguf", upstream, SourcePreference::Auto, "", false);
+        assert_eq!(list[0], upstream, "the file's own home leads");
+        assert!(list.last().is_some_and(|url| url.contains("github.com")));
     }
 
     #[test]
@@ -746,6 +853,7 @@ mod tests {
             "https://elsewhere.example/model.onnx",
             SourcePreference::Custom,
             "https://models.example/concat",
+            true,
         );
         assert_eq!(list[0], "https://models.example/concat/model.onnx");
         assert_eq!(list.len(), 3);
@@ -754,11 +862,18 @@ mod tests {
             "https://elsewhere.example/model.onnx",
             SourcePreference::Upstream,
             "https://models.example/concat",
+            true,
         );
         assert_eq!(list[0], "https://elsewhere.example/model.onnx");
         assert_eq!(list[2], "https://models.example/concat/model.onnx");
         // a custom preference with no base is a plain automatic
-        let list = sources_for("m", "https://u.example/m", SourcePreference::Custom, "");
+        let list = sources_for(
+            "m",
+            "https://u.example/m",
+            SourcePreference::Custom,
+            "",
+            true,
+        );
         assert_eq!(list.len(), 2);
     }
 

@@ -3,6 +3,59 @@
 Legend: each unit is a coherent implementation with tests, committed and
 pushed separately. Status: done / in-progress / planned / dropped(why).
 
+## Addendum — 2026-11-29, the corners pass
+
+The audits the user asked for kept coming - UI/UX, the export
+pipeline, the persistence system - and their smallest-biggest fixes
+landed with the same discipline: the title bar's status is localized
+(26 keys, the last hard-coded English in the chrome), zoom-to-fit and
+Escape-deselect are rebindable actions with View-menu rows, the
+desktop timeline carries the empty-lanes hint the phone always had,
+fg-dim passes AA on both themes, and the export sheet pre-flights the
+media before the render slot is paid for. The window's autosave gained
+the floor the audit asked for: a burst that never pauses now reaches
+disk within ten seconds of the last write, whatever the debounce
+says, and a native crash costs seconds instead of the sitting. A
+fresh project's manifest is written atomically the way every save is
+- a crash mid-create leaves no manifest or a whole one, never a
+project born broken. The pane's own tests are CI's (the window crate
+outgrows this box); the host's 226 run green here.
+
+## Addendum — 2026-11-29, the seventy-six asked (PR #250's branch)
+
+Branch `forge/all-signals-wired-2026-11-28`, continuing the spine's own
+work: the script-voice gate now rides only the stage that speaks (a
+narrated run's skip is not a failed stage); the four index-written
+tests walk by stage name; the preflight queues the speaking voice's own
+model for a script-only run; and the button asks all seventy-six
+readings - the nine the material used to reason away are spent with the
+decisions they earn (the spoken take scored and sealed, the diagnosis
+ordering its own explicit clean, the kept bed identified for provenance
+and its bar grid the trim's landing surface, the off-target export
+normalised into the platform master the stage then proves, the imported
+accent described before its placement is paid for, the cached
+candidates ranked by measured shape where the CLAP ear cannot hear, and
+the sound model's per-moment design asked before the first rank). The
+licence gate the generate row documents is armed by the call as well as
+the brief; the receipt vouches for the sealed voice and records the
+bed's measured descriptor; the forge pane's script-only handover tells
+the Director the truth about a sibling with no narration, its retry
+keeps a spoken sibling, and the counts every guarded document states
+are the tree's own again (twenty-two stages, thirty phases, eighty-three
+family readings). The spine tests are CI's, as always on this box; the
+Python gates (coverage `--require-button`, matrix, models) run green
+locally. The audit's own second pass found three defects in the new
+code before CI could - the design merge's shadowed `peaks` (a compile
+error), the export machine's missing terminal advance (a derive that
+never answered None), and the `#[test]` attributes the new
+insertions had borrowed - all fixed with the music stage's
+structure/energy regression added. The AI path's gates hardened the
+same day: the handover refuses a dead transport, a read-only editor
+and an unserved surface before the sibling is paid for; the phase
+receipt matches whole words with tool-and-phrase evidence only; a
+tail-wide phase gap names the stale-skill remedy; and failed or
+cancelled Director runs write the report beside the edit.
+
 ## Addendum — 2026-11-27, the all-signals pass (PR #246)
 
 Branch `audit/all-signals-2026-11-27`, one unit per commit, every
@@ -108,9 +161,9 @@ sound and picture sets - resumable, digest-pinned, cancellable, into
 the same `vlm/models/<profile>` folder the setup call reads, so
 `local_vlm setup` only starts the server; the live-follow refresh
 retains the selection's hold on the clips the refreshed document still
-carries. The Director's twenty-five phases are now a receipt the pane
+carries. The Director's thirty phases are now a receipt the pane
 keeps and the acceptance gates (a phase the run's own output never
-named refuses the receipt; the fixed spine's nineteen stages skip the
+named refuses the receipt; the fixed spine's twenty-two stages skip the
 gate with their own reason). Still open: the ~4,256-line translation
 backlog the locales gate does not fail on stands.
 # IMPLEMENTATION_LEDGER.md — what is done, what is next

@@ -152,7 +152,15 @@ impl Api {
         };
         let cancel = Arc::new(AtomicBool::new(false));
         self.book.start(
-            JobStatus::running(&started.job, &started.path, &started.output),
+            // The analysis's own name is its kind: the word a by-path
+            // ask can pick this job by, among the others a whole run
+            // starts on the same file.
+            JobStatus::running_as(
+                &started.job,
+                &started.path,
+                &started.output,
+                script.trim_end_matches(".py"),
+            ),
             Arc::clone(&cancel),
             crate::job::Side::Own,
         );

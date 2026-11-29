@@ -495,8 +495,9 @@ pub enum Request {
         source: Option<String>,
     },
 
-    /// Searches the background-music library - 1,191 whole CC0 tracks
-    /// across both shelves, with titles, artists, categories and lengths -
+    /// Searches the background-music library - 1,191 whole tracks across
+    /// both shelves (FreePD CC0; the Lo-Fi shelf is MobyGratis,
+    /// non-commercial), with titles, artists, categories and lengths -
     /// and returns the best matches with everything a caller needs to pick
     /// one without hearing it: the artist, the grouping, the seconds, the
     /// fetch cost in bytes, whether it is already on this machine. Every
@@ -778,6 +779,15 @@ pub enum Request {
         /// running one first, else the last one that finished.
         #[serde(default)]
         path: Option<String>,
+        // The transcript ask: `transcript: true` answers the path's own
+        // transcribe job, not its newest job of any kind - a whole run
+        // measures the repair, the signals and the silence on the same
+        // take after it transcribed, and the words a verify compares are
+        // the transcriber's own. The doc line is the schema's, and the
+        // surface's budget pays for it: keep it terse.
+        /// The path's own transcript, not its newest job of any kind.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        transcript: bool,
     },
 
     /// Composites the true frame at one instant. Written as a PNG to
@@ -1761,6 +1771,10 @@ pub struct JobStatus {
     /// Why it failed, or that it was cancelled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<ApiError>,
+    /// What the job is, for an ask that picks by kind: "export",
+    /// "transcribe", "tts", "models", or the analysis's own name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 impl JobStatus {
@@ -1778,7 +1792,19 @@ impl JobStatus {
             width: None,
             height: None,
             error: None,
+            kind: None,
         }
+    }
+
+    /// A job that has just begun, saying what it is: `kind` is the word
+    /// [`Request::ExportStatus`](crate::Request::ExportStatus) picks a
+    /// path's job by, because a whole run starts more than one job on
+    /// the same file and "the newest" is not always the one being asked
+    /// for.
+    pub fn running_as(job: &str, path: &str, output: &str, kind: &str) -> JobStatus {
+        let mut status = JobStatus::running(job, path, output);
+        status.kind = Some(kind.to_owned());
+        status
     }
 }
 

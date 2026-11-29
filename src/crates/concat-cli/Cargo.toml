@@ -24,6 +24,9 @@ serde_json.workspace = true
 # packages and runs their probes.
 concat-effects.workspace = true
 concat-host.workspace = true
+# `auto-edit`: the window's one-click spine as one command - the tool
+# the MCP server serves, driven over the headless backend.
+concat-mcp.workspace = true
 clap.workspace = true
 
 [features]

@@ -88,6 +88,13 @@ pub struct BackendToolCaller<'a> {
     /// export's wait, an analysis - gives up at its next look, the same
     /// look a protocol cancellation would make it take.
     cancelled: &'a AtomicBool,
+    /// The caller's own progress reporter, when it asked for one: the
+    /// long tools a run waits behind - an export's render, an analysis
+    /// with stages - report through it, and a caller watching the run
+    /// from a terminal reads the same percent the window's own bar
+    /// shows. The runner's own events are the stage-level truth; this
+    /// is the within-tool one, and neither replaces the other.
+    progress: Option<&'a (dyn Fn(f64, f64, String) + Sync)>,
 }
 
 impl<'a> BackendToolCaller<'a> {
@@ -101,19 +108,33 @@ impl<'a> BackendToolCaller<'a> {
             toolbox,
             backend,
             cancelled,
+            progress: None,
         }
+    }
+
+    /// The caller's own reporter, riding every tool call the runner
+    /// makes through this adapter: the export's percent lines, an
+    /// analysis's stage lines, said where the caller asked for them.
+    pub fn with_progress(
+        mut self,
+        progress: Option<&'a (dyn Fn(f64, f64, String) + Sync)>,
+    ) -> BackendToolCaller<'a> {
+        self.progress = progress;
+        self
     }
 }
 
 impl ToolCaller for BackendToolCaller<'_> {
     fn call(&mut self, call: &ToolCall) -> Result<Value, ToolError> {
         // The same context a tools/call builds: the backend, the cancel
-        // flag, and no progress reporter - the runner's own events are
-        // the progress this run reports.
+        // flag, and the caller's own progress reporter when it asked for
+        // one - the runner's own events are the stage-level progress
+        // this run reports, the tool's own percent lines are the detail
+        // inside it.
         let context = Context {
             backend: &mut *self.backend,
             cancelled: self.cancelled,
-            progress: None,
+            progress: self.progress,
         };
         match self
             .toolbox

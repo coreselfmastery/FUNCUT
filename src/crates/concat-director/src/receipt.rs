@@ -528,6 +528,54 @@ pub fn provenance_of(observed: &[(ToolCall, Value)]) -> Vec<AssetRecord> {
                 url: None,
                 commercial_ok: Some(true),
             }),
+            // The voice the run itself spoke, sealed with its own
+            // provenance record: the sha256 the seal pinned to the
+            // finished take, the licence the policy spelled, and a
+            // commercial verdict the licence's own words decide. The
+            // seal is the one asset whose rights the RUN authored, and
+            // the receipt is where it vouches for its own work.
+            "sense_captions"
+                if text(&call.arguments, "action").as_deref() == Some("seal_voice") =>
+            {
+                let sha = text(reply, "sha256");
+                let license = reply
+                    .get("policy")
+                    .and_then(|policy| text(policy, "license"));
+                let commercial_ok = match license.as_deref() {
+                    Some(word) if word.contains("Apache") => Some(true),
+                    Some(word) if word.contains("NC") || word.contains("NonCommercial") => {
+                        Some(false)
+                    }
+                    Some(_) => None,
+                    None => None,
+                };
+                Some(AssetRecord {
+                    provider: "voice".to_owned(),
+                    id: sha.clone().unwrap_or_default(),
+                    license,
+                    author: None,
+                    url: None,
+                    commercial_ok,
+                })
+            }
+            // The kept bed's own measured descriptor: an offline
+            // fingerprint - tempo, key, mood tags, the query the
+            // library itself would answer - recorded as what the mix
+            // actually carries. It is NOT a licence: the row stands
+            // beside the shelf's own licensed record, the measurement
+            // under the claim.
+            "sense_audio_repair"
+                if text(&call.arguments, "action").as_deref() == Some("identify_music") =>
+            {
+                Some(AssetRecord {
+                    provider: "music-measured".to_owned(),
+                    id: text(reply, "libraryQuery").unwrap_or_default(),
+                    license: None,
+                    author: None,
+                    url: None,
+                    commercial_ok: None,
+                })
+            }
             _ => None,
         };
         if let Some(record) = record
@@ -565,6 +613,14 @@ pub struct AcceptanceReceipt {
     /// from.
     #[serde(default)]
     pub assets: Vec<AssetRecord>,
+    /// Where the run's rendered file landed, when one did: the file the
+    /// export job actually wrote, as the wait that settled it named it.
+    /// Distinct from `export`, which is the program's own deliverable -
+    /// "timeline" when the editable project is the thing that ships -
+    /// so a receipt reader who wants the MP4 to play finds it here
+    /// instead of parsing stage evidence for the path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rendered_export: Option<String>,
     /// The standing the gates earn.
     pub verdict: Verdict,
 }
@@ -620,6 +676,7 @@ impl AcceptanceReceipt {
             gates,
             warnings,
             assets: Vec::new(),
+            rendered_export: None,
             verdict,
         }
     }
@@ -639,6 +696,15 @@ impl AcceptanceReceipt {
     /// The receipt with the run's asset provenance attached.
     pub fn with_assets(mut self, assets: Vec<AssetRecord>) -> AcceptanceReceipt {
         self.assets = assets;
+        self
+    }
+
+    /// The receipt with the rendered file the run shipped attached, when
+    /// it shipped one: the builder form of the field the runner derives
+    /// from the evidence, so a receipt built by hand stays honest by
+    /// carrying nothing it cannot prove.
+    pub fn with_rendered_export(mut self, rendered: Option<String>) -> AcceptanceReceipt {
+        self.rendered_export = rendered;
         self
     }
 
@@ -1634,7 +1700,7 @@ pub fn derive_gates_with_stages(
                         _ => merged.push((from, to)),
                     }
                 }
-                if merged.is_empty() {
+                if merged.is_empty() && measured > 0 {
                     (
                         GateStatus::Pass,
                         format!(
@@ -1642,6 +1708,22 @@ pub fn derive_gates_with_stages(
                              ({measured} voiceover span(s) measured)"
                         ),
                         true,
+                    )
+                } else if measured == 0 {
+                    // Nothing was measured: every `expectedTakes` row was
+                    // malformed, or the array came in empty. A pass with
+                    // "(0 spans measured)" is a gate that waved itself
+                    // through - the comparison never ran, and the honest
+                    // answer for a comparison that never ran is Skipped,
+                    // not Pass. (The spine's own rows are always well
+                    // formed; this is the door a foreign program's rows
+                    // keep shut.)
+                    (
+                        GateStatus::Skipped,
+                        "the words gate measured nothing: every expected \
+                         voiceover span was unreadable"
+                            .to_owned(),
+                        false,
                     )
                 } else {
                     (
@@ -2359,6 +2441,128 @@ mod tests {
                 .map(|gate| gate.status),
             Some(GateStatus::Pass)
         );
+    }
+
+    /// The seal a spoken run writes is the one asset whose rights the
+    /// run itself authored: the receipt vouches for the voice it
+    /// synthesised - the sha256 the seal pinned, the licence the policy
+    /// spelled, and the commercial verdict that licence's own words
+    /// decide.
+    #[test]
+    fn the_sealed_voice_is_an_asset_the_run_vouches_for() {
+        let observed = vec![(
+            ToolCall {
+                tool: "sense_captions".to_owned(),
+                arguments: json!({
+                    "action": "seal_voice",
+                    "audio": "/edits/Reel/audio/speech-x.wav",
+                    "policy": {
+                        "allowedUses": ["editing in this project"],
+                        "license": "Apache-2.0 (Kokoro TTS)",
+                        "syntheticVoiceDisclosure": true,
+                    },
+                }),
+            },
+            json!({
+                "tool": "seal_voice",
+                "sealed": true,
+                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "bytes": 12345,
+                "policy": {
+                    "allowedUses": ["editing in this project"],
+                    "license": "Apache-2.0 (Kokoro TTS)",
+                    "syntheticVoiceDisclosure": true,
+                },
+            }),
+        )];
+        let assets = provenance_of(&observed);
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0].provider, "voice");
+        assert_eq!(
+            assets[0].id,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            assets[0].license.as_deref(),
+            Some("Apache-2.0 (Kokoro TTS)")
+        );
+        assert_eq!(assets[0].commercial_ok, Some(true));
+    }
+
+    /// A digest proves which bytes were sealed; it does not grant rights.
+    /// Unknown, defaulted, or absent policy terms must remain unknown in
+    /// the receipt so the publishing gate cannot mistake integrity for
+    /// commercial permission.
+    #[test]
+    fn an_unknown_or_missing_voice_license_is_not_commercial_permission() {
+        let policies = [
+            Some(json!({ "license": "unspecified" })),
+            Some(json!({ "license": "MPL-2.0" })),
+            None,
+        ];
+        for policy in policies {
+            let mut reply = json!({
+                "tool": "seal_voice",
+                "sealed": true,
+                "sha256": "0123456789abcdef",
+                "bytes": 12345,
+            });
+            if let Some(policy) = policy {
+                reply["policy"] = policy;
+            }
+            let observed = vec![(
+                ToolCall {
+                    tool: "sense_captions".to_owned(),
+                    arguments: json!({
+                        "action": "seal_voice",
+                        "audio": "/edits/Reel/audio/speech-x.wav",
+                    }),
+                },
+                reply,
+            )];
+            let assets = provenance_of(&observed);
+            assert_eq!(assets.len(), 1);
+            assert_eq!(assets[0].provider, "voice");
+            assert_eq!(assets[0].commercial_ok, None);
+            let receipt = AcceptanceReceipt::new(
+                "/edits/Reel",
+                "/edits/Reel/export/reel.mp4",
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            )
+            .with_assets(assets);
+            assert_eq!(receipt.unlicensed().len(), 1);
+        }
+    }
+
+    /// The kept bed's measured descriptor is the measurement under the
+    /// shelf's claim: an offline fingerprint recorded as what the mix
+    /// actually carries, never mistaken for a licence.
+    #[test]
+    fn the_bed_s_measured_descriptor_is_recorded_without_inventing_a_licence() {
+        let observed = vec![(
+            ToolCall {
+                tool: "sense_audio_repair".to_owned(),
+                arguments: json!({
+                    "action": "identify_music",
+                    "audio": "/edits/Reel/bgm/freepd-abc123.mp3",
+                }),
+            },
+            json!({
+                "tool": "identify_music",
+                "tempo": { "bpm": 96, "strength": 0.7 },
+                "key": { "tonic": "C", "mode": "minor", "confidence": 0.6 },
+                "moodTags": ["moody", "cinematic"],
+                "libraryQuery": "96 bpm C minor moody cinematic",
+            }),
+        )];
+        let assets = provenance_of(&observed);
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0].provider, "music-measured");
+        assert_eq!(assets[0].id, "96 bpm C minor moody cinematic");
+        assert_eq!(assets[0].license, None);
+        assert_eq!(assets[0].commercial_ok, None);
     }
 
     #[test]

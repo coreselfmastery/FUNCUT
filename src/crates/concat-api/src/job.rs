@@ -226,6 +226,34 @@ impl Book {
             })
     }
 
+    /// The path's newest transcript, running or last finished: the job
+    /// [`Request::ExportStatus`](crate::Request::ExportStatus) asks for
+    /// with `transcript`, because a whole run starts more than one job
+    /// on the same take - the transcribe, then the repair, the signals,
+    /// the silence - and [`Book::status_for_path`] answers the newest
+    /// of them, which is not the words. A verify's expected side is
+    /// the transcriber's own job, whatever ran on the file after it;
+    /// the same running-before-finished and mint-order rules decide
+    /// between two transcripts of one file.
+    pub(crate) fn transcript_for_path(&self, path: &str) -> Option<JobStatus> {
+        let inner = self.inner();
+        let is_transcript = |status: &JobStatus| status.kind.as_deref() == Some("transcribe");
+        inner
+            .states
+            .values()
+            .filter(|status| status.path == path && is_transcript(status))
+            .max_by(|a, b| minted(&a.job).cmp(&minted(&b.job)))
+            .cloned()
+            .or_else(|| {
+                inner
+                    .finished
+                    .iter()
+                    .rev()
+                    .find(|status| status.path == path && is_transcript(status))
+                    .cloned()
+            })
+    }
+
     /// Raises one running job's stop flag: how `export.cancel` stops an
     /// analysis or a voice at its next frame. False when the job is not
     /// running.
@@ -321,7 +349,7 @@ mod tests {
     fn the_first_transcript_job_survives_a_full_auto_edit_fan() {
         let book = Book::default();
         book.start(
-            JobStatus::running("j1", "/take.wav", "/transcript.json"),
+            JobStatus::running_as("j1", "/take.wav", "/transcript.json", "transcribe"),
             Arc::new(AtomicBool::new(false)),
             Side::Own,
         );
@@ -337,7 +365,7 @@ mod tests {
             let job = format!("j{index}");
             let path = format!("/analysis/{index}.json");
             book.start(
-                JobStatus::running(&job, &path, "/result.json"),
+                JobStatus::running_as(&job, &path, "/result.json", "analyze_silence"),
                 Arc::new(AtomicBool::new(false)),
                 Side::Own,
             );
@@ -352,6 +380,64 @@ mod tests {
             book.status_for_path("/take.wav").map(|status| status.job),
             Some("j1".to_owned()),
             "the transcript must remain addressable until the edit's final verification",
+        );
+    }
+
+    /// The shape a whole run actually makes: the take is transcribed, and
+    /// then the SAME file is measured again - the repair, the signals,
+    /// the silence - so the newest job on the path is not the words. The
+    /// verify asks for the transcript by name, and the later
+    /// measurements must not stand in for it.
+    #[test]
+    fn a_later_analysis_on_the_same_take_does_not_shadow_its_transcript() {
+        let book = Book::default();
+        book.start(
+            JobStatus::running_as("j1", "/take.wav", "/transcript.json", "transcribe"),
+            Arc::new(AtomicBool::new(false)),
+            Side::Own,
+        );
+        book.record(&Event::AnalysisDone {
+            job: "j1".to_owned(),
+            path: "/take.wav".to_owned(),
+            output: "{\"segments\":[{\"words\":[{\"text\":\"the\",\"start\":0.0,\"end\":0.2}]}]}"
+                .to_owned(),
+        });
+        book.start(
+            JobStatus::running_as("j2", "/take.wav", "/silence.json", "analyze_silence"),
+            Arc::new(AtomicBool::new(false)),
+            Side::Own,
+        );
+        book.record(&Event::AnalysisDone {
+            job: "j2".to_owned(),
+            path: "/take.wav".to_owned(),
+            output: "{\"spans\":[{\"start\":1.0,\"end\":2.0}]}".to_owned(),
+        });
+        // The plain by-path ask still answers the newest job of any
+        // kind - that is what `analysis_wait`'s waits ride on.
+        assert_eq!(
+            book.status_for_path("/take.wav").map(|status| status.job),
+            Some("j2".to_owned()),
+        );
+        // The transcript ask answers the words, and says what it found.
+        let transcript = book
+            .transcript_for_path("/take.wav")
+            .expect("the transcript is still there");
+        assert_eq!(transcript.job, "j1");
+        assert!(transcript.output.contains("\"words\""));
+        // A path no transcribe job ever ran on has no transcript to
+        // answer with.
+        assert!(book.transcript_for_path("/silence-only.wav").is_none());
+        // A RUNNING transcribe of the same file beats the finished one:
+        // the newer words are the better words.
+        book.start(
+            JobStatus::running_as("j3", "/take.wav", "/transcript-2.json", "transcribe"),
+            Arc::new(AtomicBool::new(false)),
+            Side::Own,
+        );
+        assert_eq!(
+            book.transcript_for_path("/take.wav")
+                .map(|status| status.job),
+            Some("j3".to_owned()),
         );
     }
 

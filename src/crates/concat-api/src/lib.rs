@@ -541,6 +541,23 @@ impl Api {
         })
     }
 
+    /// [`Request::ExportStatus`] by what the job was started on, asking
+    /// for the transcript rather than the newest job of any kind: a
+    /// whole run measures more than words on one take, and the words a
+    /// verify compares are the transcriber's own.
+    pub fn transcript_status_for_path(&mut self, path: &str) -> Result<JobStatus, ApiError> {
+        self.jobs.reap(&self.book);
+        self.book.transcript_for_path(path).ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::NotFound,
+                format!(
+                    "no transcript of {path}: no transcribe job ever ran on it, \
+                     or it ended long ago"
+                ),
+            )
+        })
+    }
+
     /// The export slot, for an embedder that shares it with a window.
     pub fn exporter(&self) -> Exporter {
         self.exporter.clone()
@@ -892,10 +909,20 @@ impl Api {
                 self.cancel(&job)?;
                 Ok(Reply::Done(Done {}))
             }
-            Request::ExportStatus { job, path } => {
+            Request::ExportStatus {
+                job,
+                path,
+                transcript,
+            } => {
                 let status = match (&job, &path) {
                     (Some(job), _) => self.job_status(job)?,
-                    (None, Some(path)) => self.job_status_for_path(path)?,
+                    (None, Some(path)) => {
+                        if transcript {
+                            self.transcript_status_for_path(path)?
+                        } else {
+                            self.job_status_for_path(path)?
+                        }
+                    }
                     (None, None) => {
                         return Err(ApiError::invalid(
                             "export.status names a job or a path: one of the two",
@@ -2935,7 +2962,7 @@ impl Api {
             output: spec.output.clone(),
         };
         self.book.start(
-            JobStatus::running(&started.job, &started.path, &started.output),
+            JobStatus::running_as(&started.job, &started.path, &started.output, "export"),
             slot.cancel_handle(),
             job::Side::Export,
         );
@@ -4547,6 +4574,7 @@ mod tests {
         let status = match ok(api.dispatch(Request::ExportStatus {
             job: Some("j1".to_owned()),
             path: None,
+            transcript: false,
         })) {
             Reply::Job(status) => status,
             _ => panic!("not a job's status"),
@@ -4560,6 +4588,7 @@ mod tests {
         let unknown = err(api.dispatch(Request::ExportStatus {
             job: Some("j9".to_owned()),
             path: None,
+            transcript: false,
         }));
         assert_eq!(unknown.code, ErrorCode::NotFound);
         // Asked by what it was started on - the project folder - the same
@@ -4567,6 +4596,7 @@ mod tests {
         let by_path = match ok(api.dispatch(Request::ExportStatus {
             job: None,
             path: Some(path.clone()),
+            transcript: false,
         })) {
             Reply::Job(status) => status,
             _ => panic!("not a job's status"),
@@ -4576,13 +4606,25 @@ mod tests {
         let no_path = err(api.dispatch(Request::ExportStatus {
             job: None,
             path: Some("/nowhere/at/all".to_owned()),
+            transcript: false,
         }));
         assert_eq!(no_path.code, ErrorCode::NotFound);
         let nameless = err(api.dispatch(Request::ExportStatus {
             job: None,
             path: None,
+            transcript: false,
         }));
         assert_eq!(nameless.code, ErrorCode::Invalid);
+        // The transcript ask by path: an export is not a transcript, and a
+        // path whose only job was the export has no words to answer with -
+        // the same refusal a take's later measurements meet when they
+        // stand where its transcription should be.
+        let no_transcript = err(api.dispatch(Request::ExportStatus {
+            job: None,
+            path: Some(path.clone()),
+            transcript: true,
+        }));
+        assert_eq!(no_transcript.code, ErrorCode::NotFound);
         assert_eq!(api.stopper().cancel_all(), 0, "nothing left to stop");
     }
 

@@ -200,7 +200,7 @@ retention findings and rotates shot scale, entrance and B-roll category
 so no two neighbours repeat.
 
 Progress is read from the harness's own output. Each line that names one
-of the skill's twenty-five phase headings (1 through 25) moves the pane's
+of the skill's thirty phase headings (1 through 30) moves the pane's
 stage and bar to that phase - and only forward; a
 line that names no phase moves nothing, so the bar cannot show work the
 Director has not reached. The stop button kills the harness at
@@ -219,7 +219,7 @@ once.
 | The editor's MCP surface serves the run's tools | `CONCAT_MCP_ALLOW` (the default 109-tool director surface already does) |
 
 If one is missing the button **says which**, and the run falls back to the
-deterministic spine - the same nineteen-stage program a handed-over run's
+deterministic spine - the same twenty-two-stage program a handed-over run's
 measurements stand on, run unattended: repair, transcribe, voice signals,
 the understand reads (music, discourse, emotion), the plan and its
 validation, the tighten and the grade, licensed live-stock B-roll

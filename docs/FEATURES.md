@@ -28,7 +28,7 @@ composited, CapCut-class video editor for Linux) tuned for small machines,
 plus an agent stack bolted onto it — a built-in MCP server with **117 tools**,
 an analysis/sense layer, an emotion-driven edit pipeline with a brand kit, a
 motion-graphics engine with its own sidecar, and two Claude skills (a director
-that runs a 25-phase measured pipeline, and maestro, a vendored design and
+that runs a 30-phase measured pipeline, and maestro, a vendored design and
 film judgment library) — all drivable from a Forge page inside the editor
 with one click.
 
@@ -350,13 +350,15 @@ Nothing here is bundled whole; indexes download once, media arrives per pick.
 ## The director skill (the AI's brain)
 
 `.claude/skills/funcut-director/` — how an agent directs a whole video
-instead of randomly calling tools. **Twenty-five phases, numbered 1–25**:
+instead of randomly calling tools. **Thirty phases, numbered 1–30**:
 
 1. **Creative direction** — `creative_brief` before any cutting tool.
 2. **Understand the material** — TTS delivery, transcription, silence,
    scenes, beats and `suggest_cuts` when the Python extras are absent.
-3. **Emotion** — `emotion {action:"extract"}`; a flat script is fixed first.
-4. **Voice signals** — `voice_signals`: the 14 families and 71 readings.
+3. **Read what the voiceover feels** — `emotion {action:"extract"}`; a
+   flat script is fixed first.
+4. **Read what the voiceover is** — the acoustic score: voice quality,
+   prosody, repair diagnosis, the sound and picture doors.
 5. **Story map and shot budget** — sections, beats, seconds and shot count.
 6. **Scene, beat and transition map** — measured boundaries and the change
    each transition carries.
@@ -368,23 +370,33 @@ instead of randomly calling tools. **Twenty-five phases, numbered 1–25**:
 11. **Motion design code** — each section's motion decision, written down.
 12. **Geneva deep design** — the comp graph, slots, timing, frame proof and
     bake plan, not a stock preset.
-13. **Gather** — batched stock/library searches and contact sheets.
-14. **Stock review and continuity** — gate every candidate and fix flags.
-15. **Place** — atomic `edit_apply` batches, J-cut lead, motion, SFX, duck.
-16. **Motion build** — inspect → ops → frames → bake → overlay.
-17. **Caption choreography** — measured words, 2–4 per line, kinetic where
+13. **Local footage mining** — the project's own bin is the first shelf:
+    the user's bytes before any network.
+14. **Gather** — batched stock/library searches and contact sheets.
+15. **Stock review, gate and continuity** — gate every candidate and fix flags.
+16. **Place** — atomic `edit_apply` batches, J-cut lead, motion, SFX, duck.
+17. **Motion design** — inspect → ops → frames → bake → overlay.
+18. **Caption choreography** — measured words, 2–4 per line, kinetic where
     the beat earns it.
-18. **Sound design** — BGM gate, duck per act, SFX on emphasis peaks.
-19. **Grade** — one look per video.
-20. **Grade proof** — A/B frames at 25% and 75% of runtime.
-21. **Watch the whole cut** — `watch_render` → `craft_critique` → revise.
-22. **Independent critique and revision** — a fresh-context critic, then one
+19. **Sound design** — BGM gate, duck per act, SFX on emphasis peaks.
+20. **Grade** — one look per video.
+21. **Grade proof** — A/B frames at 25% and 75% of runtime.
+22. **Watch the whole cut** — `watch_render` → `craft_critique` → revise.
+23. **Independent critique and revision** — a fresh-context critic, then one
     high-leverage fix and a full re-watch.
-23. **Save and hand off the timeline** — no forced export.
-24. **Final timeline acceptance** — timeline, story, visual and collision
+24. **The hook bake-off** — the first three seconds earn the rest: multiple
+    hook cuts measured against each other.
+25. **The loudness master** — the platform target measured, not wished.
+26. **Save and hand off the timeline** — the editable deliverable, no forced
+    export.
+27. **Final timeline acceptance** — timeline, story, visual and collision
     gates, plus customization readiness.
-25. **Delivery** — honest receipt, measured score, licence provenance and a
-    timeline the user can edit.
+28. **Delivery, customization and the wow bar** — the honest receipt, the
+    measured score, the timeline the user can edit.
+29. **The cover and thumbnail pack** — the strongest measured moment at the
+    frame the project ships.
+30. **The rights and provenance record** — every asset's licence named, the
+    synthesised voice sealed, the bed's descriptor recorded.
 
 Backed by **14 hard floors** (motion is the driver, transition mechanics,
 pacing bands by words-per-minute, variety laws, motion on every element,

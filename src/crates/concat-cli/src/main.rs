@@ -121,6 +121,57 @@ enum Command {
         path: PathBuf,
     },
 
+    /// Run the one-click AUTO EDIT spine - the window's button as one
+    /// command: the 22-stage program over a narration project (or a
+    /// script the run speaks itself), editing a sibling copy by default,
+    /// leaving an editable timeline, the stage receipt and report, and
+    /// the MP4 the run renders. Prints the run's JSON reply on stdout and
+    /// its stage lines on stderr; a failed or cancelled run exits
+    /// non-zero, with its reply still printed for the caller to read.
+    /// Ctrl-C kills the process where it stands (there is no cooperative
+    /// cancellation to wait for): the source project is never touched -
+    /// the edit lands on the sibling - and a re-run of the same command
+    /// starts a fresh sibling and re-runs every stage, without placing a
+    /// second copy of any edit the durable idempotency ledger already
+    /// answered for; with `--no-copy` the same project is re-edited the
+    /// same way, edits already on the timeline never duplicated.
+    AutoEdit {
+        /// The project folder: narration audio inside it, or none when a
+        /// script is given for the run to speak.
+        path: PathBuf,
+        /// The authoritative wording. Spoken by the run itself when the
+        /// project carries no narration; aligned against when it does.
+        #[arg(long)]
+        script: Option<String>,
+        /// The live stock shelf the B-roll shops.
+        #[arg(long, default_value = "pexels", value_parser = ["pexels", "pixabay"])]
+        stock_provider: String,
+        /// Edit the project itself instead of a sibling copy. The sibling
+        /// is the safe default: the source is never touched.
+        #[arg(long)]
+        no_copy: bool,
+        /// The frame the edit is built for. Absent keeps the frame the
+        /// project already has.
+        #[arg(long, value_parser = ["horizontal", "vertical", "square"])]
+        orientation: Option<String>,
+        /// Refuse the non-commercial beds and the research-only shelf
+        /// (the default, licence-safe for monetized work) or spend them
+        /// for personal and research use: `--monetized=false`.
+        #[arg(
+            long,
+            action = clap::ArgAction::Set,
+            num_args = 0..=1,
+            default_value_t = true,
+            default_missing_value = "true"
+        )]
+        monetized: bool,
+        /// The author's creative intent as a JSON object, merged into the
+        /// project's creative-brief.json before the run: audience,
+        /// platform, goal, tone and the rest.
+        #[arg(long)]
+        brief: Option<String>,
+    },
+
     /// Record one effect as a short clip - the effect in motion, at speed:
     /// a plate drifting under it, the package's own shader drawing every
     /// frame on the GPU, its animated knobs running at their own clock,
@@ -209,6 +260,23 @@ fn main() -> Result<(), Box<dyn Error>> {
             height,
             sweep.as_deref(),
             drift,
+        ),
+        Command::AutoEdit {
+            path,
+            script,
+            stock_provider,
+            no_copy,
+            orientation,
+            monetized,
+            brief,
+        } => auto_edit(
+            &path,
+            script.as_deref(),
+            &stock_provider,
+            !no_copy,
+            orientation.as_deref(),
+            monetized,
+            brief.as_deref(),
         ),
     }
 }
@@ -661,6 +729,148 @@ fn fade_in(index: u64, fade: u64) -> f32 {
     } else {
         index as f32 / fade as f32
     }
+}
+
+/// The window's one-click AUTO EDIT spine as one command: the tool the
+/// MCP server serves, driven over the headless backend with the run's
+/// own stage lines on standard error and its JSON reply on standard
+/// out. A failed or cancelled run is the tool's own error outcome, and
+/// the exit code says so; the source project is never touched when the
+/// sibling copy is kept (the default).
+fn auto_edit(
+    path: &Path,
+    script: Option<&str>,
+    stock_provider: &str,
+    copy: bool,
+    orientation: Option<&str>,
+    monetized: bool,
+    brief: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
+    // The path is spoken to the tools as JSON, which is UTF-8: a folder
+    // whose name is not is refused here, by its real spelling, rather
+    // than mangled into a path that then does not exist.
+    let path_text = path
+        .to_str()
+        .ok_or_else(|| {
+            format!(
+                "the project folder {} is not a valid UTF-8 path",
+                path.display()
+            )
+        })?
+        .to_owned();
+    // The headless backend confines writes to where the server was
+    // started - right for a session, wrong for a command that names its
+    // project anywhere on the disk: the run would pay for models,
+    // transcription and the whole edit, then have its Export stage
+    // refused for writing outside the process's own folder. The roots
+    // are widened to the project's own folder and its parent (the
+    // sibling the copy lands in, and the recorded takes kept beside
+    // the source) before the backend opens; the operator's own
+    // CONCAT_MCP_ROOTS, when set, keeps its say too.
+    let mut roots: Vec<PathBuf> = std::env::current_dir().into_iter().collect();
+    if let Some(named) = std::env::var_os("CONCAT_MCP_ROOTS") {
+        roots.extend(std::env::split_paths(&named).filter(|root| !root.as_os_str().is_empty()));
+    }
+    roots.push(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
+    if let Some(parent) = path
+        .canonicalize()
+        .ok()
+        .and_then(|real| real.parent().map(Path::to_path_buf))
+    {
+        roots.push(parent);
+    }
+    let mut backend = concat_mcp::backend::open_headless_under(roots)?;
+    let toolbox = concat_mcp::tools::Toolbox::new();
+    let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut arguments = serde_json::json!({
+        "path": path_text,
+        "stockProvider": stock_provider,
+        "copy": copy,
+        "monetized": monetized,
+    });
+    if let Some(script) = script {
+        arguments["script"] = serde_json::json!(script);
+    }
+    if let Some(orientation) = orientation {
+        arguments["orientation"] = serde_json::json!(orientation);
+    }
+    if let Some(brief) = brief {
+        let parsed: serde_json::Value = serde_json::from_str(brief)
+            .map_err(|error| format!("--brief is not valid JSON: {error}"))?;
+        if !parsed.is_object() {
+            return Err(format!(
+                "--brief is the author's intent as a JSON object of fields; this is a {}",
+                json_kind(&parsed)
+            )
+            .into());
+        }
+        arguments["brief"] = parsed;
+    }
+    // The run's own stage lines, on the error stream: the JSON reply on
+    // standard out stays machine-readable while a person watching the
+    // command still sees the spine walk.
+    let progress = |done: f64, total: f64, message: String| {
+        if total > 0.0 {
+            eprintln!("[{done:.0}/{total:.0}] {message}");
+        } else {
+            eprintln!("{message}");
+        }
+    };
+    let outcome = match concat_mcp::auto_edit::run(
+        &toolbox,
+        arguments,
+        concat_mcp::tools::Context {
+            backend: backend.as_mut(),
+            cancelled: &cancelled,
+            progress: Some(&progress),
+        },
+    ) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            // The failure reply is still the machine-readable answer a
+            // caller reads: the JSON object says the run never completed,
+            // and the exit code says the same thing a person reads.
+            let reply = serde_json::json!({
+                "outcome": "failed",
+                "isError": true,
+                "error": { "message": error.to_string() },
+            });
+            emit_line(&serde_json::to_string_pretty(&reply)?);
+            return Err(error.into());
+        }
+    };
+    let reply = outcome
+        .structured
+        .clone()
+        .unwrap_or_else(|| serde_json::json!({}));
+    // One guarded write: a caller that closed the pipe (jq, head) must
+    // not turn a finished run into a panic.
+    emit_line(&serde_json::to_string_pretty(&reply)?);
+    if outcome.is_error {
+        return Err("the auto edit did not complete".into());
+    }
+    Ok(())
+}
+
+/// What a JSON value is, in the words an error message wants.
+fn json_kind(value: &serde_json::Value) -> &'static str {
+    match value {
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "a boolean",
+        serde_json::Value::Number(_) => "a number",
+        serde_json::Value::String(_) => "a string",
+        serde_json::Value::Array(_) => "an array",
+        serde_json::Value::Object(_) => "an object",
+    }
+}
+
+/// One line to stdout, written the way a closed pipe cannot turn into a
+/// panic: the run's own work is done, and a caller that went away is a
+/// caller that read what it wanted.
+fn emit_line(line: &str) {
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{line}");
+    let _ = out.flush();
 }
 
 #[cfg(test)]

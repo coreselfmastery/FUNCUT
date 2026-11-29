@@ -287,14 +287,14 @@ pub struct AutoEditPane {
     /// own accepted end does.
     stage_index: Option<usize>,
     stage_events: usize,
-    /// Which of the Director skill's twenty-five phases the harness's
+    /// Which of the Director skill's thirty phases the harness's
     /// own output named, one flag per phase. A handed-over run has no
     /// runner to receipt its stages, so the phases it printed are the
     /// only evidence each one ran - evidence the acceptance gate reads
     /// before the pane may call the edit finished. The fixed spine's
-    /// runs leave it empty: their nineteen stages carry their own
+    /// runs leave it empty: their twenty-two stages carry their own
     /// receipts, and the two systems are not confused.
-    phases_seen: [bool; 25],
+    phases_seen: [bool; 30],
     /// A waiting job's own reading of its progress - the export's
     /// frames, as a fraction of a thousand - shared with the wait that
     /// reports it and read by the tick: the one piece of a run that
@@ -411,7 +411,7 @@ impl ForgePane {
                 // A handed-over run has no runner to report a stage, so the
                 // stage is read from the harness's own words as they come:
                 // the phase names the director skill prints, mapped onto
-                // the fraction of its twenty-five phases they sit at. A line
+                // the fraction of its thirty phases they sit at. A line
                 // that names no phase moves nothing, and a line naming an
                 // earlier phase than the one the run is in - a recap, a
                 // quoted plan - moves it backwards neither: the bar only
@@ -921,6 +921,12 @@ impl ForgePane {
             .iter()
             .map(|clip| clip.as_ref())
             .collect();
+        // This predicate answers what the TIMELINE offers: narration, or
+        // a talking head the handoff can rebuild. The script box is the
+        // other door, and it is the Slint layer's own word - the button
+        // lights from `Forge.script != ""` there, the pane never holds
+        // the text (it arrives with the press) - so the two answers are
+        // two doors, not a disagreement.
         clips.iter().any(|clip| is_narration(clip, project, root))
             || (clips.iter().all(|clip| !is_narration(clip, project, root))
                 && clips
@@ -981,7 +987,7 @@ impl ForgePane {
             self.auto.outcome = 0;
             self.auto.stage_index = None;
             self.auto.stage_events = 0;
-            self.auto.phases_seen = [false; 25];
+            self.auto.phases_seen = [false; 30];
             self.auto.started = Some(Instant::now());
             self.set_status(t("forge.probing"));
             if !self.probing {
@@ -1035,9 +1041,16 @@ impl ForgePane {
         // A Director run has no deterministic Runner to resume. Its retry
         // must instead reopen the exact sibling it already edited; building
         // another sibling here would discard the previous creative work.
+        // Only a press of the same intent may take it, exactly as the
+        // spine's own resume below: a press whose script words changed,
+        // or one from a different project, builds a fresh sibling rather
+        // than re-editing the kept one against the old words.
         if self.auto.runner.is_none()
             && let Some(source) = self.auto.source.clone()
             && director_retry_available(&source)
+            && studio.session.as_ref().is_some_and(|session| {
+                same_auto_edit_intent(&source, &script, std::path::Path::new(session.path()))
+            })
         {
             if let Err(why) = director_ready(self.connected, self.installed, studio) {
                 studio.notify(&why, true);
@@ -1052,7 +1065,7 @@ impl ForgePane {
             self.auto.visible = true;
             self.auto.outcome = 0;
             self.auto.check_cancel = None;
-            self.auto.phases_seen = [false; 25];
+            self.auto.phases_seen = [false; 30];
             self.auto.started = Some(Instant::now());
             self.auto.project = Some(source.project.clone());
             self.auto.source = Some(source.clone());
@@ -1065,7 +1078,13 @@ impl ForgePane {
         // A retryable end kept its sibling, its source and its runner:
         // the resume picks up after the stages the failed run completed
         // (IDEM), instead of building a fresh sibling and paying for the
-        // repair, the transcription and every reading again.
+        // repair, the transcription and every reading again. Only a press
+        // of the same intent may take it: the sibling was built from the
+        // source's own script words and its own origin project, and a
+        // press that changed either is a new edit - re-running this
+        // sibling against changed words would silently edit with the old
+        // ones, and a press from a different project would reopen this
+        // one and edit the wrong reel.
         if let (Some(runner), Some(source), Some(events)) = (
             self.auto.runner.clone(),
             self.auto.source.clone(),
@@ -1077,6 +1096,9 @@ impl ForgePane {
             && std::path::Path::new(&source.project)
                 .join("concat.json")
                 .exists()
+            && studio.session.as_ref().is_some_and(|session| {
+                same_auto_edit_intent(&source, &script, std::path::Path::new(session.path()))
+            })
         {
             // The prior run's unread tail - events emitted between the
             // last batch its drain thread took and its end - is dropped
@@ -1158,7 +1180,7 @@ impl ForgePane {
                 pending: None,
                 stage_index: None,
                 stage_events: 0,
-                phases_seen: [false; 25],
+                phases_seen: [false; 30],
                 job: Some(Arc::clone(&job)),
             };
             self.set_status(t("forge.autoEditRunning"));
@@ -1175,6 +1197,10 @@ impl ForgePane {
             std::path::Path::new(session.path()),
             true,
             orientation.as_deref(),
+            // A script in the box is narration enough: the sibling is
+            // built empty of takes, and the spine's script-voice stage
+            // speaks the words into it.
+            (!script.trim().is_empty()).then_some(script.as_str()),
         );
         let (_, auto) = match built {
             Ok(built) => built,
@@ -1317,7 +1343,7 @@ impl ForgePane {
                     pending: None,
                     stage_index: None,
                     stage_events: 0,
-                    phases_seen: [false; 25],
+                    phases_seen: [false; 30],
                     job: None,
                 };
                 self.set_status(t("forge.autoEditDirectorStage"));
@@ -1375,7 +1401,7 @@ impl ForgePane {
             pending: None,
             stage_index: None,
             stage_events: 0,
-            phases_seen: [false; 25],
+            phases_seen: [false; 30],
             job: Some(Arc::clone(&job)),
         };
         self.set_status(t("forge.autoEditRunning"));
@@ -1422,16 +1448,7 @@ impl ForgePane {
                 log::warn!("forge: the run's session did not release: {error}");
             }
             studio.end_live_follow_back();
-            // The sibling stays for the retry, but the Director's hold on
-            // it does not: the handover opened it through the window's
-            // own server, and a session that outlives its Director
-            // leaves the sibling unopenable by hand until the retry
-            // succeeds or the app restarts.
-            if let Some(path) = self.auto.project.clone()
-                && let Err(error) = concat_mcp::backend::release_window_session(&path)
-            {
-                log::warn!("forge: the run's session did not release: {error}");
-            }
+            write_director_failure_report(&self.auto.project, "cancelled", 0, &self.log);
             return;
         }
         if code == 0 {
@@ -1482,7 +1499,7 @@ impl ForgePane {
                     !export.trim().is_empty() && std::path::Path::new(export).is_file()
                 });
             // The phases the harness's own output named, one flag per
-            // phase of the skill's twenty-five: the only evidence a
+            // phase of the skill's thirty: the only evidence a
             // handed-over run has that each phase ran, now the
             // acceptance's to weigh. Copied before the thread takes the
             // closure, because the pane's state is not Send.
@@ -1550,6 +1567,10 @@ impl ForgePane {
         {
             log::warn!("forge: the run's session did not release: {error}");
         }
+        // The failure is a record, not just a toast: the report beside
+        // the edit carries the exit code and the log's own tail, so a
+        // run that retried or was inspected later answers from disk.
+        write_director_failure_report(&self.auto.project, "failed", code, &self.log);
     }
 
     /// The measured check came back: the receipt decides whether the run
@@ -2402,6 +2423,7 @@ fn voiceover_project(
         std::path::Path::new(session.path()),
         for_auto_edit,
         None,
+        None,
     )
 }
 
@@ -2714,6 +2736,33 @@ fn orientation_frame(orientation: Option<&str>, tier: (u32, u32)) -> Option<(u32
     }
 }
 
+/// Whether a press of AUTO EDIT is the same edit a kept source already
+/// began: the same script words (the sibling was built from the source's
+/// own - a press that changed them, emptied them or filled them is a new
+/// edit, not a retry) and the same origin project (the sibling is
+/// `<name> edit` beside it - a press from a different project must build
+/// its own sibling, never reopen this one and edit the wrong reel).
+fn same_auto_edit_intent(source: &AutoEditSource, script: &str, origin: &std::path::Path) -> bool {
+    let spoken_now = (!script.trim().is_empty()).then_some(script.trim());
+    let spoken_then = source.script.as_deref().map(str::trim);
+    if spoken_now != spoken_then {
+        return false;
+    }
+    let sibling = std::path::Path::new(&source.project);
+    let Some(name) = origin.file_name() else {
+        return false;
+    };
+    let expected = format!("{} edit", name.to_string_lossy());
+    sibling.parent() == origin.parent()
+        && sibling.file_stem().is_some_and(|stem| {
+            let stem = stem.to_string_lossy();
+            // The sibling's own name, or a numbered sibling of the same
+            // edit - never a longer name the prefix alone would match
+            // ("Reel editor" is not "Reel edit").
+            stem == expected || stem.starts_with(&format!("{expected} "))
+        })
+}
+
 /// The handoff itself, apart from the studio so a test can drive it with
 /// a plain project model: [`voiceover_project`] supplies the window's
 /// two arguments and nothing else. With `for_auto_edit`, the copied
@@ -2725,6 +2774,7 @@ fn build_voiceover_sibling(
     source_root: &std::path::Path,
     for_auto_edit: bool,
     orientation: Option<&str>,
+    script: Option<&str>,
 ) -> Result<(VoiceoverSource, Option<AutoEditSource>), String> {
     use concat_project::model::ClipKind;
 
@@ -2809,7 +2859,10 @@ fn build_voiceover_sibling(
     } else {
         None
     };
-    if voiced.is_empty() && talking_head.is_none() {
+    if voiced.is_empty()
+        && talking_head.is_none()
+        && script.is_none_or(|script| script.trim().is_empty())
+    {
         return Err(t("forge.noVoiceover"));
     }
     // The distinct files, in first-play order - what gets copied in.
@@ -3554,7 +3607,7 @@ fn director_run_prompt(
         )
     };
     format!(
-        "Use the funcut-director skill and follow its 25 phases IN ORDER. You are directing a \
+        "Use the funcut-director skill and follow its 30 phases IN ORDER. You are directing a \
          video, not assembling clips. The skill rides with two judgment shelves you MUST \
          consult, not decorate with: maestro (design, motion and film judgment - its shot \
          cards, its 157-shot vocabulary, its sound-design method) and clip-skills (the \
@@ -3662,6 +3715,26 @@ fn director_ready(
             &[&unserved.join(", ")],
         ));
     }
+    // A read-only editor hands the harness a server that refuses every
+    // mutating call mid-edit - the same class of run-stopper as an
+    // unserved tool, refused before the sibling is built. The word
+    // rides the surface's own line: nothing the run writes is served.
+    if concat_mcp::protocol::Serving::from_environment().read_only {
+        return Err(tf(
+            "forge.autoEditDirectorSurfaceUnserved",
+            &[&"every write tool (the editor is running in read-only mode)"],
+        ));
+    }
+    // The transport, not just the registration: the harness's server is
+    // `concat --mcp window`, which connects to the window's own API -
+    // and a window whose automation is off answers nothing. A
+    // registration that says connected while the transport is dead is
+    // a run that fails after the sibling is built and retries forever;
+    // the connect here is the one that server would make itself, paid
+    // once before anything is cut.
+    if let Err(why) = concat_mcp::backend::open(concat_mcp::backend::Mode::Window) {
+        return Err(tf("forge.autoEditNeedServer", &[&why]));
+    }
     Ok(())
 }
 
@@ -3672,6 +3745,18 @@ fn director_ready(
 /// done for it: the Director runs the reads itself, in the skill's order,
 /// and the prompt says so, so the pane never presents a read as already
 /// spent.
+/// The material status is conditional on the source, not on a retry's
+/// stale copy of its original take list. A script-only sibling may already
+/// contain the voice a prior attempt generated, so the Director must inspect
+/// and reuse it before paying for another synthesis.
+fn director_material_status(script_only: bool) -> &'static str {
+    if script_only {
+        "WHAT IS ALREADY DONE, AND WHAT IS NOT: the sibling and script are in place; the original project had no narration. Inspect the sibling's timeline and reuse a script-generated take from an earlier attempt if one is already placed; call tts_generate and place the wavs only if no such take exists. Nothing has been measured yet.\n\n"
+    } else {
+        "WHAT IS ALREADY DONE, AND WHAT IS NOT: the sibling exists and its source narration is already placed; nothing has been measured yet.\n\n"
+    }
+}
+
 fn auto_director_prompt(source: &AutoEditSource, studio: &Studio) -> String {
     // The vision critic the quality loop stands on: the same readiness the
     // Start prompt reads, so an AUTO EDIT's craft_critique is graded by a
@@ -3689,6 +3774,38 @@ fn auto_director_prompt(source: &AutoEditSource, studio: &Studio) -> String {
          A critique from a model that cannot see is a guess wearing a score.\n\n"
             .to_owned()
     };
+    // The narration's own state, in the Director's words: a sibling
+    // that carries its takes hands them over placed (reconstructed clip
+    // for clip, mapped by voiceover-mapping.json), while a script-only
+    // sibling hands over a script and no voice at all - the Director
+    // speaks it first, exactly the way the Start prompt's script path
+    // teaches, and never a paragraph that claims narration that was
+    // never recorded.
+    let narration = if source.takes.is_empty() {
+        format!(
+            "THE PROJECT: open '{project}' (project_open). The ORIGINAL project carried no \
+             narration. Inspect the sibling's timeline first: if a previous attempt already \
+             generated and placed the script voice, reuse it; do not speak it twice. If no \
+             script-generated take is present, call tts_generate with the script's sections \
+             (the skill's Phase 2), place the wavs on their own lane butt-joined in order, \
+             THEN run the pipeline around the take you just made. The script's own wording \
+             is authoritative.\n\n",
+            project = source.project
+        )
+    } else {
+        format!(
+            "THE PROJECT: open '{project}' (project_open). The narration is ALREADY on the \
+             timeline, reconstructed clip for clip with its own starts, in/out points, speed, \
+             volume and fades; voiceover-mapping.json maps each clip to its source. Do NOT \
+             re-import, re-place or otherwise retime the narration clips - with ONE \
+             exception: you MAY tighten measured dead air with removeSpans on the narration \
+             clips (ripple on), which the skill's own Phase 7 asks for. The WORDS must \
+             survive the tighten: never cut inside a word, and verify with emotion \
+             {{action:\"verify\"}} on the exported file before you claim success.\n\n",
+            project = source.project
+        )
+    };
+    let material_status = director_material_status(source.takes.is_empty());
     // The frame in numbers, said once at the top: the vocabulary below
     // says the shapes in words, and a Director handed a vertical reel
     // should never have to read the project to learn which number it is.
@@ -3726,7 +3843,7 @@ fn auto_director_prompt(source: &AutoEditSource, studio: &Studio) -> String {
             .to_owned()
     };
     format!(
-        "Use the funcut-director skill and follow its 25 phases IN ORDER. This is an \
+        "Use the funcut-director skill and follow its 30 phases IN ORDER. This is an \
          UNATTENDED one-click edit: nobody is watching to answer a question, so make every \
          creative decision yourself and record it.\n\n\
          {frame}{licence}\
@@ -3759,17 +3876,9 @@ fn auto_director_prompt(source: &AutoEditSource, studio: &Studio) -> String {
          JSON, paths and reasons, never edits. YOU are the only writer: only this thread calls \
          edit_apply or project_save. If no subagent tool exists, parallelise \
          independent tool calls and keep every write sequential; do not pretend a fan-out.\n\n\
-         THE PROJECT: open '{project}' (project_open). The narration is ALREADY on the \
-         timeline, reconstructed clip for clip with its own starts, in/out points, speed, \
-         volume and fades; voiceover-mapping.json maps each clip to its source. Do NOT \
-         re-import, re-place or otherwise retime the narration clips - with ONE \
-         exception: you MAY tighten measured dead air with removeSpans on the narration \
-         clips (ripple on), which the skill's own Phase 7 asks for. The WORDS must \
-         survive the tighten: never cut inside a word, and verify with emotion \
-         {{action:\"verify\"}} on the exported file before you claim success.\n\n\
+         {narration}\
          {critic}\
-         WHAT IS ALREADY DONE, AND WHAT IS NOT: the sibling exists and the narration is \
-         placed; nothing has been MEASURED yet. The repair, the transcription, \
+         {material_status}The repair, the transcription, \
          voice_signals and emotion are YOURS to run on this sibling, in the skill's order - \
          do not skip them and do not assume them. Every creative decision must name the \
          signal that drove it in the plan's signalLog, with the confidence the profile \
@@ -4053,35 +4162,42 @@ fn read_the_director_run(mut child: Child, kill: Arc<AtomicBool>) {
 /// words its own headings and tool calls carry. A handed-over AUTO EDIT
 /// has no runner to name its stage, so the pane reads the harness's
 /// output instead and advances only when a phase is actually named -
-/// the twenty-five headings the skill prints (1 through 25), which is
+/// the thirty headings the skill prints (1 through 30), which is
 /// the same sequence a Start Forge run walks.
 ///
 /// The words are the *fallback*: the skill numbers every heading, so the
 /// numbered match in `director_phase` decides almost every line, and a
 /// word here only places a line the harness emitted without its number.
-const DIRECTOR_PHASES: [&[&str]; 25] = [
+const DIRECTOR_PHASES: [&[&str]; 30] = [
     &["creative direction", "creative_brief"],
     &["understand the material"],
     &["emotion"],
     &["voice_signals", "voice signal"],
     &["story map", "shot budget"],
-    &["scene", "beat map", "transition map"],
-    &["tighten", "clip_cut_spans"],
+    &["beat map", "transition map"],
+    &["clip_cut_spans"],
     &["voice edit proof"],
     &["plan_validate", "the edit plan"],
     &["storyboard", "shot list"],
     &["motion design code", "motion_inspect"],
     &["geneva deep", "comp graph", "motion system"],
-    &["gather", "stock_search", "b-roll"],
-    &["stock review", "footage_continuity", "continuity"],
-    &["place", "rough cut"],
-    &["motion_bake", "motion design", "geneva"],
+    &[
+        "local footage mining",
+        "the project's own bin",
+        "local-first",
+    ],
+    &["stock_search", "b-roll"],
+    &["stock review", "footage_continuity"],
+    &["rough cut"],
+    &["motion_bake", "motion design"],
     &["caption choreography", "captions_animate", "captions_add"],
-    &["sound design", "sounds_add", "duck"],
-    &["grade (required)", "the look", "effect_layer"],
+    &["sound design", "sounds_add"],
+    &["grade (required)", "effect_layer"],
     &["grade proof", "preview_frame"],
     &["watch_render", "craft_critique"],
-    &["independent critique", "revise"],
+    &["independent critique"],
+    &["hook bake-off", "the hook bake", "variant b"],
+    &["loudness master", "true-peak ceiling"],
     &[
         "project_save",
         "timeline ready",
@@ -4095,15 +4211,17 @@ const DIRECTOR_PHASES: [&[&str]; 25] = [
         "measure_loudness",
         "timeline acceptance",
     ],
-    &["delivery", "receipt", "wow bar"],
+    &["wow bar"],
+    &["cover.png", "thumbnail pack"],
+    &["rights.md", "the rights record"],
 ];
 
 /// The skill's numbered ladder: the number each heading prints, the
-/// numbers 1 through 25, and the pane's phase index for each one. A
+/// numbers 1 through 30, and the pane's phase index for each one. A
 /// number the ladder does not carry - a "phase 99" an older prompt might
 /// still echo - matches nothing by number, so it can never be read as
 /// "phase 1".
-const DIRECTOR_PHASE_LADDER: [(u32, &str, usize); 25] = [
+const DIRECTOR_PHASE_LADDER: [(u32, &str, usize); 30] = [
     (1, "", 0),
     (2, "", 1),
     (3, "", 2),
@@ -4129,6 +4247,11 @@ const DIRECTOR_PHASE_LADDER: [(u32, &str, usize); 25] = [
     (23, "", 22),
     (24, "", 23),
     (25, "", 24),
+    (26, "", 25),
+    (27, "", 26),
+    (28, "", 27),
+    (29, "", 28),
+    (30, "", 29),
 ];
 
 /// The stage the pane shows for a phase. The words are spelled out here
@@ -4149,25 +4272,28 @@ fn director_phase_stage(index: usize) -> String {
         9 => t("forge.directorPhasePlan"),
         10 => t("forge.directorPhaseMotion"),
         11 => t("forge.directorPhaseMotion"),
-        12 => t("forge.directorPhaseFootage"),
-        13 => t("forge.directorPhaseFootage"),
-        14 => t("forge.directorPhaseCut"),
-        15 => t("forge.directorPhaseMotion"),
-        16 => t("forge.directorPhaseCut"),
-        17 => t("forge.directorPhaseAudio"),
-        18 => t("forge.directorPhaseGrade"),
-        19 => t("forge.directorPhaseGrade"),
-        20 => t("forge.directorPhaseReview"),
-        21 => t("forge.directorPhaseReview"),
-        22 => t("forge.directorPhaseExport"),
-        23 => t("forge.directorPhaseExport"),
+        // The local shelf and the gather are the picture's own work.
+        12..=14 => t("forge.directorPhaseFootage"),
+        15 => t("forge.directorPhaseCut"),
+        16 => t("forge.directorPhaseMotion"),
+        17 => t("forge.directorPhaseCut"),
+        18 => t("forge.directorPhaseAudio"),
+        19 | 20 => t("forge.directorPhaseGrade"),
+        21 | 22 => t("forge.directorPhaseReview"),
+        // The hook bake-off is the review's own last word; the master is
+        // the mix's.
+        23 => t("forge.directorPhaseReview"),
+        24 => t("forge.directorPhaseAudio"),
+        // The save, the acceptance, the delivery, the cover and the
+        // rights record are the shipped thing's own stages.
+        25..=29 => t("forge.directorPhaseExport"),
         _ => t("forge.directorPhaseExport"),
     }
 }
 
 /// The phase a line of the harness's output names, and how far through
-/// the skill's twenty-five phases that is. A phase sits halfway through
-/// its own slot while it runs - the last phase is 24.5/25, never 1.0, which
+/// the skill's thirty phases that is. A phase sits halfway through
+/// its own slot while it runs - the last phase is 29.5/30, never 1.0, which
 /// only the accepted end of the run may show. A line that mentions two
 /// phases is a sentence about them, not a stage, so only the earliest
 /// match is taken and the fraction is that phase's own position.
@@ -4176,7 +4302,7 @@ fn director_phase(line: &str) -> Option<(usize, f32)> {
     let total = DIRECTOR_PHASES.len() as f32;
     let at = |index: usize| (index, (index as f32 + 0.5) / total);
     // A numbered phase is matched by its number: the skill prints
-    // "Phase 1" through "Phase 25", so a plain "phase 1" scan must not
+    // "Phase 1" through "Phase 30", so a plain "phase 1" scan must not
     // swallow "phase 15", a greedy digit read must not turn "phase 12"
     // into "phase 1", and a number the ladder does not carry matches
     // nothing by number at all.
@@ -4206,23 +4332,52 @@ fn director_phase(line: &str) -> Option<(usize, f32)> {
         }
         cursor += found + "phase ".len();
     }
-    // A phase the harness names by a tool or a word instead of a number.
+    // A phase the harness names by a tool or a word instead of a
+    // number. The word must be a WHOLE word of the line: a substring
+    // match let ordinary chatter mark phases - "the emotional arc"
+    // named the emotion phase, "covered" named the cover phase - and a
+    // receipt of mention that chatter can satisfy is not a receipt.
+    // The words kept below are tool names and distinctive phrases: the
+    // things a harness actually prints while doing the phase.
     DIRECTOR_PHASES
         .iter()
         .enumerate()
-        .find(|(_, words)| words.iter().any(|word| lower.contains(word)))
+        .find(|(_, words)| {
+            words.iter().any(|word| {
+                // A plain English word must be a whole word of the line;
+                // an identifier (a tool, a file, a hyphenated term) or a
+                // phrase of two or more words keeps its substring match -
+                // those spellings do not occur in ordinary chatter. A
+                // phrase could never match a single token, so leaving it
+                // on the whole-word side made its phase unmatchable by
+                // any line at all, and the comment that promised the
+                // phrase its substring match was not what the code did.
+                let identifier = word.contains(['_', '.', '-']) || word.contains(' ');
+                identifier && lower.contains(*word)
+                    || (!identifier
+                        && lower
+                            .split(|c: char| !c.is_alphanumeric())
+                            .any(|token| token == *word))
+            })
+        })
         .map(|(index, _)| at(index))
 }
 
 /// Whether a failed or unaccepted AI Director run still has the exact
 /// sibling required for a safe retry. Never rebuild over a missing mapping
 /// or missing source take: acceptance would otherwise be unverifiable.
+/// A script-only run's takes are the wavs the Director itself paid to
+/// synthesise: they exist on the sibling, the mapping was written over
+/// them, and a retry that rebuilt a fresh sibling would orphan a voice
+/// already paid for - the same rule a carried-take retry stands on.
 fn director_retry_available(source: &AutoEditSource) -> bool {
-    !source.takes.is_empty()
+    let takes_readable = !source.takes.is_empty()
         && source
             .takes
             .iter()
-            .all(|take| std::path::Path::new(&take.take).is_file())
+            .all(|take| std::path::Path::new(&take.take).is_file());
+    let script_spoken = source.takes.is_empty() && source.script.is_some();
+    (takes_readable || script_spoken)
         && std::path::Path::new(&source.project)
             .join("concat.json")
             .is_file()
@@ -4264,6 +4419,54 @@ fn director_acceptance_fraction(accepted: bool) -> f32 {
 /// Whether the harness is wired to Concat and the skill is where it
 /// reads: `forge mcp get funcut` says the one, `forge commands` lists the
 /// other. Neither is a reason to fail: the buttons say what is missing.
+/// A Director run that never reached acceptance still happened: the
+/// report beside the edit carries its exit code and the log's own tail
+/// (the last lines the harness printed), the same disk answer a
+/// completed run's receipt gives. A write that fails is a warning the
+/// toast already covers - the run's outcome never rides on it.
+fn write_director_failure_report(
+    project: &Option<String>,
+    state: &str,
+    code: i32,
+    log: &[SharedString],
+) {
+    let Some(project) = project else {
+        return;
+    };
+    let tail: Vec<&str> = log
+        .iter()
+        .rev()
+        .take(25)
+        .map(|line| line.as_str())
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let report = serde_json::json!({
+        "schema": "funcut.auto-edit-report/1",
+        "state": {
+            "state": state,
+            "exitCode": code,
+        },
+        "director": {
+            "used": true,
+            "why": format!("the harness exited with code {code}"),
+            "logTail": tail,
+        },
+    });
+    let path = std::path::Path::new(project).join("auto-edit-report.json");
+    match serde_json::to_vec_pretty(&report) {
+        Ok(bytes) => {
+            if let Err(error) = std::fs::write(&path, bytes) {
+                log::warn!("forge: the failure report could not be written: {error}");
+            }
+        }
+        Err(error) => {
+            log::warn!("forge: the failure report could not be encoded: {error}");
+        }
+    }
+}
+
 fn director_skill_listed(code: i32, words: &str) -> bool {
     code == 0 && words.to_ascii_lowercase().contains("funcut-director")
 }
@@ -4501,6 +4704,26 @@ fn run_auto_edit(
                 studio.handle(Msg::Forge(ForgeMsg::AutoEditEvents(batch)));
             });
         }
+        // The last batch: the run's own end can land between this
+        // thread's final look and the flag that stopped it - the final
+        // stage lines and the terminal event ride that gap. One more
+        // sweep after the flag is down, the same final pass the
+        // headless driver makes, so the pane's log carries the run's
+        // whole story however fast the run finished.
+        let mut tail = Vec::new();
+        {
+            let receiver = events
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            while let Ok(event) = receiver.try_recv() {
+                tail.push(event);
+            }
+        }
+        if !tail.is_empty() {
+            crate::host::on_ui(move |studio, _, _| {
+                studio.handle(Msg::Forge(ForgeMsg::AutoEditEvents(tail)));
+            });
+        }
     });
     std::thread::spawn(move || {
         // The same toolbox the protocol serves, so a call the runner makes
@@ -4635,9 +4858,11 @@ fn stage_label(stage: &Stage) -> String {
     match stage {
         Stage::Preflight => t("forge.stagePreflight"),
         Stage::HandoffVoiceover => t("forge.stageHandoffVoiceover"),
+        Stage::ScriptVoice => t("forge.stageScriptVoice"),
         Stage::Transcribe => t("forge.stageTranscribe"),
         Stage::AudioRepair => t("forge.stageAudioRepair"),
         Stage::VoiceSignals => t("forge.stageVoiceSignals"),
+        Stage::Survey => t("forge.stageSurvey"),
         Stage::Understand => t("forge.stageUnderstand"),
         Stage::Plan => t("forge.stagePlan"),
         Stage::Gather => t("forge.stageGather"),
@@ -4652,6 +4877,7 @@ fn stage_label(stage: &Stage) -> String {
         Stage::Watch => t("forge.stageWatch"),
         Stage::Revise => t("forge.stageRevise"),
         Stage::Verify => t("forge.stageVerify"),
+        Stage::Deliver => t("forge.stageDeliver"),
     }
 }
 
@@ -4773,6 +4999,21 @@ mod tests {
     }
 
     #[test]
+    fn script_only_director_retry_reuses_a_voice_already_placed() {
+        let status = super::director_material_status(true);
+        assert!(status.contains("reuse a script-generated take"));
+        assert!(status.contains("only if no such take exists"));
+        assert!(!status.contains("source narration is already placed"));
+    }
+
+    #[test]
+    fn narrated_director_handoff_says_the_source_voice_is_placed() {
+        let status = super::director_material_status(false);
+        assert!(status.contains("source narration is already placed"));
+        assert!(!status.contains("tts_generate"));
+    }
+
+    #[test]
     fn acceptance_check_keeps_both_edit_entry_points_locked() {
         assert!(!auto_edit_busy(false, false));
         assert!(auto_edit_busy(true, false));
@@ -4793,7 +5034,7 @@ mod tests {
     /// The handed-over run's progress is read from the harness's own
     /// words, and only where a phase is actually named: a line about
     /// nothing in particular moves no bar, the ladder is the one the
-    /// skill really prints (1 through 25 - tested
+    /// skill really prints (1 through 30 - tested
     /// against the skill's own heading strings, not a paraphrase of
     /// them), and no phase - not the last - ever shows a finished bar,
     /// which only the accepted end of a run may do.
@@ -4807,8 +5048,8 @@ mod tests {
         assert_eq!(first, 0);
         assert!(at_first > 0.0 && at_first < 0.2);
 
-        // Every heading the skill prints maps to its own rung, 1 through 25.
-        for (number, index) in (1usize..=25).map(|number| (number, number - 1)) {
+        // Every heading the skill prints maps to its own rung, 1 through 30.
+        for (number, index) in (1usize..=30).map(|number| (number, number - 1)) {
             let heading = format!("Phase {number} — the skill's own heading");
             assert_eq!(
                 director_phase(&heading).map(|(at, _)| at),
@@ -4821,39 +5062,52 @@ mod tests {
         // and a number the ladder does not carry matches nothing.
         let (ten, _) = director_phase("Phase 10 — Storyboard and shot list").expect("phase ten");
         assert_eq!(ten, 9);
-        let (twenty, at_twenty) =
-            director_phase("Phase 25 — Delivery, customization and the wow bar")
+        let (master, at_master) =
+            director_phase("Phase 25 — The loudness master (a target is a wish; this is the")
                 .expect("phase twenty-five");
-        assert_eq!(twenty, 24);
-        assert!(at_twenty < 1.0 && at_twenty > 0.8);
+        assert_eq!(master, 24);
+        assert!(at_master < 1.0 && at_master > 0.8);
         assert_eq!(director_phase("Phase 99 — not on the ladder"), None);
 
         // The watch phase is where the Director reviews its own cut: the
         // tool name alone is enough to place it.
         let (review, _) = director_phase("craft_critique the sheet").expect("review");
-        assert_eq!(review, 20);
+        assert_eq!(review, 21);
+
+        // A phase named by its phrase matches where its number would:
+        // the phrases are what a harness prints without the number, and
+        // a phrase never equals a single token, so the phrase side of
+        // the match is the only thing that makes these rungs reachable
+        // at all. They used to be dead words: no line could match them.
+        let (sound, _) = director_phase("the sound design pass").expect("sound phase");
+        assert_eq!(sound, 18);
+        let (rough, _) = director_phase("the rough cut is placed").expect("rough cut phase");
+        assert_eq!(rough, 15);
+        let (rights, _) = director_phase("writing the rights record").expect("rights phase");
+        assert_eq!(rights, 29);
+        // And a phrase the ladder does not carry still matches nothing.
+        assert_eq!(director_phase("just thinking"), None);
 
         // A named phase advances; the one before it is behind it.
         let (place, early) =
-            director_phase("Phase 15 — Place (sequential, batched)").expect("phase fifteen");
-        assert_eq!(place, 14);
+            director_phase("Phase 16 — Place (sequential, batched)").expect("phase sixteen");
+        assert_eq!(place, 15);
         assert!(early > at_first);
 
-        // 16 is motion design, its own rung after Place.
-        let (motion, _) = director_phase("Phase 16 — Motion design").expect("phase sixteen");
-        assert_eq!(motion, 15);
+        // 17 is motion design, its own rung after Place.
+        let (motion, _) = director_phase("Phase 17 — Motion design").expect("phase seventeen");
+        assert_eq!(motion, 16);
 
         // The grade phase the skill requires is visible to the bar too.
-        let (grade, _) = director_phase("Phase 19 — Grade (required)").expect("phase nineteen");
-        assert_eq!(grade, 18);
+        let (grade, _) = director_phase("Phase 20 — Grade (required)").expect("phase twenty");
+        assert_eq!(grade, 19);
 
         // The final phase never completes the bar: 1.0 is the accepted
         // end's alone.
-        let (save, at_save) =
-            director_phase("Phase 23 — Save and hand off the timeline (no export).")
-                .expect("phase twenty-three");
-        assert_eq!(save, 22);
-        assert!(at_save < 1.0 && at_save > 0.8);
+        let (cover, at_cover) =
+            director_phase("Phase 29 — The cover and thumbnail pack").expect("phase twenty-nine");
+        assert_eq!(cover, 28);
+        assert!(at_cover < 1.0 && at_cover > 0.8);
     }
 
     /// One run at a time on the shared project: the Start is refused while
@@ -4972,7 +5226,7 @@ mod tests {
 
         // The handoff.
         let (built, auto) =
-            super::build_voiceover_sibling(&source, &source_root, false, None).unwrap();
+            super::build_voiceover_sibling(&source, &source_root, false, None, None).unwrap();
         assert_eq!(built.segments.len(), 2);
         // The forge run's handoff carries no AUTO EDIT paths.
         assert!(auto.is_none());
@@ -5072,7 +5326,8 @@ mod tests {
         clip.media_id = "m1".to_owned();
         source.active_mut().clips.push(std::sync::Arc::new(clip));
 
-        let (_, auto) = super::build_voiceover_sibling(&source, &source_root, true, None).unwrap();
+        let (_, auto) =
+            super::build_voiceover_sibling(&source, &source_root, true, None, None).unwrap();
         let auto = auto.expect("the AUTO EDIT's paths");
         assert_eq!(auto.takes.len(), 1);
         let row = &auto.takes[0];
@@ -5096,6 +5351,49 @@ mod tests {
         // one that may not spend the non-commercial beds, so the default
         // never reaches for material it may not use.
         assert!(auto.monetized);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A script alone is enough to create the AUTO EDIT sibling: the
+    /// ScriptVoice stage will synthesize its first take, so the handoff
+    /// must not reject an otherwise empty project before that stage runs.
+    #[test]
+    fn a_script_can_start_an_auto_edit_without_a_recorded_take() {
+        use concat_project::model::{Project, VideoSettings};
+
+        let dir = std::env::temp_dir().join(format!(
+            "funcut-script-only-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let source_root = dir.join("Narration");
+        std::fs::create_dir_all(&source_root).unwrap();
+        let source = Project::with_video(VideoSettings::default());
+
+        let (built, auto) = super::build_voiceover_sibling(
+            &source,
+            &source_root,
+            true,
+            None,
+            Some("A script with no recorded narration."),
+        )
+        .unwrap();
+
+        assert!(built.segments.is_empty());
+        let auto = auto.expect("the script-only AUTO EDIT sibling");
+        assert!(auto.takes.is_empty());
+        assert!(auto.placements.is_empty());
+        assert!(std::path::Path::new(&auto.project).join("export").is_dir());
+        let document =
+            std::fs::read_to_string(std::path::Path::new(&auto.project).join("concat.json"))
+                .unwrap();
+        let sibling = concat_project::doc::from_document(
+            &serde_json::from_str::<serde_json::Value>(&document).unwrap(),
+        )
+        .unwrap();
+        assert!(sibling.media.is_empty());
+        assert!(sibling.active().clips.is_empty());
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -5143,7 +5441,8 @@ mod tests {
 
         let frame_of = |orientation: Option<&str>| {
             let (_, auto) =
-                super::build_voiceover_sibling(&source, &source_root, true, orientation).unwrap();
+                super::build_voiceover_sibling(&source, &source_root, true, orientation, None)
+                    .unwrap();
             let auto = auto.expect("the AUTO EDIT's paths");
             let document =
                 std::fs::read_to_string(std::path::Path::new(&auto.project).join("concat.json"))
@@ -5173,7 +5472,8 @@ mod tests {
         clip.media_id = "m1".to_owned();
         four_k.active_mut().clips.push(std::sync::Arc::new(clip));
         let (_, auto) =
-            super::build_voiceover_sibling(&four_k, &source_root, true, Some("vertical")).unwrap();
+            super::build_voiceover_sibling(&four_k, &source_root, true, Some("vertical"), None)
+                .unwrap();
         let auto = auto.expect("the AUTO EDIT's paths");
         let document =
             std::fs::read_to_string(std::path::Path::new(&auto.project).join("concat.json"))
@@ -5282,11 +5582,11 @@ mod tests {
         assert!(narrated(&mixed), "the bed does not unarm a real take");
         // And the sibling build takes the same side: the bed is not a
         // segment of the voiceover.
-        let (built, _) = super::build_voiceover_sibling(&mixed, &root, false, None).unwrap();
+        let (built, _) = super::build_voiceover_sibling(&mixed, &root, false, None, None).unwrap();
         assert_eq!(built.segments.len(), 1, "only the take is the voiceover");
         // A project whose only audio is the bed refuses the handoff with
         // the no-voiceover notice, not a sibling of its music.
-        assert!(super::build_voiceover_sibling(&bed_only, &root, false, None).is_err());
+        assert!(super::build_voiceover_sibling(&bed_only, &root, false, None, None).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 

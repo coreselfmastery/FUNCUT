@@ -57,7 +57,7 @@ reaches it.
   (`analyze_scenes`, `motion_frame`, `motion_reel`, the `motion` skill) and say
   so. A specialist run may serve the whole catalogue with
   `CONCAT_MCP_ALLOW=all`; never invent a tool that is not on the surface.
-- `prompts/power_moves.md` is the 100-move checklist across the 25 phases:
+- `prompts/power_moves.md` is the 100-move checklist across the 30 phases:
   thesis, hook, pacing, footage, motion, captions, sound, grade and timeline
   acceptance. Use the moves the story earns; record the ones you leave out.
 - `prompts/signal_matrix.md` names the decision every `voice_signals`
@@ -69,7 +69,7 @@ reaches it.
   project's `director/` structure (evidence, plans, execution, quality),
   the common evidence record every reader's reply is stored as, and the
   rules — cite never copy, a consumer for every record, absent and na
-  are records too. Phase 9 writes into it; Phase 23 hands it off.
+  are records too. Phase 9 writes into it; Phase 26 hands it off.
 - `prompts/emotion_to_edit.md` is the seven-label recipe: pace, cut types,
   captions, sound, grade, motion and duck for each emotion and intensity.
 - `prompts/token_budget.md` is the 10-minute budget and the reduction rules
@@ -209,8 +209,8 @@ score, warnings) checked against the brief's `emotionalArc`. **Spend it with `pr
 sets pace, cut types, captions, sound, grade, motion and duck, and intensity
 scales the recipe. **This read
 drives everything after it:** the plan carries it per segment (Phase 9), the
-placement gate enforces it on candidates (Phase 13), motion easing and the
-mix duck by it (Phases 15/16), the grade pushes with it (Phase 19). With
+placement gate enforces it on candidates (Phase 14), motion easing and the
+mix duck by it (Phases 16/17), the grade pushes with it (Phase 20). With
 `FUNCUT_EMOTION_API_KEY` (or `HF_TOKEN`) set, the free hosted
 `tabularisai/multilingual-emotion-classification` sharpens the read —
 XLM-RoBERTa across 23 languages, its 11 labels folded onto the edit's 7
@@ -274,7 +274,7 @@ seam, set the density, choose the cut type, and use the conservative fallback
 when confidence is low. The reading is not a dashboard; it is the cut.
 **This reading is what the edit cuts by:**
 Phase 7 cuts only the dead air and never a dramatic hold, Phase 9's pacing
-takes the cut style, Phase 15's SFX peaks land on the emphasis words and
+takes the cut style, Phase 19's SFX peaks land on the emphasis words and
 the BGM obeys the noise-floor decision, the captions drop or re-check the
 gated words, and a speaker change is staged like a scene change. The
 deeper consumption readings — script quality, restarts, fillers, rhythm
@@ -283,7 +283,7 @@ family tools (`sense_discourse`, `sense_voice_quality`,
 `sense_prosody_style`, `sense_audio_repair`, `sense_captions`, plus the
 three measurement doors below: `sense_sound`, `sense_sound_model`,
 `sense_visual`), each
-`action` naming one reading. The two sound doors are Phase 18's
+`action` naming one reading. The two sound doors are Phase 19's
 instruments: `sense_sound` measures the file (its true `peakAt`,
 attack, the six role fits) and proves a placed accent with
 `check_placement`; `sense_sound_model` adds what it MEANS (YAMNet
@@ -295,8 +295,8 @@ not left to judgment: `sense_voice_quality {action:
 "classify_recording_quality"}` + `sense_audio_repair {action:
 "enhance_speech"}` on a rough take BEFORE it is analyzed (Phase 2),
 `sense_audio_repair {action: "detect_music_segments"}` before any BGM is
-chosen (Phase 13), and `sense_audio_repair {action: "identify_music"}` as
-the copyright check on a take that already carries music (Phase 13). The
+chosen (Phase 14), and `sense_audio_repair {action: "identify_music"}` as
+the copyright check on a take that already carries music (Phase 14). The
 rest are called where the edit needs them, each as its door's `action`
 (`sense_discourse {action: "score_script_quality"}` before the read,
 `sense_voice_quality {action: "detect_restarts"}` + `sense_voice_quality
@@ -316,7 +316,7 @@ a sound or a bed, with the licence rules the action itself enforces);
 `sense_visual` measures what a shot DOES (motion, camera travel and
 its direction, shot scale, scene cuts, the technical read, palette,
 saliency, composition, blur, tracks — eleven classical readings that
-need no model, plus the ONNX shelf behind them). Phases 13, 14 and 18
+need no model, plus the ONNX shelf behind them). Phases 14, 15 and 19
 spend them; a run that never calls them is cutting on filenames and
 stock pages, which is exactly what they exist to end.
 
@@ -398,7 +398,7 @@ The cut lands on the emphasis
 word and the beat, not the line boundary. Segments under
 a voiceover also carry the Phase 3 read — **emotion, act, easing,
 colourTemp, duckDb** — copied from the extract's lines (the schema documents
-them, the example shows them); they are what Phases 13–19 answer to. Consult
+them, the example shows them); they are what Phases 14–20 answer to. Consult
 maestro's shot cards for scale, motion, and register. Pick the card that
 matches the beat's emotion and act. Put the
 Phase 1 brief in `plan.creativeBrief`, the **style bible** in
@@ -464,7 +464,7 @@ comp — `funcut.ticker.count`, `funcut.chart.bars|line|donut`,
 For each comp, author the actual document: a preset plus one validated
 `ops` batch, or a full comp JSON; `motion_inspect` the slots and nodes,
 `motion_frame` the entrance/settled/exit stills, and write the exact
-comp/ops into `visual.storyboard` so Phase 16 can bake it without guessing.
+comp/ops into `visual.storyboard` so Phase 17 can bake it without guessing.
 For kinetic captions, write the word-timed `captions_animate` recipe; for
 external motion, `motion_import` the Lottie/GSAP source. Record the decision
 and its reason in the plan's `signalLog` (graphic decision) so the critic
@@ -490,7 +490,27 @@ comp id, preset, ops, slots, frame proof and the decision in the plan's
 `signalLog`; a comp that is not baked and placed is not an executed visual
 decision.
 
-**Phase 13 — Gather (parallel if your harness allows).**
+**Phase 13 — Local footage mining (the user's bytes first).** Before
+any network shelf is shopped, read what the project already owns. The
+media bin (`project_get` / `timeline_read`) and the project's own asset
+folders (`assets/`, `broll/`, `footage/` when they exist) are the first
+shelf: the user's own footage beats any stock's, it carries no licence
+question, and it costs no fetch. `media_probe` anything unfamiliar -
+a file whose length or frame you do not know is a file you cannot place
+honestly. The plan's own vocabulary names local answers directly:
+`visual.file` for a source file not yet in the bin (import it with
+`media_import`, place with `clip_add`), and `visual.mediaId` for footage
+the bin already carries - existing footage the timeline can re-use
+without re-importing. Where the plan names no local answer, match by
+what the file itself says: a bin file whose own name carries one of the
+slot's significant words is the one honest match a shelf-free run can
+make - no semantic claims over files nobody indexed. A local clip
+shorter than the gap it would fill is not that gap's B-roll, however
+well its name reads; pass it by. Record every local shot in the run's
+provenance as the project's own media - the rights record (Phase 30)
+answers for it differently than it answers for a shelf's clip.
+
+**Phase 14 — Gather (parallel if your harness allows).**
 **The BGM gate runs before any music is searched.**
 `sense_audio_repair {action: "detect_music_segments", audio: <the
 voiceover>}`: when it answers `musicPresent: true` the take already
@@ -501,7 +521,7 @@ spans the reading marked music-free, duck it deeper than the L floor
 (−15 to −18 dB under speech). A positive gate also runs the copyright
 check: `sense_audio_repair {action: "identify_music", audio}` reads the
 embedded track's tempo, key and mood (an offline descriptor — it cannot
-name the song), and you WARN THE USER at once, and again in the Phase 25
+name the song), and you WARN THE USER at once, and again in the Phase 28
 report: this voiceover embeds a music track whose licence is unknown;
 confirm the rights or replace the take before publishing. Only a take
 that answers `musicPresent: false` gets the BGM searches below.
@@ -530,8 +550,12 @@ both found here, before anything is fetched, not after it is placed.
 
 **Shop each timed B-roll segment, not a generic keyword.** Consult
 clip-skills' B-roll matching module. The B-roll reinforces the line's job
-(contrast / punctuate / breathe), not its literal content. **Two shelves
-serve you; the brief decides which.** A **monetized** brief (or one whose
+(contrast / punctuate / breathe), not its literal content. **Three shelves
+serve you, in the order the material is owned:** the project's own bin
+(Phase 13's mining - the answer already on disk), the open shelf
+(OpenVid, keyless, the research licence's own library), and the licensed
+live shelves. The brief's licence word decides which network shelf a run
+may spend at all. A **monetized** brief (or one whose
 `creative-brief.json` says `monetized: true`) NEVER shops OpenVid — it has
 no per-clip licence record and its import is refused in code: shop the
 licensed live shelves instead, `stock_search {provider: "pexels" |
@@ -603,7 +627,7 @@ shopping — the treatment changes, the slot stops searching, and the
 comp or the A-roll carries the span. `count: 0` is the clean answer;
 fetch and import only when the gate is quiet.
 
-**Phase 14 — Stock review, gate and continuity.** Do not place the first
+**Phase 15 — Stock review, gate and continuity.** Do not place the first
 page. For each slot, LOOK at the `stock_contact_sheet`; run
 `emotion {action: "gate"}` on the candidate against the beat's register,
 act semantics and brand taboos; reject two failed checks and drop the beat
@@ -625,9 +649,9 @@ repeated scale, one-category run, under-floor motion. Keep the provider,
 id and url licence triple with every chosen clip; a monetized brief never
 shops OpenVid. No clip may repeat a shot already used, and no slot may be
 filled with a generic "pretty" clip that does not answer its sentence.
-Only the approved manifest proceeds to Phase 15.
+Only the approved manifest proceeds to Phase 16.
 
-**Phase 15 — Place (sequential, batched).** Cut to the plan: add B-roll clips
+**Phase 16 — Place (sequential, batched).** Cut to the plan: add B-roll clips
 (`clips_add_sequence` or `clip_add`), trim so the video LEADS the narration
 slightly (J-cut feel — but keep plan segments contiguous; the lead is inside
 the segment, not between them), then per clip: `clip_frame {framing: "fill"}`
@@ -645,7 +669,7 @@ the naked hook, −12 under standard speech, −9 letting the reveal ride, −10
 behind the ask). The Phase 4 reading places the accents: an SFX peak lands
 ON an emphasis word, not merely near its line; the BGM obeys the reading's
 `bgm` decision (dry voice → bed it and duck; a take that already carries
-music → none added — Phase 13's `detect_music_segments` gate already
+music → none added — Phase 14's `detect_music_segments` gate already
 skipped the search — and the embedded bed rides, ducked deeper where it
 fights the words); and a `speakerChanges` time is staged like a
 section change — new angle, colour or lower-third at the change, never a
@@ -660,7 +684,7 @@ The playhead moves on the timeline the user is looking at, so the edit
 arrives as a thing being made rather than a file that appears — and
 the refusal on a headless server costs one line, not the run.
 
-**Phase 16 — Motion design (use when the story calls for it).**
+**Phase 17 — Motion design (use when the story calls for it).**
 A bespoke comp can make an edit clearer, more memorable, or more emotionally
 precise; it is not a mandatory quota. A film led entirely by strong footage,
 performance, typography, and sound can be complete without a motion comp. The motion layer is
@@ -696,7 +720,7 @@ full-frame piece → `media_import` → `clip_add`. An encoded caption reel is
 opaque; never lay one over footage you still want to see. Full doctrine:
 `prompts/motion_comps.md` and the `motion` skill.
 
-**Phase 17 — Caption choreography.** Captions are a second performance,
+**Phase 18 — Caption choreography.** Captions are a second performance,
 not a transcript dump. Use the measured words; group 2–4 words or one
 breath, never a wall; hold each line long enough to read twice; put the
 stressed word in the accent treatment the plan named; keep every line
@@ -707,7 +731,7 @@ measured word times and a kinetic recipe; for longform, use
 "align_captions"}` and `{action: "clean_subtitles"}` are the proof, not a
 guess. Never let a caption cover a face, a number, or another caption.
 
-**Phase 18 — Sound design.** Build the sound spine from the plan, not
+**Phase 19 — Sound design.** Build the sound spine from the plan, not
 from filenames. **The source of SFX decisions is
 `sense_sound_model {action: "plan", beats, visual, arc, bgm, style,
 durationSec, voiceLufs}`** — feed it the story beats, the emphasis
@@ -747,7 +771,7 @@ boundaries. `scene_analysis`, `scene_timeline`, `motion_preview` and
 None of this is decoration: every use answers a sentence, a claim or a beat,
 and the plan's `signalLog` records why it is there.
 
-**Phase 19 — Grade (required).** One consistent look per video. Either ONE
+**Phase 20 — Grade (required).** One consistent look per video. Either ONE
 effect layer spanning the whole runtime — `effect_layer_add {start: 0,
 duration: <runtime>, effectId, ...}` with the duration WRITTEN (the default
 when absent is 5 seconds, which grades five seconds and stops) — or the same
@@ -759,7 +783,7 @@ the package's own (`concat.teal-orange` → `amount` 0–100; find each in
 as intensity variation of the same base recipe, never as a second filter.
 Prove the grade with a `preview_frame` A/B at 25% and 75% of runtime.
 
-**Phase 20 — Grade proof.** Do not call the grade done because a filter is
+**Phase 21 — Grade proof.** Do not call the grade done because a filter is
 on the timeline. `preview_frame` an A/B at 25% and 75% of the runtime:
 the same look, the right direction, no crushed skin, no clipped highlights,
 no bars, no accidental second filter. If the grade is an effect layer, its
@@ -768,7 +792,7 @@ per-clip, every clip carries the same chain. Record the effect id, the
 intensity key and both sample times in the run report. A grade nobody
 looked at is a guess.
 
-**Phase 21 — Watch the whole cut (never skip).** Call `watch_render` on the
+**Phase 22 — Watch the whole cut (never skip).** Call `watch_render` on the
 open project: ONE call returns a labelled contact sheet sampled across the
 whole timeline, as an image, plus measured craft facts (black frames,
 letterbox bars, flat/duplicate shots, static transitions, audio envelope).
@@ -797,7 +821,7 @@ every clip fits the canvas, SFX peaks hit their cuts, the BGM ducks under
 speech. `preview_frame` is still there for a close-up on one suspicious
 moment — keep it under 5 calls per minute of video.
 
-**Phase 22 — Independent critique and revision.** The editor who made the
+**Phase 23 — Independent critique and revision.** The editor who made the
 cut is the worst judge of it. If the harness exposes subagents, send a
 fresh-context critic the contact sheet, the brief and the plan — not this
 conversation — and ask for findings, not a score to rubber-stamp. Otherwise
@@ -808,7 +832,40 @@ critic names specific slots, re-shop only those, keeping every passing slot
 and its `exclude_ids`; never re-roll a passing slot. Record what changed and
 what did not.
 
-**Phase 23 — Save and hand off the timeline (no export).** The deliverable
+**Phase 24 — The hook bake-off (the first three seconds earn the rest).**
+The opening is the one span the audience decides in. Cut TWO hooks for
+the same opening section: the plan's own (variant A), and a second
+(variant B) built the opposite way - A leads on the question, B leads on
+the payoff; A cuts on the word, B holds one shot a beat past it; A is
+kinetic, B is still. Both must be honest cuts of the SAME plan - no new
+thesis, no material the plan does not carry. Render each
+(`watch_render` on the opening span, or `preview_frame` at 0.5 s, 1.5 s
+and 2.5 s) and score each with `craft_critique {brief}`; the brief's
+curiosityGap and hook are what the score is read against. Keep the
+stronger hook on the timeline, and write the loser's score and the
+winner's reason into the run record - the bake-off is a decision with
+evidence, not a coinflip. A machine whose critic cannot see scores the
+measured sheet only, and says so.
+
+**Phase 25 — The loudness master (a target is a wish; this is the
+measurement).** The platform's loudness floor is a delivery contract,
+not a preference: YouTube lands near −14 LUFS, Instagram/Reels near
+−13 to −14, podcasts near −16, and a mix 6 LU hot is a mix the
+audience turns down and the next video never gets. Set the target in
+the plan (`audio.loudness.lufs`, `truePeakDbCeiling: -1.0`); then MEASURE
+the mix the plan actually built: render the audio (a fast full export
+at a throwaway crf is fine - the probe render is measurement, not
+delivery), `measure_loudness {path}` for the integrated LUFS and the
+true peak, and read the answer. Off target: correct the TIMELINE, not
+the file - `clip_audio_levels_db` on the narration and bed clips by the
+measured delta (a dB shift on the clips survives every later re-render;
+a normalized file is a lie the next edit exposes). Re-measure once. A
+mix still off after one correction is recorded as the honest miss it
+is, with both readings in the run record - never quietly shipped, never
+papered over with a limiter nobody planned. The true-peak ceiling is a
+hard floor: a peak over it is a fail, corrected the same way.
+
+**Phase 26 — Save and hand off the timeline (no export).** The deliverable
 is the editable timeline, not a render: the user wants to customize the cut
 after the Director finishes. Do **not** call `export_start` or `export_wait`.
 Call `project_save`; write the canonical `<project>/edit-plan.json`; then
@@ -818,7 +875,7 @@ captions, comps and audio are on the timeline the user will open. If you
 already rendered by mistake, leave the timeline as the deliverable and say
 so; do not re-export.
 
-**Phase 24 — Final timeline acceptance.** The pane's independent acceptance
+**Phase 27 — Final timeline acceptance.** The pane's independent acceptance
 now checks the timeline, not an encoded file. Run the same proof:
 `timeline_read` (the saved timeline has clips), `watch_render {project,
 audio: true}` (the composited picture and audio envelope), `craft_critique`
@@ -832,7 +889,7 @@ cannot prove the run, say so — do not call a red receipt a finished timeline.
 If the user later exports, that export earns the encoded gates: readable
 streams, platform loudness, the rendered picture and the words.
 
-**Phase 25 — Delivery, customization and the wow bar.** A "wow" cut is not a
+**Phase 28 — Delivery, customization and the wow bar.** A "wow" cut is not a
 pile of effects. It has one signature idea the audience can say back, one
 visual system (type, palette, grain, transition logic), one sound motif, a
 designed beat in every section, and a reason for every cut. Every number,
@@ -842,6 +899,37 @@ peak; the grade is one look; the final critic is independent and the score
 is real. Deliver the editable timeline, the plan, the receipt and the honest
 failures. The user can then trim, replace, restyle or export without
 rebuilding. That is the bar — not "it rendered".
+
+
+**Phase 29 — The cover and thumbnail pack.** Every platform asks for a
+still the video itself does not carry. Render the cover from the
+measured edit, not from a frame chosen by eye: the strongest emphasis
+peak (`voice_signals`' measured peaks, or the hook the bake-off kept)
+at the project's own frame, full size, `preview_frame {time, output,
+width, height}` to `export/cover.png`. A 16:9 cover for the channel, a
+9:16 cut of the same moment for the reel - `clip_transform` the frame
+if the platform's crop needs it. Name the moment in the run record:
+the cover is a claim about where the video peaks, and the claim should
+be checkable. Thumbnails render AFTER the final grade - a cover from
+the ungraded cut is a promise the video does not keep.
+
+**Phase 30 — The rights and provenance record.** A shipped edit carries
+its own answers: write `RIGHTS.md` beside the export, one line per
+non-original element. The stock shelf's clips: provider, id, url and
+the licence the import recorded - the provenance triple the receipt
+already reads. The open shelf's clips: the OpenVid research licence's
+own words, and the run's non-monetized standing - a monetized run
+never imported one, and the record says so by saying nothing. The
+user's own media (Phase 13): "the project's own bin", the file, and
+the date it was mined. The bed: the shelf it came from (FreePD's
+public domain, MobyGratis's non-commercial - WARNED in the Phase 28
+report if the brief is monetized), and `identify_music`'s finding on a
+take that carried its own track. The fonts and the motion presets: the
+library's own licence line. Close with the hand-off note the human
+actually reads: what was made, where it lives (the project, the export,
+the cover, the receipt), what to check before publishing, and the one
+honest limitation the run could not close. The record is the last
+phase because it is the one thing the next person cannot reconstruct.
 
 ## 2. Job and artifact hygiene
 
@@ -913,7 +1001,7 @@ style. Keyframes via `keyframe_set`; fades via `clip_update`'s
 `fadeIn`/`fadeOut`; the grammar is `prompts/keyframes_motion.md`.
 
 **G — The grade is not optional.** One filter recipe per video, applied to
-the WHOLE runtime (see Phase 19 — the duration field is the trap), intensity
+the WHOLE runtime (see Phase 20 — the duration field is the trap), intensity
 set once, proven at 25% and 75% of runtime.
 
 **F — Fit the frame.** The canvas is set before anything is placed
@@ -1049,8 +1137,8 @@ timeline) rather than rebuilding it. Export only if the user asks.
 ## 4. Hard rules
 
 1. Never claim "done" before `project_save` has written the timeline, the
-   Phase 21 watch/critique loop has produced a score >= 7 after the LAST edit,
-   and the Phase 24 timeline acceptance passed. If the user asks for an export,
+   Phase 22 watch/critique loop has produced a score >= 7 after the LAST edit,
+   and the Phase 27 timeline acceptance passed. If the user asks for an export,
    `export_wait` must report the file and the encoded gates must pass too.
 2. Never leave a segment without a visual; never leave the timeline with
    overlapping clips or gaps you did not plan.
@@ -1090,12 +1178,12 @@ timeline) rather than rebuilding it. Export only if the user asks.
 | `prompts/niche_playbooks.md` | the whole look for a niche in one place (10 niches, reel + longform) |
 | `prompts/reels_vs_longform.md` | the two modes' structures, pacing curves, CTA placement |
 | `prompts/memory.md` | the editing journal: what to write, when to re-read |
-| `prompts/review.md` | the Phase 21 checklist and the definition of done |
+| `prompts/review.md` | the Phase 22 checklist and the definition of done |
 | `prompts/creative_direction.md` | Phase 1: turning a topic into a sharp angle, arc and payoff |
 | `prompts/style_bible.md` | the one look: palette, type, grade, motion hand, sound, footage, continuity and vertical rules |
 | `prompts/ai_media.md` | generative stills/video/3D/audio when a real generator is installed, and the honest fallback when none is |
 | `prompts/quality_loop.md` | watch_render -> craft_critique -> revise, and how to read the scores |
-| `prompts/power_moves.md` | the 100 concrete moves across the 25 phases, and where each belongs |
+| `prompts/power_moves.md` | the 100 concrete moves across the 30 phases, and where each belongs |
 | `prompts/signal_matrix.md` | all 14 signal families and 71 named readings, and the decision each informs |
 | `prompts/signal_recipes.md` | cut score, cut density, cut type and confidence fallback from the readings |
 | `prompts/evidence_store.md` | the project's `director/` store: one record shape for every reader's evidence, cited by the plan, re-read by the critic |

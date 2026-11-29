@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use concat_api::ApiError;
-use concat_director::{AutoEditState, RunOutcome, Runner};
+use concat_director::{AutoEditEvent, AutoEditState, RunOutcome, Runner};
 use serde_json::{Value, json};
 
 use crate::backend::Backend;
@@ -151,7 +151,7 @@ pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<
     let Context {
         backend,
         cancelled,
-        progress: _,
+        progress,
     } = context;
     let path = arguments["path"]
         .as_str()
@@ -283,19 +283,24 @@ pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<
         }));
     }
     let mut program = auto_edit_program(&program_source);
-    // The runner's event receiver is dropped on purpose: a headless call
-    // has no watcher to read it, and a receiver held and never drained
-    // buffers every progress event the run emits in memory for the whole
-    // run. Dropped, the runner's sends fail and discard - the contract
-    // its own "a receiver nobody reads is fine" note names.
-    let (runner, _events) = Runner::new(project.clone());
-    drop(_events);
+    // The runner's event feed is the stage-line stream a caller that
+    // asked for progress gets: the receiver is drained while the run
+    // emits, so nothing buffers, and every line names the stage it
+    // walked with the stage's number over the program's total. A
+    // caller that asked for none leaves the receiver dropped on
+    // purpose - a receiver held and never drained buffers every
+    // progress event the run emits in memory for the whole run;
+    // dropped, the runner's sends fail and discard, the contract its
+    // own "a receiver nobody reads is fine" note names.
+    let (runner, events) = Runner::new(project.clone());
     // The mode is read before the caller takes the backend: the lanes
     // open the way this run's own backend was opened, so a run served by
     // the window's server gets more connections to it and a headless
     // run gets APIs of this process.
     let lane_mode = backend.mode();
-    let mut caller = BackendToolCaller::new(toolbox, backend, cancelled);
+    // The caller's own reporter rides the run's tool calls too, so the
+    // export's own percent lines reach the same stream as the stages.
+    let mut caller = BackendToolCaller::new(toolbox, backend, cancelled).with_progress(progress);
     // The fan stages - the per-take repair, transcription and voice
     // reads - run side by side here the way the window's own run runs
     // them: every lane its own backend over a toolbox built for the
@@ -311,6 +316,20 @@ pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<
         // calls the runner's per-call guards already catch must still
         // end the watch, or the join below never returns.
         let _run_ends = RunOverOnDrop(Arc::clone(&run_over));
+        // The stage lines, drained while the run emits them: the loop
+        // ends with the run (the flag the guard above sets), so the
+        // join the scope makes waits for the last line before the
+        // run's answer is read. No watcher asked, no thread: the
+        // receiver drops right here and the sends discard.
+        let _stage_lines = match (progress, Some(events)) {
+            (Some(report), Some(events)) => {
+                Some(scope.spawn(move || stage_lines(events, report, &run_over)))
+            }
+            // No watcher asked: the receiver drops right here, and the
+            // runner's sends fail and discard - nothing buffers for a
+            // run nobody is watching.
+            _ => None,
+        };
         let lanes = LaneOpener::new(
             lane_mode,
             Arc::new(Toolbox::new()),
@@ -365,10 +384,17 @@ pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<
         value["writeErrors"] = json!(write_errors);
     }
     let mut result = Outcome::json(value);
+    // The outcome is the truth the state also carries, and the two can
+    // disagree in exactly one place a fresh runner never reaches: a run
+    // refused before it began ("another run is already going") answers
+    // Failed with no state to show for it. The error flag must follow
+    // the outcome, or a caller reads "failed" in the reply and still
+    // has to parse the JSON to learn it.
     if matches!(
         state,
         AutoEditState::Failed { .. } | AutoEditState::Cancelled { .. }
-    ) {
+    ) || matches!(outcome, RunOutcome::Failed(_) | RunOutcome::Cancelled)
+    {
         result.is_error = true;
     }
     Ok(result)
@@ -545,7 +571,7 @@ fn sibling_path(source: &Path) -> PathBuf {
 }
 
 fn copy_project(source: &Path) -> Result<PathBuf, ApiError> {
-    let destination = reserve_sibling(source);
+    let destination = reserve_sibling(source).map_err(ApiError::failed)?;
     copy_tree(source, &destination).map_err(|error| {
         ApiError::failed(format!(
             "could not copy {} to {}: {error}",
@@ -564,18 +590,24 @@ fn copy_project(source: &Path) -> Result<PathBuf, ApiError> {
 /// second takes `edit 2` instead of writing over the first's edits. The
 /// reservation is the copy's first act, so a run that fails after
 /// reserving leaves an empty folder behind, not a second run's edits
-/// overwritten.
-fn reserve_sibling(source: &Path) -> PathBuf {
+/// overwritten. Fifty names taken is not a name to fall back on - an
+/// unreserved folder is a folder another run can take mid-copy - it is
+/// the run's own refusal, said out loud.
+fn reserve_sibling(source: &Path) -> Result<PathBuf, String> {
     for _ in 0..50 {
         let candidate = sibling_path(source);
         match std::fs::create_dir(&candidate) {
-            Ok(()) => return candidate,
+            Ok(()) => return Ok(candidate),
             // Taken, whatever took it - another run's reservation or a
             // folder that predates the run: the next name is asked for.
             Err(_) => continue,
         }
     }
-    sibling_path(source)
+    Err(format!(
+        "could not reserve an edit sibling beside {} after 50 attempts; \
+         the folder's names are taken",
+        source.display()
+    ))
 }
 
 /// What a copy never carries from the source project's own root: the
@@ -640,10 +672,16 @@ fn rewrite_media_paths(destination: &Path, source: &Path) -> Result<(), ApiError
             document_path.display()
         ))
     })?;
-    let media = document
-        .get_mut("media")
-        .and_then(Value::as_array_mut)
-        .ok_or_else(|| ApiError::failed("the copied project has no media array"))?;
+    let media = match document.get_mut("media").and_then(Value::as_array_mut) {
+        Some(media) => media,
+        // A fresh project's manifest carries no media array yet - the
+        // session's first save is what writes it, and a project born a
+        // moment before the run has nothing in its bin. Nothing to
+        // rewrite, nothing to fail over: the sibling is exactly as
+        // empty as its source, and the spine's own edits write the
+        // full document from their first change.
+        None => return Ok(()),
+    };
     // The containment test is made on real paths: `strip_prefix` matches
     // components literally, so the target it decides must not be joined
     // from a stored spelling that still carries `..` or a symlink.
@@ -753,6 +791,44 @@ struct RunOverOnDrop(Arc<AtomicBool>);
 impl Drop for RunOverOnDrop {
     fn drop(&mut self) {
         self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The stage lines a watcher asked for: the run's own events, drained
+/// while they are emitted and handed to the caller's reporter with the
+/// stage's number over the program's total and the stage's own label on
+/// the line. The drain never waits behind the run - it polls, prints
+/// what arrived, and looks again - so nothing buffers however long the
+/// run stands in one stage. The loop ends with the run itself (the
+/// `run_over` flag the run's guard sets), and one last pass after the
+/// flag makes sure the final state's own line is printed before the
+/// thread the scope joins waits on it.
+fn stage_lines(
+    events: std::sync::mpsc::Receiver<AutoEditEvent>,
+    report: &(dyn Fn(f64, f64, String) + Sync),
+    run_over: &AtomicBool,
+) {
+    let line = |event: AutoEditEvent| {
+        let reading = event.progress;
+        report(
+            reading.stage_index as f64 + 1.0,
+            reading.total_stages as f64,
+            format!("{}: {}", reading.stage.label(), reading.detail),
+        );
+    };
+    loop {
+        while let Ok(event) = events.try_recv() {
+            line(event);
+        }
+        if run_over.load(Ordering::Relaxed) {
+            // The run is over; whatever raced the flag is still drained,
+            // so the last line - the terminal state's own - is said.
+            while let Ok(event) = events.try_recv() {
+                line(event);
+            }
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -896,11 +972,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("Reel");
         std::fs::create_dir_all(&source).unwrap();
-        let first = reserve_sibling(&source);
+        let first = reserve_sibling(&source).unwrap();
         assert_eq!(first, dir.path().join("Reel edit"));
         assert!(first.is_dir(), "the reservation is a folder, not a plan");
-        let second = reserve_sibling(&source);
+        let second = reserve_sibling(&source).unwrap();
         assert_eq!(second, dir.path().join("Reel edit 2"));
+    }
+
+    #[test]
+    fn a_sibling_that_cannot_be_reserved_is_refused_not_faked() {
+        // All fifty names taken, and the process-id fallback taken with
+        // them: the run refuses to copy rather than handing back an
+        // unreserved folder another run could take mid-copy.
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("Reel");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(dir.path().join("Reel edit")).unwrap();
+        for attempt in 2..=50 {
+            std::fs::create_dir_all(dir.path().join(format!("Reel edit {attempt}"))).unwrap();
+        }
+        std::fs::create_dir_all(dir.path().join(format!("Reel edit {}", std::process::id())))
+            .unwrap();
+        assert!(reserve_sibling(&source).is_err());
     }
 
     #[test]
@@ -1069,5 +1162,39 @@ mod tests {
         let report = write_report(dir.path(), &json!({}));
         assert!(report.is_err());
         assert!(report.unwrap_err().contains("auto-edit-report.json"));
+    }
+
+    #[test]
+    fn a_fresh_manifest_with_no_media_array_rewrites_nothing_and_fails_nothing() {
+        // A project born a moment before the run carries settings only:
+        // the session's first save is what writes the media array, and a
+        // manifest without one is an empty bin, not a broken copy. The
+        // rewrite used to refuse it - the whole one-click flow on a
+        // freshly created project died before its first stage.
+        let source = tempfile::tempdir().unwrap();
+        let sibling = tempfile::tempdir().unwrap();
+        std::fs::write(
+            source.path().join("concat.json"),
+            json!({
+                "concat": "0.2.8",
+                "name": "Reel",
+                "video": { "width": 1080, "height": 1920, "rateNum": 30, "rateDen": 1 }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::copy(
+            source.path().join("concat.json"),
+            sibling.path().join("concat.json"),
+        )
+        .unwrap();
+        assert!(rewrite_media_paths(sibling.path(), source.path()).is_ok());
+        // The manifest is untouched: there were no paths to rewrite.
+        let document: Value = serde_json::from_str(
+            &std::fs::read_to_string(sibling.path().join("concat.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(document.get("media"), None);
+        assert_eq!(document["name"], json!("Reel"));
     }
 }

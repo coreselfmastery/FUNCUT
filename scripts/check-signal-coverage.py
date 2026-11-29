@@ -16,10 +16,19 @@ The eight sense doors dispatch 84 actions; 76 of them read the material and
 
 Layer 3 is a gate: a reading is covered when the spine asks it or the
 `NOT_APPLICABLE` ledger names why it does not apply, and CI runs this with
-`--require-button`. The spine asks 67 of the 76; the other 9 are answered
-by another call or do not apply to the one-click material, and each says
-which. A ledger entry that goes stale - the reading is asked now, or no
-door defines it - fails too.
+`--require-button`. The spine asks all 76: the nine the one-click material
+used to reason away are spent now - the script the run speaks is scored
+and sealed, the spoken take's diagnosis orders its own explicit clean, the
+kept bed is identified for provenance and its structure read for the bar
+the trim lands on, the exported mix is normalised to the platform target
+when the measure says it missed, the imported accent is described before
+its placement is paid for, the cached candidates are ranked by measured
+shape when the CLAP ear cannot hear, and the sound model's per-moment
+design is asked on the index before the first rank spends it. The ledger
+below stands empty: a reading named in it is a decision, not a gap, and a
+re-widened one is a regression this gate exists to catch. A ledger entry
+that goes stale - the reading is asked now, or no door defines it - fails
+too.
 """
 
 from __future__ import annotations
@@ -55,48 +64,12 @@ TOOL_TO_DOOR = {
 # reading left here is a decision, not a gap: the ledger prints it and the
 # `--require-button` gate counts it as covered. Anything neither asked nor
 # listed here is the gap the gate exists to catch.
-NOT_APPLICABLE = {
-    ("sound_sense", "describe_sound"): (
-        "the shelf's hits are remote until fetched; the chosen bed is "
-        "described by sense_sound_model describe, and a placed accent is "
-        "held to the moment by sense_sound check_placement"
-    ),
-    ("sound_sense", "rank_sounds"): (
-        "the accent shelf is ranked by CLAP through sense_sound_model rank "
-        "on the written index; rank_sounds measures local candidate files, "
-        "which the shelf does not hand over before a pick"
-    ),
-    ("sound_model", "plan"): (
-        "the accent map is measured from the delivery - emphasis peaks, "
-        "emotion, room, SNR - so a script-side plan would be a second "
-        "opinion laid over the measurement that already decided"
-    ),
-    ("captions", "evaluate_tts_quality"): (
-        "auto_edit edits the caller's own voiceover and never synthesises "
-        "one, so there is no generated take to score"
-    ),
-    ("captions", "seal_voice"): (
-        "same material: no generated voice is shipped by the one-click spine"
-    ),
-    ("audio_repair", "normalize_loudness"): (
-        "enhance_speech's measured chain ends at the loudness target; a "
-        "second explicit pass would re-encode the take again for no gain"
-    ),
-    ("audio_repair", "remove_hiss_hum_rumble"): (
-        "enhance_speech already cuts the rumble and gates the floor, and "
-        "repair_by_diagnosis applies the explicit removal when the "
-        "diagnosis names it"
-    ),
-    ("audio_repair", "analyze_music_structure"): (
-        "the bed's grid comes from the analysis job's own beats "
-        "(downbeatsMs); a second structure pass would decode the same file "
-        "twice for a map the cut already holds"
-    ),
-    ("audio_repair", "identify_music"): (
-        "the bed is chosen by the sound-model gate (licence, mood, CLAP) "
-        "and its music-presence veto is detect_music_segments; naming the "
-        "track adds nothing the mix spends"
-    ),
+NOT_APPLICABLE: dict[tuple[str, str], tuple[str]] = {
+    # Empty: every reading the doors define is asked by the spine. A
+    # reading this file names here is a DECISION the button makes not
+    # to spend, with the reason written beside it; the
+    # `--require-button` gate counts it as covered, and a stale entry
+    # (one the spine now asks, or no door defines) fails the check.
 }
 
 DOORS = (

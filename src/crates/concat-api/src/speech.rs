@@ -622,9 +622,18 @@ impl Api {
             path: path.to_owned(),
             output: String::new(),
         };
+        // The job's kind: the word a by-path ask can pick this job by -
+        // the transcript is what the export's words are verified
+        // against, and a whole run measures other things on the same
+        // take after it.
+        let kind = match &work {
+            Work::Transcribe { .. } => "transcribe",
+            Work::Generate { .. } => "tts",
+            Work::Download { .. } | Work::DownloadAll => "models",
+        };
         let cancel = Arc::new(AtomicBool::new(false));
         self.book.start(
-            JobStatus::running(&started.job, &started.path, &started.output),
+            JobStatus::running_as(&started.job, &started.path, &started.output, kind),
             Arc::clone(&cancel),
             crate::job::Side::Own,
         );
@@ -944,49 +953,81 @@ impl SpeechJob {
                         }
                     }
                 }
-                if !self.cancel.load(Ordering::Relaxed)
-                    && let Ok(standing) = concat_speech::Transcriber::status(&self.dirs)
-                {
-                    for model in standing.models {
-                        if model.downloaded {
-                            continue;
+                if !self.cancel.load(Ordering::Relaxed) {
+                    // A status the job could not read is a refusal the
+                    // answer names, not a family the walk quietly
+                    // skipped: an unattended caller that gates on the
+                    // job's own word must be told the voices were never
+                    // asked for, not left to believe they were fetched.
+                    match concat_speech::Transcriber::status(&self.dirs) {
+                        Ok(standing) => {
+                            for model in standing.models {
+                                if model.downloaded {
+                                    continue;
+                                }
+                                match self
+                                    .transcriber
+                                    .download_model(&self.dirs, &model.id, |_| {})
+                                {
+                                    Ok(()) => fetched.push(format!("whisper {}", model.id)),
+                                    Err(error) => {
+                                        refused.push(format!("whisper {}: {error}", model.id))
+                                    }
+                                }
+                                if self.cancel.load(Ordering::Relaxed) {
+                                    break;
+                                }
+                            }
                         }
-                        match self
-                            .transcriber
-                            .download_model(&self.dirs, &model.id, |_| {})
-                        {
-                            Ok(()) => fetched.push(format!("whisper {}", model.id)),
-                            Err(error) => refused.push(format!("whisper {}: {error}", model.id)),
-                        }
-                        if self.cancel.load(Ordering::Relaxed) {
-                            break;
-                        }
+                        Err(error) => refused.push(format!("whisper: status refused: {error}")),
                     }
                 }
-                if !self.cancel.load(Ordering::Relaxed)
-                    && let Ok(standing) = concat_speech::Speech::status(&self.dirs)
-                {
-                    for model in standing.models {
-                        if model.downloaded {
-                            continue;
+                if !self.cancel.load(Ordering::Relaxed) {
+                    match concat_speech::Speech::status(&self.dirs) {
+                        Ok(standing) => {
+                            for model in standing.models {
+                                if model.downloaded {
+                                    continue;
+                                }
+                                match self.speech.download_model(&self.dirs, &model.id, |_| {}) {
+                                    Ok(()) => fetched.push(format!("tts {}", model.id)),
+                                    Err(error) => {
+                                        refused.push(format!("tts {}: {error}", model.id))
+                                    }
+                                }
+                                if self.cancel.load(Ordering::Relaxed) {
+                                    break;
+                                }
+                            }
                         }
-                        match self.speech.download_model(&self.dirs, &model.id, |_| {}) {
-                            Ok(()) => fetched.push(format!("tts {}", model.id)),
-                            Err(error) => refused.push(format!("tts {}: {error}", model.id)),
-                        }
-                        if self.cancel.load(Ordering::Relaxed) {
-                            break;
-                        }
+                        Err(error) => refused.push(format!("tts: status refused: {error}")),
                     }
                 }
-                Ok(serde_json::json!({
-                    "kind": "all",
-                    "id": "all",
-                    "downloaded": true,
-                    "fetched": fetched,
-                    "refused": refused,
-                })
-                .to_string())
+                // A job that fetched nothing and was refused something
+                // is a failed job, not a done one: an unattended caller
+                // that waits on this job gates on its state, and a total
+                // refusal answered "done" is the cold machine walked
+                // past its own missing material. A job that fetched some
+                // of its rows is still done - the point of one job is
+                // everything it could fetch - with the refusals named in
+                // the answer for the caller that reads it. A warm machine
+                // (nothing missing, nothing refused) is done the moment
+                // it started, as before.
+                if fetched.is_empty() && !refused.is_empty() {
+                    Err(format!(
+                        "every model the job tried to fetch refused; the first: {}",
+                        refused[0]
+                    ))
+                } else {
+                    Ok(serde_json::json!({
+                        "kind": "all",
+                        "id": "all",
+                        "downloaded": true,
+                        "fetched": fetched,
+                        "refused": refused,
+                    })
+                    .to_string())
+                }
             }
         };
         let event = if self.cancel.load(Ordering::Relaxed) {

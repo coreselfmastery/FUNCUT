@@ -344,8 +344,8 @@ pub fn catalogue() -> Vec<Tool> {
         Tool {
             name: "auto_edit",
             title: "Auto Edit a narration timeline",
-            description: "Run the one-click AUTO EDIT spine on narration audio. `copy` defaults true; `monetized` \
-             defaults true (set false only for personal/research use, to permit non-commercial beds and OpenVid); no export.",
+            description: "Run the one-click AUTO EDIT spine on narration audio, or a script the run speaks. `copy` and `monetized` \
+             default true; the run renders its own export.",
             read_only: false,
             destructive: true,
             idempotent: false,
@@ -1403,8 +1403,12 @@ pub struct Context<'a> {
     /// Set when the client cancels the call.
     pub cancelled: &'a AtomicBool,
     /// Reports progress, when the client asked for it: done so far, out
-    /// of a total, and a sentence.
-    pub progress: Option<&'a dyn Fn(f64, f64, String)>,
+    /// of a total, and a sentence. Sync, because the callers that ride
+    /// one into a run - the runner's tool adapter, the stage-line drain
+    /// a watching call spawns - hand it across threads; the reporter
+    /// itself stays the caller's own closure, called on the thread the
+    /// tool runs on.
+    pub progress: Option<&'a (dyn Fn(f64, f64, String) + Sync)>,
 }
 
 /// The tools with their schemas, made once.
@@ -3972,6 +3976,31 @@ const SIGNAL_VOCABULARY: &[&str] = &[
     // variability that tells stress-timed from syllable-timed, and the
     // regularity that says whether the beat is one a cut can sit on.
     "rhythmMeter",
+    // The sound doors' own families, measured by `sense_sound` and
+    // `sense_sound_model` rather than the voice profile. The role fit
+    // says what a shelf hit IS (the six roles); the shape says where its
+    // peak actually falls and how its attack, body and decay are built -
+    // the manifest's syncAt claim is wrong by >100 ms in 30% of the
+    // shelf, so the measured peak is the placement's truth. The bed's
+    // similarity is the CLAP distance to the description the read gave;
+    // the labels are YAMNet's own taxonomy; and the accent plan is the
+    // sound model's per-moment design. All five are spent by the SFX
+    // placement, the bed choice and the mix.
+    "soundRole",
+    "soundShape",
+    "bedSimilarity",
+    "soundLabels",
+    "accentPlan",
+    // The discourse door's own families the voice table does not name:
+    // readability and script quality size the caption reading load and
+    // the pacing; sarcasm is a caption and graphic tone decision, never
+    // a literal read; code switching and cross-lingual emotion are the
+    // caption script and the arc's own words in a bilingual take.
+    "readability",
+    "scriptQuality",
+    "sarcasm",
+    "codeSwitching",
+    "crossLingualEmotion",
 ];
 
 /// Every family the profile answers, in the profile's own names. Exposed
@@ -4657,7 +4686,7 @@ fn export_wait(
     mut arguments: Value,
     backend: &mut dyn Backend,
     cancelled: &AtomicBool,
-    progress: Option<&dyn Fn(f64, f64, String)>,
+    progress: Option<&(dyn Fn(f64, f64, String) + Sync)>,
 ) -> Result<Outcome, ApiError> {
     let timeout = match arguments
         .as_object_mut()
@@ -7066,9 +7095,12 @@ mod tests {
             ]
             .into(),
         );
-        let seen = std::cell::RefCell::new(Vec::new());
-        let report =
-            |progress: f64, total: f64, _: String| seen.borrow_mut().push((progress, total));
+        let seen = std::sync::Mutex::new(Vec::new());
+        let report = |progress: f64, total: f64, _: String| {
+            seen.lock()
+                .expect("the report list")
+                .push((progress, total))
+        };
         let cancelled = AtomicBool::new(false);
         let outcome = export_wait(
             "export_wait",
@@ -7080,7 +7112,7 @@ mod tests {
         .expect("waits");
         assert!(!outcome.is_error);
         assert_eq!(
-            *seen.borrow(),
+            seen.into_inner().expect("the report list"),
             vec![(50.0, 100.0), (60.0, 100.0), (99.9, 100.0), (100.0, 100.0)]
         );
     }

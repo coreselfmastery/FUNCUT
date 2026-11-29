@@ -2097,8 +2097,8 @@ fn start(
                 // menu's own handler, so the key and the row cannot come
                 // apart — the same door on_shortcut keeps open.
                 "save" | "undo" | "redo" | "import" | "export" | "settings" | "zoom-in"
-                | "zoom-out" | "start" | "end" | "prev-edit" | "next-edit" | "snap" | "pan"
-                | "preview-axis" | "delete" => {
+                | "zoom-out" | "zoom-fit" | "start" | "end" | "prev-edit" | "next-edit"
+                | "snap" | "pan" | "preview-axis" | "delete" => {
                     app.invoke_app_menu_selected(SharedString::from(action));
                 }
                 // The rest: the editor's own table, the way the phone's
@@ -2633,6 +2633,12 @@ fn start(
                         "sort-kind" => state.handle(Msg::Media(MediaMsg::SortChanged(2))),
                         "zoom-in" => state.handle(Msg::Timeline(TimelineMsg::ZoomIn)),
                         "zoom-out" => state.handle(Msg::Timeline(TimelineMsg::ZoomOut)),
+                        "zoom-fit" => {
+                            // The lanes' own width, as the resize keeps
+                            // it: the fit the tray's button answers with.
+                            let width = state.lanes.width;
+                            state.handle(Msg::Timeline(TimelineMsg::ZoomToFit(width)));
+                        }
                         "start" => {
                             state.pause();
                             state.seek(0.0);

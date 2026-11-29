@@ -3097,6 +3097,13 @@ def run_pipeline(
     # index could not answer. They import through stock_import, and their
     # shelf ids never join the index's exclude list.
     stock_slots: set[str] = set()
+    # The slots the project's own bin answered: their import is
+    # media_import of the file itself, and their provenance is the
+    # project's own media - no shelf, no licence question.
+    local_slots: set[str] = set()
+    # The one lane every local B-roll clip lands on, minted on the first
+    # local import the run makes.
+    local_broll_lane: str | None = None
     # DEG-03: a keyword-tier ranking is recorded once per run, not once
     # per slot - the first reply that says the vision rerank did not run
     # speaks for every search after it.
@@ -3179,7 +3186,56 @@ def run_pipeline(
             queries = [query]
         target_duration = float(segment["end"]) - float(segment["start"])
         candidate = None
-        if monetized:
+        # The local shelf first, before any network: the project's own
+        # bin, a file whose own name answers the query. The user's bytes
+        # beat any shelf's, and a name that answers the query is the one
+        # honest match a shelf-free run can make.
+        local_file = _local_bin_match(media, query)
+        if local_file is not None:
+            probe = advance("media_probe", {"path": local_file})
+            # The probe's duration rides under the reply's `probe`, the
+            # same nested shape the Rust spine's gather reads - with the
+            # same flat-shape fallbacks for older servers. A flat
+            # `duration` never arrives from the real server, and reading
+            # it there threw every local match away as "shorter than the
+            # gap" - the first shelf dead on the watcher's side too.
+            probe_body = probe.get("probe") if isinstance(probe, dict) else None
+            probed = None
+            for source in (probe_body, probe if isinstance(probe, dict) else None):
+                if not isinstance(source, dict):
+                    continue
+                for field in ("duration", "durationSeconds", "seconds", "length"):
+                    value = source.get(field)
+                    if isinstance(value, (int, float)) and not isinstance(value, bool):
+                        probed = float(value)
+                        break
+                if probed is not None:
+                    break
+            if isinstance(probed, (int, float)) and not isinstance(probed, bool) and float(probed) + 0.05 >= target_duration:
+                candidate = {
+                    "provider": "local",
+                    "file": local_file,
+                    "name": local_file.rsplit("/", 1)[-1],
+                    "id": "",
+                    "seconds": float(probed),
+                }
+                local_slots.add(slot_id)
+                record_fallback(
+                    "broll", "sourcing", "media_import",
+                    f"{slot_id}: the project's own bin answered the query "
+                    f"({local_file.rsplit('/', 1)[-1]}, {float(probed):.2f}s) - "
+                    "no shelf was shopped for this slot",
+                )
+                log(
+                    f"{slot_id}: local bin match {local_file.rsplit('/', 1)[-1]} "
+                    f"({float(probed):.2f}s) covers the {target_duration:.2f}s beat"
+                )
+            else:
+                log(
+                    f"{slot_id}: local bin match {local_file.rsplit('/', 1)[-1]} "
+                    "is shorter than its beat - the shelves are shopped instead"
+                )
+        if candidate is None and monetized:
             # RISK-01: a monetized brief never shops the OpenVid index -
             # its clips carry no per-clip licence record a commercial
             # edit can stand on - so the slot goes straight to the
@@ -3201,7 +3257,7 @@ def run_pipeline(
                 "of the OpenVid index, whose clips carry no per-clip "
                 "licence record (docs/STOCK_LICENSING.md)",
             )
-        else:
+        elif candidate is None:
             # Do not place a stock shot that ends before its story beat. Search
             # again with the rejected id excluded; at most three candidates per
             # slot, then stop before any timeline mutation.
@@ -3262,7 +3318,7 @@ def run_pipeline(
                 )
         chosen[slot_id] = candidate
         slot_segments[slot_id] = (index, segment)
-        if slot_id not in stock_slots:
+        if slot_id not in stock_slots and slot_id not in local_slots:
             clip_id = candidate.get("id")
             if isinstance(clip_id, (int, str)) and not isinstance(clip_id, bool):
                 excluded.append(_clip_int_id(clip_id, slot_id))
@@ -3272,7 +3328,7 @@ def run_pipeline(
     if chosen and "stock_contact_sheet" in served:
         ids = []
         for slot_id, clip in chosen.items():
-            if slot_id in stock_slots:
+            if slot_id in stock_slots or slot_id in local_slots:
                 # The sheet reads the OpenVid index's own clips; a
                 # live-shelf hit is not in it, and its own reply carries
                 # the preview the shelf shows.
@@ -3342,12 +3398,21 @@ def run_pipeline(
             index, segment = slot_segments[slot_id]
             visual = segment["visual"]
             old_id = chosen[slot_id].get("id")
-            old_int = _clip_int_id(old_id, slot_id) if old_id is not None else None
+            was_local = slot_id in local_slots
+            # A local file has no OpenVid shelf id. In particular, its
+            # empty id must not be turned into a synthetic exclude id.
+            old_int = (
+                None
+                if was_local or old_id in (None, "")
+                else _clip_int_id(old_id, slot_id)
+            )
             required_duration = float(segment["end"]) - float(segment["start"])
-            if slot_id in stock_slots:
+            if slot_id in stock_slots or (was_local and monetized):
                 # A licensed-shelf slot re-shops its own shelf, the avoid
                 # hint folded into the query - the live shelves carry no
-                # exclude list to hand an id to.
+                # exclude list to hand an id to. A local shot rejected by
+                # continuity must take this route for a monetized edit:
+                # local_slots are cleared below, never sent to OpenVid.
                 replacement = shop_licensed_stock(
                     slot_id,
                     f"{str(visual.get('query') or '').strip()}; avoid {avoid}",
@@ -3357,8 +3422,14 @@ def run_pipeline(
                     raise PipelineError(
                         f"continuity could not find a licensed replacement long enough for {slot_id}: {avoid}"
                     )
+                local_slots.discard(slot_id)
+                stock_slots.add(slot_id)
                 chosen[slot_id] = replacement
                 return
+            # A local file that continuity rejected is no longer the
+            # selected source. A non-monetized edit may re-shop OpenVid;
+            # the placement path below will then use openvid_import.
+            local_slots.discard(slot_id)
             retry = advance(
                 "openvid_rank_for_slot",
                 {
@@ -3377,9 +3448,30 @@ def run_pipeline(
                 and float(candidate["seconds"]) + 0.05 >= required_duration
             ]
             if not alternatives:
-                raise PipelineError(
-                    f"continuity could not find a replacement long enough for {slot_id}: {avoid}"
+                # A local-first shot may have no OpenVid alternative; the
+                # licensed shelf is the last safe answer, including for a
+                # non-monetized run. Never leave the slot marked local
+                # after changing its source.
+                replacement = (
+                    shop_licensed_stock(
+                        slot_id,
+                        f"{str(visual.get('query') or '').strip()}; avoid {avoid}",
+                        required_duration,
+                    )
+                    if was_local else None
                 )
+                if replacement is None:
+                    raise PipelineError(
+                        f"continuity could not find a replacement long enough for {slot_id}: {avoid}"
+                    )
+                stock_slots.add(slot_id)
+                chosen[slot_id] = replacement
+                record_fallback(
+                    "broll", "sourcing", "stock_search",
+                    f"{slot_id}: continuity rejected the local-bin shot and "
+                    f"the licensed shelf {replacement.get('provider')} supplied a replacement",
+                )
+                return
             chosen[slot_id] = alternatives[0]
             new_id = alternatives[0].get("id")
             if new_id is not None:
@@ -3469,6 +3561,42 @@ def run_pipeline(
                     "start": start_at,
                 },
             )
+        elif slot_id in local_slots:
+            # The project's own media: the file itself into the bin, then
+            # placed on the local B-roll lane - media_import answers an
+            # id, not a placement, so the lane is minted once and the
+            # clip lands on it at the segment's own start.
+            imported = advance(
+                "media_import",
+                {"path": project, "file": str(clip.get("file") or "")},
+            )
+            local_media = str(imported.get("createdId") or "") if isinstance(imported, dict) else ""
+            if not local_media:
+                raise PipelineError(f"{slot_id}: the local import did not return a media id")
+            if local_broll_lane is None:
+                lane = advance("track_add", {"path": project, "bottom": False})
+                local_broll_lane = str(lane.get("createdId") or "") if isinstance(lane, dict) else ""
+                if not local_broll_lane:
+                    raise PipelineError(f"{slot_id}: the local B-roll lane was not minted")
+            placed_reply = advance(
+                "clip_add",
+                {
+                    "path": project,
+                    "mediaId": local_media,
+                    "trackId": local_broll_lane,
+                    "start": start_at,
+                },
+            )
+            placed_id = str(placed_reply.get("createdId") or "") if isinstance(placed_reply, dict) else ""
+            if not placed_id:
+                raise PipelineError(f"{slot_id}: the local clip was not placed on the timeline")
+            imported = {
+                "mediaIds": [local_media],
+                "view": {"timeline": {"clips": [{
+                    "id": placed_id, "mediaId": local_media,
+                    "start": start_at, "duration": float(clip.get("seconds") or 0.0),
+                }]}},
+            }
         else:
             imported = advance(
                 "openvid_import",
@@ -3476,11 +3604,16 @@ def run_pipeline(
                  **({"monetized": True} if monetized else {})},
             )
         media_ids = imported.get("mediaIds", []) if isinstance(imported, dict) else []
+        if not media_ids and isinstance(imported, dict) and imported.get("createdId"):
+            # The local bin's media_import answers the summary's own
+            # createdId, not the shelves' mediaIds - the same one id,
+            # either word an import spells it in.
+            media_ids = [imported["createdId"]]
         if not media_ids:
             raise PipelineError(
                 f"{slot_id}: stock_import did not return a media id"
                 if slot_id in stock_slots
-                else f"{slot_id}: OpenVid import did not return a media id"
+                else f"{slot_id}: the import did not return a media id"
             )
         media_id = str(media_ids[0])
         view = imported.get("view") if isinstance(imported, dict) else None
@@ -5078,11 +5211,16 @@ def run_pipeline(
                  **({"monetized": True} if monetized else {})},
             )
         media_ids = imported.get("mediaIds", []) if isinstance(imported, dict) else []
+        if not media_ids and isinstance(imported, dict) and imported.get("createdId"):
+            # The local bin's media_import answers the summary's own
+            # createdId, not the shelves' mediaIds - the same one id,
+            # either word an import spells it in.
+            media_ids = [imported["createdId"]]
         if not media_ids:
             raise PipelineError(
                 f"{slot_id}: stock_import did not return a media id"
                 if slot_id in stock_slots
-                else f"{slot_id}: OpenVid import did not return a media id"
+                else f"{slot_id}: the import did not return a media id"
             )
         media_id = str(media_ids[0])
         view = imported.get("view") if isinstance(imported, dict) else None
@@ -5691,6 +5829,43 @@ def _record_run(project: str, entry: dict[str, Any]) -> None:
 
 
 # ---------------------------------------------------------------- the watcher
+
+
+def _local_bin_match(media: list[dict[str, Any]], query: str) -> str | None:
+    """The project's own answer to a B-roll query: a media file already in
+    the bin whose own name carries one of the query's significant words.
+
+    The user's bytes beat any shelf's, and a name that answers the query
+    is the one honest match a shelf-free run can make - no semantic claims
+    over files nobody indexed. Audio is not B-roll (the narration's own
+    files answer nothing here), the bgm/stock folders are the run's own
+    imports rather than the user's material, and a query with no
+    significant word passes the bin by rather than matching everything
+    in it."""
+    audio = (".wav", ".mp3", ".m4a", ".flac", ".aac")
+    words = [
+        "".join(ch for ch in word.lower() if ch.isalnum())
+        for word in query.split()
+    ]
+    words = [word for word in words if len(word) >= 4]
+    if not words:
+        return None
+    best: tuple[int, str] | None = None
+    for item in media:
+        path = item.get("path")
+        if not isinstance(path, str) or not path.strip():
+            continue
+        lowered = path.rsplit("/", 1)[-1].lower()
+        if lowered.endswith(audio):
+            continue
+        if "/bgm/" in path or "/stock/" in path or "/openvid/" in path:
+            continue
+        hits = sum(1 for word in words if word in lowered)
+        if hits == 0:
+            continue
+        if best is None or hits > best[0]:
+            best = (hits, path)
+    return best[1] if best is not None else None
 
 
 def _view_media(view: Any) -> list[dict[str, Any]]:
@@ -7731,6 +7906,200 @@ def self_test() -> int:
         print(f"FAIL: the licensed-shelf fallback was not recorded: {recorded_fallbacks(risk01b)}")
         return 1
     print("RISK-01 ok: a monetized brief shops the licensed live shelves, never the OpenVid index")
+
+    # LOCAL: the project's own bin answers a B-roll query before any
+    # network shelf is shopped - a bin file whose own name carries the
+    # query's words, probed for its length, imported and placed on the
+    # local lane, with no openvid or licensed call for that slot at all.
+    local_world = selftest_world()
+    # The real server's reply shape: the report wrapped under `probe`, the
+    # duration inside it - the shape the shelf's own probe reading parses.
+    local_world["media_probe"] = {"file": "/p/city-skyline-drone.mp4", "probe": {"duration": 9.0}}
+    # The bin's local file is a real one on the disk the self-test reads:
+    # the availability check opens what the bin claims.
+    os.makedirs(selftest_path("media"), exist_ok=True)
+    shutil.copyfile(
+        selftest_path("master.mp4"),
+        selftest_path("media", "city-skyline-drone.mp4"),
+    )
+    local_file = selftest_path("media", "city-skyline-drone.mp4")
+    local_bin = copy.deepcopy(SELF_TEST_BASELINE_BIN)
+    local_bin["project"]["media"].append({
+        "id": "m-local-skyline",
+        "path": local_file,
+        "kind": "video",
+        "duration": 9.0,
+    })
+    local_grown = copy.deepcopy(SELF_TEST_GROWN_BIN)
+    local_grown["project"]["media"].append({
+        "id": "m-local-skyline",
+        "path": local_file,
+        "kind": "video",
+        "duration": 9.0,
+    })
+    local_reads = {"project_get": 0}
+
+    def local_project_get(_args):
+        local_reads["project_get"] += 1
+        return local_grown if local_reads["project_get"] > 1 else local_bin
+
+    local_world["project_get"] = local_project_get
+    local_world["media_import"] = lambda args: {
+        "createdId": (
+            "m-voice-cleaned" if "voiceover-cleaned" in str(args.get("file", ""))
+            else "m-kinetic" if "captions-" in str(args.get("file", ""))
+            else "m-local-skyline" if "city-skyline-drone" in str(args.get("file", ""))
+            else "m-motion"
+        )
+    }
+    local_world["clip_add"] = lambda args: {
+        "createdId": (
+            "c-voice" if args.get("mediaId") == "m-voice-cleaned"
+            else "c-existing" if args.get("mediaId") == "m-existing"
+            else "c-local-skyline" if args.get("mediaId") == "m-local-skyline"
+            else "c-kinetic" if args.get("mediaId") == "m-kinetic"
+            else "c-motion"
+        )
+    }
+    local_plan = copy.deepcopy(SELF_TEST_PLAN)
+    local_plan["creativeBrief"]["monetized"] = False
+    local_project = deg_project("local-bin")
+    local_calls = run_pipeline(MockMcp(local_world), local_project, audio, local_plan)
+    local_by_tool = [(tool, args) for tool, args in local_calls]
+    if any(tool == "openvid_rank_for_slot" for tool, _ in local_by_tool):
+        print("FAIL: the local bin answered, but the OpenVid index was shopped anyway")
+        return 1
+    probed = [args for tool, args in local_by_tool if tool == "media_probe"]
+    if not any("city-skyline-drone" in str(args.get("path", "")) for args in probed):
+        print(f"FAIL: the local match was never probed: {probed}")
+        return 1
+    brought = next(args for tool, args in local_by_tool if tool == "media_import" and "city-skyline-drone" in str(args.get("file", "")))
+    placed = next(args for tool, args in local_by_tool if tool == "clip_add" and args.get("mediaId") == "m-local-skyline")
+    if placed.get("start") != 0.0:
+        print(f"FAIL: the local clip was not placed at its segment start: {placed}")
+        return 1
+    if not has_entry(
+        recorded_fallbacks(local_project), stage="broll", decision="sourcing",
+        signalName="media_import",
+    ):
+        print(f"FAIL: the local-bin answer was not recorded: {recorded_fallbacks(local_project)}")
+        return 1
+    print("LOCAL ok: the project's own bin answered the B-roll query, no shelf shopped")
+
+    # A local-first shot that continuity rejects must change import route
+    # with its replacement. A non-monetized run may use OpenVid; a
+    # monetized run must use the licensed shelf and never OpenVid.
+    def local_continuity_reject():
+        calls = {"count": 0}
+
+        def reply(_args):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                return {
+                    "count": 1,
+                    "flags": [{
+                        "slotId": "segment-1",
+                        "remedy": {"replace": {"avoid": "a leftward camera pan"}},
+                    }],
+                }
+            return {"count": 0, "flags": []}
+
+        return calls, reply
+
+    local_openvid_world = dict(local_world)
+    local_reads["project_get"] = 0
+    openvid_continuity_calls, openvid_continuity = local_continuity_reject()
+    local_openvid_world["footage_continuity"] = openvid_continuity
+    local_openvid_world["openvid_rank_for_slot"] = lambda _args: {
+        "clips": [{"id": 8, "name": "replacement skyline", "seconds": 9.0}],
+    }
+    local_openvid_world["openvid_import"] = lambda args: {
+        "mediaIds": ["m-openvid-replacement"],
+        "view": {"timeline": {"clips": [{
+            "id": "c-openvid-replacement",
+            "mediaId": "m-openvid-replacement",
+            "start": float(args.get("start") or 0.0),
+            "duration": 9.0,
+        }]}},
+    }
+    local_openvid_project = deg_project("local-continuity-openvid")
+    local_openvid_calls = run_pipeline(
+        MockMcp(local_openvid_world),
+        local_openvid_project,
+        audio,
+        local_plan,
+    )
+    local_openvid_by_tool = [(tool, args) for tool, args in local_openvid_calls]
+    openvid_import = next(
+        args for tool, args in local_openvid_by_tool if tool == "openvid_import"
+    )
+    if openvid_import.get("ids") != [8] or openvid_continuity_calls["count"] < 2:
+        print(
+            "FAIL: a continuity-rejected local shot did not become an OpenVid replacement: "
+            f"{openvid_import}, {openvid_continuity_calls}"
+        )
+        return 1
+    if any(
+        tool == "media_import" and args.get("file") == local_file
+        for tool, args in local_openvid_by_tool
+    ):
+        print("FAIL: the rejected local shot was still imported after its replacement")
+        return 1
+    print("LOCAL continuity ok: a rejected local shot is re-shopped and imported from OpenVid")
+
+    local_stock_world = dict(local_world)
+    local_reads["project_get"] = 0
+    stock_continuity_calls, stock_continuity = local_continuity_reject()
+    local_stock_world["footage_continuity"] = stock_continuity
+    local_stock_world["stock_search"] = lambda _args: {
+        "hits": [{
+            "id": "2499611",
+            "provider": "pexels",
+            "name": "licensed replacement skyline",
+            "caption": "a slow drift across a city skyline at dusk",
+            "seconds": 9.0,
+            "url": "https://videos.pexels.com/files/2499611.mp4",
+            "license": "Pexels License",
+            "width": 1920,
+            "height": 1080,
+        }],
+        "total": 1,
+        "provider": "pexels",
+        "license": "Pexels License",
+    }
+    local_stock_world["stock_import"] = lambda args: {
+        "mediaIds": ["m-licensed-replacement"],
+        "view": {"timeline": {"clips": [{
+            "id": "c-licensed-replacement",
+            "mediaId": "m-licensed-replacement",
+            "start": float(args.get("start") or 0.0),
+            "duration": 9.0,
+        }]}},
+    }
+    local_stock_plan = copy.deepcopy(SELF_TEST_PLAN)
+    local_stock_plan["creativeBrief"]["monetized"] = True
+    local_stock_project = deg_project("local-continuity-licensed")
+    local_stock_calls = run_pipeline(
+        MockMcp(local_stock_world),
+        local_stock_project,
+        audio,
+        local_stock_plan,
+    )
+    local_stock_by_tool = [(tool, args) for tool, args in local_stock_calls]
+    licensed_import = next(
+        args for tool, args in local_stock_by_tool if tool == "stock_import"
+    )
+    if (
+        licensed_import.get("id") != "2499611"
+        or stock_continuity_calls["count"] < 2
+        or any(tool in {"openvid_rank_for_slot", "openvid_import"} for tool, _ in local_stock_by_tool)
+    ):
+        print(
+            "FAIL: a monetized continuity repair of a local shot did not stay on the licensed shelf: "
+            f"{licensed_import}, {stock_continuity_calls}"
+        )
+        return 1
+    print("LOCAL licensing ok: a monetized continuity repair stays on the licensed shelf")
 
     # RISK-02: a monetized plan that names a MobyGratis bed is refused,
     # not silently swapped for another track.

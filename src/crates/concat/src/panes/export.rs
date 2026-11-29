@@ -560,12 +560,25 @@ impl ExportPane {
             self.message = t("export.nothingTimelineExport");
             return;
         }
-        // The media is on disk, or the render never starts: a file that
-        // moved used to fail mid-render - a video hours deep, or worse,
-        // after the whole picture had encoded, when the mix reached a
-        // missing audio file and the longest wait was already spent. The
-        // relink dialog exists for exactly this; the sheet says so.
-        let missing = studio.project().missing_media();
+        // The media the selected timeline actually plays is on disk, or
+        // the render never starts: a file that moved used to fail
+        // mid-render - a video hours deep, or worse, after the whole
+        // picture had encoded, when the mix reached a missing audio file
+        // and the longest wait was already spent. The relink dialog
+        // exists for exactly this; the sheet says so. The bin's other
+        // rows - a binned-but-unplaced file, or a clip another timeline
+        // plays - are not this render's to refuse.
+        let missing = studio
+            .project()
+            .missing_media()
+            .into_iter()
+            .filter(|missing| {
+                timeline
+                    .clips
+                    .iter()
+                    .any(|clip| clip.media_id == missing.id)
+            })
+            .collect::<Vec<_>>();
         if !missing.is_empty() {
             self.phase = ExportPhase::Failed;
             self.message = tf("export.mediaMissing", &[&missing.len().to_string()]);

@@ -1041,9 +1041,16 @@ impl ForgePane {
         // A Director run has no deterministic Runner to resume. Its retry
         // must instead reopen the exact sibling it already edited; building
         // another sibling here would discard the previous creative work.
+        // Only a press of the same intent may take it, exactly as the
+        // spine's own resume below: a press whose script words changed,
+        // or one from a different project, builds a fresh sibling rather
+        // than re-editing the kept one against the old words.
         if self.auto.runner.is_none()
             && let Some(source) = self.auto.source.clone()
             && director_retry_available(&source)
+            && studio.session.as_ref().is_some_and(|session| {
+                same_auto_edit_intent(&source, &script, std::path::Path::new(session.path()))
+            })
         {
             if let Err(why) = director_ready(self.connected, self.installed, studio) {
                 studio.notify(&why, true);
@@ -2747,9 +2754,13 @@ fn same_auto_edit_intent(source: &AutoEditSource, script: &str, origin: &std::pa
     };
     let expected = format!("{} edit", name.to_string_lossy());
     sibling.parent() == origin.parent()
-        && sibling
-            .file_stem()
-            .is_some_and(|stem| stem.to_string_lossy().starts_with(&expected))
+        && sibling.file_stem().is_some_and(|stem| {
+            let stem = stem.to_string_lossy();
+            // The sibling's own name, or a numbered sibling of the same
+            // edit - never a longer name the prefix alone would match
+            // ("Reel editor" is not "Reel edit").
+            stem == expected || stem.starts_with(&format!("{expected} "))
+        })
 }
 
 /// The handoff itself, apart from the studio so a test can drive it with

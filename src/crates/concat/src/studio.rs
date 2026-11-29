@@ -942,6 +942,11 @@ pub struct Studio {
     dirty: bool,
     autosave: slint::Timer,
     autosave_floor: slint::Timer,
+    /// Whether the autosave floor's standing tick has been started. It
+    /// starts once, on the first change ever scheduled, and is never
+    /// restarted: a restart on every change would push every tick past
+    /// the burst's end and the floor would never fire.
+    autosave_floor_started: bool,
     /// When the document last reached disk, whatever scheduled the
     /// write: the floor under the debounce - a sustained edit burst
     /// without a 1.5 s pause used to defer the save indefinitely, and
@@ -2548,6 +2553,7 @@ impl Studio {
             dirty: false,
             autosave: slint::Timer::default(),
             autosave_floor: slint::Timer::default(),
+            autosave_floor_started: false,
             last_autosave_write: None,
             media: crate::panes::media_bin::MediaBin::default(),
             peaks: HashMap::new(),
@@ -3204,25 +3210,33 @@ impl Studio {
         // change and would defer the save forever. Ten seconds after
         // the last WRITE, the document reaches disk whether the burst
         // paused or not, so a native crash costs seconds, not the
-        // whole sitting.
-        self.autosave_floor.start(
-            slint::TimerMode::Repeated,
-            std::time::Duration::from_secs(2),
-            || {
-                crate::host::Shell::with(|shell, app| {
-                    let mut studio = shell.studio.borrow_mut();
-                    let due = studio.dirty
-                        && studio
-                            .last_autosave_write
-                            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(10));
-                    if due {
-                        studio.save(false);
-                    }
-                    drop(studio);
-                    shell.studio.borrow().publish(&app, &shell.models);
-                });
-            },
-        );
+        // whole sitting. The floor is a standing two-second tick
+        // started ONCE - on the first change ever scheduled - whose
+        // own callback decides whether a write is due: restarting it
+        // with the debounce would push every tick past the burst's end
+        // and the floor would never fire, which is the very burst it
+        // exists for.
+        if !self.autosave_floor_started {
+            self.autosave_floor_started = true;
+            self.autosave_floor.start(
+                slint::TimerMode::Repeated,
+                std::time::Duration::from_secs(2),
+                || {
+                    crate::host::Shell::with(|shell, app| {
+                        let mut studio = shell.studio.borrow_mut();
+                        let due = studio.dirty
+                            && studio.last_autosave_write.is_none_or(|at| {
+                                at.elapsed() >= std::time::Duration::from_secs(10)
+                            });
+                        if due {
+                            studio.save(false);
+                        }
+                        drop(studio);
+                        shell.studio.borrow().publish(&app, &shell.models);
+                    });
+                },
+            );
+        }
     }
 
     /// Writes the document on this thread, for the panic hook: the

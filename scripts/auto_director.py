@@ -3193,7 +3193,24 @@ def run_pipeline(
         local_file = _local_bin_match(media, query)
         if local_file is not None:
             probe = advance("media_probe", {"path": local_file})
-            probed = probe.get("duration") if isinstance(probe, dict) else None
+            # The probe's duration rides under the reply's `probe`, the
+            # same nested shape the Rust spine's gather reads - with the
+            # same flat-shape fallbacks for older servers. A flat
+            # `duration` never arrives from the real server, and reading
+            # it there threw every local match away as "shorter than the
+            # gap" - the first shelf dead on the watcher's side too.
+            probe_body = probe.get("probe") if isinstance(probe, dict) else None
+            probed = None
+            for source in (probe_body, probe if isinstance(probe, dict) else None):
+                if not isinstance(source, dict):
+                    continue
+                for field in ("duration", "durationSeconds", "seconds", "length"):
+                    value = source.get(field)
+                    if isinstance(value, (int, float)) and not isinstance(value, bool):
+                        probed = float(value)
+                        break
+                if probed is not None:
+                    break
             if isinstance(probed, (int, float)) and not isinstance(probed, bool) and float(probed) + 0.05 >= target_duration:
                 candidate = {
                     "provider": "local",
@@ -7895,7 +7912,9 @@ def self_test() -> int:
     # query's words, probed for its length, imported and placed on the
     # local lane, with no openvid or licensed call for that slot at all.
     local_world = selftest_world()
-    local_world["media_probe"] = {"duration": 9.0, "streams": []}
+    # The real server's reply shape: the report wrapped under `probe`, the
+    # duration inside it - the shape the shelf's own probe reading parses.
+    local_world["media_probe"] = {"file": "/p/city-skyline-drone.mp4", "probe": {"duration": 9.0}}
     # The bin's local file is a real one on the disk the self-test reads:
     # the availability check opens what the bin claims.
     os.makedirs(selftest_path("media"), exist_ok=True)

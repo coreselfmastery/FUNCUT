@@ -2267,6 +2267,13 @@ fn planned_spans_overlap(log: &[Value], takes: &[TakePaths], tile: &BrollSlot) -
 /// the attack last.
 #[derive(Clone, Default)]
 struct SnapBounds {
+    /// Scene-cut times, in this take's file seconds, sorted: the
+    /// boundaries the a-roll's own camera made, where the survey found
+    /// them - the cut the camera already made is the seam nobody sees,
+    /// and a B-roll bound that lands on one reads as the take's own
+    /// editing. The take is that video's own audio, so its seconds are
+    /// the take's seconds one-for-one.
+    scene_cuts: Vec<f64>,
     /// Pause starts, in file seconds, sorted.
     pauses: Vec<f64>,
     /// Speaker-change times, in file seconds, sorted. Empty on a
@@ -2307,9 +2314,13 @@ impl SnapBounds {
                 .filter(|at| (*at - target).abs() <= win && *at > floor)
                 .min_by(|left, right| (left - target).abs().total_cmp(&(right - target).abs()))
         };
-        // A speaker change is the strongest boundary the take has: a new
-        // voice is a new scene, and the shot owes it a change of angle.
-        nearest(&self.speaker_changes, window)
+        // A scene cut the camera itself made is the strongest bound the
+        // take has: the picture already changed here, so a B-roll bound
+        // that lands on it hides a seam the viewer would otherwise feel.
+        nearest(&self.scene_cuts, window)
+            // A speaker change is the next strongest boundary: a new
+            // voice is a new scene, and the shot owes it a change of angle.
+            .or_else(|| nearest(&self.speaker_changes, window))
             // The phrase boundary: the narration's own breath-group
             // turned, so the picture can turn with it.
             .or_else(|| nearest(&self.phrases, window))
@@ -2332,6 +2343,76 @@ impl SnapBounds {
     }
 }
 
+/// The survey's scene cuts for one take, in file seconds: the
+/// `analyze_scenes` reply the survey stage left in the log for the
+/// take's a-roll, its scenes' own starts - the boundaries the camera
+/// made. The take is that video's own audio, so its seconds are the
+/// take's seconds one-for-one. Empty when the take carried no a-roll
+/// or the survey never answered.
+fn surveyed_scene_cuts(log: &[Value], aroll: Option<&str>) -> Vec<f64> {
+    let Some(aroll) = aroll else {
+        return Vec::new();
+    };
+    let mut cuts: Option<Vec<f64>> = None;
+    for reply in log {
+        if reply["path"].as_str() != Some(aroll) {
+            continue;
+        }
+        let Some(output) = reply["output"].as_str() else {
+            continue;
+        };
+        let Ok(payload) = serde_json::from_str::<Value>(output) else {
+            continue;
+        };
+        let Some(scenes) = payload["scenes"].as_array() else {
+            continue;
+        };
+        // The newest survey reply a path carries is the one that stands,
+        // the same law the transcripts follow.
+        cuts = Some(
+            scenes
+                .iter()
+                .filter_map(|scene| scene["start"].as_f64())
+                .collect(),
+        );
+    }
+    cuts.unwrap_or_default()
+}
+
+/// The survey's silence spans for one take: the `analyze_silence` reply
+/// the survey stage left in the log, its spans' own (start, end) pairs.
+/// Empty when the survey never answered.
+fn surveyed_silences(log: &[Value], take: &str) -> Vec<(f64, f64)> {
+    let mut spans: Option<Vec<(f64, f64)>> = None;
+    for reply in log {
+        if reply["path"].as_str() != Some(take) {
+            continue;
+        }
+        let Some(output) = reply["output"].as_str() else {
+            continue;
+        };
+        let Ok(payload) = serde_json::from_str::<Value>(output) else {
+            continue;
+        };
+        let Some(silences) = payload["spans"].as_array() else {
+            continue;
+        };
+        // The newest survey reply a path carries is the one that stands,
+        // the same law the transcripts follow.
+        spans = Some(
+            silences
+                .iter()
+                .filter_map(|span| {
+                    let start = span["start"].as_f64()?;
+                    let end = span["end"].as_f64()?;
+                    (end > start).then_some((start, end))
+                })
+                .collect(),
+        );
+    }
+    spans.unwrap_or_default()
+}
+
 /// The coverage floor: contiguous slots tiling every second of every
 /// placed take that the sibling's own picture does not already show, at
 /// a cadence the runtime sets. The bounds are FILE seconds - the gather
@@ -2346,6 +2427,11 @@ impl SnapBounds {
 /// stock-shelf crawl. A piece the cadence tiles into fewer shots than
 /// that simply is that short: no floor forces machine-gun cuts onto a
 /// ten-second hook.
+///
+/// The survey's two maps are spent here, one layer down from the
+/// voice's own moments: a scene cut the camera made is the first bound
+/// the snap spends, and a slot that starts inside a long silence is
+/// held to the silence's end.
 fn coverage_slots(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
     const CADENCE: f64 = 3.0;
     const CADENCE_CEILING: f64 = 6.5;
@@ -2356,6 +2442,10 @@ fn coverage_slots(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
     // is a word's attack, so a bound snapped to one from further away
     // would land inside the word the pause snap exists to protect.
     const ONSET_WINDOW: f64 = 0.3;
+    // A silence the survey's hold will sit out: shorter than this is a
+    // beat's breath, not a held one, and moving a slot's start for it
+    // would chase the voice instead of waiting for it.
+    const HELD_SILENCE: f64 = 0.4;
     const QUERY_WORDS: usize = 6;
 
     let Some(view) = latest_view(log) else {
@@ -2417,6 +2507,13 @@ fn coverage_slots(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
                 }
             }
             let mut bounds = SnapBounds {
+                scene_cuts: surveyed_scene_cuts(
+                    log,
+                    takes
+                        .iter()
+                        .find(|paths| paths.take == voice.take)
+                        .and_then(|paths| paths.aroll.as_deref()),
+                ),
                 pauses: voice.pauses.iter().map(|pause| pause.start).collect(),
                 speaker_changes,
                 phrases: voice
@@ -2434,6 +2531,9 @@ fn coverage_slots(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
                 downbeats: downbeats_of(&voice.take),
             };
             bounds.pauses.sort_by(|left, right| left.total_cmp(right));
+            bounds
+                .scene_cuts
+                .sort_by(|left, right| left.total_cmp(right));
             bounds
                 .speaker_changes
                 .sort_by(|left, right| left.total_cmp(right));
@@ -2516,9 +2616,22 @@ fn coverage_slots(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
             // an arbitrary cadence frame is the last resort, never the
             // choice, and a bed was asked for precisely so the cut
             // could land on its bar.
-            .unwrap_or_else(|| SnapBounds {
-                downbeats: downbeats_of(take),
-                ..SnapBounds::default()
+            .unwrap_or_else(|| {
+                let mut bounds = SnapBounds {
+                    scene_cuts: surveyed_scene_cuts(
+                        log,
+                        takes
+                            .iter()
+                            .find(|paths| paths.take == *take)
+                            .and_then(|paths| paths.aroll.as_deref()),
+                    ),
+                    downbeats: downbeats_of(take),
+                    ..SnapBounds::default()
+                };
+                bounds
+                    .scene_cuts
+                    .sort_by(|left, right| left.total_cmp(right));
+                bounds
             });
         let spoken = transcripts_of(log, takes)
             .into_iter()
@@ -2539,11 +2652,26 @@ fn coverage_slots(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
             .unwrap_or_default();
         for (from, to) in open.iter().copied() {
             let mut from = from;
+            // The survey's own silence map for this take: the hold below
+            // reads it, the same map the Director's phase 2 would.
+            let silences = surveyed_silences(log, take);
             // A run's tail is never left as a hole: the last tile absorbs
             // whatever is shorter than a shot of its own, and a run too
             // short to split at all is one short tile rather than an
             // uncovered second.
             while to - from > 0.5 && slots.len() < MOST {
+                // The survey's hold: a slot whose start sits inside one of
+                // the take's own long silences enters when the voice
+                // resumes - the silence's own end - rather than over the
+                // held breath. A hold that would leave less than the
+                // shortest tile is not taken: the hole it would open is
+                // the defect this tiling exists to end.
+                if let Some(&(_, end)) = silences.iter().find(|(start, silence_end)| {
+                    *start <= from && from < *silence_end && *silence_end - *start >= HELD_SILENCE
+                }) && to - end > SHORTEST_TILE
+                {
+                    from = end;
+                }
                 let mut next = (from + target).min(to);
                 // Snap the bound to the strongest measured moment near it:
                 // the shot changes where the structure is - a speaker
@@ -13677,17 +13805,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // The probe's own word for the file's length:
                             // a local clip shorter than the gap it would
                             // fill is not this gap's B-roll, however well
-                            // its name reads.
+                            // its name reads. The duration rides under
+                            // the reply's `probe` - the same nested shape
+                            // `probed_wav_duration` reads everywhere else
+                            // - and reading it from the top level threw
+                            // every local match away as "shorter than
+                            // its beat", the first shelf dead.
                             let span = slots[shopping].to - slots[shopping].from;
-                            let seconds = log
-                                .last()
-                                .and_then(|reply| {
-                                    reply
-                                        .pointer("/duration")
-                                        .or_else(|| reply.pointer("/format/duration"))
-                                        .and_then(Value::as_f64)
-                                })
-                                .unwrap_or(0.0);
+                            let seconds = log.last().and_then(probed_wav_duration).unwrap_or(0.0);
                             if let Some(path) = local_hit.take()
                                 && seconds + 0.05 >= span
                             {
@@ -28901,6 +29026,98 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(bounds.snap(3.1, 0.0, 0.8, 0.3), Some(3.0));
+    }
+
+    /// A coverage bound snaps to a scene cut the camera itself made ahead
+    /// of every bound the voice measured: the picture already changed
+    /// there, so the seam is the take's own.
+    #[test]
+    fn a_coverage_bound_snaps_to_the_camera_s_own_cut_first() {
+        let bounds = SnapBounds {
+            scene_cuts: vec![3.0],
+            speaker_changes: vec![3.2],
+            emphasis: vec![3.1],
+            ..Default::default()
+        };
+        assert_eq!(
+            bounds.snap(3.1, 0.0, 0.8, 0.3),
+            Some(3.0),
+            "the camera's cut outranks the voice's own moments"
+        );
+        // The cut below the floor is not taken, and the next bound above
+        // the floor answers instead: the floor is the tile's own honesty,
+        // not a veto on every other moment.
+        assert_eq!(
+            bounds.snap(3.1, 3.05, 0.8, 0.3),
+            Some(3.2),
+            "the scene cut below the floor is skipped; the speaker change above it answers"
+        );
+    }
+
+    /// The survey's two maps are spent by the coverage floor: a tile
+    /// bound snaps onto a scene cut the a-roll's own camera made, and a
+    /// slot whose start sits inside one of the take's long silences is
+    /// held to the silence's end - the B-roll enters when the voice
+    /// resumes, not over the held breath.
+    #[test]
+    fn the_coverage_floor_spends_the_survey_s_maps() {
+        let take = "/takes/a.wav";
+        let aroll = "/takes/a.mp4";
+        let takes = vec![TakePaths {
+            take: take.to_owned(),
+            enhanced: String::new(),
+            aroll: Some(aroll.to_owned()),
+        }];
+        let view = json!({
+            "timeline": { "clips": [{
+                "id": "voice", "media": "m1", "start": 0.0, "duration": 7.0,
+                "sourceStart": 0.0, "speed": 1.0
+            }]},
+            "media": [{ "id": "m1", "path": take }],
+        });
+        let transcript = json!({
+            "segments": [
+                { "start": 1.0, "end": 3.0, "text": "the city skyline at dusk tonight" },
+                { "start": 5.0, "end": 7.0, "text": "crowds crossing the bridge at night" },
+            ],
+        });
+        // The survey's own two replies, as the log carries them: the
+        // a-roll's scenes (a cut the camera made at 3.7 s - inside the
+        // snap window of the cadence's first bound once the hold has
+        // moved the tile's start to 0.9 s) and the take's dead air (a
+        // held breath from 0.0 to 0.9 s).
+        let scenes = json!({
+            "input": aroll,
+            "scenes": [
+                { "start": 0.0, "end": 3.7, "length": 3.7 },
+                { "start": 3.7, "end": 7.0, "length": 3.3 },
+            ],
+        });
+        let silences = json!({
+            "input": take,
+            "spans": [ { "start": 0.0, "end": 0.9, "length": 0.9 } ],
+        });
+        let log = vec![
+            view,
+            json!({ "path": take, "output": transcript.to_string() }),
+            json!({ "path": aroll, "output": scenes.to_string() }),
+            json!({ "path": take, "output": silences.to_string() }),
+        ];
+        let slots = coverage_slots(&log, &takes);
+        let bounds = slots
+            .iter()
+            .map(|slot| (slot.from, slot.to))
+            .collect::<Vec<_>>();
+        assert!(slots.len() >= 2, "a seven-second take tiles into shots");
+        assert!(
+            (slots[0].from - 0.9).abs() < 1e-6,
+            "the first slot starts at the silence's end, where the voice \
+             resumes: {bounds:?}"
+        );
+        assert!(
+            (slots[0].to - 3.7).abs() < 0.02,
+            "the first cut lands on the scene cut the camera made: {bounds:?}"
+        );
     }
 
     /// A coverage bound snaps to the music's downbeat when the voice

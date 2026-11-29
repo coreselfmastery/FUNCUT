@@ -9,7 +9,44 @@ git -C /workspace/project/FUNCUT checkout main
 git -C /workspace/project/FUNCUT pull --ff-only
 ```
 
-## Where this stands — 2026-11-23, the `.15` release
+## Where this stands — 2026-11-29, the `.17` cut
+
+- PR #250 (`forge/all-signals-wired-2026-11-28`, head `f8188c0c`) is the
+  `.17` release content: the 22-stage register, the three-shelf gather,
+  the all-signals pass, the runner-truth sweep, and the four-commit
+  review pass (the words-verify's transcript, the local-bin shelf's
+  probe, the survey's spent maps, the window's corners, the `.17`
+  ledgers). Its sandbox evidence is in TEST_EVIDENCE.md's `f8188c0c`
+  entry; the engine lane on the exact head is the count of record.
+- `v0.2.8-funcut.16` is published (28 November, the `#249` merge
+  `7899ac4`). The next step is: merge #250 when its three required
+  checks are green on the head, tag the MERGE commit
+  `v0.2.8-funcut.17` (annotated, message `Concat 0.2.8-funcut.17`, the
+  shape `.16` used), push the tag, and watch the Release workflow -
+  the `.15` and `.16` runs both needed one Nix rerun ("runner lost
+  communication" is the known class; the honest first move is the
+  rerun button, and AGENTS.md says so).
+- If the publish job regenerates the release body, restore the letter
+  (`docs/RELEASE-LETTER-0.2.8-funcut.17.md`) plus the
+  `.16.. .17` commit list
+  (`git log --oneline v0.2.8-funcut.16..<merge>`), the rule the `.15`
+  restoration set.
+- After the release verifies (ten assets, `SHA256SUMS` matching the
+  API digests, `manifest.json`, `install-linux.sh --list` seeing `.17`
+  first, `/releases/latest` pointing at it), reconcile the ledgers in
+  one docs-only commit: SESSION_HANDOFF (this file), TEST_EVIDENCE
+  (the release run's own numbers), and any count the engine lane
+  settled.
+- Open product work is the target-machine acceptance list in
+  KNOWN_ISSUES.md (proxy/Geneva performance on the antiX laptop, VAAPI
+  on real hardware, and a real Director run). The translation backlog
+  (about 4,256 warned lines) still stands.
+- `main` requires the three `ci.yml` checks with `enforce_admins` on;
+  force pushes and deletions are off. The `changes` job skips the
+  engine lane for docs-only PR heads (`docs/*` and `*.md`), so the
+  post-release reconciliation lands fast.
+
+## Where this stood — 2026-11-23, the `.15` release
 
 - The `.15` release tree is `573a661`; all seven checks on that commit are
   green (CI `45169594535`, Geneva `45169594539`, Build app `45169594545`).

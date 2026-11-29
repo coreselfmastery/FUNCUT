@@ -305,7 +305,7 @@ compares them.
 
 ## Numbers
 
-- 2,434 tests in the workspace (up from 2,418 at the `.16` line, from
+- 2,445 tests in the workspace (up from 2,418 at the `.16` line, from
   2,325 at `.15`): the runner-truth pass's nine more regression tests -
   the straddling rollback that keeps the half-undone stage, the epochs
   file from an unknown schema, the store that does not regress another

@@ -3,6 +3,31 @@
 Legend: each unit is a coherent implementation with tests, committed and
 pushed separately. Status: done / in-progress / planned / dropped(why).
 
+## Addendum — 2026-11-29 (later), the review pass (PR #250, `f8188c0c`)
+
+Four commits over the final-pass tree, each found by review or by the
+live E2E and each with its regression: **the words a verify reads**
+(`fix(verify)`) - every job books the kind it is and `export.status`
+takes `transcript: true`, because a whole run's later measurements of
+a take were standing in for its transcription at the export's words
+gate and every one-click edit died there; **the gather's probe and
+the survey's maps** (`fix(spine)`) - the local-bin shelf's probe reads
+the reply the server actually sends (it was dead code on both sides
+of the seam, and the watcher's selftest mock encoded the wrong shape),
+and the survey's scene cuts and silences are spent by the slot builder
+they were measured for; **the window's corners** (`fix(window)`) - the
+Director retry takes the spine's own same-intent guard, the autosave
+floor is a standing tick started once (it could never fire as a
+restarted timer), the export preflight refuses only for the selected
+timeline's own files, fg-dim passes AA on the panels it sits on, and
+the Music page's module doc names both shelves' licences; **the
+ledgers** (`docs(letter)`) - the README answers `.17`, the letter's
+Numbers are reconciled with the `.16` line's own count and carry the
+corners pass, KNOWN_ISSUES is restructured and honest, MCP.md and the
+shortcuts table match the tree. Status: done; the E2E that found the
+first two now runs green end to end in the sandbox (all 24 stages,
+exit 0, the MP4 read back).
+
 ## Addendum — 2026-11-29, the corners pass
 
 The audits the user asked for kept coming - UI/UX, the export

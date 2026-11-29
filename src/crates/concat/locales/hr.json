@@ -1232,6 +1232,7 @@
   "voices.stylesHint": "Stil je glas s efektima. Odaberite jedan da biste njime pisali: efekti idu na govorni isječak, gdje ih možete mijenjati.",
   "voices.voices": "Glasovi",
   "voices.yours": "Vaši glasovi",
+  "common.unsavedChanges": "Nespremljene izmjene",
   "shortcuts.zoomFit": "Ukupni prikaz",
   "shortcuts.deselect": "Poništi odabir",
   "timeline.emptyLanes": "Ovdje ispustite medij za početak"

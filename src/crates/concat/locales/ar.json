@@ -1232,6 +1232,7 @@
   "voices.stylesHint": "النمط صوت عليه مؤثرات. اختر واحدًا لتكتب به: توضع المؤثرات على مقطع الكلام، حيث يمكنك تغييرها.",
   "voices.voices": "الأصوات البشرية",
   "voices.yours": "أصواتك",
+  "common.unsavedChanges": "تغييرات غير محفوظة",
   "shortcuts.zoomFit": "ملاءمة الزوم",
   "shortcuts.deselect": "إلغاء التحديد",
   "timeline.emptyLanes": "أفلت الوسائط هنا لتبدأ"

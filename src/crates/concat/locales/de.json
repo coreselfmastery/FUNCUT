@@ -1232,6 +1232,7 @@
   "voices.stylesHint": "Ein Stil ist eine Stimme mit Effekten. Wähle einen, um in ihm zu schreiben: Die Effekte landen auf dem Sprachclip, wo du sie ändern kannst.",
   "voices.voices": "Stimmen",
   "voices.yours": "Deine Stimmen",
+  "common.unsavedChanges": "Ungespeicherte Änderungen",
   "shortcuts.zoomFit": "Zoom einpassen",
   "shortcuts.deselect": "Auswahl aufheben",
   "timeline.emptyLanes": "Medien hierher ziehen, um zu beginnen"

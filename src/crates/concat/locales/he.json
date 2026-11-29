@@ -1232,6 +1232,7 @@
   "voices.stylesHint": "סגנון הוא קול עם אפקטים. בחרו אחד כדי לכתוב בו: האפקטים נוספים לקליפ הדיבור, ושם אפשר לשנות אותם.",
   "voices.voices": "קולות",
   "voices.yours": "הקולות שלכם",
+  "common.unsavedChanges": "שינויים שלא נשמרו",
   "shortcuts.zoomFit": "מלא את התצוגה",
   "shortcuts.deselect": "בטל בחירה",
   "timeline.emptyLanes": "גררו מדיה לכאן כדי להתחיל"

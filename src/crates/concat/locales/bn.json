@@ -1232,6 +1232,7 @@
   "voices.stylesHint": "স্টাইল মানে ইফেক্টসহ একটি কণ্ঠ। কোনোটি দিয়ে লিখতে সেটি বেছে নিন: ইফেক্টগুলো স্পিচ ক্লিপে যায়, সেখানে বদলানো যায়।",
   "voices.voices": "কণ্ঠ",
   "voices.yours": "আপনার কণ্ঠ",
+  "common.unsavedChanges": "সংরক্ষণ না করা পরিবর্তন",
   "shortcuts.zoomFit": "জুম মানানসই",
   "shortcuts.deselect": "নির্বাচন বাতিল",
   "timeline.emptyLanes": "শুরু করতে এখানে মিডিয়া ছেড়ে দিন"

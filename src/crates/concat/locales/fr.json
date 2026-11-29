@@ -1232,6 +1232,7 @@
   "voices.stylesHint": "Un style est une voix avec des effets. Choisissez-en un pour écrire avec : les effets vont sur le clip de parole, où vous pouvez les modifier.",
   "voices.voices": "Voix",
   "voices.yours": "Vos voix",
+  "common.unsavedChanges": "Modifications non enregistrées",
   "shortcuts.zoomFit": "Zoom d'ajustement",
   "shortcuts.deselect": "Désélectionner",
   "timeline.emptyLanes": "Déposez des médias ici pour commencer"

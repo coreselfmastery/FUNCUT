@@ -11572,7 +11572,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     // the run reports and ships past, never a run-stopper over a
     // critic - while the downloads beside it stay hard.
     steps.push(
-        DerivedStep::react(Stage::Preflight, Box::new(|log| preflight_eye(log))).warn().into(),
+        DerivedStep::react(Stage::Preflight, Box::new(|log| preflight_eye(log)))
+            .warn()
+            .into(),
     );
     // 2. The handoff, read back: the sibling is opened on the window's
     //    server - the same register a forge run's edit sits in - and the
@@ -20922,7 +20924,10 @@ mod tests {
         // Five required sets settled: the voice is the next ask, fetched
         // before the run can need it and before the critic's eye.
         let ask = super::preflight(&speaking_log, false, true).expect("the voice");
-        assert_eq!(ask.tool, "models_download", "the voice is a download: {ask:?}");
+        assert_eq!(
+            ask.tool, "models_download",
+            "the voice is a download: {ask:?}"
+        );
         assert_eq!(ask.arguments["kind"], json!("tts"));
         assert_eq!(ask.arguments["id"], json!("kokoro-int8-multi-lang-v1_0"));
         let voice_started = json!({ "job": "k6", "path": "voice", "output": "" });

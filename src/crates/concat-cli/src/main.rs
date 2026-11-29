@@ -748,7 +748,12 @@ fn auto_edit(
     // than mangled into a path that then does not exist.
     let path_text = path
         .to_str()
-        .ok_or_else(|| format!("the project folder {} is not a valid UTF-8 path", path.display()))?
+        .ok_or_else(|| {
+            format!(
+                "the project folder {} is not a valid UTF-8 path",
+                path.display()
+            )
+        })?
         .to_owned();
     // The headless backend confines writes to where the server was
     // started - right for a session, wrong for a command that names its
@@ -761,12 +766,14 @@ fn auto_edit(
     // CONCAT_MCP_ROOTS, when set, keeps its say too.
     let mut roots: Vec<PathBuf> = std::env::current_dir().into_iter().collect();
     if let Some(named) = std::env::var_os("CONCAT_MCP_ROOTS") {
-        roots.extend(std::env::split_paths(&named).filter(|root| {
-            !root.as_os_str().is_empty()
-        }));
+        roots.extend(std::env::split_paths(&named).filter(|root| !root.as_os_str().is_empty()));
     }
     roots.push(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
-    if let Some(parent) = path.canonicalize().ok().and_then(|real| real.parent().map(Path::to_path_buf)) {
+    if let Some(parent) = path
+        .canonicalize()
+        .ok()
+        .and_then(|real| real.parent().map(Path::to_path_buf))
+    {
         roots.push(parent);
     }
     let mut backend = concat_mcp::backend::open_headless_under(roots)?;

@@ -132,10 +132,11 @@ fn record_reply_warnings(stage: Stage, call: &ToolCall, reply: &Value, warnings:
     // or bed it wanted is not there, and a receipt that says only
     // "completed" hides a cut the run itself knows is missing a layer.
     // The reason is named, exactly as the reply said it.
-    if reply.get("generated").and_then(Value::as_bool) == Some(false) && !has_detail {
-        if let Some(reason) = reply.get("reason").and_then(Value::as_str) {
-            has_detail |= push_reply_warning(warnings, &source, reason);
-        }
+    if reply.get("generated").and_then(Value::as_bool) == Some(false)
+        && !has_detail
+        && let Some(reason) = reply.get("reason").and_then(Value::as_str)
+    {
+        has_detail |= push_reply_warning(warnings, &source, reason);
     }
 
     if reply.get("status").and_then(Value::as_str) == Some("degraded") && !has_detail {
@@ -977,14 +978,11 @@ impl Runner {
                 // replaces either, because the verify is the one the
                 // report is read for.
                 if call.tool == "emotion"
-                    && call.arguments.get("action").and_then(Value::as_str)
-                        == Some("verify")
+                    && call.arguments.get("action").and_then(Value::as_str) == Some("verify")
                 {
                     verification = reply.clone();
                 }
-                if stage == Stage::Verify
-                    && (call.tool == "emotion" || verification.is_null())
-                {
+                if stage == Stage::Verify && (call.tool == "emotion" || verification.is_null()) {
                     verification = reply.clone();
                 }
                 if call.tool == "export_start" {
@@ -2212,16 +2210,18 @@ mod tests {
         })]);
         let mut program = EditProgram::mixed(
             PathBuf::from("/edits/Reel/export.mp4"),
-            vec![StageStep::run(
-                Stage::Preflight,
-                vec![call_with("analysis_wait", json!({ "job": "j1" }))],
-            )
-            .gate(ReplyGate::Word {
-                field: "state",
-                equals: "done",
-                what: "a model the run's preflight waited for did not arrive",
-            })
-            .into()],
+            vec![
+                StageStep::run(
+                    Stage::Preflight,
+                    vec![call_with("analysis_wait", json!({ "job": "j1" }))],
+                )
+                .gate(ReplyGate::Word {
+                    field: "state",
+                    equals: "done",
+                    what: "a model the run's preflight waited for did not arrive",
+                })
+                .into(),
+            ],
         );
         let outcome = runner.run(&mut program, &mut caller);
         assert!(
@@ -2258,20 +2258,22 @@ mod tests {
         ]);
         let mut program = EditProgram::mixed(
             PathBuf::from("/edits/Reel/export.mp4"),
-            vec![StageStep::run(
-                Stage::Preflight,
-                vec![
-                    call_with("analysis_wait", json!({ "job": "j1" })),
-                    call_with("local_vlm", json!({ "action": "setup" })),
-                ],
-            )
-            .warn_tools()
-            .gate(ReplyGate::Word {
-                field: "state",
-                equals: "done",
-                what: "a model the run's preflight waited for did not arrive",
-            })
-            .into()],
+            vec![
+                StageStep::run(
+                    Stage::Preflight,
+                    vec![
+                        call_with("analysis_wait", json!({ "job": "j1" })),
+                        call_with("local_vlm", json!({ "action": "setup" })),
+                    ],
+                )
+                .warn_tools()
+                .gate(ReplyGate::Word {
+                    field: "state",
+                    equals: "done",
+                    what: "a model the run's preflight waited for did not arrive",
+                })
+                .into(),
+            ],
         );
         let outcome = runner.run(&mut program, &mut caller);
         assert_eq!(

@@ -7097,7 +7097,9 @@ mod tests {
         );
         let seen = std::sync::Mutex::new(Vec::new());
         let report = |progress: f64, total: f64, _: String| {
-            seen.lock().expect("the report list").push((progress, total))
+            seen.lock()
+                .expect("the report list")
+                .push((progress, total))
         };
         let cancelled = AtomicBool::new(false);
         let outcome = export_wait(

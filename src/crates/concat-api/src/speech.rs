@@ -959,20 +959,18 @@ impl SpeechJob {
                                 match self
                                     .transcriber
                                     .download_model(&self.dirs, &model.id, |_| {})
-                            {
-                                Ok(()) => fetched.push(format!("whisper {}", model.id)),
-                                Err(error) => {
-                                    refused.push(format!("whisper {}: {error}", model.id))
+                                {
+                                    Ok(()) => fetched.push(format!("whisper {}", model.id)),
+                                    Err(error) => {
+                                        refused.push(format!("whisper {}: {error}", model.id))
+                                    }
                                 }
-                            }
                                 if self.cancel.load(Ordering::Relaxed) {
                                     break;
                                 }
                             }
                         }
-                        Err(error) => {
-                            refused.push(format!("whisper: status refused: {error}"))
-                        }
+                        Err(error) => refused.push(format!("whisper: status refused: {error}")),
                     }
                 }
                 if !self.cancel.load(Ordering::Relaxed) {
@@ -993,9 +991,7 @@ impl SpeechJob {
                                 }
                             }
                         }
-                        Err(error) => {
-                            refused.push(format!("tts: status refused: {error}"))
-                        }
+                        Err(error) => refused.push(format!("tts: status refused: {error}")),
                     }
                 }
                 // A job that fetched nothing and was refused something

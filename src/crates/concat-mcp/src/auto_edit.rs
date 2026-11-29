@@ -300,8 +300,7 @@ pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<
     let lane_mode = backend.mode();
     // The caller's own reporter rides the run's tool calls too, so the
     // export's own percent lines reach the same stream as the stages.
-    let mut caller =
-        BackendToolCaller::new(toolbox, backend, cancelled).with_progress(progress);
+    let mut caller = BackendToolCaller::new(toolbox, backend, cancelled).with_progress(progress);
     // The fan stages - the per-take repair, transcription and voice
     // reads - run side by side here the way the window's own run runs
     // them: every lane its own backend over a toolbox built for the
@@ -323,9 +322,9 @@ pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<
         // run's answer is read. No watcher asked, no thread: the
         // receiver drops right here and the sends discard.
         let _stage_lines = match (progress, Some(events)) {
-            (Some(report), Some(events)) => Some(
-                scope.spawn(move || stage_lines(events, report, &run_over)),
-            ),
+            (Some(report), Some(events)) => {
+                Some(scope.spawn(move || stage_lines(events, report, &run_over)))
+            }
             // No watcher asked: the receiver drops right here, and the
             // runner's sends fail and discard - nothing buffers for a
             // run nobody is watching.

@@ -1,5 +1,38 @@
 # AGENT_STATE.md — the mission's running state
 
+## Addendum — 2026-11-29 (later), the review pass and the proved spine
+
+PR #250's head `f8188c0c` carries the four-commit review pass over the
+final-pass tree: the words-verify reads the transcriber's own job (every
+job books its kind; `export.status` takes `transcript: true` — a whole
+run's later measurements of a take no longer stand in for its
+transcription, which had killed every one-click edit at the export's
+words gate), the local-bin shelf's probe reads the reply the server
+actually sends (the first shelf of the three-shelf gather was dead
+code on both the Rust spine and the Python watcher, whose selftest
+mock encoded the wrong shape), the survey's scene cuts and silences
+are spent by the slot builder they were measured for, the Director
+retry takes the spine's own same-intent guard, the autosave floor is a
+standing tick, the export preflight refuses only for the selected
+timeline's own files, and the ledgers answer `.17` (README badge and
+What's-new, the letter's Numbers reconciled with the `.16` line's own
+2,418 and its corners section added, KNOWN_ISSUES restructured with
+counts at the tree's 71/83 and two new honest entries).
+
+Proved in the InstaBox sandbox (4-core/8 GiB, the repo's own scripts):
+fmt clean, clippy `-D warnings` clean on every touched crate,
+`concat-api` 46, `concat-director` 100, `concat-mcp` 287 + 8 e2e
+green, the watcher selftest complete (69 calls, the revision
+re-verified 14/14), and a full `concat-cli auto-edit` E2E on a fresh
+script-only project - all 24 stages, exit 0, the MP4 rendered
+(1080x1920 H.264+AAC, 7.23 s, -16.2 LUFS) and read back, the words
+gate running with an honest `revise` verdict, the receipt and cover
+shipped. The window crate remains CI-validated only (its rustc OOMs
+the 8 GiB box in `cargo check`, as TEST_EVIDENCE has long recorded).
+Open: the merge, the `.17` tag and its release workflow, then the
+post-release docs reconciliation. The `.16` tag and its release are
+history (published 28 November on `7899ac4`).
+
 ## Addendum — 2026-11-29, the seventy-six asked
 
 PR #250's branch carries the spine's own continuation: the ScriptVoice

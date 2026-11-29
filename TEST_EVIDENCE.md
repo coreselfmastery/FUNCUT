@@ -3,6 +3,64 @@
 Every entry names the commit and the command. CI results are read from the
 GitHub check-runs API for the exact SHA.
 
+## `f8188c0c` — the `.17` review-pass head (2026-11-29)
+
+- **The sandbox lane (InstaBox, 4 vCPU / 8 GiB, Debian 13, the repo's
+  own `scripts/funcut-env.sh` environment against the pinned FFmpeg 8.1
+  dev tree, ONNX Runtime 1.30.1 and sherpa-onnx 2.0.2):**
+  `cargo fmt --all --check` clean; `cargo clippy -p concat-api -p
+  concat-mcp -p concat-director -p concat-cli --all-targets -- -D
+  warnings` clean; `cargo test -p concat-api` **46 passed**,
+  `cargo test -p concat-director` **100 passed**, `cargo test -p
+  concat-mcp` **287 passed** plus the **8 e2e** integration tests;
+  `python3 scripts/auto_director.py --self-test` complete — 69 calls,
+  the revision re-verified 14/14, the local-bin shelf shopped through
+  the real probe shape, four recorded degradations and nothing dropped
+  silently.
+- **The one-click E2E, run where a person would run it** (the repo's
+  own `e2e-auto-edit.sh` on the same sandbox, models from the mirrored
+  shelf, XDG data on the box's own disk): a fresh script-only project,
+  `concat-cli auto-edit --script ... --orientation vertical
+  --monetized=false` - **all 24 stages completed, exit 0**. The
+  script was spoken through Kokoro (the OOV warning is sherpa's own),
+  transcribed back, B-roll shopped and placed, captions and motion
+  landed, the bed measured to **-16.2 LUFS** (platform target met),
+  and the export rendered and read back: `export/auto-edit.mp4`,
+  **H.264 1080x1920 + AAC, 7.233 s, 6,758,402 bytes** by ffprobe. The
+  words gate ran for the first time (the review pass's own fix) and
+  reported its honest `revise` verdict - whisper hears the mix
+  differently than the dry take - where the pre-fix tree died at the
+  same gate with `expected and actual must each carry words`. The
+  receipt ships the gates, the four warnings, the licence-honest asset
+  rows (Kokoro Apache-2.0, the bed MobyGratis-NonCommercial) and the
+  cover beside the export.
+- **The GUI, run where a person would run it** (the same sandbox's
+  Xvfb :1 / XFCE desktop at 1920x1080, the PR-head
+  `Concat-0.2.8-x86_64.AppImage` that this head's Build app lane
+  produced and smoke-launched): `--version` answers `concat 0.2.8`,
+  `--smoke` passes (whisper's CPU kernels load, "smoke: ok"), and the
+  window itself launches maximized on the desktop - the welcome
+  screen's own "Recent projects" shelf lists the two `E2EReel`
+  projects the E2E above created ("0:07", 1080x1920, 30 fps), the
+  editor and the one-click run reading the same disk. Screenshots:
+  `gui-shots/02-pr250-launch.png` and `03-pr250-editor.png` on the
+  sandbox, `download/evidence/` in the working copy; verified by a
+  vision model read of the shot.
+- **The window crate** remains CI-validated only: its rustc was OOM-
+  killed twice on the 8 GiB sandbox in `cargo check -p concat` (the
+  box's own dmesg names the kill), the limitation TEST_EVIDENCE has
+  recorded since the `.12` era. The engine lane on this head compiles
+  the window crate's tests on a roomier runner.
+- **CI on the exact head:** all nine check-runs **success** on
+  `f8188c0c` - the engine lane (CI run `46280322123`), Format/locales
+  and models, the analysis senses, the `changes` gate, Build app's
+  linux-x86_64 and linux-aarch64 (run `46280322156`), the Geneva
+  multi-layer example, the dependency dance and the RustSec audit. The
+  engine lane's own log prints **2,445 workspace tests run: 2,445
+  passed, 13 skipped**, **9** documentation tests and **30** gRPC
+  tests - **2,484 Rust tests in all**, the count docs/TESTING.md's
+  table holds for this tree.
+
 ## `573a661` — the `.15` release tree (2026-11-23)
 
 - **GitHub Actions, the `.15` tree:** all seven checks **success** on

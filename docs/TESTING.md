@@ -7,25 +7,26 @@ checked against a machine instead of a memory.
 
 ## The count
 
-As of the 2026-11-23 `.15` tree at `573a661` - the newest green engine
-lane, run `45169594535` on `main` - the count is:
+As of the 2026-11-29 `.17` review-pass tree at `f8188c0c` - the newest
+green engine lane, run `46280322123` on PR #250's branch - the count is:
 
 | Lane | What runs | Result |
 | --- | --- | --- |
-| Engine, workspace | `cargo nextest run --workspace` | **2,286 tests run: 2,286 passed, 13 skipped** |
+| Engine, workspace | `cargo nextest run --workspace` | **2,445 tests run: 2,445 passed, 13 skipped** |
 | Engine, documentation | `cargo test --workspace --doc` | **9 passed** |
 | Engine, gRPC feature | `cargo nextest run -p concat-server --features grpc` | **30 tests run: 30 passed** |
 | Analysis senses | `python3 src/crates/concat-api/analysis/tests/run_tests.py` | **21 checks ok** |
 | Cloud farm | `python3 src/crates/concat-mcp/sense/farm-sync.py selftest` | **8 checks ok** |
 
-Re-read from that lane's own log: **2,286 tests run: 2,286 passed,
+Re-read from that lane's own log: **2,445 tests run: 2,445 passed,
 13 skipped**, the same 9 and the same 30 - a fresh green run printing
-the number this table holds. The `.12` table that preceded this one
-recorded 1,878 workspace tests, 8 documentation tests and 30 gRPC tests
-(1,916 in all); the growth since then is the `.13`-`.15` work, including
-the native 3D scene layer.
+the number this table holds. The `.15` table that preceded this one
+recorded 2,286 workspace tests, 9 documentation tests and 30 gRPC tests
+(2,325 in all); the growth since then is the `.17` work - the register's
+three new stages, the runner-truth pass, and the review pass's own
+regressions.
 
-**The Rust total: 2,325** (2,286 + 9 + 30). Every workspace member is
+**The Rust total: 2,484** (2,445 + 9 + 30). Every workspace member is
 counted - the workspace's test binaries cover all eighteen crates, their
 integration tests and their binaries.
 
@@ -81,7 +82,7 @@ Linux-only, so there is no "ignored on macOS" class to carry.
 
 - **The gRPC feature** (`concat-server`) is off by default - nothing in
   the workspace turns it on - so its 30 tests run in a lane of their own
-  and are not part of the 2,286.
+  and are not part of the 2,445.
 - **GPU tests fail rather than skip** when no adapter is usable
   (`CONCAT_REQUIRE_GPU`), so a green run proves the parity suite ran on
   the runner's software Vulkan driver, not that it quietly looked the
@@ -89,7 +90,7 @@ Linux-only, so there is no "ignored on macOS" class to carry.
 - **The Geneva lane** (`geneva.yml`) runs `cargo test -p concat-motion`
   and then renders the multi-layer example through the real sidecar on
   every push to `main` and every pull request; the motion crate's tests
-  are counted in the 2,286, and the render is the check the count cannot
+  are counted in the 2,445, and the render is the check the count cannot
   express. The lane also runs **the scene-quality regression**
   (`scripts/motion/scene-quality.py`): ten reference storyboards, each
   rendered through the sidecar at sampled instants, measured with the
@@ -132,7 +133,7 @@ version of the count itself:
 
 ```sh
 cd src
-cargo nextest run --workspace        # the 2,286 lane
+cargo nextest run --workspace        # the 2,445 lane
 cargo test --workspace --doc         # the 9
 cargo nextest run -p concat-server --features grpc   # the 30
 ```

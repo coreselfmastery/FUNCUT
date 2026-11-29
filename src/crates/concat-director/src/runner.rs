@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -25,6 +25,12 @@ use crate::state::{AutoEditEvent, AutoEditProgress, AutoEditState, RunOutcome, t
 /// entry on the project's own undo history, which is what the rollback
 /// steps back through.
 pub const EDIT_APPLY: &str = "edit_apply";
+
+/// The schema word the durable key-epochs file speaks; see
+/// [`Runner::key_epochs_file`]. A file that speaks another schema is a
+/// fresh start for a reader, and a writer never regresses the epochs a
+/// same-schema file already carries.
+const KEY_EPOCHS_SCHEMA: &str = "funcut.auto-edit-key-epochs/1";
 
 /// The tool that steps the history back one edit. One `edit_undo` per
 /// applied `edit_apply` - the same one-at-a-time step the window's undo
@@ -57,14 +63,21 @@ const MAX_RETRY_PAUSE: Duration = Duration::from_secs(30);
 const RETRY_PAUSE_SLICE: Duration = Duration::from_millis(100);
 
 /// The idempotency key an [`EDIT_APPLY`] call carries (IDEM): derived
-/// from the key epoch, the stage and the call's own arguments - the same
-/// edit, in a re-run of the same program under the same epoch, asks
-/// under the same key, and the server answers with the batch it already
-/// applied instead of a second copy. The epoch moves only when a
-/// rollback took the run's edits back off the timeline: the ledger's
-/// answer to an undone key is a no-op replay, so a retry after a
-/// rollback must ask under a key it has never used, or it would ship
-/// the un-edited timeline while reporting the run complete.
+/// from the stage's key epoch, the stage and the call's own arguments -
+/// the same edit, in a re-run of the same program under the same epoch,
+/// asks under the same key, and the server answers with the batch it
+/// already applied instead of a second copy. The epochs are per stage
+/// and move only when a rollback took THAT stage's edits back off the
+/// timeline: the ledger's answer to an undone key is a no-op replay,
+/// so a retry after a rollback must ask under a key it has never used,
+/// or it would ship the un-edited timeline while reporting the run
+/// complete - while a stage whose edits still stand must keep asking
+/// under its old key, or a partial rollback's retry would place a
+/// second copy of an edit the undo never took. The epochs are durable
+/// in the project's own auto-edit folder, so the retry a NEW runner
+/// makes - the button pressed again, a second call against the same
+/// server, a restarted process - inherits them; see
+/// [`Runner::key_epochs_file`].
 /// A caller that named its own key is left alone: its name is the
 /// contract, not the runner's.
 fn idempotency_key(epoch: u64, stage: Stage, call: &ToolCall) -> String {
@@ -148,6 +161,37 @@ fn record_reply_warnings(stage: Stage, call: &ToolCall, reply: &Value, warnings:
     }
 }
 
+/// The rendered file the run shipped, when it shipped one: the export
+/// wait that settled done names the file in its own `output` - the
+/// job's word for what it wrote, not a path reconstructed from the
+/// ask. The spine's deliverable word is "timeline" (the editable
+/// project is what the user keeps), so a receipt whose only export
+/// field said "timeline" left its reader parsing stage evidence to
+/// find the MP4; this reading is that path, derived from the evidence,
+/// absent when no render ever settled - the completed run's receipt
+/// and the partial one a stopped run ships read it the same way, so
+/// the one run that actually rendered is never the one receipt whose
+/// reader has to go hunting.
+fn rendered_export_of(observed: &[(ToolCall, Value)]) -> Option<String> {
+    observed
+        .iter()
+        .rev()
+        .find(|(call, reply)| {
+            call.tool == "export_wait"
+                && reply.get("state").and_then(Value::as_str) == Some("done")
+                && reply
+                    .get("output")
+                    .and_then(Value::as_str)
+                    .is_some_and(|path| !path.is_empty())
+        })
+        .and_then(|(_, reply)| {
+            reply
+                .get("output")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+}
+
 /// The one-call form of the IDEM stamping the fan and the reactive queue
 /// share with the static path: an `edit_apply` without its own key gets
 /// the key the epoch, the stage and the call derive.
@@ -161,6 +205,88 @@ fn stamp(epoch: u64, stage: Stage) -> impl FnMut(ToolCall) -> ToolCall {
         }
         call
     }
+}
+
+/// Reads the durable per-stage key epochs (IDEM) from the project's
+/// auto-edit folder, as [`Runner::key_epochs_file`] names them. A file
+/// that is absent, unreadable, malformed or speaks a schema this runner
+/// does not know is a fresh start - every stage at epoch 1 - never a
+/// refusal to run; a label this runner's register does not carry (a
+/// stage a newer build added) is skipped, and the stages it does carry
+/// keep their epochs.
+fn load_key_epochs(project: &Path) -> BTreeMap<Stage, u64> {
+    let mut epochs = BTreeMap::new();
+    let Ok(text) = std::fs::read_to_string(Runner::key_epochs_file(project)) else {
+        return epochs;
+    };
+    let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
+        return epochs;
+    };
+    // The schema the file must speak, the way the doc above promises:
+    // a newer build's /2, whose epochs may mean something else, is a
+    // fresh start rather than a misread - the epochs are the guard
+    // against a "completed" run over an un-edited timeline, and a
+    // guard misread is worse than a guard absent.
+    if parsed.get("schema").and_then(Value::as_str) != Some(KEY_EPOCHS_SCHEMA) {
+        return epochs;
+    }
+    let Some(rows) = parsed.get("epochs").and_then(Value::as_object) else {
+        return epochs;
+    };
+    for (label, value) in rows {
+        let Some(epoch) = value.as_u64().filter(|epoch| *epoch >= 1) else {
+            continue;
+        };
+        if let Some(stage) = Stage::ALL.iter().find(|stage| stage.label() == label) {
+            epochs.insert(*stage, epoch);
+        }
+    }
+    epochs
+}
+
+/// Writes the durable per-stage key epochs (IDEM) beside the edits they
+/// name, the same staged-rename way every other durable write in the
+/// project lands. Best-effort and quiet: this crate has no logger, and
+/// a write that cannot be made has already had its rollback - the lost
+/// epoch is a slower retry, not a wrong edit.
+fn store_key_epochs(project: &Path, epochs: &BTreeMap<Stage, u64>) {
+    // Read-merge-write, label by label at the max: a runner that began
+    // before another's rollback holds a stale view of the epochs, and
+    // its own later write must not regress the bump the other runner
+    // already made durable - the retry after that would mint keys the
+    // ledger already answered and ship the un-edited timeline as
+    // complete. Labels this build does not know (a newer runner's
+    // stages) are carried across untouched, the way a read keeps them.
+    let mut rows: BTreeMap<String, u64> = epochs
+        .iter()
+        .map(|(stage, epoch)| (stage.label().to_owned(), *epoch))
+        .collect();
+    if let Ok(text) = std::fs::read_to_string(Runner::key_epochs_file(project))
+        && let Ok(parsed) = serde_json::from_str::<Value>(&text)
+        && parsed.get("schema").and_then(Value::as_str) == Some(KEY_EPOCHS_SCHEMA)
+        && let Some(standing) = parsed.get("epochs").and_then(Value::as_object)
+    {
+        for (label, value) in standing {
+            if let Some(epoch) = value.as_u64() {
+                let entry = rows.entry(label.clone()).or_insert(0);
+                *entry = (*entry).max(epoch);
+            }
+        }
+    }
+    let file = Runner::key_epochs_file(project);
+    let staged = file.with_extension("json.saving");
+    let write = || -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(&json!({
+            "schema": KEY_EPOCHS_SCHEMA,
+            "epochs": rows,
+        }))
+        .map_err(|error| error.to_string())?;
+        std::fs::create_dir_all(project.join("auto-edit")).map_err(|error| error.to_string())?;
+        std::fs::write(&staged, bytes).map_err(|error| error.to_string())?;
+        std::fs::rename(&staged, &file).map_err(|error| error.to_string())
+    };
+    let _ = write();
+    let _ = std::fs::remove_file(&staged);
 }
 
 /// What the runner drives: one tool call at a time, answered as the JSON
@@ -218,14 +344,20 @@ struct Shared {
     last: Mutex<Option<AutoEditEvent>>,
     running: AtomicBool,
     /// The resume record: a completed stage and the calls and replies
-    /// that completed it. The replies ride along because a resumed
+    /// that completed it - completed WHOLE: a stage the program carries
+    /// in more than one step joins the record only when its last step
+    /// succeeded, so a run whose earlier step landed and later step
+    /// failed leaves nothing skippable - the retry re-runs the stage
+    /// from its first step rather than skipping past the step that
+    /// never landed. The replies ride along because a resumed
     /// run's derived stages derive from the log - a skip that replays
     /// nothing starves them, and the tighten would silently no-op on a
     /// timeline the prior run had already measured.
     completed: Mutex<BTreeMap<Stage, Vec<(ToolCall, Value)>>>,
-    /// Moves only when a rollback took the run's edits back off the
-    /// timeline; see [`idempotency_key`].
-    key_epoch: AtomicU64,
+    /// The per-stage idempotency key epochs, durable in the project's
+    /// auto-edit folder; see [`idempotency_key`] and
+    /// [`Runner::key_epochs_file`].
+    key_epochs: Mutex<BTreeMap<Stage, u64>>,
     pause: Mutex<Duration>,
 }
 
@@ -250,6 +382,9 @@ impl Runner {
     /// channel.
     pub fn new(project: PathBuf) -> (Runner, mpsc::Receiver<AutoEditEvent>) {
         let (sender, receiver) = mpsc::channel();
+        // The durable key epochs (IDEM) read here, before the project
+        // moves into the share: see [`Runner::key_epochs_file`].
+        let key_epochs = load_key_epochs(&project);
         (
             Runner {
                 shared: Arc::new(Shared {
@@ -260,7 +395,7 @@ impl Runner {
                     last: Mutex::new(None),
                     running: AtomicBool::new(false),
                     completed: Mutex::new(BTreeMap::new()),
-                    key_epoch: AtomicU64::new(1),
+                    key_epochs: Mutex::new(key_epochs),
                     pause: Mutex::new(FIRST_PAUSE),
                 }),
             },
@@ -271,6 +406,25 @@ impl Runner {
     /// The project folder - the one every rollback's `edit_undo` names.
     pub fn project(&self) -> &Path {
         &self.shared.project
+    }
+
+    /// The durable home of the per-stage key epochs (IDEM):
+    /// `<project>/auto-edit/key-epochs.json`. A rollback that undid a
+    /// stage's edits bumps that stage's epoch and writes the file, so
+    /// the retry a NEW runner makes - the button pressed again, a
+    /// second call against the same long-lived server, a process that
+    /// restarted between the cancel and the retry - mints keys the
+    /// ledger has never answered for exactly the stages whose edits
+    /// were undone. Without it the epoch lived and died with the runner
+    /// that rolled back, and the retry's fresh epoch-1 keys were
+    /// answered by the durable ledger as already-applied no-ops: the
+    /// re-run "completed" over the un-edited timeline and shipped it.
+    /// Best-effort and quiet: a file that cannot be read or written
+    /// costs the run its epoch memory, never its edits - the epochs
+    /// fall back to the fresh runner's 1, which is exactly the
+    /// behaviour a project without the file always had.
+    fn key_epochs_file(project: &Path) -> std::path::PathBuf {
+        project.join("auto-edit").join("key-epochs.json")
     }
 
     /// Where the run stands right now.
@@ -459,13 +613,51 @@ impl Runner {
         if client_cancelled.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
             self.cancel();
         }
+        // A new run has no last event yet: the run before (the retry
+        // that reuses this runner) must not lend this run its own
+        // terminal reading. A progress reader that polls before the
+        // first stage speaks would otherwise pin itself to the failed
+        // run's boundary - the pane's fraction only ever rises, so a
+        // retry pinned at the cancel point stays there while the run
+        // redoes everything.
+        *self
+            .shared
+            .last
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        // The durable epochs as this run finds them: a long-lived
+        // runner (the pane's, kept across runs) holds the epochs it
+        // was born with, and a rollback another runner made against
+        // the same project in between (the MCP tool's own runner,
+        // served by the same process) bumped them on disk. Reload and
+        // take the max, the same truth the store writes: the run that
+        // follows a foreign rollback mints the keys that rollback
+        // paid for, never the stale ones the ledger already answered.
+        {
+            let mut live = self
+                .shared
+                .key_epochs
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for (stage, epoch) in load_key_epochs(self.project()) {
+                let entry = live.entry(stage).or_insert(1);
+                *entry = (*entry).max(epoch);
+            }
+        }
 
         let run_started = Instant::now();
         let started = timestamp();
         let total = program.steps.len();
-        // The key epoch this run's edit stamps derive from, read once:
-        // a rollback moves it between runs, never inside one.
-        let epoch = self.shared.key_epoch.load(Ordering::SeqCst);
+        // The key epochs this run's edit stamps derive from, read once:
+        // a rollback moves them between runs, never inside one. Per
+        // stage, so a partial rollback's retry keeps the standing
+        // stages' keys and mints fresh ones only for the undone stages.
+        let epochs: BTreeMap<Stage, u64> = self
+            .shared
+            .key_epochs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
         // The resume record as this run found it: the stages a prior run
         // completed. The skip check reads this snapshot, not the live
         // record - a program with two steps of one stage would otherwise
@@ -520,9 +712,17 @@ impl Runner {
         // landed. Cancel rolls their back one `edit_undo` each; an
         // `edit_undo` a stage made itself comes off the list too.
         let mut applied: Vec<Stage> = Vec::new();
-        // Whether this run's export_start drew a reply: the stop owes that
-        // render a cancellation, and nothing else.
-        let mut exported = false;
+        // The stages one of whose own steps warned: a warned step is
+        // never skippable, so the stage carries no resume record even
+        // when a later step of its own lands clean - see the completion
+        // arm below.
+        let mut stage_warned: BTreeSet<Stage> = BTreeSet::new();
+        // The job the run's `export_start` reply named: the stop owes
+        // that render a cancellation, and the job is the one handle
+        // `export_cancel` takes. `None` until a start drew a reply that
+        // named one - a render never started, or a start that answered
+        // without its job, is not one the stop can name.
+        let mut export_job: Option<String> = None;
         // When the last stage began: the terminal event's own stage clock
         // reads from here, not from the whole run's start.
         let mut last_stage_started = run_started;
@@ -532,6 +732,10 @@ impl Runner {
         // a derived step derives from, and the only memory a program's
         // later stages have of its earlier ones.
         let mut log: Vec<Value> = Vec::new();
+        // The evidence a multi-step stage is still accumulating: the
+        // stage's steps land one at a time, and its resume record is
+        // written only from the last one - see the completion arm below.
+        let mut stage_evidence: BTreeMap<Stage, Vec<(ToolCall, Value)>> = BTreeMap::new();
         // Every tool call that answered, with the call itself: the
         // evidence the acceptance receipt's gates are read from, the
         // capability coverage it reports, and the asset provenance the
@@ -561,11 +765,14 @@ impl Runner {
             let stage = program.steps[index].stage();
             let policy = program.steps[index].policy();
             let gates: Vec<ReplyGate> = program.steps[index].gates().to_vec();
+            // This step's stage's epoch, from the run-start snapshot:
+            // every step the stage carries stamps under the same one.
+            let epoch = epochs.get(&stage).copied().unwrap_or(1);
             if self.cancelled() {
                 return self.cancel_run(
                     caller,
                     &applied,
-                    exported,
+                    export_job.as_deref(),
                     AutoEditProgress::new(
                         stage,
                         index,
@@ -653,7 +860,12 @@ impl Runner {
                             verification = reply.clone();
                         }
                         if call.tool == "export_start" {
-                            exported = true;
+                            // The job the start's own reply named: the
+                            // cancel the stop owes this render is
+                            // `export_cancel`'s, and it takes the job.
+                            if let Some(job) = reply.get("job").and_then(Value::as_str) {
+                                export_job = Some(job.to_owned());
+                            }
                         }
                     }
                 }
@@ -986,7 +1198,12 @@ impl Runner {
                     verification = reply.clone();
                 }
                 if call.tool == "export_start" {
-                    exported = true;
+                    // The job the start's own reply named: the cancel
+                    // the stop owes this render is `export_cancel`'s,
+                    // and it takes the job - a path it would refuse.
+                    if let Some(job) = reply.get("job").and_then(Value::as_str) {
+                        export_job = Some(job.to_owned());
+                    }
                 }
                 record_reply_warnings(stage, call, reply, &mut warnings);
                 observed.push((call.clone(), reply.clone()));
@@ -1070,17 +1287,39 @@ impl Runner {
             let stage_elapsed_ms = stage_started.elapsed().as_millis() as u64;
             match failure {
                 None => {
-                    // The stage's calls all landed: it joins the resume
-                    // record with the replies that proved it, so a later
-                    // run on this runner skips it (IDEM) and replays its
-                    // evidence into its own log.
+                    // The step's calls all landed: its evidence joins the
+                    // stage's accumulation, and the stage joins the resume
+                    // record - with the WHOLE stage's evidence - only when
+                    // this step is the stage's last, so a later run on
+                    // this runner skips it (IDEM) and replays its
+                    // evidence into its own log. A stage the program
+                    // carries in more than one step must complete every
+                    // step before any of them is skippable: a record
+                    // written by the first step alone made the retry skip
+                    // past a step that never ran, and the record's
+                    // evidence was only the last step's, never the
+                    // stage's whole story. And a stage one of whose own
+                    // EARLIER steps warned is never skippable either,
+                    // however cleanly its last step landed: the warned
+                    // step's own calls are not in the evidence the
+                    // record would carry, and a skip past them is a
+                    // step the retry never runs - the same hole the
+                    // last-step warn already closes, shut on the middle
+                    // steps too.
                     records[index].outcome = StageOutcome::Completed;
                     records[index].elapsed_ms = Some(stage_elapsed_ms);
-                    self.shared
-                        .completed
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .insert(stage, replies.clone());
+                    let evidence = stage_evidence.entry(stage).or_default();
+                    evidence.extend(replies.iter().cloned());
+                    let stage_has_later_steps = program.steps[index + 1..]
+                        .iter()
+                        .any(|step| step.stage() == stage);
+                    if !stage_has_later_steps && !stage_warned.contains(&stage) {
+                        self.shared
+                            .completed
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .insert(stage, evidence.clone());
+                    }
                 }
                 // A stop asked for while the failing call was in flight:
                 // the run lands cancelled, with its rollback, whatever
@@ -1090,7 +1329,7 @@ impl Runner {
                     return self.cancel_run(
                         caller,
                         &applied,
-                        exported,
+                        export_job.as_deref(),
                         AutoEditProgress::new(
                             stage,
                             index,
@@ -1117,6 +1356,10 @@ impl Runner {
                     records[index].elapsed_ms = Some(stage_elapsed_ms);
                     records[index].failure = Some(error.line());
                     warnings.push(error.line());
+                    // The stage the warned step belongs to is never
+                    // skippable after this, even when a later step of
+                    // its own lands clean: see the completion arm.
+                    stage_warned.insert(stage);
                 }
                 Some(error) => {
                     records[index].outcome = StageOutcome::Failed;
@@ -1159,7 +1402,15 @@ impl Runner {
             gates,
             warnings.clone(),
         )
-        .with_assets(provenance_of(&observed));
+        .with_assets(provenance_of(&observed))
+        // The rendered file the run shipped, when it shipped one: the
+        // same reading the partial receipt makes of the same evidence -
+        // the completed run is the one that actually rendered, and its
+        // receipt is the one a reader parses first. A receipt whose
+        // only export field said "timeline" left its reader hunting
+        // the MP4 through the stage evidence; see
+        // [`partial_receipt`](Self::partial_receipt).
+        .with_rendered_export(rendered_export_of(&observed));
         // A completed stage sequence is not an accepted edit. Keep its
         // editable project or explicit export for inspection, but force
         // the warning terminal state whenever any required quality gate
@@ -1457,32 +1708,42 @@ impl Runner {
     /// stopped halfway and admitted it.
     ///
     /// When the run had started its render, the render is cancelled
-    /// first, best-effort: an export left burning past the stop wastes
-    /// the machine for the rest of the render and holds the export slot
-    /// the retry's own `export_start` needs. A render that was never
-    /// started is not asked.
+    /// first, best-effort, by the JOB the export's own start reply
+    /// named - `export_cancel` takes a job, not a path, and a cancel
+    /// that named a path the schema refuses was a call that never
+    /// landed: the render burned on past the stop and held the export
+    /// slot the retry's own `export_start` needs. A render that was
+    /// never started, or whose start reply carried no job, is not
+    /// asked.
     fn cancel_run(
         &self,
         caller: &mut dyn ToolCaller,
         applied: &[Stage],
-        exported: bool,
+        export_job: Option<&str>,
         boundary: AutoEditProgress,
         receipt: Box<crate::receipt::AcceptanceReceipt>,
     ) -> RunOutcome {
         let running = self.state();
         let mut rolled_back = true;
         let mut undone_to = None;
-        if exported {
+        if let Some(job) = export_job {
             // Best-effort: a refusal here (the render already ended, the
             // tool unserved) is not the stop's failure to report - the
             // render ends on its own and the retry's own export_start
             // names a slot it cannot have.
             let _ = caller.call(&ToolCall {
                 tool: "export_cancel".to_owned(),
-                arguments: json!({ "path": self.project().display().to_string() }),
+                arguments: json!({ "job": job }),
             });
         }
-        for stage in applied.iter().rev() {
+        // The entry index of the oldest undo that succeeded: the undo
+        // walks newest-first, so the entries it completed are exactly
+        // the tail from that index. The label alone names a BLOCK, and
+        // a block the undo died inside is not a block it finished -
+        // the truth the eviction below keeps is the index, not the
+        // label the last undo happened to carry.
+        let mut oldest_undone_at: Option<usize> = None;
+        for (at, stage) in applied.iter().enumerate().rev() {
             let undo = ToolCall {
                 tool: EDIT_UNDO.to_owned(),
                 arguments: json!({ "path": self.project().display().to_string() }),
@@ -1493,6 +1754,7 @@ impl Runner {
             match caller.call(&undo) {
                 Ok(_) => {
                     undone_to = Some(*stage);
+                    oldest_undone_at = Some(at);
                 }
                 Err(_) => {
                     rolled_back = false;
@@ -1503,44 +1765,67 @@ impl Runner {
         // The resume record owes the rollback its truth: a stage whose
         // edits were just stepped back is not a stage the next run may
         // skip, or the resume would ship a timeline the rollback took
-        // apart. The undo walks newest-first, so the stages it completed
-        // are exactly the ones from the oldest undo onward, and those
-        // are the ones that come off the record.
-        //
+        // apart - and the flip side below holds just as hard, that a
+        // stage whose edits still stand is never handed a fresh epoch.
         // A partial rollback stops short of the older stages - their
         // edits still stand on the timeline - so they STAY on the
-        // record and the next run skips them. Evicting them too (the
-        // old law: every applied stage, however far the undo got)
-        // re-ran edits nobody undid, and the fresh epoch's keys would
-        // place them a second time on a timeline that already carries
-        // them - the duplicate the half-undone stage's re-run was
-        // supposed to repair, paid double instead.
+        // record and the next run skips them.
         let evict: Vec<Stage> = {
-            let oldest_undone = if rolled_back {
-                applied.first().copied()
+            // The entry index the undo reached: everything from here
+            // newest-ward was stepped back. The label the boundary
+            // reports is the oldest undo's own stage; the INDEX is the
+            // truth the record keeps, because a stage that issued many
+            // edits is many entries, and an undo that died inside its
+            // block did not finish the block.
+            let from = if rolled_back {
+                0
             } else {
-                undone_to
+                oldest_undone_at.unwrap_or(applied.len())
             };
-            oldest_undone
-                .map(|oldest| {
-                    let from = applied
-                        .iter()
-                        .position(|stage| *stage == oldest)
-                        .unwrap_or(applied.len());
-                    applied[from..].to_vec()
-                })
-                .unwrap_or_default()
+            // A stage comes off the record only when the undo undid
+            // EVERY entry the run's record carries for it: a stage
+            // whose block straddles the boundary - some of its edits
+            // stepped back, some still standing - keeps its record and
+            // its epoch, and the boundary's own word (rolled_back
+            // false, the stage named) is the honest report of the
+            // edits the undo could not reach. Evicting the straddling
+            // stage wholesale bumped its epoch, and the retry - which
+            // re-derives the stage's every edit under keys the ledger
+            // never answered, while the ledger never forgets a key an
+            // undo undid - placed the standing edits a second time:
+            // the duplicate the partial rollback was supposed to
+            // repair, paid double instead.
+            applied[from..]
+                .iter()
+                .copied()
+                .collect::<BTreeSet<Stage>>()
+                .into_iter()
+                .filter(|stage| !applied[..from].contains(stage))
+                .collect()
         };
         if !evict.is_empty() {
-            // The key epoch moves with the same truth, and only it: the
-            // ledger's answer to an undone key is a no-op replay, so the
-            // re-run of an undone stage must mint its keys from an epoch
-            // the ledger has never seen - or it would "resume" a stage
-            // whose edits the rollback just removed, and the export
-            // would ship the un-edited timeline as complete. A stage
-            // that stays on the record never re-issues its edits, so it
-            // needs no new epoch and must not be handed one.
-            self.shared.key_epoch.fetch_add(1, Ordering::SeqCst);
+            // The key epochs move with the same truth, and only for the
+            // stages whose edits were undone: the ledger's answer to an
+            // undone key is a no-op replay, so the re-run of an undone
+            // stage must mint its keys from an epoch the ledger has
+            // never seen - or it would "resume" a stage whose edits the
+            // rollback just removed, and the export would ship the
+            // un-edited timeline as complete. A stage that stays on the
+            // record never re-issues its edits, and even a fresh
+            // runner's re-run of it re-issues the SAME key - its edits
+            // still stand, and the ledger's no-op is the truth. The
+            // epochs are written beside the edits they name, durably,
+            // because the runner that rolled back is not always the
+            // runner that retries: see [`Runner::key_epochs_file`].
+            let mut epochs = self
+                .shared
+                .key_epochs
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for stage in &evict {
+                *epochs.entry(*stage).or_insert(1) += 1;
+            }
+            store_key_epochs(self.project(), &epochs);
             let mut completed = self
                 .shared
                 .completed
@@ -1580,32 +1865,6 @@ impl Runner {
         observed: &[(ToolCall, Value)],
         warnings: &[String],
     ) -> Box<crate::receipt::AcceptanceReceipt> {
-        // The rendered file the run shipped, when it shipped one: the
-        // export wait that settled done names the file in its own
-        // `output` - the job's word for what it wrote, not a path
-        // reconstructed from the ask. The spine's deliverable word is
-        // "timeline" (the editable project is what the user keeps), so
-        // a receipt whose only export field said "timeline" left its
-        // reader parsing stage evidence to find the MP4; this field is
-        // that path, derived from the evidence, absent when no render
-        // ever settled.
-        let rendered_export = observed
-            .iter()
-            .rev()
-            .find(|(call, reply)| {
-                call.tool == "export_wait"
-                    && reply.get("state").and_then(Value::as_str) == Some("done")
-                    && reply
-                        .get("output")
-                        .and_then(Value::as_str)
-                        .is_some_and(|path| !path.is_empty())
-            })
-            .and_then(|(_, reply)| {
-                reply
-                    .get("output")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            });
         Box::new(
             AcceptanceReceipt::new(
                 self.project().display().to_string(),
@@ -1615,7 +1874,7 @@ impl Runner {
                 warnings.to_vec(),
             )
             .with_assets(provenance_of(observed))
-            .with_rendered_export(rendered_export),
+            .with_rendered_export(rendered_export_of(observed)),
         )
     }
 
@@ -2928,6 +3187,412 @@ mod tests {
         };
         assert!(!rolled_back);
         assert_eq!(undone_to, None);
+    }
+
+    #[test]
+    fn a_cancel_cancels_the_running_render_by_the_job_it_named() {
+        // The render the run started is stopped by the job its own start
+        // reply named - the schema of export_cancel is a job, and a stop
+        // that named a path instead was a call the schema refused and
+        // the `let _` swallowed: the render burned on past the stop.
+        let (runner, _events) = Runner::new(PathBuf::from("/edits/Reel"));
+        let mut caller = Cancelling {
+            runner: runner.clone(),
+            when: "export_wait",
+            replies: vec![
+                Ok(json!({ "job": "j7", "path": "/edits/Reel" })),
+                Ok(json!({ "state": "running", "job": "j7" })),
+                Ok(json!({ "cancelled": true })),
+            ]
+            .into_iter()
+            .collect(),
+            calls: Vec::new(),
+        };
+        let mut program = program(vec![
+            StageStep::run(
+                Stage::Export,
+                vec![call("export_start"), call("export_wait")],
+            ),
+            StageStep::run(Stage::Verify, vec![call("timeline_read")]),
+        ]);
+        assert_eq!(runner.run(&mut program, &mut caller), RunOutcome::Cancelled);
+        let cancel = caller
+            .calls
+            .iter()
+            .find(|call| call.tool == "export_cancel")
+            .expect("the stop cancels the render it started");
+        assert_eq!(
+            cancel.arguments.get("job").and_then(Value::as_str),
+            Some("j7"),
+            "the cancel names the job, the one handle the tool takes: {cancel:?}"
+        );
+        assert!(
+            cancel.arguments.get("path").is_none(),
+            "a path the schema would refuse: {cancel:?}"
+        );
+    }
+
+    #[test]
+    fn a_completed_run_receipt_names_the_mp4_it_rendered() {
+        // The completed run is the one that actually rendered, and its
+        // receipt is the one a reader parses first: the rendered export
+        // is read from the same evidence the partial receipt reads, not
+        // left for the reader to hunt through the stage lines.
+        let (runner, _events) = Runner::new(PathBuf::from("/edits/Reel"));
+        let mut caller = Scripted::new(vec![
+            Ok(json!({ "job": "j1", "path": "/edits/Reel" })),
+            Ok(json!({ "state": "done", "output": "/edits/Reel/export/auto-edit.mp4" })),
+        ]);
+        let mut program = program(vec![StageStep::run(
+            Stage::Export,
+            vec![call("export_start"), call("export_wait")],
+        )]);
+        assert_eq!(runner.run(&mut program, &mut caller), RunOutcome::Completed);
+        let AutoEditState::Completed { receipt, .. } = runner.state() else {
+            panic!("the run completed");
+        };
+        let receipt = receipt.expect("the completed run carries its receipt");
+        assert_eq!(
+            receipt.rendered_export.as_deref(),
+            Some("/edits/Reel/export/auto-edit.mp4"),
+            "the receipt names the file the render wrote"
+        );
+    }
+
+    #[test]
+    fn a_stage_whose_second_step_warned_is_not_skipped_by_the_retry() {
+        // The resume record is the STAGE's, not the step's: a stage whose
+        // first step landed and second step warned must leave nothing
+        // skippable, or the retry would skip past the step that never
+        // landed - and the record's evidence would be only the first
+        // step's, never the stage's whole story.
+        let (runner, _events) = Runner::new(PathBuf::from("/edits/Reel"));
+        let mut first = Scripted::new(vec![
+            Ok(json!({ "words": 12 })),
+            refused("the better ear is not on disk"),
+        ]);
+        let steps = vec![
+            StageStep::run(Stage::Transcribe, vec![call("transcribe")]),
+            StageStep::run(Stage::Transcribe, vec![call("analysis_wait")]).warn(),
+            StageStep::run(Stage::Verify, vec![call("timeline_read")]),
+        ];
+        let mut walked = program(steps.clone());
+        assert_eq!(
+            runner.run(&mut walked, &mut first),
+            RunOutcome::CompletedWithWarnings
+        );
+        // The retry: the same program, a caller that answers everything.
+        let mut second = Scripted::new(vec![
+            Ok(json!({ "words": 12 })),
+            Ok(json!({ "state": "done" })),
+            Ok(json!({ "timeline": {} })),
+        ]);
+        let mut again = program(steps);
+        assert_eq!(runner.run(&mut again, &mut second), RunOutcome::Completed);
+        assert!(
+            second.calls.iter().any(|call| call.tool == "transcribe"),
+            "the first step ran again, not skipped on the second's word"
+        );
+        assert!(
+            second.calls.iter().any(|call| call.tool == "analysis_wait"),
+            "the warned step itself is retried"
+        );
+    }
+
+    #[test]
+    fn a_rollback_moves_only_the_undone_stages_epochs_and_the_file_carries_them() {
+        // The key epochs are per stage and durable: a partial rollback
+        // bumps only the stage whose edits were undone, writes the file
+        // the next runner reads, and the retry a NEW runner makes mints
+        // a key the ledger never answered for the undone stage while
+        // keeping the standing stage's key - no duplicate edit, no
+        // "completed" run over an un-edited timeline.
+        let project = std::env::temp_dir().join(format!("funcut-epochs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&project);
+        std::fs::create_dir_all(&project).expect("the scratch project folder");
+        let steps = vec![
+            StageStep::run(Stage::Timeline, vec![call(EDIT_APPLY)]),
+            StageStep::run(Stage::Motion, vec![call(EDIT_APPLY)]),
+            StageStep::run(Stage::Captions, vec![call("captions_add")]),
+            StageStep::run(Stage::Verify, vec![call("timeline_read")]),
+        ];
+        // Run one: cancelled mid-captions, and the undo of the OLDER
+        // stage refuses - a partial rollback that undoes only Motion.
+        let (runner, _events) = Runner::new(project.clone());
+        let mut caller = Cancelling {
+            runner: runner.clone(),
+            when: "captions_add",
+            replies: vec![
+                Ok(json!({ "applied": true })),
+                Ok(json!({ "applied": true })),
+                Ok(json!({ "placed": 12 })),
+                Ok(json!({ "undone": true })),
+                refused("the project is not open"),
+            ]
+            .into_iter()
+            .collect(),
+            calls: Vec::new(),
+        };
+        let mut walked = program(steps.clone());
+        assert_eq!(runner.run(&mut walked, &mut caller), RunOutcome::Cancelled);
+        // The durable file carries exactly the undone stage, bumped once.
+        let file = Runner::key_epochs_file(&project);
+        let text = std::fs::read_to_string(&file).expect("the epochs file was written");
+        let epochs = serde_json::from_str::<Value>(&text).expect("the epochs file parses");
+        assert_eq!(
+            epochs.get("epochs"),
+            Some(&json!({ "motion": 2 })),
+            "only the undone stage's epoch moved: {text}"
+        );
+        // The retry a NEW runner makes: the standing stage re-issues its
+        // old key, the undone stage a fresh one.
+        let key_of = |calls: &[ToolCall], stage: &str| {
+            calls
+                .iter()
+                .find(|call| {
+                    call.tool == EDIT_APPLY
+                        && call
+                            .arguments
+                            .get("idempotencyKey")
+                            .and_then(Value::as_str)
+                            .is_some_and(|key| key.starts_with(stage))
+                })
+                .and_then(|call| {
+                    call.arguments
+                        .get("idempotencyKey")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+        };
+        let standing_before = key_of(&caller.calls, "timeline");
+        let undone_before = key_of(&caller.calls, "motion");
+        assert!(
+            standing_before.is_some(),
+            "run one stamped the standing edit"
+        );
+        assert!(undone_before.is_some(), "run one stamped the undone edit");
+        let (retry, _events) = Runner::new(project.clone());
+        let mut second = Scripted::new(vec![
+            Ok(json!({ "applied": true })),
+            Ok(json!({ "applied": true })),
+            Ok(json!({ "placed": 12 })),
+            Ok(json!({ "timeline": {} })),
+        ]);
+        let mut again = program(steps);
+        assert_eq!(retry.run(&mut again, &mut second), RunOutcome::Completed);
+        let standing_after = key_of(&second.calls, "timeline");
+        let undone_after = key_of(&second.calls, "motion");
+        assert_eq!(
+            standing_after.as_deref(),
+            standing_before.as_deref(),
+            "the standing stage re-issues the key the ledger answered"
+        );
+        assert_ne!(
+            undone_after.as_deref(),
+            undone_before.as_deref(),
+            "the undone stage mints a key the ledger never answered"
+        );
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn a_straddling_rollback_keeps_the_half_undone_stage_on_the_record() {
+        // A stage that issued two edits is two entries, and an undo
+        // that dies inside its block undid only the newer one. The
+        // stage keeps its record and its epoch: evicting it wholesale
+        // bumped the epoch, and the retry re-issued BOTH edits under
+        // keys the ledger never answered - placing the still-standing
+        // edit a second time, the duplicate the rollback was supposed
+        // to repair, paid double. The fully-undone stage (Motion, whose
+        // one entry the undo reached) is the one that re-runs.
+        let project = std::env::temp_dir().join(format!("funcut-straddle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&project);
+        std::fs::create_dir_all(&project).expect("the scratch project folder");
+        let steps = vec![
+            StageStep::run(Stage::Timeline, vec![call(EDIT_APPLY), call(EDIT_APPLY)]),
+            StageStep::run(Stage::Motion, vec![call(EDIT_APPLY)]),
+            StageStep::run(Stage::Captions, vec![call("captions_add")]),
+            StageStep::run(Stage::Verify, vec![call("timeline_read")]),
+        ];
+        let (runner, _events) = Runner::new(project.clone());
+        let mut caller = Cancelling {
+            runner: runner.clone(),
+            when: "captions_add",
+            replies: vec![
+                Ok(json!({ "applied": true })),
+                Ok(json!({ "applied": true })),
+                Ok(json!({ "applied": true })),
+                Ok(json!({ "placed": 12 })),
+                // The undos, newest-first: motion's one entry undone,
+                // the timeline block's newer edit undone, the older
+                // one refused - a rollback that dies INSIDE the
+                // timeline block, with motion fully behind it.
+                Ok(json!({ "undone": true })),
+                Ok(json!({ "undone": true })),
+                refused("the project is not open"),
+            ]
+            .into_iter()
+            .collect(),
+            calls: Vec::new(),
+        };
+        let mut walked = program(steps.clone());
+        assert_eq!(runner.run(&mut walked, &mut caller), RunOutcome::Cancelled);
+        // The epochs file: only the fully-undone stage's epoch moved -
+        // the straddling stage's epoch stays where the ledger's answered
+        // keys left it.
+        let file = Runner::key_epochs_file(&project);
+        let text = std::fs::read_to_string(&file).expect("the epochs file was written");
+        let epochs = serde_json::from_str::<Value>(&text).expect("the epochs file parses");
+        assert_eq!(
+            epochs.get("epochs"),
+            Some(&json!({ "motion": 2 })),
+            "the half-undone stage keeps its epoch: {text}"
+        );
+        // The retry on the SAME runner: the straddling stage is still on
+        // the record, so its edits are not re-issued - only the fully
+        // undone stage re-runs, under the fresh epoch its rollback paid
+        // for - never a second copy of the edit that still stands.
+        let mut second = Scripted::new(vec![
+            Ok(json!({ "applied": true })),
+            Ok(json!({ "timeline": {} })),
+        ]);
+        let mut again = program(steps);
+        assert_eq!(runner.run(&mut again, &mut second), RunOutcome::Completed);
+        let re_issued: Vec<&ToolCall> = second
+            .calls
+            .iter()
+            .filter(|call| call.tool == EDIT_APPLY)
+            .collect();
+        assert_eq!(
+            re_issued.len(),
+            1,
+            "only the fully-undone stage's edit is re-issued: {re_issued:?}"
+        );
+        assert!(
+            re_issued[0]
+                .arguments
+                .get("idempotencyKey")
+                .and_then(Value::as_str)
+                .is_some_and(|key| key.starts_with("motion-")),
+            "the re-issued edit is the undone stage's, under its fresh key: {re_issued:?}"
+        );
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn an_epochs_file_from_a_schema_the_runner_does_not_know_is_a_fresh_start() {
+        // The schema word is the file's own contract: a /2 whose epochs
+        // may mean something else must not be read as this /1, the way
+        // the reader's doc promises - and the schema this runner writes
+        // is the one it reads.
+        let project =
+            std::env::temp_dir().join(format!("funcut-epochs-schema-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&project);
+        std::fs::create_dir_all(project.join("auto-edit")).expect("the scratch folder");
+        std::fs::write(
+            Runner::key_epochs_file(&project),
+            json!({ "schema": "funcut.auto-edit-key-epochs/2", "epochs": { "motion": 9 } })
+                .to_string(),
+        )
+        .expect("the unknown schema is written");
+        assert!(
+            load_key_epochs(&project).is_empty(),
+            "a file the runner does not know is a fresh start"
+        );
+        std::fs::write(
+            Runner::key_epochs_file(&project),
+            json!({ "schema": KEY_EPOCHS_SCHEMA, "epochs": { "motion": 4 } }).to_string(),
+        )
+        .expect("the known schema is written");
+        assert_eq!(
+            load_key_epochs(&project).get(&Stage::Motion),
+            Some(&4),
+            "the schema this runner speaks is the one it reads"
+        );
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn a_store_does_not_regress_an_epoch_another_runner_bumped() {
+        // Read-merge-write: a runner that began before another's
+        // rollback holds a stale view, and its own later write must not
+        // regress the bump the other already made durable - and a label
+        // this build does not know is carried across untouched.
+        let project =
+            std::env::temp_dir().join(format!("funcut-epochs-merge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&project);
+        std::fs::create_dir_all(project.join("auto-edit")).expect("the scratch folder");
+        std::fs::write(
+            Runner::key_epochs_file(&project),
+            json!({
+                "schema": KEY_EPOCHS_SCHEMA,
+                "epochs": { "motion": 5, "a-stage-this-build-never-knew": 3 }
+            })
+            .to_string(),
+        )
+        .expect("the standing file is written");
+        let mut ours = BTreeMap::new();
+        ours.insert(Stage::Motion, 2u64);
+        store_key_epochs(&project, &ours);
+        let text = std::fs::read_to_string(Runner::key_epochs_file(&project)).expect("reread");
+        let parsed: Value = serde_json::from_str(&text).expect("the file parses");
+        assert_eq!(
+            parsed["epochs"]["motion"],
+            json!(5),
+            "the durable bump survives a stale view's write: {text}"
+        );
+        assert_eq!(
+            parsed["epochs"]["a-stage-this-build-never-knew"],
+            json!(3),
+            "a newer build's stage is carried across: {text}"
+        );
+        // A higher own view still wins the max.
+        ours.insert(Stage::Motion, 7u64);
+        store_key_epochs(&project, &ours);
+        let text = std::fs::read_to_string(Runner::key_epochs_file(&project)).expect("reread");
+        let parsed: Value = serde_json::from_str(&text).expect("the file parses");
+        assert_eq!(parsed["epochs"]["motion"], json!(7), "the max wins: {text}");
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn a_stage_whose_middle_step_warned_is_not_skipped_by_the_retry() {
+        // Three steps of one stage: the middle one warns, the last
+        // lands clean - the stage carries no resume record, or the
+        // retry would skip past the middle step that never truly ran,
+        // with a record whose evidence never carried the warned step's
+        // own calls.
+        let (runner, _events) = Runner::new(PathBuf::from("/edits/Reel"));
+        let mut first = Scripted::new(vec![
+            Ok(json!({ "words": 12 })),
+            refused("the better ear is not on disk"),
+            Ok(json!({ "sealed": true })),
+            Ok(json!({ "timeline": {} })),
+        ]);
+        let steps = vec![
+            StageStep::run(Stage::Transcribe, vec![call("transcribe")]),
+            StageStep::run(Stage::Transcribe, vec![call("analysis_wait")]).warn(),
+            StageStep::run(Stage::Transcribe, vec![call("captions_seal")]),
+            StageStep::run(Stage::Verify, vec![call("timeline_read")]),
+        ];
+        let mut walked = program(steps.clone());
+        assert_eq!(
+            runner.run(&mut walked, &mut first),
+            RunOutcome::CompletedWithWarnings
+        );
+        // The retry: the same program, a caller that answers everything.
+        let mut second = Scripted::new(vec![
+            Ok(json!({ "words": 12 })),
+            Ok(json!({ "state": "done" })),
+            Ok(json!({ "sealed": true })),
+            Ok(json!({ "timeline": {} })),
+        ]);
+        let mut again = program(steps);
+        assert_eq!(runner.run(&mut again, &mut second), RunOutcome::Completed);
+        assert!(
+            second.calls.iter().any(|call| call.tool == "transcribe"),
+            "the stage re-runs from its first step: the warned middle step is never skipped past"
+        );
     }
 
     /// A stop asked for while a call is in flight - the wait a cancel

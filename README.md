@@ -245,7 +245,7 @@ The Forge page starts a whole faceless video with one click. The fixed spine is 
 
 It copies the project to a sibling by default, writes a stage receipt and report, and leaves an editable timeline beside the MP4 it renders itself - a failed render fails the run, and a mix that misses the platform loudness target buys one measured normalize pass whose platform master lands beside the export. A project with no narration but a script speaks the script itself (`ScriptVoice`), and the gather shops three shelves in the order the material is owned: the project's own bin, the keyless OpenVid library (research licence), and the licensed live shelves.
 
-The same spine is a CLI command: `concat-cli auto-edit <project> --script "..."` runs the whole program headlessly (stage lines on stderr, the run's JSON reply on stdout, non-zero exit on a failed or cancelled run).
+The same spine is a CLI command: `concat-cli auto-edit <project> --script "..."` runs the whole program headlessly (stage lines on stderr, the run's JSON reply on stdout, non-zero exit on a failed or cancelled run). `--monetized=false` opts into the personal/research licence side the default refuses; `--orientation` and `--stock-provider` are validated at the command line, and the headless server's write roots cover the project's own folder wherever it lives on the disk.
 
 ### Director, maestro, clip-skills
 

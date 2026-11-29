@@ -98,7 +98,7 @@ narration is.
 38. **Read-twice hold.** Hold each line long enough to read twice; if it
     cannot, split it.
 
-## Sound — phase 18 (39–43)
+## Sound — phase 19 (39–43)
 
 39. **BGM gate.** Detect embedded music first; never stack a bed on a take
     that already carries one.
@@ -111,7 +111,7 @@ narration is.
 43. **Silence and breath.** Leave air between accents; silence is a sound
     design choice.
 
-## Grade and polish — phases 19, 20 (44–47)
+## Grade and polish — phases 20, 21 (44–47)
 
 44. **One look.** One grade across the whole runtime; no second filter and no
     five-second layer on a long cut.
@@ -122,7 +122,7 @@ narration is.
 47. **A/B proof.** Look at 25% and 75% of the runtime; the same look, the
     right direction, no bars.
 
-## Quality and timeline-ready — phases 21, 22, 23, 24, 25 (48–50)
+## Quality and timeline-ready — phases 22–27 (48–50)
 
 48. **Story gates.** The plan validates, is creativeReady and carries the
     signal log with confidence and basis.
@@ -224,7 +224,7 @@ narration is.
 90. **One ask.** End with one CTA or one question; never two competing
     asks.
 
-## Timeline and acceptance — phases 21, 23, 25 (91–100)
+## Timeline and acceptance — phases 22, 23, 26, 27 (91–100)
 
 91. **Read the timeline.** `timeline_read` the saved project; confirm the
     clips, captions, comps and audio are the ones you judged.

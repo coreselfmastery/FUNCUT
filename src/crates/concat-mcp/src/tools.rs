@@ -1403,8 +1403,12 @@ pub struct Context<'a> {
     /// Set when the client cancels the call.
     pub cancelled: &'a AtomicBool,
     /// Reports progress, when the client asked for it: done so far, out
-    /// of a total, and a sentence.
-    pub progress: Option<&'a dyn Fn(f64, f64, String)>,
+    /// of a total, and a sentence. Sync, because the callers that ride
+    /// one into a run - the runner's tool adapter, the stage-line drain
+    /// a watching call spawns - hand it across threads; the reporter
+    /// itself stays the caller's own closure, called on the thread the
+    /// tool runs on.
+    pub progress: Option<&'a (dyn Fn(f64, f64, String) + Sync)>,
 }
 
 /// The tools with their schemas, made once.
@@ -4682,7 +4686,7 @@ fn export_wait(
     mut arguments: Value,
     backend: &mut dyn Backend,
     cancelled: &AtomicBool,
-    progress: Option<&dyn Fn(f64, f64, String)>,
+    progress: Option<&(dyn Fn(f64, f64, String) + Sync)>,
 ) -> Result<Outcome, ApiError> {
     let timeout = match arguments
         .as_object_mut()
@@ -7091,9 +7095,10 @@ mod tests {
             ]
             .into(),
         );
-        let seen = std::cell::RefCell::new(Vec::new());
-        let report =
-            |progress: f64, total: f64, _: String| seen.borrow_mut().push((progress, total));
+        let seen = std::sync::Mutex::new(Vec::new());
+        let report = |progress: f64, total: f64, _: String| {
+            seen.lock().expect("the report list").push((progress, total))
+        };
         let cancelled = AtomicBool::new(false);
         let outcome = export_wait(
             "export_wait",
@@ -7105,7 +7110,7 @@ mod tests {
         .expect("waits");
         assert!(!outcome.is_error);
         assert_eq!(
-            *seen.borrow(),
+            seen.into_inner().expect("the report list"),
             vec![(50.0, 100.0), (60.0, 100.0), (99.9, 100.0), (100.0, 100.0)]
         );
     }

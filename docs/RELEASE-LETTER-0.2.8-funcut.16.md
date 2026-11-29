@@ -61,8 +61,8 @@ voice, sound and picture senses produce is either spent by a stage of
 the fixed spine or named with the reason it does not apply - a CI gate
 (`scripts/check-signal-coverage.py --require-button`) fails the build
 on an unledgered reading. The count this release ships: 71 voice
-readings across 14 families, 76 non-voice readings of which 67 are
-asked by the spine and 9 are reasoned exclusions - 100% accounted.
+readings across 14 families, 76 non-voice readings - all 76 asked by
+the spine, each one changing an edit decision - 100% accounted.
 
 What that means in the timeline:
 
@@ -160,6 +160,59 @@ and the words gate said revise on a voice whose word timings were
 estimated - the gates did their job on a degraded run, which is what
 they are for.
 
+## The gates that hold, the stream that speaks
+
+A second review pass over the AI path found the places where the
+machinery could say one thing and do another. All are closed:
+
+- **A failed model download now stops the run at the preflight, named.**
+  The wait tool's own refusal used to be swallowed by the stage's
+  warn-tools policy - the run shipped past a missing model and died
+  minutes later at the stage that needed it. The runner now judges a
+  stage's gates whatever became of its tools, so the download that
+  never arrived is the run's own early, honest failure. The law is
+  tested at the runner level for both sides: a failed wait fails the
+  preflight; a soft tool's refusal still warns while the gate's proof
+  stands.
+- **The bed generator's 426 MiB is fetched where it is spent.** The
+  preflight used to queue the BGM set for every non-monetized run; the
+  Music stage only spends it on a cut eight seconds or under. It is now
+  downloaded in that branch - one wait, idempotent - and a refusal
+  degrades to the shelf, never a run lost over a bed. A monetized run
+  never fetches it (the licence refuses the bed before any model is
+  read), and `kind: "all"` total refusals are failed jobs, not done
+  ones with an empty `fetched` list.
+- **The CLI's promised stage lines are real.** `concat-cli auto-edit`
+  prints the run's own stage lines and the export's percent to stderr
+  (the wiring existed on paper; the progress callback was dropped
+  where it was passed). Early failures answer JSON on stdout too,
+  `--monetized=false` is actually reachable, `--orientation` and
+  `--stock-provider` are validated at the command line, a closed pipe
+  no longer panics a finished run, and the headless server's write
+  roots cover the project's own folder wherever it lives on the disk -
+  a project outside the working directory no longer fails at Export
+  after paying for everything before it.
+- **The receipt names the file it shipped.** `renderedExport` carries
+  the MP4 the export job actually wrote, derived from the wait that
+  settled - the deliverable word stays `timeline`, and a reader no
+  longer parses stage evidence to find the video. The words
+  verification in the report is the emotion verify's own reply,
+  captured from whichever stage drew it, and a resumed run's receipt
+  keeps the warnings its replayed evidence earned. A sound generator
+  that answers `generated: false` with a reason is a warning in the
+  receipt, not silence.
+- **The rollback only re-runs what it undid.** A cancelled run's retry
+  used to re-apply edits the rollback never removed - the fresh
+  idempotency epoch placed them a second time. The resume record now
+  evicts exactly the stages whose edits were stepped back, and the
+  epoch moves only for them.
+- **The Music page tells the licence the engine enforces.** All 26
+  locales and the module docs now say what `BGM.md` already did:
+  FreePD is CC0; the Lo-Fi shelf is MobyGratis, free for
+  non-commercial use only. The Director's power-moves ladder is
+  renumbered to the 30-phase map it walks, and the pane's phase
+  reading now matches the phrases a harness actually prints.
+
 ## The picture, the platform, the product
 
 - **The stills aisle.** Stock searches fall back to licensed still
@@ -191,7 +244,10 @@ compares them.
 
 ## Numbers
 
-- 2,418 tests in the workspace (up from 2,325 at `.15`)
+- 2,425 tests in the workspace (up from 2,325 at `.15`): the signal
+  pass's count plus this pass's seven regression tests - the strict
+  preflight, the gate-landed warn, the stopped-short rollback, the two
+  bed-set fetches, the single-save delivery and the refused sibling
 - 76 non-voice readings accounted for, all 76 asked by the spine and
   each one changing an edit decision; 71 exact voice readings across 14
   families
@@ -217,4 +273,4 @@ button it always was. The difference is what stands behind it now -
 every model it needs, every signal it reads, every phase it runs, and
 a receipt to prove it.
 
-- Concat contributors, 28 November 2026
+- Concat contributors, 29 November 2026

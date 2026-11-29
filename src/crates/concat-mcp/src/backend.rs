@@ -107,6 +107,16 @@ pub fn open(mode: Mode) -> Result<Box<dyn Backend>, String> {
     }
 }
 
+/// The headless backend with the write roots the caller names, in
+/// addition to the ones the environment and the process's own folder
+/// already gave. A command that names its project anywhere on the disk -
+/// the CLI's auto edit - needs the project's folder and its parent among
+/// the roots, or the run it drives is refused at its first write after
+/// paying for everything before it.
+pub fn open_headless_under(extra_roots: Vec<PathBuf>) -> Result<Box<dyn Backend>, String> {
+    Ok(Box::new(Headless::start_under(extra_roots)?))
+}
+
 /// Where the window's server is, and its token: the environment's if it
 /// names them, the window's listing otherwise.
 fn locate() -> Result<(SocketAddr, String), String> {
@@ -237,28 +247,41 @@ impl Headless {
         Ok(Headless::with_api(Api::new(Arc::new(|_| {}))?))
     }
 
+    /// An API over this machine's app directories, writing under the
+    /// roots the environment and the process's own folder gave, plus the
+    /// ones the caller adds: a command that names its project anywhere
+    /// on the disk joins that project's neighbourhood to the roots here,
+    /// before anything is opened on it.
+    pub fn start_under(extra_roots: Vec<PathBuf>) -> Result<Headless, String> {
+        let mut roots = session_roots();
+        for root in extra_roots {
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+        Ok(Headless::with_api_and_roots(
+            Api::new(Arc::new(|_| {}))?,
+            roots,
+        ))
+    }
+
     /// An API made by the caller - a test's, over a scratch folder.
-    pub fn with_api(mut api: Api) -> Headless {
-        let roots: Vec<PathBuf> = std::env::var_os("CONCAT_MCP_ROOTS")
-            .map(|roots| {
-                // An empty component - CONCAT_MCP_ROOTS="" or ":" - is not
-                // a root; left in, it passed the emptiness check and then
-                // matched every path there is, turning "confine writes"
-                // into "confine nothing".
-                std::env::split_paths(&roots)
-                    .filter(|root| !root.as_os_str().is_empty())
-                    .collect::<Vec<PathBuf>>()
-            })
-            .filter(|roots: &Vec<PathBuf>| !roots.is_empty())
-            .unwrap_or_else(|| {
-                // The directory the server was started in, not the whole
-                // home. "Anywhere under home" read as a safety property
-                // while it handed an agent every folder that matters -
-                // .ssh, .config, the documents - when a headless session's
-                // work area is where it was started. An operator who wants
-                // more names CONCAT_MCP_ROOTS.
-                std::env::current_dir().into_iter().collect()
-            });
+    pub fn with_api(api: Api) -> Headless {
+        let roots = session_roots();
+        Headless::finish_with(api, roots)
+    }
+
+    /// An API made by the caller, writing under the roots named: the
+    /// embedder that owns its own disk layout.
+    fn with_api_and_roots(api: Api, roots: Vec<PathBuf>) -> Headless {
+        Headless::finish_with(api, roots)
+    }
+
+    /// The parts every constructor shares: the capabilities, the warm
+    /// index, and the write confinement, in that order - the index warms
+    /// whatever the roots end up being, and the confinement is what the
+    /// roots are for.
+    fn finish_with(mut api: Api, roots: Vec<PathBuf>) -> Headless {
         api.add_capability("mcp");
         // The stock index, opened on a background thread the moment the
         // headless session exists: an agent's first openvid search arrives
@@ -275,6 +298,32 @@ impl Headless {
         let stopper = api.stopper();
         Headless { api, stopper }
     }
+}
+
+/// The write roots a headless session takes for itself: the ones
+/// `CONCAT_MCP_ROOTS` names, or the directory the process was started
+/// in.
+fn session_roots() -> Vec<PathBuf> {
+    std::env::var_os("CONCAT_MCP_ROOTS")
+        .map(|roots| {
+            // An empty component - CONCAT_MCP_ROOTS="" or ":" - is not
+            // a root; left in, it passed the emptiness check and then
+            // matched every path there is, turning "confine writes"
+            // into "confine nothing".
+            std::env::split_paths(&roots)
+                .filter(|root| !root.as_os_str().is_empty())
+                .collect::<Vec<PathBuf>>()
+        })
+        .filter(|roots: &Vec<PathBuf>| !roots.is_empty())
+        .unwrap_or_else(|| {
+            // The directory the server was started in, not the whole
+            // home. "Anywhere under home" read as a safety property
+            // while it handed an agent every folder that matters -
+            // .ssh, .config, the documents - when a headless session's
+            // work area is where it was started. An operator who wants
+            // more names CONCAT_MCP_ROOTS.
+            std::env::current_dir().into_iter().collect()
+        })
 }
 
 impl Backend for Headless {

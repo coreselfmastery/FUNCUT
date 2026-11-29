@@ -25,7 +25,7 @@
   "bgm.sortSurprise": "随机推荐",
   "bgm.trackCount": "{0} 首曲目匹配",
   "bgm.welcome": "背景音乐库",
-  "bgm.welcomeHint": "两个货架共 1,191 首完整 CC0 曲目:FreePD(Kevin MacLeod 等)和 Lo-Fi(Moby 的 MobyGratis 器乐曲)。列表只下载一次,几 MB;曲目的音频只在你使用时才会获取。",
+  "bgm.welcomeHint": "两个货架共 1,191 首完整曲目:FreePD(CC0, Kevin MacLeod 等)和 Lo-Fi(Moby 的 MobyGratis 器乐曲, 仅供非商业使用)。列表只下载一次,几 MB;曲目的音频只在你使用时才会获取。",
   "captions.addCaptions": "添加字幕",
   "captions.addedCaptions": "已添加 {0} 条字幕",
   "captions.captions": "字幕",

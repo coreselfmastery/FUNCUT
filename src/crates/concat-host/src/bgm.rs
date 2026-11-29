@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
-//! The background-music library: two shelves of whole CC0 tracks, none of
-//! them in the repository or the app, fetched one track at a time.
+//! The background-music library: two shelves of whole tracks - FreePD's
+//! CC0 and the Lo-Fi shelf's non-commercial MobyGratis - none of them in
+//! the repository or the app, fetched one track at a time.
 //!
-//! Two sources, both public domain, both read the same way the OpenVid
-//! stock library is: a small list of what exists is fetched once and kept,
+//! Two sources, both free, both read the same way the OpenVid stock
+//! library is: a small list of what exists is fetched once and kept,
 //! and a track's own bytes move only when that track is picked - a click
 //! previews one, a plus lays one at the playhead - so the app never holds
 //! a music collection it was never asked for (#71).
@@ -17,7 +18,9 @@
 //! size - and a track is a plain HTTPS GET of its own file.
 //!
 //! *Lo-Fi* is Moby's MobyGratis instrumentals, republished as the OpenLo-Fi
-//! pack (166 tracks, 10 categories, CC0 1.0). The pack's whole audio sits
+//! pack (166 tracks, 10 categories, MobyGratis: free for non-commercial
+//! use only - the licence `bgm_import` enforces on monetized edits). The
+//! pack's whole audio sits
 //! in one 554 MB zip on a GitHub release, and that zip honours byte
 //! ranges - so the library reads the zip's end-of-central-directory and
 //! central directory once (~80 KB of ranged reads, kept), measures each

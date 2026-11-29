@@ -117,9 +117,12 @@ pub enum Stage {
     Verify,
     /// The delivery: the strongest measured moment is rendered at the
     /// project's own frame as the cover, the project is saved once more
-    /// with the export beside it, and the run's records - the receipt,
-    /// the verify report, the covers - are gathered where the shipped
-    /// file lives, so what the user receives is a folder, not a path.
+    /// with the export beside it, and the timeline is read back so the
+    /// log the receipt is written from ends on the truth the run
+    /// shipped. The run's records - the receipt, the verify report, the
+    /// covers - are written beside the edit by the caller that drove
+    /// the run, where the shipped file lives, so what the user receives
+    /// is a folder, not a path.
     Deliver,
 }
 

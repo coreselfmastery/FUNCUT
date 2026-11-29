@@ -11028,16 +11028,17 @@ fn gcd(a: i64, b: i64) -> i64 {
 ///
 /// The sets the run does not preflight are the ones its spine never
 /// asks for by name: the narration and voiceover voices (the voiceover
-/// path's, not the button's), and the bigger transcribers - the words
-/// stage downloads the small model itself, once, when a take's own
-/// first read says it was heard in a language the base model hears
-/// worse, so a run of English takes never pays for it. The bed's music
-/// model is preflighted only on the runs that can spend it: a monetized
-/// edit is refused that generator's bed by licence, and a download that
-/// can never be read is disk spent for nothing. A `models_download`
+/// path's, not the button's), the bigger transcribers - the words stage
+/// downloads the small model itself, once, when a take's own first read
+/// says it was heard in a language the base model hears worse, so a run
+/// of English takes never pays for it - and the bed's music generator:
+/// its set is spent only on a cut eight seconds or shorter (a longer
+/// cut shops the shelves, which need no model on disk), so the Music
+/// stage fetches it in that branch, where a cold network degrades to
+/// the shelf instead of failing a run over a bed. A `models_download`
 /// call with `kind: "all"` downloads the whole shelf for whoever wants
 /// everything at once.
-fn preflight(log: &[Value], monetized: bool, speaks: bool) -> Option<ToolCall> {
+fn preflight(log: &[Value], _monetized: bool, speaks: bool) -> Option<ToolCall> {
     let call = |tool: &str, arguments: Value| ToolCall {
         tool: tool.to_owned(),
         arguments,
@@ -11059,47 +11060,34 @@ fn preflight(log: &[Value], monetized: bool, speaks: bool) -> Option<ToolCall> {
             "models_download",
             json!({ "kind": "sound", "id": "sfx-small" }),
         ),
-        // The hook accent's own generator and the written bed: the SFX
-        // stage spends the large set on the one hit that carries the
-        // hook and the Music stage writes a short bed with the BGM set,
-        // so a cold machine that stopped at the small set used to refuse
-        // both mid-run. The setup stage is where the whole spine's
-        // material belongs, not the stage that needed it first.
+        // The hook accent's own generator: the SFX stage spends the
+        // large set on the one hit that carries the hook, so a cold
+        // machine that stopped at the small set used to refuse it
+        // mid-run. The setup stage is where the whole spine's material
+        // belongs, not the stage that needed it first.
         (
             "models_download",
             json!({ "kind": "sound", "id": "sfx-large" }),
         ),
-        ("local_vlm", json!({ "action": "setup", "profile": "mini" })),
     ];
-    // The bed's own generator set, only where the run can spend it: a
-    // monetized edit is refused the music model's bed by licence - the
-    // Music stage's own generate call carries the run's monetized word
-    // and is answered with the licence, not a file - so the set's
-    // 426 MiB would land on a disk no call this run makes would ever
-    // read, the audit's downloaded-but-never-usable. A non-monetized
-    // run keeps it: the short-bed generator is the floor under the
-    // shelves it shops.
-    if !monetized {
-        queue.insert(
-            queue.len() - 1,
-            ("models_download", json!({ "kind": "sound", "id": "bgm" })),
-        );
-    }
     // The voice a script-only run speaks with: the speaking stage asks
     // the default Kokoro bundle by name and the speech engine refuses
     // to run without it on disk, so a cold machine that never queued it
     // walked the whole preflight only to die at the first section -
     // the exact late failure this stage exists to prevent. A run that
     // carries its own takes never synthesises a voice, so the 126 MiB
-    // lands only where the run will read it.
+    // lands only where the run will read it. The `_monetized` word the
+    // queue no longer reads for a bed set is still spoken by the Music
+    // stage's own generator call, and the signature keeps it for the
+    // tests that walk both sides of that gate.
     if speaks {
-        queue.insert(
-            queue.len() - 1,
-            (
-                "models_download",
-                json!({ "kind": "tts", "id": "kokoro-int8-multi-lang-v1_0" }),
-            ),
-        );
+        // The queue's own last item now: the critic's eye used to stand
+        // behind it, and the eye is its own step - so the voice the run
+        // speaks with is the last download the setup waits on.
+        queue.push((
+            "models_download",
+            json!({ "kind": "tts", "id": "kokoro-int8-multi-lang-v1_0" }),
+        ));
     }
     // The download items, in queue order - the VLM starts no job.
     let download_items: Vec<usize> = queue
@@ -11163,13 +11151,26 @@ fn preflight(log: &[Value], monetized: bool, speaks: bool) -> Option<ToolCall> {
         }
         // Settled: the next item in the queue.
     }
-    // Every download item settled: the VLM's own setup, if it has not
-    // answered yet - its reply carries `setup`, jobless.
-    if !log.iter().any(|reply| reply.get("setup").is_some()) {
-        let (tool, arguments) = &queue[queue.len() - 1];
-        return Some(call(tool, arguments.clone()));
-    }
+    // Every download item settled: the queue is whole, and the run may
+    // spend. (The critic's own eye is the step that follows this one -
+    // its own closure, its own warned policy.)
     None
+}
+
+/// The preflight's last item, its own step: the local VLM's setup, asked
+/// for once. Warned, not gated: a critic the machine cannot install (no
+/// network for its half-gigabyte, a binary the platform will not run) is
+/// a limitation the run reports and ships past - the critique falls back
+/// to its measured heuristic tier - never a run-stopper over a critic.
+/// The model sets beside it stay the hard gate their own step holds.
+fn preflight_eye(log: &[Value]) -> Option<ToolCall> {
+    if log.iter().any(|reply| reply.get("setup").is_some()) {
+        return None;
+    }
+    Some(ToolCall {
+        tool: "local_vlm".to_owned(),
+        arguments: json!({ "action": "setup", "profile": "mini" }),
+    })
 }
 
 /// The project's brand guide, when its brief carries one: the channel's
@@ -11549,18 +11550,29 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
             Stage::Preflight,
             Box::new(move |log| preflight(log, preflight_monetized, preflight_speaks)),
         )
-        // Warn-tools, for the critic's eye alone: a local VLM whose
-        // setup refuses (no network for its half-gigabyte, a binary
-        // the platform will not run) is a warning the run ships -
-        // the critique falls back to its measured heuristic tier -
-        // while the model sets' own arrival stays the gate below.
-        .warn_tools()
+        // STRICT, not warn-tools: a download that failed - the wait's
+        // own refusal because the job ended failed - fails this stage
+        // under the ordinary policy, and the run stops here, named and
+        // early. The warn-tools policy this step used to carry was
+        // exactly the swallow that shipped a warning past a dead
+        // whisper download and paid the repair stage's minutes before
+        // dying at the transcription - the late failure this stage
+        // exists to prevent. The soft critic's eye rides its own
+        // warned step below; the model sets' own arrival stays the
+        // gate.
         .gate(ReplyGate::Word {
             field: "state",
             equals: "done",
             what: "a model the run's preflight waited for did not arrive",
         })
         .into(),
+    );
+    // 1b. The critic's eye, the preflight's own second step: warned,
+    // because a local VLM the machine cannot install is a limitation
+    // the run reports and ships past, never a run-stopper over a
+    // critic - while the downloads beside it stay hard.
+    steps.push(
+        DerivedStep::react(Stage::Preflight, Box::new(|log| preflight_eye(log))).warn().into(),
     );
     // 2. The handoff, read back: the sibling is opened on the window's
     //    server - the same register a forge run's edit sits in - and the
@@ -16239,6 +16251,17 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // Whether the generator was asked for a bed: one ask a run,
                 // then the shelf if it answered nothing.
                 let mut ai_bed = false;
+                // The generator's own set, fetched only in the short-cut
+                // branch that spends it: whether the download was asked,
+                // whether it settled, and whether it landed. A longer cut
+                // never reads the set (the shelves carry its beds), so
+                // the 426 MiB is not paid where it cannot be spent; a
+                // refusal here degrades to the shelf, the same door a
+                // missing model always took, instead of failing the run
+                // over a bed.
+                let mut bgm_asked = false;
+                let mut bgm_settled = false;
+                let mut bgm_ready = false;
                 // Whether the licence-clean pad was asked for, after the
                 // music model refused a monetized project: one ask, then
                 // the shelf. TinyMusician's weights are CC-BY-NC, so the
@@ -16603,7 +16626,114 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             })
                             .unwrap_or(0.0);
                         if !ai_bed && runtime > 0.5 && runtime <= 8.0 {
+                            // The generator's own set, downloaded the
+                            // moment the run is about to spend it - but
+                            // only where the licence lets the run spend
+                            // it: the monetized generate call is answered
+                            // with the licence before any model is read,
+                            // so fetching the set there is 426 MiB of
+                            // disk no call this run makes would ever
+                            // read, the audit's own standard. The
+                            // preflight used to queue the set for every
+                            // non-monetized run, but the generator is
+                            // spent only on a cut this short - a longer
+                            // cut shops the shelf, which needs no model
+                            // on disk. The download is idempotent (a set
+                            // already on disk ends at once) and the wait
+                            // below settles it; a refusal hands the bed
+                            // to the shelf, never a failed run over a bed.
+                            if music_settings.monetized {
+                                ai_bed = true;
+                                return Some(call(
+                                    "sense_sound_model",
+                                    json!({
+                                        "action": "generate",
+                                        "kind": "bgm",
+                                        "prompt": bed_prompt(log, &music_source),
+                                        "seconds": round3(runtime.min(8.0)),
+                                        "project": music_project,
+                                        // The plan this run wrote says
+                                        // monetized, and a run must not ship
+                                        // a bed its own plan would refuse:
+                                        // the music model answers with the
+                                        // licence instead of a file, and the
+                                        // pad below is written instead.
+                                        "monetized": music_settings.monetized,
+                                    }),
+                                ));
+                            }
+                            if !bgm_asked {
+                                bgm_asked = true;
+                                return Some(call(
+                                    "models_download",
+                                    json!({ "kind": "sound", "id": "bgm" }),
+                                ));
+                            }
+                            // The set was asked for; the wait phase
+                            // outside this block settles it and issues
+                            // (or declines) the generate.
+                        }
+                        // The stage's own first call: the shelf's state.
+                        return Some(call("bgm_status", json!({})));
+                    }
+                    // The generator's own set, waited where it was
+                    // asked: the download's Started reply names the job,
+                    // one wait settles it (two are the budget, the
+                    // preflight's own pattern), and the settled word
+                    // decides - done asks the generator, anything else
+                    // hands the bed to the shelf the same way a model
+                    // that was never installed always took. This phase
+                    // stands before the generate-reply handling below,
+                    // which the settled-generate ask falls into.
+                    if bgm_asked && !bgm_settled {
+                        let started = log
+                            .iter()
+                            .rev()
+                            .find(|reply| {
+                                reply.get("job").is_some() && reply.get("state").is_none()
+                            })
+                            .and_then(|reply| reply["job"].as_str())
+                            .map(str::to_owned);
+                        if let Some(job) = started {
+                            let waits: Vec<&Value> = log
+                                .iter()
+                                .filter(|reply| {
+                                    reply.get("state").is_some()
+                                        && reply.get("job").and_then(Value::as_str)
+                                            == Some(job.as_str())
+                                })
+                                .collect();
+                            let running =
+                                waits.last().is_some_and(|last| last["state"] == "running");
+                            if waits.is_empty() || (running && waits.len() < 2) {
+                                return Some(call(
+                                    "analysis_wait",
+                                    json!({ "job": job, "timeoutSeconds": 590 }),
+                                ));
+                            }
+                            bgm_ready = waits.last().is_some_and(|last| last["state"] == "done");
+                        }
+                        bgm_settled = true;
+                    }
+                    if bgm_settled && !ai_bed {
+                        if bgm_ready {
+                            // The set is on disk: the generator itself,
+                            // the same ask a monetized run makes without
+                            // the fetch.
                             ai_bed = true;
+                            let runtime = latest_view(log)
+                                .and_then(|view| {
+                                    view["timeline"]["clips"].as_array().map(|clips| {
+                                        clips
+                                            .iter()
+                                            .map(|clip| {
+                                                clip["start"].as_f64().unwrap_or(0.0)
+                                                    + clip["duration"].as_f64().unwrap_or(0.0)
+                                            })
+                                            .fold(0.0_f64, f64::max)
+                                    })
+                                })
+                                .unwrap_or(0.0);
                             return Some(call(
                                 "sense_sound_model",
                                 json!({
@@ -16612,17 +16742,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "prompt": bed_prompt(log, &music_source),
                                     "seconds": round3(runtime.min(8.0)),
                                     "project": music_project,
-                                    // The plan this run wrote says
-                                    // monetized, and a run must not ship
-                                    // a bed its own plan would refuse:
-                                    // the music model answers with the
-                                    // licence instead of a file, and the
-                                    // pad below is written instead.
                                     "monetized": music_settings.monetized,
                                 }),
                             ));
                         }
-                        // The stage's own first call: the shelf's state.
+                        // The set refused or never answered: the shelf's
+                        // own door takes the bed this run wanted. The
+                        // generator question is decided either way.
+                        ai_bed = true;
                         return Some(call("bgm_status", json!({})));
                     }
                     // The log only grows past the base this stage drew,
@@ -20636,10 +20763,12 @@ mod tests {
     /// gate reads every job's last word.
     #[test]
     fn the_preflight_shops_its_whole_setup_queue_before_the_run_spends() {
-        // The queue this test walks is the non-monetized one - the whole
-        // library, bed generator included - through a local eye so the
-        // call sites below read the way the queue does: one log, one
-        // answer at a time.
+        // The queue this test walks is the non-monetized one, which is
+        // now the same queue the monetized word walks: the bed
+        // generator's set is fetched by the Music stage's own short-cut
+        // branch (the only place that spends it), never by the
+        // preflight, so no side of the licence gate pays the 426 MiB
+        // where the run cannot read it.
         let preflight = |log: &[Value]| super::preflight(log, false, false);
 
         // Nothing asked yet: the transcriber itself, headlessly.
@@ -20687,7 +20816,12 @@ mod tests {
         assert_eq!(ask.arguments["kind"], json!("sound"));
         assert_eq!(ask.arguments["id"], json!("sfx-small"));
 
-        // The hook's large set and the written bed follow the small set.
+        // The hook's large set follows the small set, and the queue
+        // ENDS there: the bed generator's set is not in it at all (the
+        // Music stage fetches it in the short-cut branch that spends
+        // it, so a longer cut never pays the 426 MiB and a cold network
+        // degrades to the shelf instead of failing the run over a bed),
+        // and the critic's eye is its own step, not this queue's item.
         let small_started = json!({ "job": "j4", "path": "sfx", "output": "" });
         let small_done = json!({ "job": "j4", "path": "sfx", "state": "done" });
         let log = [log, vec![small_started, small_done]].concat();
@@ -20697,25 +20831,20 @@ mod tests {
         let large_started = json!({ "job": "j5", "path": "sfx-large", "output": "" });
         let large_done = json!({ "job": "j5", "path": "sfx-large", "state": "done" });
         let log = [log, vec![large_started, large_done]].concat();
-        let ask = preflight(&log).expect("the BGM set");
-        assert_eq!(ask.arguments["kind"], json!("sound"));
-        assert_eq!(ask.arguments["id"], json!("bgm"));
-        let bgm_started = json!({ "job": "j6", "path": "bgm", "output": "" });
-        let bgm_done = json!({ "job": "j6", "path": "bgm", "state": "done" });
-        let log = [log, vec![bgm_started, bgm_done]].concat();
-
-        // Every set settled: the critic's own eye, asked for once.
-        let ask = preflight(&log).expect("the critic's eye");
-        assert_eq!(ask.tool, "local_vlm");
-        assert_eq!(ask.arguments["action"], json!("setup"));
-
-        // The eye's own reply - jobless, carrying `setup` - ends the
-        // queue: the setup is whole and the run may spend.
-        let eye = json!({ "ok": true, "setup": true, "reused": true });
-        let log = [log, vec![eye]].concat();
         assert!(
             preflight(&log).is_none(),
-            "the whole setup queue answered: the run may spend"
+            "the download queue ends when its last item settles: the eye is its own step"
+        );
+
+        // The eye's own step: asked for once, jobless, and done when its
+        // reply carries `setup`.
+        let ask = super::preflight_eye(&log).expect("the critic's eye");
+        assert_eq!(ask.tool, "local_vlm");
+        assert_eq!(ask.arguments["action"], json!("setup"));
+        let eye = json!({ "ok": true, "setup": true, "reused": true });
+        assert!(
+            super::preflight_eye(&[eye]).is_none(),
+            "the eye's own reply ends its step"
         );
 
         // A settled-but-failed job is the gate's to judge, never a
@@ -20728,35 +20857,161 @@ mod tests {
             );
         }
 
-        // A monetized run never downloads the bed generator: its licence
-        // refuses the model on every spend a monetized edit can make, so
-        // the 426 MiB of TinyMusician stays on the shelf. The queue the
-        // monetized word walks names the critic's eye right after the
-        // large SFX set, the bed's own row gone from between them.
+        // A monetized run and a non-monetized one walk the same setup
+        // queue now: the bed generator's set is the Music stage's own
+        // fetch in the short-cut branch (its licence refusal is answered
+        // there, to the shelf), so the preflight never names it for
+        // either side. The queue the monetized word walks ends with the
+        // critic's eye right after the large SFX set.
         let mut monetized_log = Vec::new();
+        // Four settles, four next asks: the fifth settle ends the
+        // download queue - the critic's eye is its own step, and no
+        // queue item follows the large SFX set.
         let jobs = [
-            ("j1", "base.bin", "whisper base"),
-            ("j2", "set", "sound-models"),
-            ("j3", "vision", "picture-models"),
-            ("j4", "sfx", "sfx-small"),
-            ("j5", "sfx-large", "sfx-large"),
+            ("j1", "base.bin", "the sound set follows the transcriber"),
+            ("j2", "set", "the picture set follows the sound set"),
+            ("j3", "vision", "the small SFX set follows the picture set"),
+            ("j4", "sfx", "the large SFX set follows the small one"),
         ];
         for (job, path, what) in jobs {
             let started = json!({ "job": job, "path": path, "output": "" });
             let done = json!({ "job": job, "path": path, "state": "done" });
             monetized_log.extend([started, done]);
             let ask = super::preflight(&monetized_log, true, false).expect(what);
-            assert!(
-                ask.tool == "models_download" || ask.tool == "local_vlm",
-                "the monetized queue holds only downloads and the eye: {ask:?}"
+            assert_eq!(
+                ask.tool, "models_download",
+                "the monetized queue holds only downloads: {ask:?}"
             );
         }
+        let (job, path) = ("j5", "sfx-large");
+        let started = json!({ "job": job, "path": path, "output": "" });
+        let done = json!({ "job": job, "path": path, "state": "done" });
+        monetized_log.extend([started, done]);
+        assert!(
+            super::preflight(&monetized_log, true, false).is_none(),
+            "the download queue ends when the large set settles: the eye is its own step"
+        );
         let eye = json!({ "ok": true, "setup": true, "reused": true });
         monetized_log.push(eye);
         assert!(
             super::preflight(&monetized_log, true, false).is_none(),
             "the monetized setup queue ends without ever naming the bed"
         );
+        assert!(
+            super::preflight_eye(&monetized_log).is_none(),
+            "the eye step reads the reply its own step already drew"
+        );
+
+        // A script-only run speaks, and the voice it speaks with is the
+        // preflight's own material: the Kokoro bundle is queued between
+        // the large SFX set and the critic's eye - the late-failure fix
+        // walked to its end, so a cold machine that speaks never dies at
+        // the first section for a model the setup could have fetched.
+        let mut speaking_log = Vec::new();
+        for (job, path) in [
+            ("k1", "base.bin"),
+            ("k2", "set"),
+            ("k3", "vision"),
+            ("k4", "sfx"),
+            ("k5", "sfx-large"),
+        ] {
+            let started = json!({ "job": job, "path": path, "output": "" });
+            let done = json!({ "job": job, "path": path, "state": "done" });
+            speaking_log.extend([started, done]);
+        }
+        // Five required sets settled: the voice is the next ask, fetched
+        // before the run can need it and before the critic's eye.
+        let ask = super::preflight(&speaking_log, false, true).expect("the voice");
+        assert_eq!(ask.tool, "models_download", "the voice is a download: {ask:?}");
+        assert_eq!(ask.arguments["kind"], json!("tts"));
+        assert_eq!(ask.arguments["id"], json!("kokoro-int8-multi-lang-v1_0"));
+        let voice_started = json!({ "job": "k6", "path": "voice", "output": "" });
+        let voice_done = json!({ "job": "k6", "path": "voice", "state": "done" });
+        speaking_log.extend([voice_started, voice_done]);
+        // The voice settled: the download queue is whole, and the eye
+        // is its own step's first ask.
+        assert!(
+            super::preflight(&speaking_log, false, true).is_none(),
+            "the speaking download queue ends when the voice settles"
+        );
+        let ask = super::preflight_eye(&speaking_log).expect("the eye");
+        assert_eq!(ask.tool, "local_vlm");
+        let eye = json!({ "ok": true, "setup": true, "reused": true });
+        speaking_log.push(eye);
+        assert!(
+            super::preflight_eye(&speaking_log).is_none(),
+            "the speaking setup queue ends with the eye's own answer"
+        );
+    }
+
+    /// The delivery saves the project exactly once on both of its roads:
+    /// with a cover to render (the save follows the cover), and without
+    /// one (phase 0 jumps straight to the save phase 1 would have made,
+    /// rather than saving twice over the same project). One read-back
+    /// either way, and nothing else is called.
+    #[test]
+    fn the_delivery_saves_once_whatever_it_carries() {
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: "/edits/Reel/voiceover/enhanced-000-a.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/auto-edit/auto-edit-platform.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        // The cover road's evidence: a voice read with one strong
+        // emphasis peak, and a timeline view that plays the take, so the
+        // delivery has a strongest measured moment to render.
+        let read = json!({
+            "audio": { "path": take, "durationSec": 6.0 },
+            "lines": [ { "prosody": { "emphasisWords": [
+                { "word": "peak", "t": 2.0, "strength": 0.9 }
+            ] } } ],
+        });
+        let view = json!({
+            "timeline": { "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 6.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [{ "id": "m1", "path": take }],
+        });
+        for (name, start) in [
+            ("a cover to render", vec![read.clone(), view.clone()]),
+            ("no cover worth rendering", vec![view.clone()]),
+        ] {
+            let mut program = auto_edit_program(&source);
+            let ProgramStep::Derived(deliver) = program
+                .steps
+                .iter_mut()
+                .find(|step| step.stage().label() == "deliver")
+                .expect("the program has a deliver stage")
+            else {
+                panic!("the deliver stage is derived");
+            };
+            let mut log = start;
+            let mut saves = 0usize;
+            let mut reads = 0usize;
+            while let Some(call) = (deliver.next)(log.as_slice()) {
+                match call.tool.as_str() {
+                    "project_save" => saves += 1,
+                    "timeline_read" => reads += 1,
+                    "preview_frame" => {}
+                    other => panic!("the delivery called {other} on the {name} road"),
+                }
+                log.push(json!({ "ok": true }));
+            }
+            assert_eq!(saves, 1, "the {name} road saves exactly once");
+            assert_eq!(reads, 1, "the {name} road reads the timeline back once");
+        }
     }
 
     /// A caption group never spans a speaker change: the words either
@@ -20912,6 +21167,12 @@ mod tests {
         assert_eq!(
             order,
             vec![
+                // The preflight rides two steps - its strict downloads
+                // and its own warned critic's eye - so the spine's step
+                // list names it twice, the same way the words stage's
+                // fan and small-model re-hear name "transcribe" twice:
+                // steps are the walk, the 22-stage register is the map.
+                "preflight",
                 "preflight",
                 "handoff-voiceover",
                 "script-voice",
@@ -20960,6 +21221,9 @@ mod tests {
         assert_eq!(
             warn,
             vec![
+                // The preflight's critic's eye: the plain-warn second
+                // step of the setup, soft where its downloads are hard.
+                "preflight",
                 "audio-repair",
                 "transcribe",
                 "survey",
@@ -20990,7 +21254,10 @@ mod tests {
             .filter(|step| step.policy() == ErrorPolicy::WarnTools)
             .map(|step| step.stage().label())
             .collect();
-        assert_eq!(warn_tools, vec!["preflight", "plan", "verify"]);
+        // The preflight's downloads went strict (its soft eye is the
+        // plain-warn step that follows them), so the warn-tools policy
+        // now belongs to the plan and the verify alone.
+        assert_eq!(warn_tools, vec!["plan", "verify"]);
 
         // The program's artifact is still the editable timeline - the
         // project the window opens - with the run's own MP4 rendered
@@ -25101,6 +25368,118 @@ mod tests {
             duck.arguments["baseDb"], -18.0,
             "the recording-quality door's verdict moves the Music stage's own gate"
         );
+    }
+
+    /// The non-monetized short cut is the one place the spine spends the
+    /// bed generator's set, so it is the one place the set is fetched:
+    /// the download lands the moment the generate call is about to be
+    /// made - not in the preflight, where every run paid the 426 MiB -
+    /// and one wait settles it before the generator is asked. The
+    /// preflight's own queue has no bed row at all any more.
+    #[test]
+    fn a_short_cut_fetches_the_bed_generator_where_it_spends_it() {
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: "/edits/Reel/voiceover/take-000-a.wav".to_owned(),
+                enhanced: "/edits/Reel/voiceover/enhanced-000-a.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(music) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "music")
+            .expect("the program has a music stage")
+        else {
+            panic!("the music stage is derived");
+        };
+        let mut log = vec![json!({
+            "project": { "name": "Reel" },
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0 }
+            ]},
+            "media": [{ "id": "m1", "path": "/edits/Reel/voiceover/take-000-a.wav" }],
+        })];
+        // First: the set itself, by name, before the generator is asked.
+        let first = (music.next)(log.as_slice()).expect("the set is asked for");
+        assert_eq!(first.tool, "models_download");
+        assert_eq!(first.arguments["kind"], json!("sound"));
+        assert_eq!(first.arguments["id"], json!("bgm"));
+        // The Started reply names the job; one wait settles it.
+        log.push(json!({ "job": "b1", "path": "bgm", "output": "" }));
+        let wait = (music.next)(log.as_slice()).expect("the wait");
+        assert_eq!(wait.tool, "analysis_wait");
+        assert_eq!(wait.arguments["job"], json!("b1"));
+        // Settled done: the generator itself, the same ask a monetized
+        // run makes without the fetch.
+        log.push(json!({ "job": "b1", "path": "bgm", "state": "done" }));
+        let generate = (music.next)(log.as_slice()).expect("the bed is asked for");
+        assert_eq!(generate.tool, "sense_sound_model");
+        assert_eq!(generate.arguments["kind"], json!("bgm"));
+        assert_eq!(
+            generate.arguments["monetized"],
+            json!(false),
+            "the run's own word rides the ask: {generate:?}"
+        );
+    }
+
+    /// The same short cut, the same fetch, a job that settled refused:
+    /// the shelf's own door takes the bed - never the generator, never a
+    /// third wait, never a failed run over a bed.
+    #[test]
+    fn a_refused_bed_set_degrades_to_the_shelf_not_a_failed_run() {
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: "/edits/Reel/voiceover/take-000-a.wav".to_owned(),
+                enhanced: "/edits/Reel/voiceover/enhanced-000-a.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(music) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "music")
+            .expect("the program has a music stage")
+        else {
+            panic!("the music stage is derived");
+        };
+        let mut log = vec![json!({
+            "project": { "name": "Reel" },
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0 }
+            ]},
+            "media": [{ "id": "m1", "path": "/edits/Reel/voiceover/take-000-a.wav" }],
+        })];
+        let first = (music.next)(log.as_slice()).expect("the set is asked for");
+        assert_eq!(first.tool, "models_download");
+        log.push(json!({ "job": "b1", "path": "bgm", "output": "" }));
+        let wait = (music.next)(log.as_slice()).expect("the wait");
+        assert_eq!(wait.tool, "analysis_wait");
+        // The job settled refused: the shelf's state is the next ask,
+        // and the generator is never called on a set it cannot read.
+        log.push(json!({ "job": "b1", "path": "bgm", "state": "failed" }));
+        let next = (music.next)(log.as_slice()).expect("the shelf's state");
+        assert_eq!(next.tool, "bgm_status");
     }
 
     /// The bed's volume ride follows the measured loudness curve, not a

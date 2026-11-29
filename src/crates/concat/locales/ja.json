@@ -25,7 +25,7 @@
   "bgm.sortSurprise": "おまかせ",
   "bgm.trackCount": "{0} 曲が該当",
   "bgm.welcome": "音楽ライブラリ",
-  "bgm.welcomeHint": "2 つの棚に 1,191 曲の完全な CC0 トラック:FreePD(Kevin MacLeod ほか)と Lo-Fi(Moby の MobyGratis インストゥルメンタル)。リストは一度だけダウンロードされ、数 MB。トラックの音声は使うときにだけ取得されます。",
+  "bgm.welcomeHint": "2 つの棚に 1,191 曲の完全なトラック:FreePD(CC0, Kevin MacLeod ほか)と Lo-Fi(Moby の MobyGratis インストゥルメンタル, 非商用利用のみ)。リストは一度だけダウンロードされ、数 MB。トラックの音声は使うときにだけ取得されます。",
   "captions.addCaptions": "字幕を追加",
   "captions.addedCaptions": "{0} 件の字幕を追加しました",
   "captions.captions": "字幕",

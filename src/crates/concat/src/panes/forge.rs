@@ -4259,7 +4259,7 @@ fn director_phase(line: &str) -> Option<(usize, f32)> {
     let total = DIRECTOR_PHASES.len() as f32;
     let at = |index: usize| (index, (index as f32 + 0.5) / total);
     // A numbered phase is matched by its number: the skill prints
-    // "Phase 1" through "Phase 25", so a plain "phase 1" scan must not
+    // "Phase 1" through "Phase 30", so a plain "phase 1" scan must not
     // swallow "phase 15", a greedy digit read must not turn "phase 12"
     // into "phase 1", and a number the ladder does not carry matches
     // nothing by number at all.
@@ -4303,9 +4303,13 @@ fn director_phase(line: &str) -> Option<(usize, f32)> {
             words.iter().any(|word| {
                 // A plain English word must be a whole word of the line;
                 // an identifier (a tool, a file, a hyphenated term) or a
-                // phrase keeps its substring match - those spellings do
-                // not occur in ordinary chatter.
-                let identifier = word.contains(['_', '.', '-']);
+                // phrase of two or more words keeps its substring match -
+                // those spellings do not occur in ordinary chatter. A
+                // phrase could never match a single token, so leaving it
+                // on the whole-word side made its phase unmatchable by
+                // any line at all, and the comment that promised the
+                // phrase its substring match was not what the code did.
+                let identifier = word.contains(['_', '.', '-']) || word.contains(' ');
                 identifier && lower.contains(*word)
                     || (!identifier
                         && lower
@@ -5006,6 +5010,20 @@ mod tests {
         // tool name alone is enough to place it.
         let (review, _) = director_phase("craft_critique the sheet").expect("review");
         assert_eq!(review, 21);
+
+        // A phase named by its phrase matches where its number would:
+        // the phrases are what a harness prints without the number, and
+        // a phrase never equals a single token, so the phrase side of
+        // the match is the only thing that makes these rungs reachable
+        // at all. They used to be dead words: no line could match them.
+        let (sound, _) = director_phase("the sound design pass").expect("sound phase");
+        assert_eq!(sound, 18);
+        let (rough, _) = director_phase("the rough cut is placed").expect("rough cut phase");
+        assert_eq!(rough, 15);
+        let (rights, _) = director_phase("writing the rights record").expect("rights phase");
+        assert_eq!(rights, 29);
+        // And a phrase the ladder does not carry still matches nothing.
+        assert_eq!(director_phase("just thinking"), None);
 
         // A named phase advances; the one before it is behind it.
         let (place, early) =

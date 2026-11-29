@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
-//! The library's Music page: 1,191 whole CC0 background tracks, searched
-//! locally, fetched one track at a time.
+//! The library's Music page: 1,191 whole background tracks, searched
+//! locally, fetched one track at a time - FreePD's CC0 and the Lo-Fi
+//! shelf's non-commercial MobyGratis, the same two licences the import
+//! gate reads.
 //!
 //! Two shelves under one page: FreePD - the Internet Archive's mirror of
 //! Kevin MacLeod's CC0 library - and Lo-Fi - Moby's MobyGratis

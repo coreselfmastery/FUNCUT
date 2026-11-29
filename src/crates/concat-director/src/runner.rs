@@ -125,6 +125,19 @@ fn record_reply_warnings(stage: Stage, call: &ToolCall, reply: &Value, warnings:
         has_detail |= push_reply_warning(warnings, &source, reason);
     }
 
+    // The sound generators' own honest refusal: `ok:true` with
+    // `generated:false` and a `reason` - a licence this project's
+    // monetized word refuses, a set not downloaded, a memory the machine
+    // could not give. The call landed, the run goes on, but the accent
+    // or bed it wanted is not there, and a receipt that says only
+    // "completed" hides a cut the run itself knows is missing a layer.
+    // The reason is named, exactly as the reply said it.
+    if reply.get("generated").and_then(Value::as_bool) == Some(false) && !has_detail {
+        if let Some(reason) = reply.get("reason").and_then(Value::as_str) {
+            has_detail |= push_reply_warning(warnings, &source, reason);
+        }
+    }
+
     if reply.get("status").and_then(Value::as_str) == Some("degraded") && !has_detail {
         push_reply_warning(
             warnings,
@@ -464,6 +477,12 @@ impl Runner {
             .keys()
             .copied()
             .collect();
+        // Which stages this run has already replayed the evidence of:
+        // a program that carries one stage in two steps (the words
+        // stage's fan and its small-model re-hear) must not replay the
+        // same record twice - the second copy is evidence counted
+        // twice, not evidence twice, and the receipt said so.
+        let mut replayed: BTreeSet<Stage> = BTreeSet::new();
         if total == 0 {
             let error = AutoEditError::new(
                 Stage::Plan,
@@ -590,25 +609,51 @@ impl Runner {
                 );
                 records[index].outcome = StageOutcome::Skipped;
                 records[index].elapsed_ms = Some(0);
-                for (call, reply) in &prior {
-                    log.push(reply.clone());
-                    observed.push((call.clone(), reply.clone()));
-                    if !records[index].calls.contains(&call.tool) {
-                        records[index].calls.push(call.tool.clone());
-                    }
-                    // The skip replays the stage's whole evidence, and
-                    // the terminal states are part of it: a resumed run
-                    // that skipped its Verify step used to complete with
-                    // no verification at all (the report read empty),
-                    // and a render the prior run started was not one
-                    // this run could cancel - the replay carries both
-                    // exactly as the run that drew them carried them.
-                    if stage == Stage::Verify && (call.tool == "emotion" || verification.is_null())
-                    {
-                        verification = reply.clone();
-                    }
-                    if call.tool == "export_start" {
-                        exported = true;
+                // The evidence replays once per stage, however many
+                // steps carry it: the first skip puts the replies in
+                // the log and the receipt's evidence, and a second step
+                // of the same stage (the words stage's fan and its
+                // small-model re-hear) reads them where they already
+                // are - replaying the record a second time was evidence
+                // counted twice, not evidence twice.
+                if replayed.insert(stage) {
+                    for (call, reply) in &prior {
+                        log.push(reply.clone());
+                        observed.push((call.clone(), reply.clone()));
+                        // The replay carries the prior run's warnings too:
+                        // the record_reply_warnings pass the live walk runs
+                        // is the one a skip used to skip, so a resumed run's
+                        // receipt dropped every ok:false and degraded state
+                        // the first run had shipped - the same evidence,
+                        // replayed, must mean the same receipt.
+                        record_reply_warnings(stage, call, reply, &mut warnings);
+                        if !records[index].calls.contains(&call.tool) {
+                            records[index].calls.push(call.tool.clone());
+                        }
+                        // The skip replays the stage's whole evidence, and
+                        // the terminal states are part of it: a resumed run
+                        // that skipped its Verify step used to complete with
+                        // no verification at all (the report read empty),
+                        // and a render the prior run started was not one
+                        // this run could cancel - the replay carries both
+                        // exactly as the run that drew them carried them.
+                        // The capture follows the call (an emotion verify,
+                        // whichever stage drew it) with the same stage-label
+                        // fallback the live walk keeps.
+                        if call.tool == "emotion"
+                            && call.arguments.get("action").and_then(Value::as_str)
+                                == Some("verify")
+                        {
+                            verification = reply.clone();
+                        }
+                        if stage == Stage::Verify
+                            && (call.tool == "emotion" || verification.is_null())
+                        {
+                            verification = reply.clone();
+                        }
+                        if call.tool == "export_start" {
+                            exported = true;
+                        }
                     }
                 }
                 continue;
@@ -912,21 +957,35 @@ impl Runner {
                 }
             }
             for (call, reply) in &replies {
-                if stage == Stage::Verify {
-                    // The words comparison is the verification the run's
-                    // terminal states carry - not the last reply the
-                    // stage happened to make (the motion probe), which
-                    // used to overwrite the verdict, matchRate and drift
-                    // the report is read for.
-                    //
-                    // The first answer of either shape stands: the
-                    // emotion verify itself, or the first reply when no
-                    // verify ever ran - and a later emotion reply
-                    // replaces it, because the verify is the one the
-                    // report is read for.
-                    if call.tool == "emotion" || verification.is_null() {
-                        verification = reply.clone();
-                    }
+                // The words comparison is the verification the run's
+                // terminal states carry - not the last reply the
+                // stage happened to make (the motion probe), which
+                // used to overwrite the verdict, matchRate and drift
+                // the report is read for.
+                //
+                // The capture follows the CALL, not the stage label:
+                // a program's own verify ask rides whichever stage
+                // drew it (the spine's emotion verify rides its Export
+                // stage, against the re-transcribed export), and a
+                // capture keyed to a Verify stage that never made the
+                // call shipped a report whose verification was
+                // whatever else happened to land first. The verify
+                // itself - an emotion call with action "verify" - is
+                // captured wherever it runs; the Verify-stage fallback
+                // below keeps the first answer for programs whose own
+                // stage made no such call, and a later emotion verify
+                // replaces either, because the verify is the one the
+                // report is read for.
+                if call.tool == "emotion"
+                    && call.arguments.get("action").and_then(Value::as_str)
+                        == Some("verify")
+                {
+                    verification = reply.clone();
+                }
+                if stage == Stage::Verify
+                    && (call.tool == "emotion" || verification.is_null())
+                {
+                    verification = reply.clone();
                 }
                 if call.tool == "export_start" {
                     exported = true;
@@ -944,6 +1003,16 @@ impl Runner {
             // stage's own failure - a verify nobody ran is not a verify -
             // and a reply that failed it names the value it saw. The
             // failure lands under the stage's own policy, like any call's.
+            // A stage whose tools failed before its proof could land is
+            // NOT judged here: the warn-tools policy is exactly for the
+            // soft tools a cold machine refuses (a shelf it never
+            // reached, a bed it could not fetch - the warned, recorded
+            // absence KNOWN_ISSUES documents), and a soft failure that
+            // ends the walk early must stay a warning the run ships,
+            // not a gate failure it cannot recover from. A stage whose
+            // proof must never be soft - the preflight's downloads - is
+            // built strict by its program instead, and its own tool
+            // failures fail the run the ordinary way.
             if failure.is_none() && !gates.is_empty() {
                 for gate in &gates {
                     let mut answered = false;
@@ -1436,29 +1505,53 @@ impl Runner {
         // The resume record owes the rollback its truth: a stage whose
         // edits were just stepped back is not a stage the next run may
         // skip, or the resume would ship a timeline the rollback took
-        // apart. The read-only stages stay - their work lives in the
-        // analysis registry, not on the timeline - but every stage that
-        // applied an edit and had it undone comes off the record, whole.
-        // A partial rollback (the record says so) takes the same stages
-        // off: a half-undone stage re-run whole is IDEM's own answer.
+        // apart. The undo walks newest-first, so the stages it completed
+        // are exactly the ones from the oldest undo onward, and those
+        // are the ones that come off the record.
         //
-        // The key epoch moves with the same truth: the ledger's answer
-        // to an undone key is a no-op replay, so the retry must mint its
-        // keys from an epoch the ledger has never seen - or it would
-        // "resume" a stage whose edits the rollback just removed, and
-        // the export would ship the un-edited timeline as complete.
-        if !applied.is_empty() {
+        // A partial rollback stops short of the older stages - their
+        // edits still stand on the timeline - so they STAY on the
+        // record and the next run skips them. Evicting them too (the
+        // old law: every applied stage, however far the undo got)
+        // re-ran edits nobody undid, and the fresh epoch's keys would
+        // place them a second time on a timeline that already carries
+        // them - the duplicate the half-undone stage's re-run was
+        // supposed to repair, paid double instead.
+        let evict: Vec<Stage> = {
+            let oldest_undone = if rolled_back {
+                applied.first().copied()
+            } else {
+                undone_to
+            };
+            oldest_undone
+                .map(|oldest| {
+                    let from = applied
+                        .iter()
+                        .position(|stage| *stage == oldest)
+                        .unwrap_or(applied.len());
+                    applied[from..].to_vec()
+                })
+                .unwrap_or_default()
+        };
+        if !evict.is_empty() {
+            // The key epoch moves with the same truth, and only it: the
+            // ledger's answer to an undone key is a no-op replay, so the
+            // re-run of an undone stage must mint its keys from an epoch
+            // the ledger has never seen - or it would "resume" a stage
+            // whose edits the rollback just removed, and the export
+            // would ship the un-edited timeline as complete. A stage
+            // that stays on the record never re-issues its edits, so it
+            // needs no new epoch and must not be handed one.
             self.shared.key_epoch.fetch_add(1, Ordering::SeqCst);
+            let mut completed = self
+                .shared
+                .completed
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for stage in &evict {
+                completed.remove(stage);
+            }
         }
-        let mut completed = self
-            .shared
-            .completed
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        for stage in applied {
-            completed.remove(stage);
-        }
-        drop(completed);
         let mut note = boundary;
         note.detail = "cancelled".to_owned();
         self.emit(
@@ -1489,6 +1582,32 @@ impl Runner {
         observed: &[(ToolCall, Value)],
         warnings: &[String],
     ) -> Box<crate::receipt::AcceptanceReceipt> {
+        // The rendered file the run shipped, when it shipped one: the
+        // export wait that settled done names the file in its own
+        // `output` - the job's word for what it wrote, not a path
+        // reconstructed from the ask. The spine's deliverable word is
+        // "timeline" (the editable project is what the user keeps), so
+        // a receipt whose only export field said "timeline" left its
+        // reader parsing stage evidence to find the MP4; this field is
+        // that path, derived from the evidence, absent when no render
+        // ever settled.
+        let rendered_export = observed
+            .iter()
+            .rev()
+            .find(|(call, reply)| {
+                call.tool == "export_wait"
+                    && reply.get("state").and_then(Value::as_str) == Some("done")
+                    && reply
+                        .get("output")
+                        .and_then(Value::as_str)
+                        .is_some_and(|path| !path.is_empty())
+            })
+            .and_then(|(_, reply)| {
+                reply
+                    .get("output")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            });
         Box::new(
             AcceptanceReceipt::new(
                 self.project().display().to_string(),
@@ -1497,7 +1616,8 @@ impl Runner {
                 derive_gates_with_stages(observed, records),
                 warnings.to_vec(),
             )
-            .with_assets(provenance_of(observed)),
+            .with_assets(provenance_of(observed))
+            .with_rendered_export(rendered_export),
         )
     }
 
@@ -2070,6 +2190,94 @@ mod tests {
         assert!(
             matches!(outcome, RunOutcome::Failed(_)),
             "a warn-tools stage holds its gate hard: {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn a_strict_stage_whose_proof_call_failed_fails_the_run() {
+        // The preflight's download step is built strict (the soft VLM
+        // eye is its own warned step beside it): the wait that failed -
+        // the job ended failed, and the wait tool says so as its own
+        // refusal - fails the stage under the ordinary policy, so the
+        // run stops HERE, named and early, rather than shipping a
+        // warning past a model the next stages need and dying where
+        // they spend it. The warn-tools stage beside it keeps the
+        // cold-machine contract a soft refusal ships.
+        let (runner, _events) = Runner::new(PathBuf::from("/edits/Reel"));
+        let mut caller = Scripted::new(vec![Err(ToolError {
+            message: "the job analysis_wait waited on ended failed: disk".to_owned(),
+            retryable: Some(false),
+            retry_after: None,
+            code: None,
+        })]);
+        let mut program = EditProgram::mixed(
+            PathBuf::from("/edits/Reel/export.mp4"),
+            vec![StageStep::run(
+                Stage::Preflight,
+                vec![call_with("analysis_wait", json!({ "job": "j1" }))],
+            )
+            .gate(ReplyGate::Word {
+                field: "state",
+                equals: "done",
+                what: "a model the run's preflight waited for did not arrive",
+            })
+            .into()],
+        );
+        let outcome = runner.run(&mut program, &mut caller);
+        assert!(
+            matches!(outcome, RunOutcome::Failed(_)),
+            "a failed download is a failed preflight, not a warning to ship past: {outcome:?}"
+        );
+        // The failure keeps the tool's own words - the model that died
+        // is named in the run's answer, not the gate's abstract sentence.
+        if let RunOutcome::Failed(error) = outcome {
+            assert!(
+                error.line().contains("ended failed"),
+                "the tool's own sentence is the failure: {}",
+                error.line()
+            );
+        }
+    }
+
+    #[test]
+    fn a_warn_tools_stage_whose_tool_failed_but_gate_landed_passes_warned() {
+        // The other half of the same law: the soft tool's refusal is
+        // shipped as a warning when the gate's own proof did land and
+        // passed - the local VLM setup that refused while every model
+        // download settled done. The gate is judged on what arrived,
+        // never on what failed around it.
+        let (runner, _events) = Runner::new(PathBuf::from("/edits/Reel"));
+        let mut caller = Scripted::new(vec![
+            Ok(json!({ "state": "done", "job": "j1" })),
+            Err(ToolError {
+                message: "the local VLM setup refused: no network".to_owned(),
+                retryable: Some(false),
+                retry_after: None,
+                code: None,
+            }),
+        ]);
+        let mut program = EditProgram::mixed(
+            PathBuf::from("/edits/Reel/export.mp4"),
+            vec![StageStep::run(
+                Stage::Preflight,
+                vec![
+                    call_with("analysis_wait", json!({ "job": "j1" })),
+                    call_with("local_vlm", json!({ "action": "setup" })),
+                ],
+            )
+            .warn_tools()
+            .gate(ReplyGate::Word {
+                field: "state",
+                equals: "done",
+                what: "a model the run's preflight waited for did not arrive",
+            })
+            .into()],
+        );
+        let outcome = runner.run(&mut program, &mut caller);
+        assert_eq!(
+            outcome,
+            RunOutcome::CompletedWithWarnings,
+            "a soft tool's failure warns while the gate's proof stands: {outcome:?}"
         );
     }
 
@@ -2873,6 +3081,61 @@ mod tests {
         // edit_apply, not an export_start the stale record would have
         // skipped to.
         assert_eq!(scripted.calls[0].tool, "edit_apply");
+    }
+
+    #[test]
+    fn a_rollback_that_stopped_short_leaves_the_standing_edits_skippable() {
+        // The other half of the rollback's truth: the undo refused at
+        // the first attempt, so NOTHING was undone and the Timeline
+        // stage's edits still stand. The retry must skip that stage
+        // (IDEM) instead of re-running it - the old law evicted every
+        // applied stage however far the undo got, and the retry's fresh
+        // epoch then placed the still-standing edits a second time on a
+        // timeline that already carried them.
+        let (runner, _events) = Runner::new(PathBuf::from("/edits/Reel"));
+        // Three stages, like the test this one mirrors: the cancel is
+        // asked for mid-Export and lands at the boundary before Watch.
+        let build = || {
+            EditProgram::mixed(
+                PathBuf::from("/edits/Reel/export.mp4"),
+                vec![
+                    StageStep::run(Stage::Timeline, vec![call("edit_apply")]).into(),
+                    StageStep::run(Stage::Export, vec![call("export_start")]).into(),
+                    StageStep::run(Stage::Watch, vec![call("watch_render")]).into(),
+                ],
+            )
+        };
+        let mut caller = Cancelling {
+            runner: runner.clone(),
+            when: "export_start",
+            replies: vec![
+                Ok(json!({ "applied": true })),
+                Ok(json!({ "job": "e1" })),
+                // The export's own best-effort cancel, answered kindly.
+                Ok(json!({})),
+                // The rollback's own undo: refused, so nothing was
+                // undone and the edit stands.
+                refused("the project is not open"),
+            ]
+            .into_iter()
+            .collect(),
+            calls: Vec::new(),
+        };
+        assert_eq!(runner.run(&mut build(), &mut caller), RunOutcome::Cancelled);
+        let AutoEditState::Cancelled { rolled_back, .. } = runner.state() else {
+            panic!("the run was cancelled");
+        };
+        assert!(!rolled_back, "the undo was refused");
+        // The retry skips the standing edit AND its completed export:
+        // its first call is the Watch the record skipped to, never a
+        // second edit_apply on the timeline that still carries it.
+        let mut scripted = Scripted::new(vec![Ok(json!({ "sheet": true }))]);
+        let outcome = runner.run(&mut build(), &mut scripted);
+        assert_eq!(outcome, RunOutcome::Completed);
+        assert_eq!(
+            scripted.calls[0].tool, "watch_render",
+            "the standing edit and its export are skipped, not placed twice"
+        );
     }
 
     #[test]

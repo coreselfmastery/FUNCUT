@@ -613,6 +613,14 @@ pub struct AcceptanceReceipt {
     /// from.
     #[serde(default)]
     pub assets: Vec<AssetRecord>,
+    /// Where the run's rendered file landed, when one did: the file the
+    /// export job actually wrote, as the wait that settled it named it.
+    /// Distinct from `export`, which is the program's own deliverable -
+    /// "timeline" when the editable project is the thing that ships -
+    /// so a receipt reader who wants the MP4 to play finds it here
+    /// instead of parsing stage evidence for the path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rendered_export: Option<String>,
     /// The standing the gates earn.
     pub verdict: Verdict,
 }
@@ -668,6 +676,7 @@ impl AcceptanceReceipt {
             gates,
             warnings,
             assets: Vec::new(),
+            rendered_export: None,
             verdict,
         }
     }
@@ -687,6 +696,15 @@ impl AcceptanceReceipt {
     /// The receipt with the run's asset provenance attached.
     pub fn with_assets(mut self, assets: Vec<AssetRecord>) -> AcceptanceReceipt {
         self.assets = assets;
+        self
+    }
+
+    /// The receipt with the rendered file the run shipped attached, when
+    /// it shipped one: the builder form of the field the runner derives
+    /// from the evidence, so a receipt built by hand stays honest by
+    /// carrying nothing it cannot prove.
+    pub fn with_rendered_export(mut self, rendered: Option<String>) -> AcceptanceReceipt {
+        self.rendered_export = rendered;
         self
     }
 
@@ -1682,7 +1700,7 @@ pub fn derive_gates_with_stages(
                         _ => merged.push((from, to)),
                     }
                 }
-                if merged.is_empty() {
+                if merged.is_empty() && measured > 0 {
                     (
                         GateStatus::Pass,
                         format!(
@@ -1690,6 +1708,22 @@ pub fn derive_gates_with_stages(
                              ({measured} voiceover span(s) measured)"
                         ),
                         true,
+                    )
+                } else if measured == 0 {
+                    // Nothing was measured: every `expectedTakes` row was
+                    // malformed, or the array came in empty. A pass with
+                    // "(0 spans measured)" is a gate that waved itself
+                    // through - the comparison never ran, and the honest
+                    // answer for a comparison that never ran is Skipped,
+                    // not Pass. (The spine's own rows are always well
+                    // formed; this is the door a foreign program's rows
+                    // keep shut.)
+                    (
+                        GateStatus::Skipped,
+                        "the words gate measured nothing: every expected \
+                         voiceover span was unreadable"
+                            .to_owned(),
+                        false,
                     )
                 } else {
                     (

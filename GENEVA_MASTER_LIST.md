@@ -394,3 +394,44 @@ SHA are not yet evidenced. The Geneva boundaries in Section 3 remain:
 mixed markup/native-only compositions are explicitly refused, animated
 parent transforms and inherited scale/rotation are not fully represented,
 and the pinned sidecar remains required by its version/cache contract.
+
+
+## 15. Exact-main reconciliation — 29 November 2026
+
+This section supersedes the current-main, open-PR and release statements in Section 14. Earlier SHA and run records remain historical evidence only.
+
+**Current main:** `988305565ad0a80a9da1b30618707093ae6dc6da`, merge of PR #252. The annotated tag `v0.2.8-funcut.17` points to this exact commit (tag object `2c6e50ca342d1e8313ee27988277bf9f3043d28d`). Release run [46287070294](https://github.com/coreselfmastery/FUNCUT/actions/runs/46287070294) is in progress; no release publication is claimed.
+
+### Exact-main workflow evidence
+
+| Gate | Evidence on `988305565ad0` | Status |
+|---|---|---|
+| Tag validation | Release job [141422029739](https://github.com/coreselfmastery/FUNCUT/actions/runs/46287070294/job/141422029739) accepted `v0.2.8-funcut.17` as matching the workspace version. | CI-verified |
+| Format, locales, models and signal ledger | Release CI job [141422074134](https://github.com/coreselfmastery/FUNCUT/actions/runs/46287070294/job/141422074134) passed. The log includes `cargo fmt --check`, locale/model consistency, signal matrix and `check-signal-coverage.py --require-button`, release-gate configuration, and voice, discourse, prosody, sound, visual, captions and audio-repair self-tests. | CI-verified |
+| Real-fixture analysis | Release CI job [141422074419](https://github.com/coreselfmastery/FUNCUT/actions/runs/46287070294/job/141422074419) completed successfully, including the Auto Director safety self-test and generated real-fixture analysis media. This remains a fixture suite, not a real user's production project. | CI-verified fixtures |
+| Engine tests and lints | Release CI job [141422074436](https://github.com/coreselfmastery/FUNCUT/actions/runs/46287070294/job/141422074436): workspace Clippy with warnings denied passed; test-binary compilation was still in progress at this reconciliation. Workspace tests, doctests, schema checks and gRPC checks had not yet started. | In progress; not green |
+| Geneva motion stack and dependency environment | Geneva run [46287055747](https://github.com/coreselfmastery/FUNCUT/actions/runs/46287055747): rendered-example job reports 641 tests passed / 5 ignored; dependency-environment job reports 642 passed / 5 ignored. | CI-verified |
+| Geneva rendered example and golden frames | The example rendered 4,337,591 bytes with zero errors. Cold hosted 1080p30 benchmark: 46.488 seconds and 760.4 MiB sampled process-tree RSS. All six golden instants held at worst DSSIM 0.00000. This is hosted rendering evidence, not interactive antiX laptop performance. | CI-verified on hosted runner |
+| Linux x86_64 and aarch64 packages | Build app run [46287055727](https://github.com/coreselfmastery/FUNCUT/actions/runs/46287055727): both architecture jobs passed build, staging, package and clean-distribution smoke steps; x86_64 instruction-set scan passed. | CI-verified packaging |
+| Nix package | The `.17` release workflow has a Nix job gated on the exact-tag Engine job; it had not started while Engine remained in progress. The preceding main SHA `907ca2bb7824` has Nix run [46285807052](https://github.com/coreselfmastery/FUNCUT/actions/runs/46285807052) still in progress, so it is not substituted for exact-tag evidence. | Not yet verified on tag |
+| RustSec dependency audit | The `.17` release workflow's Security job is gated on Engine and had not started. A successful audit on the preceding SHA is not treated as an exact-tag result. | Not yet verified on tag |
+| Model mirror | The exact-main format/model check passed and the manifest reports 51 models / approximately 5.06 GB. The manual Mirror models workflow was not rerun on this SHA. | Manifest CI-verified; mirror not rerun |
+| App release | Tag `v0.2.8-funcut.17` exists at the exact main SHA, but Release run [46287070294](https://github.com/coreselfmastery/FUNCUT/actions/runs/46287070294) is still in progress and no `.17` release assets are published yet. | In progress; not published |
+
+The exact-main push CI run [46287055698](https://github.com/coreselfmastery/FUNCUT/actions/runs/46287055698) is pending with no jobs assigned because the preceding main push run [46285807001](https://github.com/coreselfmastery/FUNCUT/actions/runs/46285807001) still has its Engine test-binary build in progress. `ci.yml` uses a per-ref queue with `cancel-in-progress: false` and `queue: max`; this is queued work, not a failed job. The Release workflow independently runs the reusable CI workflow against the exact `.17` tag and is currently the exact-tag Engine evidence.
+
+The seven workflow definitions on main are `build-app.yml`, `ci.yml`, `geneva.yml`, `models.yml`, `nix.yml`, `release.yml`, and `security-audit.yml`. Nix and Security are path-filtered for ordinary pushes/PRs; the Release workflow explicitly calls both on the selected tag after Engine succeeds. The Mirror models workflow is manual and separate from app release publication.
+
+### Original ten Geneva findings — current evidence and remaining test gaps
+
+The implementation/test/disposition mapping in Section 14 remains the complete register for the original ten findings. The current exact-main Geneva run above re-executes the motion-stack suite, dependency-dance suite, rendered example, scene-quality floors and golden-frame checks. Keep the two explicitly named coverage gaps visible: finding 1 has no isolated test for a cache hit when the sidecar is missing; finding 6 has no dedicated agent-CLI scratch-directory lifecycle test. Finding 5's direct duration assertion was described as added on an acceptance branch and is not yet independently verified on main. Do not promote these to stronger test claims without a current test.
+
+The Geneva boundaries remain deliberate and visible: mixed markup/native-only compositions are refused rather than silently degraded; animated parent transforms and inherited scale/rotation are not fully represented by the bridge; Geneva cache use requires the live pinned sidecar version query; and its alpha request field is metadata while the sidecar emits RGBA PNGs. Full parity for those cases is not claimed.
+
+### PRs, issues and separate product acceptance
+
+The only open product-code pull request at this reconciliation is [PR #253](https://github.com/coreselfmastery/FUNCUT/pull/253), `fix(director): fail ScriptVoice on a duration-less legacy probe`, based on main `988305565ad0`, head `a0dab506f421b441b3b73ed6a00d34e5e044c8e8`, three files, 181 additions and 34 deletions. It has no formal review submission; GitHub reports it open and mergeable. This current-main reconciliation is itself submitted as documentation-only [PR #254](https://github.com/coreselfmastery/FUNCUT/pull/254). It changes no application code and is not product acceptance evidence.
+
+The earlier head `4d7b56922b4eea55641bda85b92747ae7ac6c9ab` failed both Build app architecture jobs at `director_program.rs:11967`: the ScriptVoice closure now returns `Result<Option<ToolCall>, ToolError>`, but one `track_add` branch still returned `Option<ToolCall>`. Commit `a0dab506f421b441b3b73ed6a00d34e5e044c8e8` wraps that call in `Ok(Some(...))`. The new-head Build app run [46292498890](https://github.com/coreselfmastery/FUNCUT/actions/runs/46292498890) has both Linux architectures in progress; the new-head CI run [46292498888](https://github.com/coreselfmastery/FUNCUT/actions/runs/46292498888) and Geneva run [46292498856](https://github.com/coreselfmastery/FUNCUT/actions/runs/46292498856) were pending with no jobs assigned at this fetch. The old-head failure is historical and is not presented as a failure of the corrected head.
+
+The open-issues query returned zero issues. The separate FUNCUT release gates remain open: real Forge AI Director-only brief-to-export acceptance, target antiX 1080p long-GOP proxy/scrub/pause-return measurements, motion-clip metadata/save/reopen/preview/export round-trip, physical VAAPI/NVDEC/NVENC validation, monetized publishing provenance/terms and applicable release checks, and a release whose CI, Nix, RustSec and package artifacts all complete on the exact final main SHA. A scripted 24-stage CLI AUTO EDIT sandbox run documented in the `.17` evidence is useful manual evidence, but it does not substitute for the separate Forge AI Director-only acceptance or target-hardware tests.

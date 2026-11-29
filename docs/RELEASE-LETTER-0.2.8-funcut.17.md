@@ -1,34 +1,36 @@
-# A letter about Concat 0.2.8-funcut.16
+# A letter about Concat 0.2.8-funcut.17
 
 To whoever installs this build,
 
-This is the note that accompanies `v0.2.8-funcut.16`, cut on 29
-November 2026. It carries everything `.15` carries - the 3D scene
-layer, the headless AUTO EDIT tool, the multilingual transcription
-repair, the sandbox install path - plus the five days of work since:
-the AUTO EDIT spine that sets up its own models before it edits, the
-all-signals pass that wires every reading the senses produce to the
-decision it was measured for, the picture reader and its thirty model
-doors, the sound design planned from measurement, the YouTube Shorts
-profile, NVDEC/NVENC hardware paths, and the closure of the five gaps
-the 27 November audit named - and, on the last day, a second review
-pass over the whole AI path that closed every place the machinery
-could say one thing and do another: the preflight that now stops a
-failed download at the setup, the CLI stage lines that are real, the
-receipt that names the file it shipped, and the licence words the
-Music page actually carries.
+This is the note that accompanies `v0.2.8-funcut.17`, cut on 29
+November 2026. The `.16` of 28 November was the line as it stood -
+nineteen stages, the audit's five gaps closed. This cut is that cut
+plus the open work behind it: the register grown to twenty-two stages,
+the gather that walks three shelves, the all-signals pass that wires
+every reading the senses produce to the decision it was measured for,
+the picture reader and its thirty model doors, the sound design
+planned from measurement, the YouTube Shorts profile, NVDEC/NVENC
+hardware paths - and, on the last day, a second review pass over the
+whole AI path that closed every place the machinery could say one
+thing and do another: the preflight that now stops a failed download
+at the setup, the CLI stage lines that are real, the receipt that
+names the file it shipped, the licence words the Music page actually
+carries - and the rollback that now keeps its own truth entry by
+entry, never paying a duplicate edit for a partial undo.
 
-If you are here for the short version: `.16` is `.15` with a one-click
-AUTO EDIT that downloads what it needs, spends every signal it reads,
-edits for the platform you picked, renders its own MP4 and proves the
-result - and with the audit's five named defects closed, each with a
-regression test.
+If you are here for the short version: `.17` is `.16` with a
+one-click AUTO EDIT that sets up every model it needs, spends every
+signal it reads, edits for the platform you picked, renders its own
+MP4, proves the result - and a retry whose every promise is now
+mechanically honest: the same words resume, changed words start a
+new edit, and a rollback never places a still-standing edit a second
+time.
 
 ## What this release is
 
-`v0.2.8-funcut.16` is a re-cut of the 0.2.8 line, the same convention
+`v0.2.8-funcut.17` is a re-cut of the 0.2.8 line, the same convention
 as every fork tag. The installer, the updater and GitHub's "latest"
-pointer read these tags, so `.16` is a full release even though the
+pointer read these tags, so `.17` is a full release even though the
 version string inside the app still reads `0.2.8`.
 
 ## The setup-first spine
@@ -218,6 +220,60 @@ machinery could say one thing and do another. All are closed:
   renumbered to the 30-phase map it walks, and the pane's phase
   reading now matches the phrases a harness actually prints.
 
+## The rollback's own truth, entry by entry
+
+The last pass of this cut held the retry's every promise to the
+ledger's own arithmetic. All are closed, each with a regression test:
+
+- **A partial rollback never pays a duplicate edit.** A stage that
+  issued many edits is many entries on the undo history, and an undo
+  that dies inside a stage's block undid only part of it. The eviction
+  used to read the block's label and evict the whole stage: the retry
+  then re-issued every edit under a fresh idempotency epoch, and the
+  ledger - which never forgets a key an undo undid - placed the
+  still-standing edits a second time: the duplicate the partial
+  rollback was supposed to repair, paid double. The eviction now
+  walks the ENTRY index the undo reached: a stage comes off the resume
+  record only when every entry the run carried for it was stepped
+  back, and the straddling stage keeps its record and its epoch, the
+  boundary's own word reporting honestly what the undo could not
+  reach.
+- **The idempotency epochs are durable, per stage, and never
+  regressed.** `<project>/auto-edit/key-epochs.json` carries the epoch
+  each stage's edit keys derive from, so the retry a NEW runner makes
+  - the button pressed again, a restarted process - mints keys the
+  ledger has never answered for exactly the stages whose edits were
+  undone. The file speaks a schema word the reader actually checks; a
+  write is a read-merge-write at the max, so a runner holding a stale
+  view cannot regress the bump another already made durable, and a
+  long-lived runner reloads the file at each run's start - a rollback
+  another runner made against the same project in between is honoured
+  by the retry that follows it.
+- **A warned step is never skipped past.** A stage one of whose own
+  steps warned carries no resume record however cleanly a later step
+  of its own landed: the retry re-runs the stage whole, because a
+  skip past a warned step is a step that never runs again - the same
+  law the last-step warn always had, now held on the middle steps too.
+- **The retry's own reading.** A new run on a kept runner no longer
+  inherits the failed run's terminal progress reading - the pane's
+  fraction only ever rises, and a retry pinned at the cancel point
+  stayed there while the run redid everything from the start.
+- **The run's last words reach the log.** The window's event drain
+  makes one final sweep after the run's flag goes down, the same
+  final pass the headless driver always made: a fast-finished run's
+  closing stage lines no longer ride a sleep's gap out of the pane.
+- **Changed words start a new edit.** The resume belongs to the same
+  intent the failed run carried: a press whose script words no longer
+  say what the kept source's run spoke - or a press from a different
+  project - builds a fresh sibling instead of silently re-running the
+  old one against the old words. And the CLI's re-run promise is the
+  honest one now: a re-run re-runs every stage without ever placing a
+  second copy of an edit the durable ledger already answered for.
+- **The export the run cancelled is the job's own.** The stop cancels
+  the render by the job its start reply named - the one handle the
+  cancel tool takes - so a stopped run's render is actually stopped,
+  and the export slot is free for the retry that needs it.
+
 ## The picture, the platform, the product
 
 - **The stills aisle.** Stock searches fall back to licensed still
@@ -249,10 +305,13 @@ compares them.
 
 ## Numbers
 
-- 2,425 tests in the workspace (up from 2,325 at `.15`): the signal
-  pass's count plus this pass's seven regression tests - the strict
-  preflight, the gate-landed warn, the stopped-short rollback, the two
-  bed-set fetches, the single-save delivery and the refused sibling
+- 2,434 tests in the workspace (up from 2,425 at the `.16` line, from
+  2,325 at `.15`): the runner-truth pass's nine more regression tests -
+  the straddling rollback that keeps the half-undone stage, the epochs
+  file from an unknown schema, the store that does not regress another
+  runner's bump, the warned middle step, the export cancelled by its
+  own job, the receipt that names its MP4, the second-step retry, the
+  durable epochs themselves, and the spoken re-hear's sweep
 - 76 non-voice readings accounted for, all 76 asked by the spine and
   each one changing an edit decision; 71 exact voice readings across 14
   families
@@ -264,6 +323,22 @@ compares them.
 - Sound placements land on the measured peak (`syncOffset` for
   generated files), not the declared `syncAt`; the bundled library's
   declared-table inaccuracies stay documented in `AUDIO_LIBRARY.md`
+
+## Proved where it runs
+
+The engine lane was reproduced end to end on a cold machine before
+this cut: the pinned toolchain, the digest-checked FFmpeg, ONNX
+Runtime and sherpa-onnx libraries, the clippy pass with `-D
+warnings`, the whole workspace's test build and run, the
+documentation's examples, the generated plan schemas and the gRPC
+suite - 2,231 non-window workspace tests and 30 gRPC tests green in
+one walk, the window crate's own suite riding CI's roomier runner.
+The model shelf a one-click edit spends - six whisper sizes and the
+voice gate, four TTS banks, the cutout and picture sets, the CLAP
+and YAMNet ears, the two SFX generators, the written bed, the
+critic's eye - was present and digest-checked where the run reads
+it, and the preflight's own accounting of what a cold machine
+already has is the same accounting this letter's numbers rest on.
 
 ## The known issues that remain
 

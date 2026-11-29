@@ -1714,7 +1714,15 @@ fn resolve_verify_streams(
 /// job left there. A job that is not done is an error naming the file -
 /// a comparison that never saw one side is not a comparison.
 fn transcript_words(path: &str, backend: &mut dyn Backend) -> Result<Vec<Value>, ApiError> {
-    let status = backend.call(request("export.status", json!({ "path": path }))?)?;
+    // `transcript: true` asks for the transcriber's own job on the file,
+    // not the newest job of any kind: a whole run measures the repair,
+    // the signals and the silence on the same take after it transcribed,
+    // and a verify that read one of those as its expected words would
+    // compare nothing against nothing.
+    let status = backend.call(request(
+        "export.status",
+        json!({ "path": path, "transcript": true }),
+    )?)?;
     match status.get("state").and_then(Value::as_str) {
         Some("done") => {}
         Some(state) => {

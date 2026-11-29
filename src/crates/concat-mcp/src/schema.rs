@@ -679,8 +679,14 @@ mod tests {
         // and the setup-first preflight adds nothing new to spend;
         // 267,784 measured with every description already at its terse
         // form. Function, not prose.
+        // 268,000 -> 269,000, still at 109: export.status's `transcript`
+        // - the words-verify asks for the take's own transcript by
+        // path, because a whole run measures the repair, the signals
+        // and the silence on the same take after it transcribed, and
+        // the newest job of any kind is not the words. 268,227 measured
+        // with the field's doc at one line; function, not prose.
         assert!(
-            director < 268_000,
+            director < 269_000,
             "the director's default surface is {director} characters - too much for an agent to hold"
         );
     }

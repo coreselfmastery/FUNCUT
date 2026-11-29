@@ -622,9 +622,18 @@ impl Api {
             path: path.to_owned(),
             output: String::new(),
         };
+        // The job's kind: the word a by-path ask can pick this job by -
+        // the transcript is what the export's words are verified
+        // against, and a whole run measures other things on the same
+        // take after it.
+        let kind = match &work {
+            Work::Transcribe { .. } => "transcribe",
+            Work::Generate { .. } => "tts",
+            Work::Download { .. } | Work::DownloadAll => "models",
+        };
         let cancel = Arc::new(AtomicBool::new(false));
         self.book.start(
-            JobStatus::running(&started.job, &started.path, &started.output),
+            JobStatus::running_as(&started.job, &started.path, &started.output, kind),
             Arc::clone(&cancel),
             crate::job::Side::Own,
         );

@@ -89,8 +89,11 @@ pub struct AutoEditProgramSource {
     /// Whether the edit is monetized - the brief's own word, threaded
     /// from the run's caller. A monetized run is refused the non-
     /// commercial beds (the music model's, MobyGratis) and its stock
-    /// shopping is told so; a run that does not say gets the honest
-    /// default the bgm.import request documents: false.
+    /// shopping is told so; a caller that does not say is answered the
+    /// restrictive way - the headless default is `true`, personal and
+    /// research use an explicit `--monetized=false` opt-out rather than
+    /// an accidental licence breach by an unattended run - which is the
+    /// safer of the two defaults for a word the brief never gave.
     pub monetized: bool,
     /// The orientation the edit is built for, when the caller picked one
     /// the project's own frame is not: "horizontal" (1920x1080),
@@ -12099,12 +12102,26 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //     calls re-read every take's final analysis once: the stage's
     //     own evidence - the replies a resumed run replays, the ones
     //     the gate judges - carries the words that stand, whether or
-    //     not any take was worth hearing again.
-    let upgrade_source = takes.clone();
+    //     not any take was worth hearing again. The takes it sweeps
+    //     and upgrades are the run's OWN, resolved the way every later
+    //     sibling resolves them (run_takes): a script-spoken run places
+    //     its takes after this program was built, and the static source
+    //     carries none of them - a step that swept the empty static
+    //     list drew no calls at all, and a spoken run answered its own
+    //     gate with a phantom warning on every edit. A carried-voice
+    //     run's takes are the static source's, unchanged.
     steps.push(
         DerivedStep::react(
             Stage::Transcribe,
             Box::new({
+                // The static takes, for the run that carried its voice
+                // in: the resolution below borrows them first. A spoken
+                // run's source carries none, and its takes come from
+                // the log instead.
+                let static_takes = takes.clone();
+                // The takes this step may sweep and upgrade, resolved
+                // once from the run's own state - see the comment above.
+                let mut upgrade_source: Option<Vec<TakePaths>> = None;
                 // The takes this step may upgrade, with the language
                 // each one's own first transcript detected: read once
                 // from the transcripts the fan landed, never re-read -
@@ -12125,6 +12142,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 let mut pending: Option<(String, String)> = None;
                 let mut pending_waits = 0u32;
                 move |log| {
+                    // The run's own takes, resolved once: the static
+                    // list when the voice was carried in, the ones the
+                    // speaking stage placed when it was spoken.
+                    let upgrade_source = upgrade_source
+                        .get_or_insert_with(|| run_takes(&static_takes, log).into_owned());
                     let plan = plan.get_or_insert_with(|| {
                         upgrade_source
                             .iter()
@@ -20342,6 +20364,76 @@ mod tests {
     /// refuses a scriptless call builds a source for one with a script,
     /// honestly empty of takes - the script-voice stage speaks them, and
     /// every later stage resolves the take it placed.
+    #[test]
+    fn the_spoken_re_hear_sweeps_the_takes_the_run_placed_and_answers_its_gate() {
+        // A script-spoken run's takes are placed after the program was
+        // built, so the re-hear resolves them from the log the way its
+        // siblings do - a step that swept the empty static source drew
+        // no calls at all, and the gate it still carried was answered by
+        // a phantom warning on every spoken edit.
+        let spoken_source = AutoEditProgramSource {
+            project: "/edits/Scripted".to_owned(),
+            takes: Vec::new(),
+            placements: Vec::new(),
+            export: "/edits/Scripted/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some("The hook that opens.\n\nThe body.".to_owned()),
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&spoken_source);
+        let re_hear_at = program
+            .steps
+            .iter()
+            .enumerate()
+            .filter(|(_, step)| step.stage() == Stage::Transcribe)
+            .map(|(at, _)| at)
+            .nth(1)
+            .expect("the re-hear is the words stage's second step");
+        let ProgramStep::Derived(re_hear) = &mut program.steps[re_hear_at] else {
+            panic!("the re-hear derives its calls");
+        };
+        let take = "/edits/Scripted/audio/speech-af_river-1770000000.wav";
+        let log = vec![
+            json!({
+                "timeline": { "clips": [
+                    { "kind": "audio", "media": "m1", "start": 0.0, "duration": 3.25,
+                      "sourceStart": 0.0, "speed": 1.0 },
+                ] },
+                "media": [{ "id": "m1", "path": take }],
+            }),
+            json!({
+                "path": take,
+                "output": json!({
+                    "languageDetected": "en",
+                    "segments": [
+                        { "start": 0.0, "end": 1.5, "text": "The hook that opens." },
+                        { "start": 2.0, "end": 3.25, "text": "The body." },
+                    ],
+                })
+                .to_string(),
+                "state": "done",
+            }),
+        ];
+        // The sweep: the take the run placed is re-read once, so the
+        // stage's own evidence carries the words that stand and the gate
+        // has an answer to judge - never the zero calls of the empty
+        // static source.
+        let sweep = (re_hear.next)(&log).expect("the take the run placed is re-read");
+        assert_eq!(sweep.tool, "analysis_wait");
+        assert_eq!(sweep.arguments["path"], take);
+        // The plan read the same log: the spoken take heard itself in
+        // English, nothing asks to be heard again, and the step ends
+        // with the sweep's own proof landed - not a gate left hanging.
+        assert_eq!(
+            (re_hear.next)(&log),
+            None,
+            "an English spoken take is not re-heard"
+        );
+    }
+
     #[test]
     fn a_script_without_a_take_is_spoken_not_refused() {
         let empty = json!({ "media": [], "timeline": { "clips": [] } });

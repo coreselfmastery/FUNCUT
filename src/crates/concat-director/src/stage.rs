@@ -73,7 +73,7 @@ pub enum Stage {
     Motion,
     /// The edit itself: stock imported and trimmed at the segment
     /// starts, transitions and entrances keyed, the collision and
-    /// timeline checks run (the tenth through sixteenth steps).
+    /// timeline checks run (the thirteenth through sixteenth steps).
     Timeline,
     /// The plan's captions are placed (the fifteenth step's captions).
     Captions,

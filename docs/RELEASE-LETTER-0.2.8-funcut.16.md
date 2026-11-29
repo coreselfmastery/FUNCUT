@@ -2,7 +2,7 @@
 
 To whoever installs this build,
 
-This is the note that accompanies `v0.2.8-funcut.16`, cut on 28
+This is the note that accompanies `v0.2.8-funcut.16`, cut on 29
 November 2026. It carries everything `.15` carries - the 3D scene
 layer, the headless AUTO EDIT tool, the multilingual transcription
 repair, the sandbox install path - plus the five days of work since:
@@ -11,7 +11,12 @@ all-signals pass that wires every reading the senses produce to the
 decision it was measured for, the picture reader and its thirty model
 doors, the sound design planned from measurement, the YouTube Shorts
 profile, NVDEC/NVENC hardware paths, and the closure of the five gaps
-the 27 November audit named.
+the 27 November audit named - and, on the last day, a second review
+pass over the whole AI path that closed every place the machinery
+could say one thing and do another: the preflight that now stops a
+failed download at the setup, the CLI stage lines that are real, the
+receipt that names the file it shipped, and the licence words the
+Music page actually carries.
 
 If you are here for the short version: `.16` is `.15` with a one-click
 AUTO EDIT that downloads what it needs, spends every signal it reads,

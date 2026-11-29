@@ -11572,7 +11572,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     // the run reports and ships past, never a run-stopper over a
     // critic - while the downloads beside it stay hard.
     steps.push(
-        DerivedStep::react(Stage::Preflight, Box::new(|log| preflight_eye(log)))
+        DerivedStep::react(Stage::Preflight, Box::new(preflight_eye))
             .warn()
             .into(),
     );

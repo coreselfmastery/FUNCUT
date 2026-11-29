@@ -392,6 +392,13 @@ impl StageStep {
 /// honestly derive another call from the evidence it received.
 pub type Derive = Box<dyn FnMut(&[Value]) -> Result<Option<ToolCall>, ToolError> + Send>;
 
+/// The infallible derive [`DerivedStep::react`] adapts: a closure that
+/// can only answer its next call or `None` (nothing more to do), never a
+/// refusal. `react` folds it into the fallible [`Derive`] by answering
+/// `Ok` for whatever it says, so a stage that cannot refuse keeps its
+/// plain reactive queue.
+pub type InfallibleDerive = Box<dyn FnMut(&[Value]) -> Option<ToolCall> + Send>;
+
 /// One stage of a program whose calls are not known until the run is:
 /// derived from the replies the earlier stages - and this stage's own
 /// calls - drew. This is the seam a smart auto-edit stands on: the
@@ -421,10 +428,7 @@ pub struct DerivedStep {
 impl DerivedStep {
     /// A stage whose failure fails the run, deriving its calls from the
     /// run's reply log.
-    pub fn react(
-        stage: Stage,
-        mut next: Box<dyn FnMut(&[Value]) -> Option<ToolCall> + Send>,
-    ) -> DerivedStep {
+    pub fn react(stage: Stage, mut next: InfallibleDerive) -> DerivedStep {
         DerivedStep {
             stage,
             policy: ErrorPolicy::Fail,

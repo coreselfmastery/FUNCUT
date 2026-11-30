@@ -70,13 +70,17 @@ White ink, **ALL-CAPS on the hook and the peaks** (every line in a portrait reel
 
 A **riser climbs into the strongest reveal**, a **whoosh lands on the hardest cut**, and the accent budget scales with runtime.
 
+### The played bed
+
+After the duck's envelope lands, the music stage plays one more move: a **strategic dropout** under the strongest reveal (the bed falls almost away for the breath before the answer, then snaps back as it lands), a **soft pulse on the bed's own measured bars** in the gaps the voice leaves open, and an **explicit tail fade** to real silence.
+
 ### The intelligence layer (`llm_enrich`, tool 118)
 
 Three environment variables (`FUNCUT_LLM_BASE_URL` / `FUNCUT_LLM_API_KEY` / `FUNCUT_LLM_MODEL`, any OpenAI-compatible endpoint) arm an optional LLM the auto-edit consults with the **whole measured context** — full transcript, every emotion line, subjects, local treatment candidates, pacing, runtime — for the judgment no heuristic carries: a stronger hook, the curiosity gap, the payoff, per-line graphic treatments, pattern breaks. Answers are clamped to the engine's vocabulary and cited in the plan's signal log. **An unarmed layer never blocks or slows a run.**
 
-### Learning loop + agent cold start
+### Learning loop + the author's dials
 
-A project whose previous craft passes scored low on shot choice earns the variety remedy on the next run; **[docs/INSTABOX.md](docs/INSTABOX.md)** is the new machine-to-published-video recipe.
+The critique's journal is read at **plan time**: low `rhythm` tightens the cut cadence to 2.6 s, low `design` raises the card and burst layers, low `hook` forces the opening's own interrupt, low shot choice earns the drift variety remedy — every adaptation named in the signal log. `auto_edit` grows four agent-facing dials: `voice`, `captionStyle` (`auto`/`pop`/`classic`), `creative` (`max`/`balanced`/`safe`) and `noExport` — all clamped. **[docs/INSTABOX.md](docs/INSTABOX.md)** is the machine-to-published-video recipe.
 
 Read the full note: [`docs/RELEASE-LETTER-0.2.8-funcut.18.md`](docs/RELEASE-LETTER-0.2.8-funcut.18.md). For what `.16` and `.17` shipped, read [their letters](docs/RELEASE-LETTER-0.2.8-funcut.17.md).
 

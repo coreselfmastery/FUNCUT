@@ -190,14 +190,41 @@ pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<
     // beds and the research-only OpenVid shelf stay refused unless a caller
     // explicitly opts into a personal/research edit with `monetized: false`.
     let monetized = monetized_argument(&arguments);
+    // The voice a script-voiced run speaks with, when the caller picked
+    // one: the engine's own index, spent on every section the speaking
+    // stage generates. A negative number is no pick at all - the run is
+    // never failed over a word it cannot spend.
+    let voice = arguments
+        .get("voice")
+        .and_then(Value::as_i64)
+        .and_then(|index| u32::try_from(index).ok());
+    // Whether the caller asked for the timeline only: no render, no
+    // waits, the saved project is the deliverable. The default is the
+    // one-click promise the button ships - the finished MP4.
+    let no_export = arguments
+        .get("noExport")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     // The author's own creative intent, when the caller carries one: the
     // same `creative-brief.json` every later turn reads, merged field by
     // field over whatever the project already persisted so a second run
     // can change the tone without losing the audience it set last time.
-    let brief = arguments
+    let mut brief = arguments
         .get("brief")
         .filter(|brief| brief.is_object())
-        .cloned();
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    // The two craft words that ride inside the brief rather than beside
+    // it - the caption look and the creativity dial - so they survive
+    // into every re-run the way every other creative intent does. Only
+    // a word the stages actually read is written: anything else a caller
+    // typed stays out of the file the run reasons from.
+    for (param, field) in [("captionStyle", "captionStyle"), ("creative", "creative")] {
+        if let Some(word) = arguments.get(param).and_then(Value::as_str) {
+            brief[field] = json!(word);
+        }
+    }
+    let brief = (!brief.as_object().is_some_and(|fields| fields.is_empty())).then_some(brief);
 
     let project = if copy {
         copy_project(&source)?
@@ -268,6 +295,8 @@ pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<
         stock_provider,
         orientation,
         monetized,
+        voice,
+        no_export,
     ) {
         Ok(source) => source,
         Err(error) => {

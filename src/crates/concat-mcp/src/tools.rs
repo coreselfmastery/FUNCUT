@@ -2054,8 +2054,11 @@ fn canonical_plan_schema() -> Option<Value> {
 
 /// `auto_edit`'s inputs: the project, the optional authoritative script,
 /// the live stock shelf the B-roll plan names, whether to edit a sibling
-/// copy (the default) or the project itself, and the optional orientation
-/// the edit is built for - absent, the frame the project already has.
+/// copy (the default) or the project itself, the optional orientation
+/// the edit is built for - absent, the frame the project already has -
+/// the voice a script-voiced run speaks with, the caption look and the
+/// creativity dial (both merged into the creative brief), and whether
+/// the run renders at all.
 fn auto_edit_schema() -> Value {
     json!({
         "type": "object",
@@ -2066,6 +2069,10 @@ fn auto_edit_schema() -> Value {
             "copy": { "type": "boolean", "default": true, "description": "Edit a sibling copy." },
             "orientation": { "type": "string", "enum": ["horizontal", "vertical", "square"], "description": "The frame the edit is built for; horizontal maps 1920x1080, vertical 1080x1920, square 1080x1080, keeping the project's own rate. Absent keeps the frame the project already has." },
             "monetized": { "type": "boolean", "default": true, "description": "True by default: refuses non-commercial beds and the research-only OpenVid shelf. Set false explicitly only for personal/research use." },
+            "voice": { "type": "integer", "minimum": 0, "description": "The TTS voice a script-voiced run speaks with (script-only projects); an index into the voice engine's own list. Absent keeps the stock voice the spine ships with. Ignored when the project already carries narration audio." },
+            "captionStyle": { "type": "string", "enum": ["auto", "classic", "pop"], "description": "The caption look: auto (default) lets each line's delivery decide - ALL-CAPS outline pop on hooks and peaks, the calm read elsewhere; pop forces the viral look on every line; classic forces the calm look end to end. Merged into the creative brief, so it survives re-runs." },
+            "creative": { "type": "string", "enum": ["max", "balanced", "safe"], "description": "How hard the edit leans into pattern interrupts, motion cards and SFX accents: max spends ~25% more, safe ~25% fewer, balanced (default) keeps the measured law. Merged into the creative brief." },
+            "noExport": { "type": "boolean", "default": false, "description": "Skip the render: the run stops at the certified timeline, names itself honestly in the receipt, and the saved project is the deliverable - for agents iterating on the edit or previewing frames. The default false renders the MP4 as always." },
             "brief": {
                 "type": "object",
                 "description": "The author's creative intent, merged into the project's creative-brief.json before the run: audience, platform, goal, thesis, curiosityGap, payoff, emotionalArc, referenceStyle, tone, durationSeconds, brandKit, constraints, avoid, monetized. The fields the author states outrank the ones the run derives from the transcript; fields left out keep the derived reading.",

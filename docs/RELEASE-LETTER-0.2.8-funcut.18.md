@@ -20,7 +20,12 @@ shelf the spine had spent two of. The hook and the strongest lines take
 speed ramps - the one editorial move the whole spine had never spent. A
 span the shelf could not cover gets a designed drifting-gradient
 backdrop instead of a hole. Cuts snap to the music's downbeats. The
-close is the end card, not a repeated subscribe ask. And the whole thing
+close is the end card, not a repeated subscribe ask. The bed
+is played, not just placed: it falls almost away in the breath before
+the strongest reveal, pulses softly on its own measured bars in the gaps,
+and the last seconds descend to real silence. The project learns - the
+critique's journal bends the next run's cadence, card budget and hook.
+And the whole thing
 scales: a twenty-minute video now carries a graphics and accent layer in
 proportion to its runtime, where `.17` gave every video eight cards,
 three entity stats and six accents whatever its length.
@@ -83,10 +88,35 @@ counter is given back exactly when the events finish.
 (behind the phrase boundary), so cuts land on the grid the music
 actually carries.
 
-**The craft loop.** A project whose previous craft passes scored
-shotChoice under 6.5 earns the lateral-drift variety remedy in its
-revise pass - the tenth video is better than the first for a reason
-the record can name.
+**The played bed.** After the duck's envelope lands, the music stage
+plays one more move: the strongest reveal the emotion read measured gets
+a strategic dropout (the bed falls to a sixteenth of its base for the
+breath before the answer, then snaps back as it lands); the bed's own
+measured bars breathe a soft pulse (a sixth above the base for a third
+of a second, every second bar, only in the gaps the voice leaves open,
+only on a delivery the read actually raised, twelve pulses at most); and
+the last 2.5 s fade to real silence instead of a file that stopped. Each
+move is bounded by what was measured - no reveal, no dropout; no bars,
+no pulse; a bed too short, no fade.
+
+**The craft loop, widened.** The journal is now read at PLAN time, not
+only in the revise pass: a project whose last three passes scored
+`rhythm` under 6.5 cuts at a 2.6 s cadence instead of 3.0; `design`
+under 6.5 raises the card budget a third and tightens the burst cadence;
+`hook` under 6.5 forces the opening's own pattern interrupt whatever the
+shot-count lottery says; and the shotChoice remedy the `.17` cut shipped
+still lands in the revise pass. Every adaptation is named in the signal
+log with what was read and what changed - the tenth video is better
+than the first for a reason the record can name.
+
+**The author's dials.** `auto_edit` grows four parameters an agent can
+spend without reading the plan schema: `voice` (the TTS voice index a
+script-voiced run speaks), `captionStyle` (`auto` the measured default,
+`pop` the viral look on every line, `classic` the calm read), `creative`
+(`max`/`balanced`/`safe` - a quarter more or a quarter fewer interrupts,
+cards and accents) and `noExport` (the certified timeline without the
+render minutes, for iteration loops). All four are clamped: no word can
+double a layer, erase one, or fail a run.
 
 ## The intelligence layer
 
@@ -109,11 +139,11 @@ the run proceeds exactly as it always did.
 ## For agents
 
 [docs/INSTABOX.md](INSTABOX.md) is the new cold-start: machine to
-published video, every command verbatim, headless end to end. AGENTS.md
-opens with the same pointer and the three variables. The director's
-default surface grows to 110 of the 118 tools (`llm_enrich` served; the
-optional layer is deliberately NOT on the required list - a run
-finishes without it).
+published video, every command verbatim, headless end to end - now with
+the four dials above in the one-call example. AGENTS.md opens with the
+same pointer and the three variables. The director's default surface
+grows to 110 of the 118 tools (`llm_enrich` served; the optional layer
+is deliberately NOT on the required list - a run finishes without it).
 
 ## Honesty
 
@@ -125,6 +155,15 @@ with its confidence and its basis, and the guards hold every reading to
 a consumer or a named reason. The plan schema, the stage register and
 the acceptance receipt are unchanged - the creative re-tune lives
 inside the stages the register already names.
+
+Two planned moves did not make the cut, named here rather than
+smuggled: the second-bed crossfade at the story turn (the dropout gives
+the turn its energy change on one bed; a second shopped, ducked and
+crossfaded bed is the `.19` ask) and the forced-everywhere karaoke
+caption mode (the kinetic word-timed reel stays bounded to the spans
+where it is honest - covering real shots with an opaque reel is a
+defect the bound exists to stop - so `captionStyle` offers `auto`,
+`pop` and `classic` instead).
 
 Read the full plan this release was built to:
 [RELEASE-18-PLAN.md](RELEASE-18-PLAN.md).

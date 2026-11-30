@@ -1156,6 +1156,11 @@ impl ForgePane {
                 // plan stage that spends it is the one a resume skips -
                 // the brief the prior run wrote is the one this run ships.
                 monetized: source.monetized,
+                // The GUI's own button never picked a voice and never
+                // skipped a render: the headless caller's two run flags
+                // stay the headless caller's.
+                voice: None,
+                no_export: false,
             });
             let tool_cancel = Arc::new(AtomicBool::new(false));
             let job = Arc::new(AtomicU32::new(0));
@@ -1304,6 +1309,11 @@ impl ForgePane {
             // non-commercial beds - the music model's, the free shelves -
             // out of a monetized edit, and opens them to one that is not.
             monetized: auto.monetized,
+            // The GUI's own button never picked a voice and never skipped
+            // a render: the headless caller's two run flags stay the
+            // headless caller's.
+            voice: None,
+            no_export: false,
         });
         // The Director gets the edit whenever the page has a model to run
         // it: AUTO EDIT is the one-click form of Start Forge, so the

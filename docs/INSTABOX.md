@@ -95,6 +95,15 @@ And the one call that does everything — script to exported MP4, the whole
   stock, no non-commercial beds); `false` unlocks OpenVid's 937k clips and
   the MobyGratis shelf for personal/research use.
 - `copy` — `true` (default) edits a sibling copy; `false` edits in place.
+- `voice` — the TTS voice index a script-voiced run speaks with; absent
+  keeps the stock voice.
+- `captionStyle` — `auto` (default: each line's delivery decides the
+  look), `pop` (the ALL-CAPS outline viral look on every line) or
+  `classic` (the calm read end to end).
+- `creative` — `max` (~25% more pattern interrupts, cards and accents),
+  `balanced` (default) or `safe` (~25% fewer).
+- `noExport` — `true` stops at the certified timeline (no render): the
+  saved project is the deliverable, for fast iteration loops.
 - `brief` — creative intent (`goal`, `audience`, `thesis`, `curiosityGap`,
   `payoff`, `brandKit`, `constraints`, `avoid`) merged before the run.
 
@@ -118,8 +127,11 @@ six-axis craft scores; the watch gate refuses under 7.0). To look yourself:
 
 `preview_frame` returns an inline image block — a vision-capable agent can
 see the frame. Every run appends to the project's `craft-history.json`,
-and the `.18` revise pass reads it: a project the critic keeps scoring low
-on shot choice earns the variety remedy on the NEXT run automatically.
+and the `.18` spine reads it at plan time: a project the critic keeps
+scoring low on shot choice earns the variety remedy, low `rhythm` tightens
+the cut cadence to 2.6 s, low `design` densifies the card and burst
+layers, and a low `hook` forces the opening's own pattern interrupt — each
+named in the receipt's signal log, spent on the NEXT run automatically.
 
 Pull the result:
 
@@ -144,6 +156,16 @@ cover get designed gradient backdrops instead of holes; cuts snap to the
 music's downbeats; the close is the end card, not a repeated subscribe
 ask; and the mix master lands at −14 LUFS / −1 dBTP with the bed ducked
 under every spoken line.
+
+The music itself is played, not just placed: after the duck's curve lands,
+the bed falls almost away for the breath before the piece's strongest
+reveal and snaps back as the answer arrives, breathes a soft pulse on its
+own measured bars in the gaps the voice leaves open, and the last seconds
+descend to real silence instead of a file that stopped. And the project
+learns: the critique's journal is read at plan time, and the cadence, the
+card budget and the hook's interrupt all adapt to what the last passes
+scored — the tenth video is better than the first for a reason the record
+can name.
 
 ## 6. Troubleshooting
 

@@ -1,9 +1,19 @@
 # RELEASE 18 MASTER PLAN — The Creative First Draft
 
-Status: IMPLEMENTING. This document is the contract for `0.2.8-funcut.18`.
+Status: SHIPPED (P1–P5, P7–P9 complete; P6 shipped as dropout + bar
+pulse + tail fade — the second-bed crossfade is named as the `.19` ask
+in the letter's Honesty section; P10's tag lands after the merge). This
+document is the contract `0.2.8-funcut.18` was built to.
 Distilled from: full repo exploration (4 deep maps), 2026 market research, and the
 creator's 11-area demand list (script, voice, visuals, motion, editing, SFX, music,
 captions, visual intelligence, retention, finishing).
+
+Deviations from the plan, named: `captionStyle` offers `auto | pop |
+classic` rather than `karaoke` — the kinetic word-timed reel stays
+bounded to picture-less spans because covering real shots with an
+opaque reel is a defect the bound exists to stop; and P8's craft-memory
+axes are read wherever the critic wrote them (a first run has none,
+which is the honest answer).
 
 ## The honest diagnosis of `.17`
 

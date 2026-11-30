@@ -16164,8 +16164,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // painted, so the pointers are taken first - a
                             // word the delivery stressed keeps its stronger
                             // paint and never wears two.
-                            let accented: Vec<*const CaptionWord> =
-                                accents.iter().map(|word| *word as *const CaptionWord).collect();
+                            let accented: Vec<*const CaptionWord> = accents
+                                .iter()
+                                .map(|word| *word as *const CaptionWord)
+                                .collect();
                             for word in accents {
                                 let chars = word.text.chars().count();
                                 if chars == 0 || word.at + chars > group.text.chars().count() {

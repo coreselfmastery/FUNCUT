@@ -1597,6 +1597,27 @@ pub fn derive_gates_with_stages(
             voiceover_required,
         ));
     }
+    // The motion gate's own evidence, from the stage ledger the runner
+    // kept: "motion_bake answered" could not tell a graphics-rich cut
+    // from a chapters-only one, and the receipt is where the difference
+    // is meant to be readable. A stage that baked no cards says so in
+    // its evidence - the gate stays informational (required=false), the
+    // count makes it honest.
+    if let Some(stage) = stages.iter().find(|stage| stage.stage == Stage::Motion) {
+        gates.retain(|gate| gate.gate != "motion");
+        let bakes = stage
+            .calls
+            .iter()
+            .filter(|tool| tool.as_str() == "motion_bake")
+            .count();
+        let evidence = if bakes > 0 {
+            format!("the motion stage baked {bakes} card(s) onto the timeline")
+        } else {
+            "the motion stage baked no cards: the run's graphic layer is captions and picture only"
+                .to_owned()
+        };
+        gates.push(GateRecord::new("motion", GateStatus::Pass, evidence, false));
+    }
     // The picture over the words: a narration span the timeline plays
     // with no picture over it is a voiceover over a black screen - the
     // flaw the verify stage's repair stretches a neighbouring shot

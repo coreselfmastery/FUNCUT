@@ -55,7 +55,7 @@ disagree.
 | Provider | Endpoint | Default model | Free tier (honest) |
 | --- | --- | --- | --- |
 | `groq` | `https://api.groq.com/openai/v1` | `meta-llama/llama-4-scout-17b-16e-instruct` | No card needed; LPU-fast; roughly 30 req/min, limits are org-wide — [console.groq.com](https://console.groq.com/keys) shows the live numbers |
-| `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.5-flash-lite` | Free tier covers the Flash models (Pro left the free tier in April 2026) — [aistudio.google.com](https://aistudio.google.com/apikey) shows the live quotas |
+| `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-3.5-flash-lite` | Free tier covers the Flash models (Pro left the free tier in April 2026) — [aistudio.google.com](https://aistudio.google.com/apikey) shows the live quotas |
 | `zai` | `https://api.z.ai/api/paas/v4` | `glm-4v-flash` | GLM vision flash models are served free — check [z.ai/model-api](https://z.ai/model-api) for the current model id and quota |
 | `openrouter` | `https://openrouter.ai/api/v1` | `qwen/qwen2.5-vl-72b-instruct:free` | `:free` models cost nothing and rotate often — pick a vision one at [openrouter.ai/models](https://openrouter.ai/models) |
 | `custom` | any OpenAI-compatible base URL | yours | Yours to know |

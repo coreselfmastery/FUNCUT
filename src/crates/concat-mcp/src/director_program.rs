@@ -75,8 +75,11 @@ pub struct AutoEditProgramSource {
     /// server refuses absolute write paths, and the sheet is written
     /// through it.
     pub sheet: String,
-    /// The configured live stock shelf for B-roll. AUTO EDIT never imports
-    /// OpenVid's research-only dataset because it has no per-clip licence.
+    /// The configured live stock shelf for B-roll, the third shelf the
+    /// gather walks. A non-monetized run shops the local OpenVid index
+    /// first (its clips carry no per-clip licence, so the import refuses
+    /// while `monetized` stands); a monetized run goes straight from the
+    /// project's own bin to this live shelf.
     pub stock_provider: String,
     /// The script the run was handed, when the Forge page carried one: the
     /// authoritative wording the voiceover was read from. It travels to the
@@ -4329,7 +4332,12 @@ fn comp_for_entity(entity: &Entity) -> Option<(&'static str, String)> {
             "MONEY" | "PERCENT" | "PER" => "funcut.ticker.count",
             "CARDINAL" | "QUANTITY" => "funcut.chart.bars",
             "DATE" | "TIME" => "funcut.timeline.horizontal",
-            "ORG" | "PERSON" | "GPE" | "LOC" | "FAC" => "funcut.lower-third.minimal",
+            // A place the narration names is a place on a map: the pin
+            // route draws the location as geography rather than a strip
+            // of text, and its refusal walks down to the lower third the
+            // same kind always earned before the map existed.
+            "GPE" | "LOC" => "funcut.map.pin-route",
+            "ORG" | "PERSON" | "FAC" => "funcut.lower-third.minimal",
             _ => return None,
         },
     };
@@ -4462,6 +4470,9 @@ fn entity_graphics(log: &[Value], takes: &[TakePaths]) -> Vec<Entity> {
 
 /// setup line earns nothing - the restraint rule the director enforces,
 /// because motion on every beat is what makes an edit read as a template.
+/// The one exception sits inside the fall-through arm: a setup line the
+/// delivery itself raised announces the subject, and the plainest lower
+/// third names it without covering the picture.
 ///
 /// The act is the primary key (a payoff wants a call to action, a reveal
 /// wants a sting), and the emotion only breaks the tie within an act, so
@@ -4493,7 +4504,14 @@ fn comp_for_line(line: &EmotionLine) -> Option<&'static str> {
         },
         // A setup or a body line carries no card: the spine is the
         // narration, and the beats that earn a graphic are the ones that
-        // turn the piece.
+        // turn the piece. The one exception is a line the delivery itself
+        // raised: a setup said at three-fifths intensity is the take
+        // announcing its subject, and the plainest lower third names it
+        // without interrupting the picture - a full card would be the
+        // template smell the restraint rule exists to stop, and a calm
+        // informational reel whose every line reads under the bar keeps
+        // its chapters and its entities as its whole graphic layer.
+        _ if line.intensity >= 0.6 => "funcut.lower-third.minimal",
         _ => return None,
     })
 }
@@ -4600,10 +4618,15 @@ fn alternate_card(preset: &str) -> Option<&'static str> {
         "funcut.chart.bars" => "funcut.chart.progress",
         "funcut.chart.line" => "funcut.chart.bars",
         "funcut.timeline.horizontal" => "funcut.chart.bars",
-        // The CTA falls back to the wordmark; the kinetic caption falls
-        // back to the lower third that shows words over footage.
-        "funcut.cta.subscribe" => "funcut.sting.wordmark",
+        // The CTA falls back inside its own family first - the end card
+        // is the subscribe ask's closing shape - then to the wordmark;
+        // the kinetic caption falls back to the lower third that shows
+        // words over footage; a refused map walks to the lower third a
+        // place always earned before the map existed.
+        "funcut.cta.subscribe" => "funcut.cta.endcard",
+        "funcut.cta.endcard" => "funcut.sting.wordmark",
         "funcut.caption.kinetic" => "funcut.lower-third.glass",
+        "funcut.map.pin-route" => "funcut.lower-third.minimal",
         _ => return None,
     })
 }
@@ -4613,8 +4636,11 @@ fn alternate_card(preset: &str) -> Option<&'static str> {
 /// it through the timeline), the preset, and the words the card sets.
 ///
 /// The density floor is the plan schema's own: at most one card per
-/// section and at most one per fifteen seconds, strongest line first. Two
-/// cards in the same three seconds is a slideshow, not an edit.
+/// section and at most one per fifteen seconds within a band, strongest
+/// line first. Two cards in the same three seconds is a slideshow, not an
+/// edit - but a lower third under a chapter chip is a layered look, not a
+/// pile, so the floor is measured per band: the full fifteen seconds
+/// inside one band, a third of it across two.
 fn motion_specs(
     log: &[Value],
     lines: &[EmotionLine],
@@ -4632,6 +4658,9 @@ fn motion_specs(
     captions_placed: bool,
 ) -> Vec<MotionSpec> {
     const SPACING: f64 = 15.0;
+    /// The spacing owed across bands: a low strip and a centre card share
+    /// no pixels, so they owe a third of the same-band floor.
+    const CROSS_BAND_SPACING: f64 = 5.0;
     const MOST: usize = 8;
     let mut ranked: Vec<(f64, MotionSpec)> = lines
         .iter()
@@ -4914,15 +4943,37 @@ fn motion_specs(
             break;
         }
         let at = timeline_of(&spec);
-        let crowded = kept
-            .iter()
-            .any(|other| (timeline_of(other) - at).abs() < SPACING);
+        let low = low_band(spec.preset);
+        let crowded = kept.iter().any(|other| {
+            let spacing = if low_band(other.preset) == low {
+                SPACING
+            } else {
+                CROSS_BAND_SPACING
+            };
+            (timeline_of(other) - at).abs() < spacing
+        });
         if !crowded {
             kept.push(spec);
         }
     }
     kept.sort_by(|left, right| left.at.total_cmp(&right.at));
     kept
+}
+
+/// Whether a preset's card sits in the low strip of the frame rather
+/// than its centre: lower thirds and their ticker and chip cousins hold
+/// the bottom, while chapters, stings, quotes, stats and charts own the
+/// middle. The spacing floor is measured per band - two low strips still
+/// owe each other the full fifteen seconds, a low strip and a centre
+/// card share no pixels and owe a third of it.
+fn low_band(preset: &str) -> bool {
+    matches!(
+        preset,
+        "funcut.lower-third.glass"
+            | "funcut.lower-third.minimal"
+            | "funcut.ticker.count"
+            | "funcut.chapter.chip"
+    )
 }
 
 /// The preset library's id, first text slot, all slot labels, and duration.
@@ -13604,12 +13655,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
         .warn()
         .into(),
     );
-    // 6c. The picture: the narration's own gaps, filled from the live
-    //     Pexels/Pixabay shelves. The selected provider's licence travels
-    //     with every search hit and import reply; the research-only OpenVid
-    //     index is never used by AUTO EDIT. A missing key or empty shelf is
-    //     a named warning and leaves that gap unfilled, not an unlicensed
-    //     clip silently added to a project.
+    // 6c. The picture: the narration's own gaps, filled from three shelves
+    //     in order - the project's own bin, the local OpenVid index (a
+    //     non-monetized run only; its import refuses while `monetized`
+    //     stands), then the live Pexels/Pixabay shelf the caller named.
+    //     The selected provider's licence travels with every search hit
+    //     and import reply. A missing key or empty shelf is a named
+    //     warning and leaves that gap unfilled, not an unlicensed clip
+    //     silently added to a project.
     //
     //     Each gap's cut-in is the transition the emotion at that moment
     //     asks for - a burst for surprise, a soft dissolve for sadness -
@@ -18119,11 +18172,27 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // knows.
                         let read = emotion_lines(log, &sfx_emotion);
                         if !read.is_empty() {
+                            let measured = found.clone();
                             found.retain(|(take, time, _, _)| {
                                 emotion_at(&read, take, *time).is_some_and(|line| {
                                     line.emotion != "neutral" && line.intensity >= 0.5
                                 })
                             });
+                            // A read whose every line is calm informational
+                            // retires every peak the ear measured, and a cut
+                            // with no accent at all reads flat where the
+                            // delivery still stressed its words: the mood
+                            // gate is a preference - accents land where the
+                            // read feels - not a veto. When it would leave
+                            // nothing to place, the two strongest measured
+                            // peaks stand as measured, still subject to the
+                            // voice-quality and room retires below.
+                            if found.is_empty() && !measured.is_empty() {
+                                found = measured;
+                                found.sort_by(|left, right| right.2.total_cmp(&left.2));
+                                found.truncate(2);
+                                found.sort_by(|left, right| left.1.total_cmp(&right.1));
+                            }
                         }
                         // The register the peak's own line sits in: a peak
                         // on a line the delivery lifted over the take's own

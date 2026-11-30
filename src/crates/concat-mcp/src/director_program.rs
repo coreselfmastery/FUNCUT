@@ -2494,10 +2494,6 @@ fn surveyed_silences(log: &[Value], take: &str) -> Vec<(f64, f64)> {
 /// voice's own moments: a scene cut the camera made is the first bound
 /// the snap spends, and a slot that starts inside a long silence is
 /// held to the silence's end.
-fn coverage_slots(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
-    coverage_slots_at_cadence(log, takes, 3.0)
-}
-
 /// The coverage tiling at a cadence the caller named: 3.0 s measured,
 /// 2.6 s when the craft memory said the reel cuts slack. The bounds
 /// still land on the voice's own measured moments - a tighter cadence
@@ -31258,7 +31254,7 @@ mod tests {
             json!({ "path": aroll, "output": scenes.to_string() }),
             json!({ "path": take, "output": silences.to_string() }),
         ];
-        let slots = coverage_slots(&log, &takes);
+        let slots = coverage_slots_at_cadence(&log, &takes, 3.0);
         let bounds = slots
             .iter()
             .map(|slot| (slot.from, slot.to))
@@ -31360,7 +31356,7 @@ mod tests {
             json!({ "path": take, "output": transcript.to_string() }),
             wait,
         ];
-        let slots = coverage_slots(&log, &takes);
+        let slots = coverage_slots_at_cadence(&log, &takes, 3.0);
         assert!(slots.len() >= 2, "a seven-second take tiles into shots");
         assert!(
             (slots[0].to - 3.2).abs() < 0.02,

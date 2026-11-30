@@ -4908,13 +4908,13 @@ fn motion_specs(
     // law exactly as it shipped.
     density: f64,
 ) -> Vec<MotionSpec> {
-    /// The spacing owed within one band. The plan schema's own floor was
-    /// fifteen seconds; the 18 re-tune holds a card every nine, because a
-    /// faceless first draft earns its picture from its graphics and the
-    /// critique's `design` axis was the one the `.17` receipts kept
-    /// scoring lowest on exactly this scarcity. The density dial can
-    /// pull the floor down to 5.5 s - never further, because past that
-    /// the layer stops being punctuated and starts wallpapering.
+    // The spacing owed within one band. The plan schema's own floor was
+    // fifteen seconds; the 18 re-tune holds a card every nine, because a
+    // faceless first draft earns its picture from its graphics and the
+    // critique's `design` axis was the one the `.17` receipts kept
+    // scoring lowest on exactly this scarcity. The density dial can
+    // pull the floor down to 5.5 s - never further, because past that
+    // the layer stops being punctuated and starts wallpapering.
     let spacing_floor = (9.0 / density.clamp(0.6, 1.6)).max(5.5);
     /// The spacing owed across bands: a low strip and a centre card share
     /// no pixels, so they owe a third of the same-band floor.
@@ -19710,8 +19710,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // ceiling holds either way - the budget never
                             // becomes wallpaper by decree.
                             .map(|runtime| {
-                                ((6.0 + (runtime / 45.0)) * sfx_gain) as usize
-                                    .clamp(6, 14)
+                                (((6.0 + (runtime / 45.0)) * sfx_gain) as usize).clamp(6, 14)
                             })
                             .unwrap_or(6);
                         found.sort_by(|left, right| right.2.total_cmp(&left.2));

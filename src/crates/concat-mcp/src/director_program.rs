@@ -9586,11 +9586,7 @@ fn visual_change_gaps(view: &Value) -> (f64, f64, f64) {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|clip| {
-            Some(
-                clip["start"].as_f64()? + clip["duration"].as_f64().unwrap_or(0.0),
-            )
-        })
+        .filter_map(|clip| Some(clip["start"].as_f64()? + clip["duration"].as_f64().unwrap_or(0.0)))
         .fold(0.0_f64, f64::max);
     let mut events: Vec<f64> = view["timeline"]["clips"]
         .as_array()
@@ -11624,8 +11620,17 @@ fn word_class_number(word: &str) -> bool {
     }
     matches!(
         trimmed.to_ascii_lowercase().as_str(),
-        "million" | "billion" | "trillion" | "thousand" | "percent" | "percents" | "percent."
-            | "percent," | "%" | "millions" | "billions"
+        "million"
+            | "billion"
+            | "trillion"
+            | "thousand"
+            | "percent"
+            | "percents"
+            | "percent."
+            | "percent,"
+            | "%"
+            | "millions"
+            | "billions"
     )
 }
 
@@ -16204,10 +16209,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             for word in &group.words {
                                 // A word the delivery already accented keeps
                                 // its own stronger paint.
-                                if accents
-                                    .iter()
-                                    .any(|accent| std::ptr::eq(*accent, word))
-                                {
+                                if accents.iter().any(|accent| std::ptr::eq(*accent, word)) {
                                     continue;
                                 }
                                 let bare = word
@@ -20644,10 +20646,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // makes - taken here rather than saving
                             // twice over the same project.
                             phase = 2;
-                            return Some(call(
-                                "project_save",
-                                json!({ "path": deliver_project }),
-                            ));
+                            return Some(call("project_save", json!({ "path": deliver_project })));
                         }
                         let (width, height) = frame_dimensions(latest_view(log));
                         let cover = std::path::Path::new(&deliver_export)
@@ -20686,10 +20685,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         pack_master_aspect = latest_view(log).map(aspect_of);
                         if pack_index >= deliver_aspects.len() {
                             phase = 3;
-                            return Some(call(
-                                "timeline_read",
-                                json!({ "path": deliver_project }),
-                            ));
+                            return Some(call("timeline_read", json!({ "path": deliver_project })));
                         }
                         phase = 10;
                         continue;
@@ -20861,10 +20857,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // the read-back the stage's last ask, exactly as
                         // it does on a run that never packed.
                         phase = 2;
-                        return Some(call(
-                            "project_open",
-                            json!({ "path": deliver_project }),
-                        ));
+                        return Some(call("project_open", json!({ "path": deliver_project })));
                     }
                     return None;
                 }
@@ -33504,18 +33497,7 @@ mod tests {
                 { "start": 40.0, "end": 43.0, "kind": "map", "query": "harbor aerial" }
             ] }
         }));
-        let specs = motion_specs(
-            &[],
-            &[line],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            false,
-            &director,
-        );
+        let specs = motion_specs(&[], &[line], &[], &[], &[], &[], &[], &[], false, &director);
         assert_eq!(specs.len(), 2, "the named line and the bare span both ship");
         let named = specs
             .iter()
@@ -33545,9 +33527,7 @@ mod tests {
             false,
             &crate::creative::DirectorNotes::default(),
         );
-        assert!(without
-            .iter()
-            .all(|spec| spec.earned_by != "director"));
+        assert!(without.iter().all(|spec| spec.earned_by != "director"));
     }
 
     /// The helper the no-director arm above needs: the same line, fresh,
@@ -33692,7 +33672,11 @@ mod tests {
             "the words the run knows parse, the rest drop"
         );
         let notes = director_notes_of(project.to_str().unwrap());
-        assert_eq!(notes.treatments.len(), 1, "the second row is a second telling of the first");
+        assert_eq!(
+            notes.treatments.len(),
+            1,
+            "the second row is a second telling of the first"
+        );
     }
 
     /// The platform pack ships one companion per aspect beside the
@@ -33710,11 +33694,8 @@ mod tests {
         std::fs::create_dir_all(project_path.join("media")).expect("the media folder");
         std::fs::write(project_path.join("media/take.wav"), "bytes").expect("the take");
         // The export folder is the one thing the copy skips.
-        std::fs::write(
-            project_path.join("auto-edit/auto-edit.mp4"),
-            "the master",
-        )
-        .expect("the master");
+        std::fs::write(project_path.join("auto-edit/auto-edit.mp4"), "the master")
+            .expect("the master");
         std::fs::write(
             project_path.join("creative-brief.json"),
             serde_json::to_string_pretty(&serde_json::json!({
@@ -33838,8 +33819,9 @@ mod tests {
         assert!(companion.is_dir(), "the companion project exists");
         assert!(companion.join("concat.json").is_file());
         assert!(companion.join("media/take.wav").is_file());
-        assert!(!companion.join("auto-edit").exists(), "the master's export is not copied");
+        assert!(
+            !companion.join("auto-edit").exists(),
+            "the master's export is not copied"
+        );
     }
-
-
 }

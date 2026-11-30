@@ -35,7 +35,11 @@ concat --version && concat --smoke
 needs at its own preflight); `--all-models` takes the whole 51-model shelf
 (~5 GB). A 20 GiB `/data` disk holds the install, the models and several
 projects comfortably; keep projects under `/data` (the persistent disk),
-not `/tmp` (RAM tmpfs).
+not `/tmp` (RAM tmpfs). One Python pair the plan's own analysis wants:
+
+```sh
+pip install --break-system-packages librosa soundfile   # the beats/beats-grid analysis
+```
 
 ## 2. Optional: arm the intelligence layer
 

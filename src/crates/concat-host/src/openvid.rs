@@ -762,7 +762,7 @@ impl Library {
                 .get()
                 .and_then(|db| db.lock().ok())
                 .ok_or_else(|| "the OpenVid index is busy".to_owned())?;
-            search_under(query, relaxed, &censused, &held)?
+            Self::search_under(query, relaxed, &censused, &held)?
         };
         match found {
             Some(found) => Ok(found),

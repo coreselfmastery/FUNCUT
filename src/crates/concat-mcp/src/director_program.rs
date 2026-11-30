@@ -15129,11 +15129,34 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         }
                         GatherPhase::ReadFetch => {
                             let hit = fetch_queue.remove(0);
-                            let path = log
-                                .last()
-                                .and_then(|reply| reply["path"].as_str())
-                                .map(str::to_owned)
-                                .filter(|path| !path.trim().is_empty());
+                            // The fetched file's path, from whichever shelf
+                            // fetched it: the licensed shelf answers one
+                            // object with its own `path`, while the open
+                            // library answers the clip's own row - a bare
+                            // array or a `clips` array - whose place on the
+                            // machine is its `localPath`. A reply that
+                            // carries none of the three is a fetch that
+                            // never landed, and the candidate is stepped
+                            // over, never guessed for.
+                            let path = log.last().and_then(|reply| {
+                                reply["path"]
+                                    .as_str()
+                                    .or_else(|| reply["localPath"].as_str())
+                                    .or_else(|| {
+                                        reply["clips"]
+                                            .as_array()
+                                            .and_then(|clips| clips.first())
+                                            .and_then(|clip| clip["localPath"].as_str())
+                                    })
+                                    .or_else(|| {
+                                        reply
+                                            .as_array()
+                                            .and_then(|clips| clips.first())
+                                            .and_then(|clip| clip["localPath"].as_str())
+                                    })
+                            })
+                            .map(str::to_owned)
+                            .filter(|path| !path.trim().is_empty());
                             if let Some(path) = path {
                                 // The hit's id, either word a shelf
                                 // spells it in: the licensed shelf's own
@@ -16984,7 +17007,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     //   earns it everywhere, "classic"
                                     //   nowhere.
                                     "color": "#ffffff",
-                                    "textCase": if !forced_calm && (forced_pop || portrait || at < 3.0 || intensity >= 0.7) { "Upper" } else { "Original" },
+                                    // The case the engine's own wire reads: TextCase's variants
+                                    // rename to camelCase, so the words it wants are "upper"
+                                    // and "original" - the capitalised spellings the
+                                    // schema's own docs show were refused by the command's
+                                    // door, and every static caption with them.
+                                    "textCase": if !forced_calm && (forced_pop || portrait || at < 3.0 || intensity >= 0.7) { "upper" } else { "original" },
                                     "strokeWidth": if !forced_calm && (forced_pop || portrait || at < 3.0 || intensity >= 0.65) { 0.0032 } else { 0.0 },
                                     "strokeColor": "#000000",
                                     "shadow": !forced_calm && (forced_pop || portrait || at < 3.0 || intensity >= 0.65),

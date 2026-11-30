@@ -1218,7 +1218,7 @@ pub fn catalogue() -> Vec<Tool> {
         Tool {
             name: "llm_enrich",
             title: "The optional intelligence layer",
-            description: "Ask the configured OpenAI-compatible endpoint (FUNCUT_LLM_BASE_URL/API_KEY/MODEL) for a stronger hook, the curiosity gap, per-line graphic treatments and pattern breaks; ok:false when unarmed - it never blocks a run.",
+            description: "Ask the configured LLM endpoint (FUNCUT_LLM_BASE_URL/API_KEY/MODEL) for a stronger hook, the curiosity gap, per-line graphic treatments and pattern breaks; ok:false when unarmed, never blocking a run.",
             read_only: true,
             destructive: false,
             idempotent: false,

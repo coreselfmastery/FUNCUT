@@ -721,6 +721,15 @@ impl Library {
     /// someone exhausted at a desk at night. BM25 rank still puts exact
     /// matches first, so relaxing only ever adds candidates - the agent
     /// still looks at them with `stock_contact_sheet` before choosing.
+    ///
+    /// The retry is made only after the attempt's lock has been let go -
+    /// by the scope below, not by this function's own frame - because
+    /// std's Mutex does not re-enter: until 30 November 2026 the retry
+    /// recursed while the first attempt still held the index, so the
+    /// first caption search whose exact terms matched nothing waited
+    /// forever on a lock its own caller owned, and took the API server,
+    /// the window's publish and the whole run with it. That was the
+    /// gather-stage deadlock both GUI AUTO EDIT runs froze on.
     fn search_attempt(&self, query: &Query, relaxed: bool) -> Result<Found, String> {
         self.open_index()?;
 
@@ -741,12 +750,37 @@ impl Library {
             .orientation
             .map_or_else(Vec::new, |shape| self.censused(shape));
 
-        let held = self
-            .db
-            .get()
-            .and_then(|db| db.lock().ok())
-            .ok_or_else(|| "the OpenVid index is busy".to_owned())?;
-        let index = &*held;
+        // The attempt's queries run under the lock in their own scope, so
+        // the lock is released before the relaxed retry below can ask for
+        // it again - the discipline `censused` already keeps, and the
+        // retry broke until the 30 November 2026 fix. `None` from the
+        // scope is not an empty answer; it is the ask for one relaxed
+        // pass, granted only out here where the lock is free.
+        let found = {
+            let held = self
+                .db
+                .get()
+                .and_then(|db| db.lock().ok())
+                .ok_or_else(|| "the OpenVid index is busy".to_owned())?;
+            Self::search_under(query, relaxed, &censused, &held)?
+        };
+        match found {
+            Some(found) => Ok(found),
+            None => self.search_attempt(query, true),
+        }
+    }
+
+    /// One attempt's count and page, run while the caller holds the index.
+    /// `Ok(None)` is not an empty answer - it is the ask for one relaxed
+    /// retry, which only [`Library::search_attempt`] can grant, because
+    /// only it stands where the lock has been let go.
+    fn search_under(
+        query: &Query,
+        relaxed: bool,
+        censused: &[i64],
+        held: &std::sync::MutexGuard<'_, Index>,
+    ) -> Result<Option<Found>, String> {
+        let index: &Index = held;
         let db = &index.db;
 
         let words = query
@@ -791,7 +825,7 @@ impl Library {
         where_parts.extend(filter_parts);
         binds.extend(filter_binds);
         if let Some(orientation) = query.orientation {
-            let (predicate, shelf_binds) = orientation_predicate(orientation, &censused);
+            let (predicate, shelf_binds) = orientation_predicate(orientation, censused);
             where_parts.push(predicate);
             binds.extend(shelf_binds);
         }
@@ -813,11 +847,12 @@ impl Library {
             .map_err(|error| format!("the OpenVid index would not search: {error}"))?
             as u64;
 
-        // Nothing matched the exact phrasing. One relaxed pass, never two:
-        // with OR terms and concept expansions, BM25 still orders the
-        // page so the closest captions come first.
+        // Nothing matched the exact phrasing, and one relaxed pass is the
+        // caller's to ask for - with the lock let go first, which only the
+        // caller can do. With OR terms and concept expansions, BM25 still
+        // orders the page so the closest captions come first.
         if total == 0 && !relaxed && words.is_some() {
-            return self.search_attempt(query, true);
+            return Ok(None);
         }
 
         let order = match (query.sort, words.is_some()) {
@@ -851,7 +886,7 @@ impl Library {
             .map_err(|error| format!("the OpenVid index would not search: {error}"))?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| format!("the OpenVid index would not search: {error}"))?;
-        Ok(Found { clips, total })
+        Ok(Some(Found { clips, total }))
     }
 
     /// One clip by id, with its frame size if it is already measured.
@@ -1911,6 +1946,82 @@ mod tests {
             "the retry stays a small FTS expression"
         );
         assert_eq!(fts_relaxed("a the"), "");
+    }
+
+    /// A caption search whose exact terms match nothing must answer with
+    /// an honest empty page, not wait forever: until 30 November 2026 the
+    /// relaxed retry re-entered `search_attempt` while the first attempt
+    /// still held the index mutex, so the first zero-hit text search
+    /// parked itself on a lock its own caller owned - the gather-stage
+    /// freeze both GUI AUTO EDIT runs hit, reproduced twice, which the
+    /// 30 November analysis first blamed on the sandbox kernel. This test
+    /// is the reproduction with the network taken out: a mini index whose
+    /// two captions cannot match, the search on its own thread under a
+    /// deadline, and a regression that fails the suite as a timeout
+    /// rather than freezing it.
+    #[test]
+    fn a_search_that_matches_nothing_answers_instead_of_waiting() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let folder = std::env::temp_dir().join(format!(
+            "concat-openvid-retry-{}-{stamp}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+        let dirs = AppDirs {
+            config: folder.clone(),
+            data: folder.clone(),
+        };
+        std::fs::create_dir_all(dir(&dirs)).expect("the scratch folder");
+        let mini = Connection::open(index_path(&dirs)).expect("the mini index opens");
+        mini.execute_batch(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB);
+             INSERT INTO meta VALUES ('version', x'31');
+             INSERT INTO meta VALUES ('captions-dict', x'');
+             CREATE TABLE clips (
+                 id INTEGER PRIMARY KEY, path TEXT, caption BLOB, aesthetic REAL,
+                 motion REAL, temporal REAL, camera TEXT, fps REAL, seconds REAL,
+                 size INTEGER, file INTEGER, source INTEGER, pos INTEGER);
+             CREATE VIRTUAL TABLE clips_fts USING fts5(caption);
+             INSERT INTO clips (id, path, caption, aesthetic, motion, temporal,
+                                camera, fps, seconds, size, file, source, pos)
+                 VALUES (1, 'ocean_000.mp4', x'00', 4.0, 1.0, 0.9, 'static',
+                         24.0, 5.0, 100000, 1, 3, 0),
+                        (2, 'city_000.mp4', x'00', 4.0, 1.0, 0.9, 'static',
+                         24.0, 5.0, 100000, 1, 3, 0);
+             INSERT INTO clips_fts (rowid, caption)
+                 VALUES (1, 'ocean waves at sunset'), (2, 'city street at night');",
+        )
+        .expect("the mini index is built");
+        drop(mini);
+
+        let library = Library {
+            dirs,
+            db: OnceLock::new(),
+            progress: AtomicU32::new(0),
+            running: AtomicBool::new(false),
+        };
+
+        // The no-match search, off the test's own thread and under a
+        // deadline: the deadlock, were it back, parks this worker on the
+        // index mutex and never answers.
+        let (answered, waiting) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let found = library.search(&Query {
+                text: Some("qqzzxv blorpt".to_owned()),
+                limit: 5,
+                ..Query::default()
+            });
+            let _ = answered.send(found);
+        });
+        let found = waiting
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the search answers rather than waiting on its own lock")
+            .expect("the search runs");
+        assert_eq!(found.total, 0, "nothing matched, honestly said");
+        assert!(found.clips.is_empty(), "no page for no matches");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// A `tkhd` box, version 0, with the width and height given. The

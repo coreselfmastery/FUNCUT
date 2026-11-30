@@ -1,5 +1,18 @@
 # The OpenVid search deadlock in a GUI auto edit — evidence (30 November 2026)
 
+> **Resolution (30 November 2026, later the same day): the kernel was
+> innocent.** The owner the thread picture could not find was the `concat
+> api` thread's own outer `search_attempt` frame — the relaxed retry at the
+> old line 820 recursed while the first attempt's `held` guard was still
+> alive, so the thread waited on a lock held by its own caller, one stack
+> frame up, where a guard is a local and no backtrace frame names it. The
+> mutex word reading `2` (locked, waiters) was exactly that: the outer
+> frame the owner, the GUI thread and the inner retry the waiters. Fixed
+> by scoping the attempt's lock so it is released before the retry, with a
+> regression test that reproduces the freeze with the network taken out.
+> The sections below are the investigation as it stood, kept as the record
+> of how the wrong conclusion was narrowed to the right one.
+
 Recorded from the InstaBox sandbox `funcut-17`, FUNCUT `0.2.8-funcut.17`
 (build `988305565ad0`), during the first real GUI AUTO EDIT run against a
 freshly prepared OpenVid index. Reproduced **twice in a row**, identically.
@@ -28,6 +41,10 @@ which rules the census out as the trigger.
 - A **`concat api` server thread**: `Api::openvid_search →
   Library::search_attempt → Mutex::lock_contended` — waiting on the same
   mutex (both waiters on futex `0x…d96868`; run 1: `0x556fab78c868`).
+  *(Correction, later the same day: the backtrace shows **two stacked
+  `search_attempt` frames** — the inner retry waiting on the lock the
+  outer frame still held. That is the owner the census of live frames
+  could not find: a guard is a stack local, not a frame.)*
 - The **runner thread**: `openvid_rank_for_slot → backend::Window::call →
   Client::exchange → recv` — waiting for the server's reply, which the
   stuck api thread never sends.
@@ -66,10 +83,26 @@ anything.
   sample) SELECT DISTINCT source, 'horizontal', 8, 8 FROM clips`) does
   **not** prevent the freeze; it only skips the census.
 
-## What a fix needs
+## The fix (30 November 2026, later the same day)
 
-The owner of the index `Mutex<Index>` at the moment of the freeze: a core
-dump with full debug symbols, or a lock-holder audit of every path that
-takes `self.db`'s lock while the window's publish loop can be inside
-`Library::rows`. Until then: a GUI run that freezes at the gather with the
-OpenVid page's row count stuck is this bug, not a slow network.
+The trigger: the first caption search whose **exact** terms match
+nothing. `search_attempt`'s relaxed retry — the recursive
+`return self.search_attempt(query, true)` at the old line 820 — ran
+while the first attempt's `held` guard was still alive, and std's
+`Mutex` does not re-enter. Both GUI runs froze at the gather's first
+B-roll search because that first query matched zero clips on its exact
+terms; the headless run survived because its queries happened to match
+on the first attempt.
+
+The change: the attempt's count and page queries now run in
+`search_under`, called inside a scope that takes the index lock and
+releases it when the scope ends; `Ok(None)` is the ask for one relaxed
+pass, granted only in `search_attempt` where the lock is free. The
+regression test (`a_search_that_matches_nothing_answers_instead_of_waiting`)
+builds a two-clip mini index, searches for words that cannot match,
+and answers under a deadline — the freeze, were it back, fails the
+suite as a timeout instead of hanging it. A workspace-wide sweep the
+same day found no other reentrancy of this class: `magick.rs` keeps the
+same discipline with an explicit `drop(held)` (line 478), and every
+other lock site in the app's own crates either releases before calling
+a same-lock method or never nests.

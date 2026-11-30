@@ -597,6 +597,27 @@ impl Api {
             .collect();
     }
 
+    /// Widens the roots writes are confined to: the union of what they
+    /// already are and `extra`, each canonicalized where it exists. A
+    /// process that shares one API across many callers - the headless
+    /// session and every lane its runs fan - cannot hand each caller
+    /// its own confinement, so a caller that names a project outside
+    /// the standing roots widens them for the process, the way the
+    /// CLI's auto edit always has for its own one API.
+    pub fn add_write_roots(&mut self, extra: Vec<PathBuf>) {
+        if extra.is_empty() {
+            return;
+        }
+        let mut roots = self.roots.clone();
+        for root in extra {
+            let root = root.canonicalize().unwrap_or(root);
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+        self.roots = roots;
+    }
+
     /// The roots writes are confined to; empty when they are not.
     pub fn roots(&self) -> &[PathBuf] {
         &self.roots

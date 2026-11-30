@@ -20,10 +20,19 @@
 //!   home (or `CONCAT_MCP_ROOTS`). Nothing to start first, and nothing
 //!   shared with a window: a project open in the window can be opened here
 //!   too, which is why the window's server is preferred when it is there.
+//! - [`SharedHeadless`]: the same one API for every headless caller of
+//!   this process - the session's own backend and every lane a run's fan
+//!   opens - behind one mutex. Until 30 November 2026 each headless lane
+//!   minted an `Api` of its own, and the one run's job register was as
+//!   many registers as there were lanes: a transcribe a lane booked was
+//!   invisible to the session's own caller, and the export's words
+//!   verify died on words transcribed minutes before. The window never
+//!   had the problem - every connection it takes is a caller of ONE
+//!   server - and this is that shape, for a process.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use concat_api::{Api, ApiError, AppDirs, Request, Response, Stopper};
@@ -95,13 +104,13 @@ impl Mode {
 /// log.
 pub fn open(mode: Mode) -> Result<Box<dyn Backend>, String> {
     match mode {
-        Mode::Headless => Ok(Box::new(Headless::start()?)),
+        Mode::Headless => Ok(Box::new(SharedHeadless::the_process_api()?)),
         Mode::Window => Ok(Box::new(Window::find()?)),
         Mode::Auto => match Window::find() {
             Ok(window) => Ok(Box::new(window)),
             Err(why) => {
                 eprintln!("concat mcp: working headless: {why}");
-                Ok(Box::new(Headless::start()?))
+                Ok(Box::new(SharedHeadless::the_process_api()?))
             }
         },
     }
@@ -112,9 +121,12 @@ pub fn open(mode: Mode) -> Result<Box<dyn Backend>, String> {
 /// already gave. A command that names its project anywhere on the disk -
 /// the CLI's auto edit - needs the project's folder and its parent among
 /// the roots, or the run it drives is refused at its first write after
-/// paying for everything before it.
+/// paying for everything before it. The one API is widened, not replaced:
+/// the session and every lane still share it.
 pub fn open_headless_under(extra_roots: Vec<PathBuf>) -> Result<Box<dyn Backend>, String> {
-    Ok(Box::new(Headless::start_under(extra_roots)?))
+    let shared = SharedHeadless::the_process_api()?;
+    shared.write_under(extra_roots);
+    Ok(Box::new(shared))
 }
 
 /// Where the window's server is, and its token: the environment's if it
@@ -355,6 +367,152 @@ impl Backend for Headless {
     }
 }
 
+/// The one headless API of this process, shared by every headless
+/// caller of it.
+///
+/// `Api` is not `Sync`, and until 30 November 2026 every headless lane
+/// of an AUTO EDIT solved that the cheap way - a fresh [`Api`] of its
+/// own - which split the one run's job register across as many
+/// registers as there were lanes: the transcribe stage booked its job
+/// in a lane's private register, the export's words verify asked the
+/// session's own API for that transcript and was told no transcribe
+/// job ever ran, and the first real finance AUTO EDIT died at its last
+/// gate over words it had transcribed minutes before. The window's
+/// server never had the problem - every connection it takes is a
+/// caller of ONE API on one thread - and this is the same shape for a
+/// headless process: one `Api`, behind one mutex, every caller holding
+/// a cheap handle to it.
+///
+/// The mutex is held for the length of one dispatch, exactly as long
+/// as the window's server holds its one API thread on one dispatch:
+/// the long work is jobs, booked and returned at once, and the waiting
+/// happens in polls, so the callers of one run interleave the way the
+/// window's connections do.
+pub struct SharedHeadless {
+    inner: Arc<Shared>,
+}
+
+/// What every [`SharedHeadless`] handle holds a piece of.
+struct Shared {
+    /// The one API, on whichever thread first locked it.
+    api: Arc<Mutex<Api>>,
+    /// What stops the API's jobs, from any handle.
+    stopper: Stopper,
+    /// Where the API allows writes, kept beside it so `roots` and
+    /// `describe` answer without a lock on the API itself.
+    roots: Mutex<Vec<PathBuf>>,
+}
+
+impl Clone for SharedHeadless {
+    fn clone(&self) -> Self {
+        SharedHeadless {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+}
+
+impl SharedHeadless {
+    /// The shared backend over an API the caller made - the process's
+    /// own on its first headless open, a test's over a scratch folder.
+    pub fn over(api: Api) -> SharedHeadless {
+        let stopper = api.stopper();
+        let roots = Mutex::new(api.roots().to_vec());
+        SharedHeadless {
+            inner: Arc::new(Shared {
+                api: Arc::new(Mutex::new(api)),
+                stopper,
+                roots,
+            }),
+        }
+    }
+
+    /// The process's own one headless API, made on the first headless
+    /// open and kept for the process's life: the session's backend and
+    /// every lane a fan opens are handles to this one.
+    fn the_process_api() -> Result<SharedHeadless, String> {
+        static THE_ONE: OnceLock<Result<SharedHeadless, String>> = OnceLock::new();
+        THE_ONE
+            .get_or_init(|| {
+                let mut api = Api::new(Arc::new(|_| {}))?;
+                // The same setup a private headless session had: the
+                // capability, the warm index, the confinement - in that
+                // order, for the same reasons [`Headless::finish_with`]
+                // does them.
+                api.add_capability("mcp");
+                api.warm_openvid();
+                if api.roots().is_empty() {
+                    api.restrict_writes_to(session_roots());
+                }
+                Ok(SharedHeadless::over(api))
+            })
+            .clone()
+    }
+
+    /// Widens where the one API writes - the union of the standing
+    /// roots and `extra` - for every caller of the process. The CLI's
+    /// auto edit names its project this way; the lanes its run opens
+    /// inherit the widening with the sharing.
+    fn write_under(&self, extra_roots: Vec<PathBuf>) {
+        if extra_roots.is_empty() {
+            return;
+        }
+        let Ok(mut api) = self.inner.api.lock() else {
+            return;
+        };
+        api.add_write_roots(extra_roots);
+        let roots = api.roots().to_vec();
+        drop(api);
+        if let Ok(mut kept) = self.inner.roots.lock() {
+            *kept = roots;
+        }
+    }
+}
+
+impl Backend for SharedHeadless {
+    fn call(&mut self, request: Request) -> Result<Value, ApiError> {
+        let mut api = self
+            .inner
+            .api
+            .lock()
+            .map_err(|_| ApiError::failed("the one headless API's lock is poisoned"))?;
+        match api.dispatch(request) {
+            Response::Result(reply) => serde_json::to_value(&reply)
+                .map_err(|error| ApiError::failed(format!("the reply did not encode: {error}"))),
+            Response::Error(error) => Err(error),
+        }
+    }
+
+    fn describe(&self) -> Value {
+        let roots: Vec<String> = self
+            .inner
+            .roots
+            .lock()
+            .map(|roots| {
+                roots
+                    .iter()
+                    .map(|root| root.display().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        serde_json::json!({ "mode": "headless", "writesUnder": roots })
+    }
+
+    fn roots(&self) -> Vec<PathBuf> {
+        self.inner
+            .roots
+            .lock()
+            .map(|roots| roots.clone())
+            .unwrap_or_default()
+    }
+
+    fn finish(&mut self) {
+        self.inner.stopper.cancel_all();
+        if let Ok(mut api) = self.inner.api.lock() {
+            api.finish();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,5 +619,85 @@ mod tests {
             }
         }
         assert_eq!(Stranger.mode(), Mode::Headless);
+    }
+
+    /// A job one headless caller books, another headless caller of the
+    /// same process sees: the one run's job register is one register.
+    /// Until 30 November 2026 every headless lane of an AUTO EDIT
+    /// minted an `Api` of its own, so the transcribe a lane booked was
+    /// invisible to the export's words verify on the session's own
+    /// backend - "no transcribe job ever ran" for words transcribed
+    /// minutes before, the failure that ended the first real finance
+    /// AUTO EDIT at its last gate. The shared API is the fix; this is
+    /// its promise, in the smallest shape that broke.
+    #[test]
+    fn a_job_a_lane_books_the_sessions_own_caller_sees() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let home = scratch.path().to_path_buf();
+        let dirs = AppDirs {
+            config: home.join("config"),
+            data: home.join("data"),
+        };
+        let shared = SharedHeadless::over(Api::with_dirs(dirs, Arc::new(|_| {})));
+        let mut lane = shared.clone();
+        let mut session = shared.clone();
+
+        // A wav small enough to need no model: the transcriber books its
+        // job and the job ends failed on the model that is not
+        // downloaded - a failed job is still a booked job, and the
+        // register the words verify reads is what this test is about.
+        // The shape is the e2e fixture's: a RIFF header with a data
+        // chunk, probeable, silent.
+        let mut wav: Vec<u8> = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&116u32.to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&8000u32.to_le_bytes());
+        wav.extend_from_slice(&16000u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&80u32.to_le_bytes());
+        wav.extend_from_slice(&[0u8; 80]);
+        let voice = home.join("lane.wav");
+        std::fs::write(&voice, &wav).expect("a wav");
+
+        let booked = lane
+            .call(Request::SpeechTranscribe {
+                path: voice.to_string_lossy().into_owned(),
+                model: Some("tiny.en".to_owned()),
+                language: None,
+                initial_prompt: None,
+            })
+            .expect("the lane books the take");
+        let job = booked["job"].as_str().expect("the job's name").to_owned();
+
+        // The session's own caller - the one that never held the lane's
+        // job name, the way the export's words verify never does - asks
+        // by path, and the lane's job answers. Before the shared API
+        // this was the NotFound that ended the run.
+        let seen = session
+            .call(Request::ExportStatus {
+                job: None,
+                path: Some(voice.to_string_lossy().into_owned()),
+                transcript: false,
+            })
+            .expect("the session's own caller sees the lane's job");
+        assert_eq!(seen["job"].as_str(), Some(job.as_str()), "{seen}");
+
+        // And the transcript ask - the words verify's own - finds the
+        // transcriber's job the same way, by its kind, whatever else
+        // the run measured on the take after it.
+        let words = session
+            .call(Request::ExportStatus {
+                job: None,
+                path: Some(voice.to_string_lossy().into_owned()),
+                transcript: true,
+            })
+            .expect("the transcript ask finds the transcriber's job");
+        assert_eq!(words["job"].as_str(), Some(job.as_str()), "{words}");
     }
 }

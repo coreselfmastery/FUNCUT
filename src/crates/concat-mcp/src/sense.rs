@@ -3690,6 +3690,12 @@ const BRIEF_KEYS: &[&str] = &[
     // or as client work - the flag that arms the stock and BGM licence
     // gates in the plan validator and the import tools.
     "monetized",
+    // The Creative Cut's own fields: per-sentence visual treatments an
+    // author or an AI agent writes for the fixed spine to spend (see
+    // `creative.rs` for the row schema), and the companion aspects the
+    // deliver stage's platform pack ships beside the master.
+    "director",
+    "aspects",
 ];
 
 fn load_brief(project: Option<&str>) -> Value {

@@ -4656,6 +4656,14 @@ fn motion_specs(
     // words are already on screen and a second copy would collide with
     // them - the card is a captions-off run's answer, not a bonus.
     captions_placed: bool,
+    // The Creative Cut's own word: the per-sentence treatments the
+    // brief's `director` object carried. A treatment outranks every
+    // measured card on the span it names - the author's word is why
+    // the run was handed a brief at all - but it obeys the same
+    // spacing floor and the same proof ladder, so a director who
+    // treats every sentence still ships the eight cards the frame can
+    // hold.
+    director: &crate::creative::DirectorNotes,
 ) -> Vec<MotionSpec> {
     const SPACING: f64 = 15.0;
     /// The spacing owed across bands: a low strip and a centre card share
@@ -4700,6 +4708,73 @@ fn motion_specs(
             ))
         })
         .collect();
+    // The director's cards, spent first: a treatment names the span and
+    // the card, and the author's word outranks every measured reading
+    // on that span - rank 1.5 sits above the strongest line the
+    // delivery could earn, so a treated sentence ships its treatment
+    // wherever the spacing floor leaves room. The words are the
+    // treatment's own when it wrote them and the line's otherwise,
+    // because a director who says only "chart" means the sentence's
+    // own words in the chart. The card still walks the same proof
+    // ladder and the same bake the measured cards walk, so a treatment
+    // can add a card and can never break one.
+    for treatment in &director.treatments {
+        let Some(preset) = treatment.kind.preset() else {
+            continue;
+        };
+        // The line the treatment's span sits on, in whichever take
+        // read it - the take is the card's own clock, and a treatment
+        // on a span no line covers still ships, timed by its own
+        // start on the first take the run plays.
+        let line = lines
+            .iter()
+            .filter(|line| line.end > treatment.start && line.start < treatment.end)
+            .max_by(|left, right| {
+                let overlap = |line: &EmotionLine| {
+                    line.end.min(treatment.end) - line.start.max(treatment.start)
+                };
+                overlap(left).total_cmp(&overlap(right))
+            });
+        let take = line
+            .map(|line| line.take.clone())
+            .or_else(|| voice.first().map(|read| read.take.clone()))
+            .or_else(|| lines.first().map(|line| line.take.clone()));
+        let Some(take) = take else {
+            continue;
+        };
+        let at = line.map(|line| line.start).unwrap_or(treatment.start);
+        let end = line.map(|line| line.end).unwrap_or(treatment.end);
+        let words = treatment
+            .words
+            .clone()
+            .or_else(|| line.map(|line| card_words(&line.text)))
+            .unwrap_or_default();
+        if words.is_empty() {
+            continue;
+        }
+        let line_read = voice_line_at(voice, &take, at);
+        ranked.push((
+            1.5,
+            MotionSpec {
+                take,
+                at,
+                end,
+                preset,
+                words,
+                act: line.map(|line| line.act.clone()).unwrap_or_default(),
+                pace: line.map(|line| line.pace.clone()).unwrap_or_default(),
+                pitch_range: line_read.and_then(|line| line.pitch_range),
+                pitch_lift: pitch_lift_at(voice, &take, at),
+                earned_by: "director",
+                intensity: line.map(|line| line.intensity).unwrap_or(0.7),
+                pulse: voice_read_of(voice, &take).and_then(|read| read.pulse_period()),
+                motion_speed: motion_speed_at(log, &take, at),
+                chapter: false,
+                slot: None,
+                slots: Vec::new(),
+            },
+        ));
+    }
     // The entity cards: a stat or a lower-third the narration actually
     // named, weighted by how hard its line reads so a number said in
     // passing loses to one said at the peak. The NER's confidence is the
@@ -9492,6 +9567,65 @@ fn picture_clips_with_media(view: &Value) -> Vec<(String, f64, f64, bool, String
         .collect()
 }
 
+/// The visual-change law, measured on the timeline the run certified:
+/// when the picture first changes after the opening, the longest
+/// stretch between two visual events, and that stretch's own midpoint.
+/// A visual event is a picture clip opening, a card or caption landing,
+/// or a shape arriving - the moments a viewer's eye is handed something
+/// new. The opening itself is not a change (the viewer just arrived),
+/// so the first change is the first event after the first second; a
+/// timeline with one clip that never changes has no events past its
+/// opening and its whole runtime is the gap.
+///
+/// This is the retention engineer's own ruler: the craft critique can
+/// SEE a boring stretch, but the gap is the number a revise can act on
+/// - a stretch longer than the law allows gets a pattern interrupt at
+/// the measured midpoint, not wherever a fix happened to land.
+fn visual_change_gaps(view: &Value) -> (f64, f64, f64) {
+    let runtime = view["timeline"]["clips"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|clip| {
+            Some(
+                clip["start"].as_f64()? + clip["duration"].as_f64().unwrap_or(0.0),
+            )
+        })
+        .fold(0.0_f64, f64::max);
+    let mut events: Vec<f64> = view["timeline"]["clips"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|clip| {
+            matches!(
+                clip["kind"].as_str(),
+                Some("video" | "image" | "motion" | "text" | "shape")
+            )
+        })
+        .filter_map(|clip| clip["start"].as_f64())
+        .collect();
+    events.sort_by(f64::total_cmp);
+    // The first change the viewer FEELS: an event inside the opening
+    // second is still the opening (the slate of a reel is its first
+    // shot, not a change from one), so the law starts counting after it.
+    let first_change = events
+        .iter()
+        .find(|at| **at > 1.0)
+        .copied()
+        .unwrap_or(runtime);
+    let mut longest_gap = 0.0_f64;
+    let mut gap_midpoint = 0.0_f64;
+    let mut previous = 0.0_f64;
+    for at in events.iter().copied().chain(std::iter::once(runtime)) {
+        if at > previous && at - previous > longest_gap {
+            longest_gap = at - previous;
+            gap_midpoint = (previous + at) / 2.0;
+        }
+        previous = at.max(previous);
+    }
+    (first_change, longest_gap, gap_midpoint)
+}
+
 /// The profile's own family names, mapped onto the vocabulary
 /// `plan_validate` checks a decision against. The producer names a family
 /// for what it measured (`pauses`, `sentenceType`); the vocabulary names
@@ -10479,6 +10613,57 @@ fn revise_commands(log: &[Value]) -> Vec<Value> {
         }
     }
 
+    // The visual-change law: the longest stretch between two visual
+    // events, measured on this very timeline, earns one pattern
+    // interrupt at its own midpoint - a punch-in on the clip covering
+    // the moment, the same scale key the static-cut choreography
+    // writes, aimed by the gap's own number rather than by parity. The
+    // law is six seconds: the retention engineer's own bound, and a
+    // clip already carrying scale keys (its own move, or the
+    // choreography above) is left to the move it already has.
+    let (_, longest_gap, gap_midpoint) = visual_change_gaps(view);
+    if longest_gap > 6.0 {
+        let keyed_already = |id: &str| {
+            commands.iter().any(|command| {
+                command["op"] == json!("setClipKey")
+                    && command["clipId"].as_str() == Some(id)
+                    && command["property"] == json!("scale")
+            })
+        };
+        // The clip covering the gap's own midpoint takes the interrupt;
+        // when the midpoint fell where no picture plays, the picture
+        // whose span comes nearest still takes it, because the eye is
+        // watching that clip while the gap runs.
+        let mut interrupt: Option<&(String, f64, f64, bool)> = None;
+        let mut nearest: Option<(f64, &(String, f64, f64, bool))> = None;
+        for known in &pictures {
+            let (id, start, duration, keyed) = known;
+            if *keyed || *duration < 1.2 || keyed_already(id) {
+                continue;
+            }
+            if gap_midpoint >= *start && gap_midpoint < start + duration {
+                interrupt = Some(known);
+                break;
+            }
+            let distance = (gap_midpoint - start).abs();
+            if nearest.as_ref().is_none_or(|(best, _)| distance < *best) {
+                nearest = Some((distance, known));
+            }
+        }
+        let interrupt = interrupt.or(nearest.map(|(_, known)| known));
+        if let Some((id, _, _, _)) = interrupt {
+            let ease = json!([0.42, 0.0, 0.58, 1.0]);
+            commands.push(json!({
+                "op": "setClipKey", "clipId": id, "property": "scale",
+                "at": 0.0, "value": 1.0, "ease": ease,
+            }));
+            commands.push(json!({
+                "op": "setClipKey", "clipId": id, "property": "scale",
+                "at": 1.0, "value": 1.06, "ease": ease,
+            }));
+        }
+    }
+
     commands.extend(critic_fix_commands(log, &picture_clips_with_media(view)));
     commands
 }
@@ -11368,6 +11553,49 @@ fn brand_kit(project: &str) -> Option<Value> {
     brief.get("brandKit").filter(|kit| kit.is_object()).cloned()
 }
 
+/// The Creative Cut's own word from the project's brief: the
+/// per-sentence treatments an author - or any AI agent acting for one -
+/// wrote into `director.treatments`. A brief that carries no director
+/// object, or one whose every row the schema refused, is the empty set,
+/// and the run is the run it always was.
+fn director_notes_of(project: &str) -> crate::creative::DirectorNotes {
+    let brief = std::fs::read_to_string(std::path::Path::new(project).join("creative-brief.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or_else(|| json!({}));
+    crate::creative::DirectorNotes::from_brief(&brief)
+}
+
+/// One companion aspect the brief asked for, as the frame it renders
+/// at: the label the file is named with and the pixels the frame-set
+/// writes. The aspects are the brief's own `aspects` array, in the
+/// brief's own order - `["9:16", "1:1"]` ships a vertical and a square
+/// companion beside the run's own master - and a word the run does not
+/// know, or the aspect the project itself already is (read at deliver
+/// time, when the view is in the log), is no companion at all.
+fn companion_aspects(project: &str) -> Vec<(&'static str, u32, u32)> {
+    let brief = std::fs::read_to_string(std::path::Path::new(project).join("creative-brief.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or_else(|| json!({}));
+    let Some(words) = brief["aspects"].as_array() else {
+        return Vec::new();
+    };
+    words
+        .iter()
+        .filter_map(|word| {
+            let word = word.as_str()?.trim().to_ascii_lowercase();
+            Some(match word.as_str() {
+                "16:9" | "horizontal" | "youtube" => ("16x9", 1920, 1080),
+                "9:16" | "vertical" | "reels" | "shorts" | "tiktok" => ("9x16", 1080, 1920),
+                "1:1" | "square" => ("1x1", 1080, 1080),
+                "4:5" | "portrait" => ("4x5", 1080, 1350),
+                _ => return None,
+            })
+        })
+        .collect()
+}
+
 /// One colour out of the kit at `pointer`, when it is a `#RRGGBB` the
 /// title tool can paint. A name, a gradient or a half-written hex is no
 /// colour: the house colour stands rather than a guess.
@@ -11375,6 +11603,30 @@ fn brand_colour(brand: &Option<Value>, pointer: &str) -> Option<String> {
     let hex = brand.as_ref()?.pointer(pointer)?.as_str()?.trim();
     let body = hex.strip_prefix('#')?;
     (body.len() == 6 && body.chars().all(|c| c.is_ascii_hexdigit())).then(|| format!("#{body}"))
+}
+
+/// Whether a caption word is a number the viewer should FEEL: digits,
+/// a currency or percent mark, or a magnitude word - the shapes a
+/// screenshot keeps. A word like `one` is not one (its shape is a
+/// pronoun's, and colouring every `one` gold would paint sentences no
+/// number ever touched); `10`, `$10`, `10%`, `3.2` and `million`
+/// are, because the narration is counting something the viewer needs
+/// to keep.
+fn word_class_number(word: &str) -> bool {
+    let trimmed = word.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    // Digits anywhere in the word - `10`, `$10`, `10%`, `3.2`, `Q4` -
+    // is a count in the word's own shape.
+    if trimmed.chars().any(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    matches!(
+        trimmed.to_ascii_lowercase().as_str(),
+        "million" | "billion" | "trillion" | "thousand" | "percent" | "percents" | "percent."
+            | "percent," | "%" | "millions" | "billions"
+    )
 }
 
 /// The brand's base grade, when the kit names one: the look the emotion
@@ -11694,6 +11946,16 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     // gate enforces the taboos of. A brief with no kit is no kit, and
     // every stage falls back to the read.
     let brand = brand_kit(&project);
+    // The Creative Cut's own word, read once here with the same file
+    // every later turn reads: the per-sentence treatments an author -
+    // or any AI agent acting for one - wrote into the brief's
+    // `director` object, and the companion aspects the brief asked the
+    // run to ship beside its own. A brief that carries neither runs
+    // the edit it always ran; the notes are spent only where the
+    // measured stages already read (see [`director_notes_of`] and
+    // [`companion_aspects`]).
+    let director = director_notes_of(&project);
+    let aspects = companion_aspects(&project);
     let call = |tool: &str, arguments: Value| ToolCall {
         tool: tool.to_owned(),
         arguments,
@@ -13670,6 +13932,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //     the same mood takes the mood's alternate. That is the director's
     //     no-repeat rule enforced, not merely asked for.
     let gather_source = takes.clone();
+    let gather_director = director.clone();
     let gather_project = project.clone();
     let gather_emotion = takes.clone();
     let gather_brand = brand.clone();
@@ -13818,7 +14081,25 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         chapters.get_or_insert_with(|| topic_boundaries(log, &gather_emotion));
                     let pivots =
                         pivots.get_or_insert_with(|| discourse_pivots(log, &gather_emotion));
-                    let slots = slots.get_or_insert_with(|| broll_slots(log, &gather_source));
+                    let slots = slots.get_or_insert_with(|| {
+                        // The director's shopping list, spent on the slots
+                        // the planner already timed: a treatment that
+                        // wrote a query for its span steers the shelf
+                        // the span shops with, and a treatment that
+                        // wrote none leaves the planner's own query
+                        // standing. The override is the last word before
+                        // the walk, so every phase - local, search,
+                        // fetch, sheet - spends the director's words.
+                        let mut shopped = broll_slots(log, &gather_source);
+                        for slot in &mut shopped {
+                            if let Some(query) =
+                                gather_director.query_for(slot.from, slot.to)
+                            {
+                                slot.query = query.to_owned();
+                            }
+                        }
+                        shopped
+                    });
                     match phase {
                         GatherPhase::Search => {
                             if shopping >= slots.len() {
@@ -15892,6 +16173,77 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     },
                                 }));
                             }
+                            // The word classes, spent under the delivery's
+                            // own accents: a number the narration names is
+                            // the one thing a viewer screenshots, and a
+                            // name the narration introduces is the one
+                            // thing a viewer searches. The classes colour
+                            // those words - gold for the numbers, cyan for
+                            // the entities - at a scale a touch under the
+                            // delivery's own accents, so a word the voice
+                            // stressed keeps its stronger paint and never
+                            // wears two. The class reading is the words'
+                            // own shape - digits, currency and percent
+                            // marks, magnitude words, and the entity list
+                            // the voice reading timed - so nothing is
+                            // coloured where nothing was measured.
+                            let numbers_gold = brand_colour(&caption_brand, "/palette/number")
+                                .unwrap_or_else(|| "#f5c518".to_owned());
+                            let entities_cyan = brand_colour(&caption_brand, "/palette/entity")
+                                .unwrap_or_else(|| "#4dd8ff".to_owned());
+                            let entity_words: Vec<String> = take_read
+                                .map(|take_read| {
+                                    take_read
+                                        .entities
+                                        .iter()
+                                        .filter(|entity| entity.at.is_some())
+                                        .map(|entity| entity.text.to_lowercase())
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            for word in &group.words {
+                                // A word the delivery already accented keeps
+                                // its own stronger paint.
+                                if accents
+                                    .iter()
+                                    .any(|accent| std::ptr::eq(*accent, word))
+                                {
+                                    continue;
+                                }
+                                let bare = word
+                                    .text
+                                    .trim_matches(|c: char| !c.is_alphanumeric())
+                                    .to_lowercase();
+                                if bare.is_empty() {
+                                    continue;
+                                }
+                                let colour = if word_class_number(&word.text) {
+                                    Some(&numbers_gold)
+                                } else if entity_words.iter().any(|entity| {
+                                    entity.split_whitespace().any(|part| *part == bare)
+                                }) {
+                                    Some(&entities_cyan)
+                                } else {
+                                    None
+                                };
+                                let Some(colour) = colour else {
+                                    continue;
+                                };
+                                let chars = word.text.chars().count();
+                                if chars == 0 || word.at + chars > group.text.chars().count() {
+                                    continue;
+                                }
+                                commands.push(json!({
+                                    "op": "styleTextRange",
+                                    "clipId": clip_id,
+                                    "start": word.at,
+                                    "end": word.at + chars,
+                                    "patch": {
+                                        "color": colour,
+                                        "fontScale": 1.10,
+                                    },
+                                }));
+                            }
                         }
                         phase = 4;
                         if !commands.is_empty() {
@@ -16111,6 +16463,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //    live, editable card for a worse copy of the same picture, so the
     //    spine does not.
     let motion_project = project.clone();
+    let motion_director = director.clone();
     let motion_source = takes.clone();
     steps.push(
         DerivedStep::react(
@@ -16182,6 +16535,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // that replaced them - answers the
                             // question-card collision by not asking it.
                             latest_view(log).is_some_and(captions_on_screen),
+                            &motion_director,
                         )
                     });
                     if at >= specs.len() {
@@ -20178,56 +20532,341 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     let deliver_project = source.project.clone();
     let deliver_takes = source.takes.clone();
     let deliver_export = source.export.clone();
+    // The platform pack's own material: the companion aspects the brief
+    // asked for, spent after the master has landed and been proved. The
+    // aspects still standing are filtered at pack time against the
+    // frame the run actually shipped, because a companion is a frame
+    // the master is NOT.
+    let deliver_aspects = aspects.clone();
     steps.push(
         DerivedStep::react(
             Stage::Deliver,
             Box::new({
                 let mut phase = 0u8;
-                move |log| {
-                    match phase {
-                        0 => {
-                            phase = 1;
-                            // The cover: the strongest measured moment, at
-                            // the frame the project actually ships.
-                            let voice = voice_reads(log, &deliver_takes);
-                            let candidates = thumbnail_candidates(&voice, latest_view(log));
-                            if candidates.is_empty() {
-                                // No moment measured worth a cover: the
-                                // save this phase owes is the one phase 1
-                                // makes - skip straight to it rather than
-                                // saving twice over the same project.
-                                phase = 2;
-                                Some(call("project_save", json!({ "path": deliver_project })))
+                // The platform pack's own position: which companion
+                // aspect the run is shipping, and which of that
+                // companion's phases - copy, open, set frame, read,
+                // reframe, render, wait - is next.
+                let mut pack_index = 0usize;
+                let mut pack_waits = 0u8;
+                // The copy the current companion is being rendered
+                // from, and the file the render is writing: held from
+                // the ask that named them to the wait that reads them.
+                let mut pack_project = String::new();
+                let mut pack_output = String::new();
+                // The master's own aspect, read once where the log
+                // still ends on the master's view - every companion is
+                // measured against it, so a companion is skipped
+                // exactly when it would name the frame the master
+                // already ships.
+                let mut pack_master_aspect: Option<&'static str> = None;
+                // The companion's own frame, as the aspect vocabulary
+                // names it - the same names `aspect_of` reads, so a
+                // companion is skipped exactly when it would name the
+                // frame the master already ships.
+                fn companion_aspect_of(width: u32, height: u32) -> &'static str {
+                    if height == 0 {
+                        return "16:9";
+                    }
+                    let ratio = width as f64 / height as f64;
+                    let candidates = [
+                        ("16:9", 16.0 / 9.0),
+                        ("9:16", 9.0 / 16.0),
+                        ("1:1", 1.0),
+                        ("4:5", 0.8),
+                    ];
+                    candidates
+                        .iter()
+                        .min_by(|left, right| {
+                            (left.1 - ratio).abs().total_cmp(&(right.1 - ratio).abs())
+                        })
+                        .map(|(name, _)| *name)
+                        .unwrap_or("16:9")
+                }
+
+                // The finished project, copied beside its master: a
+                // plain recursive copy, media and all, so the companion
+                // is its own editable project from the moment it exists.
+                // A copy that cannot be made is a companion the run
+                // ships without - warned, never fatal, and the master
+                // is already certified.
+                fn copy_project_tree(source: &str, destination: &str) -> std::io::Result<()> {
+                    fn walk(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+                        std::fs::create_dir_all(to)?;
+                        for entry in std::fs::read_dir(from)? {
+                            let entry = entry?;
+                            let kind = entry.file_type()?;
+                            // The export folder is the one thing the
+                            // companion does not need a second copy of:
+                            // its own render lands beside the master's.
+                            if kind.is_dir() {
+                                if entry.file_name() == "export" {
+                                    continue;
+                                }
+                                walk(&entry.path(), &to.join(entry.file_name()))?;
                             } else {
-                                let (width, height) = frame_dimensions(latest_view(log));
-                                let cover = std::path::Path::new(&deliver_export)
-                                    .parent()
-                                    .map(|folder| folder.join("cover.png"))
-                                    .unwrap_or_else(|| std::path::PathBuf::from("cover.png"))
-                                    .to_string_lossy()
-                                    .into_owned();
-                                Some(call(
-                                    "preview_frame",
-                                    json!({
-                                        "path": deliver_project,
-                                        "time": round3(candidates[0]),
-                                        "output": cover,
-                                        "width": width as i64,
-                                        "height": height as i64,
-                                    }),
-                                ))
+                                std::fs::copy(entry.path(), to.join(entry.file_name()))?;
                             }
                         }
-                        1 => {
-                            phase = 2;
-                            Some(call("project_save", json!({ "path": deliver_project })))
-                        }
-                        2 => {
-                            phase = 3;
-                            Some(call("timeline_read", json!({ "path": deliver_project })))
-                        }
-                        _ => None,
+                        Ok(())
                     }
+                    let from = std::path::Path::new(source);
+                    let to = std::path::Path::new(destination);
+                    if !from.is_dir() {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::NotFound,
+                            "the project folder is not there to copy",
+                        ));
+                    }
+                    walk(from, to)
+                }
+
+                move |log| loop {
+                    // The stage's own ladder: the cover, the save, the
+                    // read-back - and then the platform pack, when the
+                    // brief asked for companions. Every phase either
+                    // returns its own ask or hands the machine to the
+                    // next phase in this same turn, and a `None` is the
+                    // stage's own word for done - which only the
+                    // read-back's reply ever says.
+                    if phase == 3 {
+                        return None;
+                    }
+                    if phase == 0 {
+                        phase = 1;
+                        // The cover: the strongest measured moment, at
+                        // the frame the project actually ships.
+                        let voice = voice_reads(log, &deliver_takes);
+                        let candidates = thumbnail_candidates(&voice, latest_view(log));
+                        if candidates.is_empty() {
+                            // No moment measured worth a cover: the
+                            // save this phase owes is the one phase 1
+                            // makes - taken here rather than saving
+                            // twice over the same project.
+                            phase = 2;
+                            return Some(call(
+                                "project_save",
+                                json!({ "path": deliver_project }),
+                            ));
+                        }
+                        let (width, height) = frame_dimensions(latest_view(log));
+                        let cover = std::path::Path::new(&deliver_export)
+                            .parent()
+                            .map(|folder| folder.join("cover.png"))
+                            .unwrap_or_else(|| std::path::PathBuf::from("cover.png"))
+                            .to_string_lossy()
+                            .into_owned();
+                        return Some(call(
+                            "preview_frame",
+                            json!({
+                                "path": deliver_project,
+                                "time": round3(candidates[0]),
+                                "output": cover,
+                                "width": width as i64,
+                                "height": height as i64,
+                            }),
+                        ));
+                    }
+                    if phase == 1 {
+                        phase = 2;
+                        return Some(call("project_save", json!({ "path": deliver_project })));
+                    }
+                    if phase == 2 {
+                        // The platform pack's gate: a brief that asked
+                        // for no companions - the honest default - keeps
+                        // this stage the stage it always was, and the
+                        // read-back is the last ask. A brief that asked
+                        // spends its companions first, and the read-back
+                        // waits behind them, so the log the receipt is
+                        // written from still ends on the project the
+                        // user opens. The master's own aspect is read
+                        // here, while the log still ends on the master's
+                        // own view - a companion that would name the
+                        // same frame is no companion at all.
+                        pack_master_aspect = latest_view(log).map(aspect_of);
+                        if pack_index >= deliver_aspects.len() {
+                            phase = 3;
+                            return Some(call(
+                                "timeline_read",
+                                json!({ "path": deliver_project }),
+                            ));
+                        }
+                        phase = 10;
+                        continue;
+                    }
+                    // The platform pack, one companion at a time: the
+                    // finished project is copied beside its master (the
+                    // companion is its own editable project, not a
+                    // letterboxed derivative), the copy's frame is set
+                    // to the companion's own, every picture clip the
+                    // copy plays is re-filled to the new frame, and the
+                    // render lands beside the master under the
+                    // companion's own name. The certified master is
+                    // never touched, and a companion that cannot be
+                    // made is skipped with the stage's warn policy -
+                    // the master's promise has already been kept.
+                    if phase == 10 {
+                        // The next companion the brief still owes,
+                        // skipping the frames the run has already
+                        // shipped - the master's own, and every
+                        // companion before this one.
+                        while pack_index < deliver_aspects.len() {
+                            let (_, width, height) = deliver_aspects[pack_index];
+                            if pack_master_aspect != Some(companion_aspect_of(width, height)) {
+                                break;
+                            }
+                            pack_index += 1;
+                        }
+                        if pack_index >= deliver_aspects.len() {
+                            // The pack is spent: the original project is
+                            // re-opened so the register - and the
+                            // window's own timeline - ends where the
+                            // user left it.
+                            phase = 16;
+                            continue;
+                        }
+                        let (label, _, _) = deliver_aspects[pack_index];
+                        let sibling = std::path::Path::new(&deliver_project)
+                            .parent()
+                            .map(|folder| folder.to_path_buf())
+                            .unwrap_or_else(|| std::path::PathBuf::from("."));
+                        let name = std::path::Path::new(&deliver_project)
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("project");
+                        pack_project = sibling
+                            .join(format!("{name}-{label}"))
+                            .to_string_lossy()
+                            .into_owned();
+                        pack_output = std::path::Path::new(&deliver_export)
+                            .parent()
+                            .map(|folder| folder.join(format!("auto-edit-{label}.mp4")))
+                            .unwrap_or_else(|| {
+                                std::path::PathBuf::from(format!("auto-edit-{label}.mp4"))
+                            })
+                            .to_string_lossy()
+                            .into_owned();
+                        pack_index += 1;
+                        if copy_project_tree(&deliver_project, &pack_project).is_err() {
+                            // The copy could not be made: this companion
+                            // is shipped without, and the pack walks on.
+                            continue;
+                        }
+                        phase = 11;
+                        return Some(call(
+                            "project_open",
+                            json!({ "path": pack_project.clone() }),
+                        ));
+                    }
+                    if phase == 11 {
+                        phase = 12;
+                        let (_, width, height) = deliver_aspects[pack_index - 1];
+                        let rate = latest_view(log).map(rate_of).unwrap_or((30, 1));
+                        return Some(call(
+                            "project_set_video",
+                            json!({
+                                "path": pack_project.clone(),
+                                "video": {
+                                    "width": width,
+                                    "height": height,
+                                    "rateNum": rate.0,
+                                    "rateDen": rate.1,
+                                }
+                            }),
+                        ));
+                    }
+                    if phase == 12 {
+                        phase = 13;
+                        return Some(call(
+                            "timeline_read",
+                            json!({ "path": pack_project.clone() }),
+                        ));
+                    }
+                    if phase == 13 {
+                        // The re-fill: every picture clip the companion
+                        // plays is asked to fill the new frame, the same
+                        // framing the bars fix applies - a clip already
+                        // carrying its own scale keys keeps the move it
+                        // already has.
+                        phase = 14;
+                        let Some(view) = latest_view(log) else {
+                            continue;
+                        };
+                        let commands: Vec<Value> = picture_clips(view)
+                            .into_iter()
+                            .filter(|(id, _, _, keyed)| !*keyed && !id.is_empty())
+                            .map(|(id, _, _, _)| {
+                                json!({ "op": "frameClip", "clipId": id, "framing": "fill" })
+                            })
+                            .collect();
+                        if commands.is_empty() {
+                            continue;
+                        }
+                        return Some(call(
+                            "edit_apply",
+                            json!({
+                                "path": pack_project.clone(),
+                                "command": { "op": "batch", "commands": commands },
+                            }),
+                        ));
+                    }
+                    if phase == 14 {
+                        phase = 15;
+                        pack_waits = 0;
+                        return Some(call(
+                            "export_start",
+                            json!({
+                                "path": pack_project.clone(),
+                                "output": pack_output.clone(),
+                                "codec": "h264",
+                                "crf": 20,
+                            }),
+                        ));
+                    }
+                    if phase == 15 {
+                        // The companion's own render, waited the same
+                        // budget the master's was: four 590-second
+                        // waits, and a settled word that is not `done`
+                        // is the warn policy's own business - the
+                        // companion is skipped, never the run.
+                        let job = log
+                            .last()
+                            .and_then(|reply| reply.get("job").and_then(Value::as_str))
+                            .unwrap_or_default()
+                            .to_owned();
+                        if job.is_empty() {
+                            continue;
+                        }
+                        let state = log
+                            .last()
+                            .and_then(|reply| reply.get("state").and_then(Value::as_str))
+                            .unwrap_or_default()
+                            .to_owned();
+                        if (state.is_empty() || state == "running") && pack_waits < 4 {
+                            pack_waits += 1;
+                            return Some(call(
+                                "export_wait",
+                                json!({ "job": job, "timeoutSeconds": 590 }),
+                            ));
+                        }
+                        // The companion's render has settled: the next
+                        // companion, or the original project re-opened
+                        // when the brief's whole pack is spent.
+                        phase = 10;
+                        continue;
+                    }
+                    if phase == 16 {
+                        // The pack is spent and the original project is
+                        // re-opened: phase 2's own dispatch then makes
+                        // the read-back the stage's last ask, exactly as
+                        // it does on a run that never packed.
+                        phase = 2;
+                        return Some(call(
+                            "project_open",
+                            json!({ "path": deliver_project }),
+                        ));
+                    }
+                    return None;
                 }
             }),
         )
@@ -22503,7 +23142,18 @@ mod tests {
         let claims = uncovered_claims(&log, &takes);
         assert_eq!(claims.len(), 1, "the uncovered claim is the one read");
         assert_eq!(claims[0].text, "this ship sank in 1912");
-        let specs = motion_specs(&[], &[], &[], &[], &[], &[], &[], &claims, false);
+        let specs = motion_specs(
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &claims,
+            false,
+            &crate::creative::DirectorNotes::default(),
+        );
         let card = specs
             .iter()
             .find(|spec| spec.earned_by == "claims")
@@ -22554,7 +23204,18 @@ mod tests {
         let questions = question_acts(&log, &takes);
         assert_eq!(questions.len(), 1, "only the question line is an ask");
         assert_eq!(questions[0].start, 0.0);
-        let specs = motion_specs(&[], &[], &[], &[], &[], &[], &questions, &[], false);
+        let specs = motion_specs(
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &questions,
+            &[],
+            false,
+            &crate::creative::DirectorNotes::default(),
+        );
         assert!(
             specs
                 .iter()
@@ -29807,7 +30468,18 @@ mod tests {
             }],
             ..LineRead::default()
         });
-        let specs = motion_specs(&[], &[line], &[read], &[], &[], &[], &[], &[], false);
+        let specs = motion_specs(
+            &[],
+            &[line],
+            &[read],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            false,
+            &crate::creative::DirectorNotes::default(),
+        );
         assert_eq!(specs.len(), 1);
         assert_eq!(specs[0].at, 2.5, "the card opens on the stressed word");
         assert_eq!(specs[0].pitch_range, Some(8.0));
@@ -32800,4 +33472,374 @@ mod tests {
         })];
         assert!(shot_boundary_of(&outside).is_none());
     }
+    // ---- The Creative Cut (0.2.8-funcut.18) ----
+
+    /// A treatment outranks the measured reading on the span it names:
+    /// the director's card ships with the director's preset and the
+    /// director's accounting, and a line the treatments did not name
+    /// keeps the card its own reading earned.
+    #[test]
+    fn a_treatment_outranks_the_measured_card_on_its_span() {
+        let line = EmotionLine {
+            take: "/edits/Reel/voiceover/take.wav".to_owned(),
+            start: 10.0,
+            end: 13.0,
+            text: "The company lost ten billion dollars in a single quarter.".to_owned(),
+            emotion: "surprise".to_owned(),
+            act: "reveal".to_owned(),
+            intensity: 0.9,
+            confidence: Some(0.9),
+            pace: "punchy".to_owned(),
+            temperature: "hot".to_owned(),
+            duck_db: -12.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: Vec::new(),
+            easing: default_ease(),
+        };
+        let director = crate::creative::DirectorNotes::from_brief(&serde_json::json!({
+            "director": { "treatments": [
+                { "start": 10.0, "end": 13.0, "kind": "count",
+                  "words": "$10B", "note": "the loss must count" },
+                { "start": 40.0, "end": 43.0, "kind": "map", "query": "harbor aerial" }
+            ] }
+        }));
+        let specs = motion_specs(
+            &[],
+            &[line],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            false,
+            &director,
+        );
+        assert_eq!(specs.len(), 2, "the named line and the bare span both ship");
+        let named = specs
+            .iter()
+            .find(|spec| spec.earned_by == "director" && spec.words == "$10B")
+            .expect("the treatment's own card ships");
+        assert_eq!(named.preset, "funcut.ticker.count");
+        assert_eq!(named.at, 10.0, "the treatment's span times the card");
+        // The unnamed span still ships its treatment, timed by its own
+        // start on the first take the read carries.
+        let bare = specs
+            .iter()
+            .find(|spec| spec.earned_by == "director" && spec.preset == "funcut.map.pin-route")
+            .expect("a treatment on a span no line read still ships");
+        assert_eq!(bare.at, 40.0);
+
+        // And without the director's word, the same line earns only the
+        // card its own reading chose - the run is the run it always was.
+        let without = motion_specs(
+            &[],
+            &[specs_first_line()],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            false,
+            &crate::creative::DirectorNotes::default(),
+        );
+        assert!(without
+            .iter()
+            .all(|spec| spec.earned_by != "director"));
+    }
+
+    /// The helper the no-director arm above needs: the same line, fresh,
+    /// because the motion_specs call above consumed the first one's vec.
+    fn specs_first_line() -> EmotionLine {
+        EmotionLine {
+            take: "/edits/Reel/voiceover/take.wav".to_owned(),
+            start: 10.0,
+            end: 13.0,
+            text: "The company lost ten billion dollars in a single quarter.".to_owned(),
+            emotion: "surprise".to_owned(),
+            act: "reveal".to_owned(),
+            intensity: 0.9,
+            confidence: Some(0.9),
+            pace: "punchy".to_owned(),
+            temperature: "hot".to_owned(),
+            duck_db: -12.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: Vec::new(),
+            easing: default_ease(),
+        }
+    }
+
+    /// The visual-change law measures the timeline it is handed: the
+    /// first change after the opening, the longest stretch between two
+    /// events, and that stretch's own midpoint - the number the
+    /// pattern-interrupt revise aims by.
+    #[test]
+    fn the_visual_change_law_measures_the_timeline() {
+        // A one-clip timeline that never changes: the whole runtime is
+        // the gap, and there is no change to name.
+        let still = json!({
+            "timeline": { "clips": [
+                { "id": "c1", "kind": "video", "start": 0.0, "duration": 10.0 }
+            ]}
+        });
+        assert_eq!(visual_change_gaps(&still), (10.0, 10.0, 5.0));
+
+        // A cut every two seconds: the law holds everywhere, and the
+        // first change is the second cut (the first clip is the
+        // opening, not a change from one).
+        let cutting = json!({
+            "timeline": { "clips": [
+                { "id": "c1", "kind": "video", "start": 0.0, "duration": 2.0 },
+                { "id": "c2", "kind": "video", "start": 2.0, "duration": 2.0 },
+                { "id": "c3", "kind": "video", "start": 4.0, "duration": 2.0 },
+                { "id": "t1", "kind": "text",   "start": 6.0, "duration": 2.0 },
+                { "id": "c4", "kind": "video", "start": 6.0, "duration": 4.0 }
+            ]}
+        });
+        assert_eq!(visual_change_gaps(&cutting), (2.0, 4.0, 8.0));
+    }
+
+    /// A stretch longer than the six-second law earns exactly one
+    /// pattern interrupt, aimed at the gap's own midpoint - and a
+    /// timeline that obeys the law earns none.
+    #[test]
+    fn a_stretch_past_the_law_earns_one_interrupt_at_its_midpoint() {
+        // The craft facts the revise reads: a clean sheet, so the only
+        // commands the gap law can be blamed for are its own.
+        let craft = json!({
+            "samples": 12, "letterboxedFrames": 0.0, "blackFrames": 0.0,
+            "staticTransitions": 0.0
+        });
+        let view = json!({
+            "timeline": { "clips": [
+                { "id": "c1", "kind": "video", "start": 0.0, "duration": 4.0 },
+                { "id": "c2", "kind": "video", "start": 4.0, "duration": 12.0 }
+            ]}
+        });
+        let log = vec![craft, view.clone()];
+        let commands = revise_commands(&log);
+        let keys: Vec<&Value> = commands
+            .iter()
+            .filter(|command| command["op"] == json!("setClipKey"))
+            .collect();
+        assert_eq!(
+            keys.len(),
+            2,
+            "one interrupt is one pair of scale keys: {commands:?}"
+        );
+        assert_eq!(keys[0]["clipId"], "c2", "the clip covering the midpoint");
+        assert_eq!(keys[1]["value"], 1.06, "the punch is deeper than the drift");
+
+        // A timeline that changes inside the law earns no interrupt.
+        let obeying = json!({
+            "timeline": { "clips": [
+                { "id": "c1", "kind": "video", "start": 0.0, "duration": 3.0 },
+                { "id": "c2", "kind": "video", "start": 3.0, "duration": 3.0 },
+                { "id": "c3", "kind": "video", "start": 6.0, "duration": 3.0 }
+            ]}
+        });
+        let clean = revise_commands(&vec![craft, obeying]);
+        assert!(clean.is_empty(), "a cut that obeys the law is left alone");
+    }
+
+    /// The caption word classes read the words' own shape: the digits,
+    /// the currency and percent marks and the magnitude words are
+    /// numbers, and a pronoun-shaped `one` is not.
+    #[test]
+    fn the_caption_word_classes_read_the_words_own_shape() {
+        for word in ["10", "$10", "10%", "3.2", "Q4", "million", "billions", "%"] {
+            assert!(word_class_number(word), "the word {word} is a number");
+        }
+        for word in ["one", "someone", "money", "won", "the"] {
+            assert!(!word_class_number(word), "the word {word} is not a number");
+        }
+    }
+
+    /// The companion aspects parse the brief's own words, and a brief
+    /// that never heard of a platform pack asks for none.
+    #[test]
+    fn the_companion_aspects_parse_the_briefs_own_words() {
+        let folder = tempfile::tempdir().expect("a scratch folder");
+        let project = folder.path().join("Reel");
+        std::fs::create_dir_all(&project).expect("the project folder");
+
+        // No brief at all: no companions, no treatments.
+        assert!(companion_aspects(project.to_str().unwrap()).is_empty());
+        assert!(director_notes_of(project.to_str().unwrap()).is_empty());
+
+        // The brief a channel writes: one master, two companions, and
+        // a treatment row the schema accepts beside one it refuses.
+        std::fs::write(
+            project.join("creative-brief.json"),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "audience": "curious commuters",
+                "aspects": ["9:16", "square", "hologram", 3],
+                "director": { "treatments": [
+                    { "start": 1.0, "end": 3.0, "kind": "stat" },
+                    { "start": 1.5, "kind": "chip" }
+                ] }
+            }))
+            .unwrap(),
+        )
+        .expect("the brief");
+        let aspects = companion_aspects(project.to_str().unwrap());
+        assert_eq!(
+            aspects,
+            vec![("9x16", 1080, 1920), ("1x1", 1080, 1080)],
+            "the words the run knows parse, the rest drop"
+        );
+        let notes = director_notes_of(project.to_str().unwrap());
+        assert_eq!(notes.treatments.len(), 1, "the second row is a second telling of the first");
+    }
+
+    /// The platform pack ships one companion per aspect beside the
+    /// master: the finished project is copied, the copy's frame is set,
+    /// the copy's pictures are re-filled, the render is waited, and the
+    /// original project is re-opened so the register ends where the
+    /// user left it. A brief that asked for none keeps the stage the
+    /// stage it always was.
+    #[test]
+    fn the_platform_pack_ships_a_companion_beside_the_master() {
+        let folder = tempfile::tempdir().expect("a scratch folder");
+        let project_path = folder.path().join("Reel");
+        std::fs::create_dir_all(project_path.join("auto-edit")).expect("the export folder");
+        std::fs::write(project_path.join("concat.json"), "{}").expect("the project file");
+        std::fs::create_dir_all(project_path.join("media")).expect("the media folder");
+        std::fs::write(project_path.join("media/take.wav"), "bytes").expect("the take");
+        // The export folder is the one thing the copy skips.
+        std::fs::write(
+            project_path.join("auto-edit/auto-edit.mp4"),
+            "the master",
+        )
+        .expect("the master");
+        std::fs::write(
+            project_path.join("creative-brief.json"),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "audience": "curious commuters",
+                "aspects": ["9:16"]
+            }))
+            .unwrap(),
+        )
+        .expect("the brief");
+        let source = AutoEditProgramSource {
+            project: project_path.to_string_lossy().into_owned(),
+            takes: Vec::new(),
+            placements: Vec::new(),
+            export: project_path
+                .join("auto-edit/auto-edit.mp4")
+                .to_string_lossy()
+                .into_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(deliver) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "deliver")
+            .expect("the program has a deliver stage")
+        else {
+            panic!("the deliver stage is derived");
+        };
+        // The log the pack reads: a master view whose frame is 16:9,
+        // so the 9:16 companion is a frame the master is not.
+        let master_view = json!({
+            "project": { "fps": 30.0, "width": 1920, "height": 1080 },
+            "timeline": { "clips": [
+                { "id": "c1", "kind": "video", "start": 0.0, "duration": 4.0 }
+            ]},
+            "media": []
+        });
+        let mut log = vec![master_view.clone()];
+        let mut calls: Vec<String> = Vec::new();
+        let mut frames: Vec<(i64, i64)> = Vec::new();
+        let mut fills: usize = 0;
+        while let Ok(Some(call)) = (deliver.next)(log.as_slice()) {
+            calls.push(call.tool.clone());
+            match call.tool.as_str() {
+                "project_open" => {
+                    let path = call.arguments["path"].as_str().unwrap_or_default();
+                    log.push(json!({ "ok": true, "path": path }));
+                }
+                "project_set_video" => {
+                    let video = &call.arguments["video"];
+                    frames.push((
+                        video["width"].as_i64().unwrap_or_default(),
+                        video["height"].as_i64().unwrap_or_default(),
+                    ));
+                    log.push(json!({ "ok": true }));
+                }
+                "timeline_read" => {
+                    // The pack's own read is the companion's view; the
+                    // read-back after the re-open is the master's.
+                    let companion = calls.iter().any(|call| call == "project_set_video");
+                    if companion {
+                        log.push(master_view.clone());
+                    } else {
+                        log.push(master_view.clone());
+                    }
+                }
+                "edit_apply" => {
+                    fills += call.arguments["command"]["commands"]
+                        .as_array()
+                        .map(|commands| {
+                            commands
+                                .iter()
+                                .filter(|command| command["op"] == json!("frameClip"))
+                                .count()
+                        })
+                        .unwrap_or_default();
+                    log.push(master_view.clone());
+                }
+                "export_start" => {
+                    log.push(json!({
+                        "ok": true, "job": "pack-job", "state": "running",
+                        "output": call.arguments["output"].as_str().unwrap_or_default(),
+                    }));
+                }
+                "export_wait" => {
+                    log.push(json!({ "ok": true, "job": "pack-job", "state": "done" }));
+                }
+                "project_save" | "preview_frame" => {
+                    log.push(json!({ "ok": true }));
+                }
+                other => panic!("the platform pack called {other}"),
+            }
+        }
+        // The pack's own shape: one companion walked once, then the
+        // original project re-opened and the read-back made last.
+        assert_eq!(
+            calls,
+            vec![
+                "project_save",
+                "project_open",
+                "project_set_video",
+                "timeline_read",
+                "edit_apply",
+                "export_start",
+                "export_wait",
+                "project_open",
+                "timeline_read",
+            ],
+            "the pack walks one companion then comes home: {calls:?}"
+        );
+        assert_eq!(frames, vec![(1080, 1920)], "the companion's frame");
+        assert_eq!(fills, 1, "the one picture clip is re-filled");
+        // The companion exists on disk: its own project folder, with
+        // its media, and without the master's export folder.
+        let companion = folder.path().join("Reel-9x16");
+        assert!(companion.is_dir(), "the companion project exists");
+        assert!(companion.join("concat.json").is_file());
+        assert!(companion.join("media/take.wav").is_file());
+        assert!(!companion.join("auto-edit").exists(), "the master's export is not copied");
+    }
+
+
 }

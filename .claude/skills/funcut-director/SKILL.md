@@ -125,6 +125,27 @@ is required, the fields live NESTED in the `brief` object (a top-level
 three DIFFERENT beats. Read `directorPrompt` from the reply and keep it in your
 working context — it is the intent every later decision is judged against.
 If the user gave a topic but no angle, invent a sharp one and state it.
+
+**Phase 1b — Per-sentence visual direction (the `director` treatments).**
+This is where an agent's judgement becomes the edit's own: after the brief
+is set and the voiceover's transcript is known (your own script, or the
+words a take transcribed), write a `director` object into the same brief —
+`creative_brief {action: "set", brief: {director: {treatments: [...]}}}` —
+one row per sentence that deserves better than the measured default. Each
+row: `{start, end, kind, words?, query?, note?}` — the span in the
+narration take's own seconds, and a `kind` from the engine's card
+vocabulary: `stat`, `count`, `chart`, `map`, `timeline`, `scene3d`,
+`quote`, `chapter`, `chip`, `sting`, `cta`, `question`, `lower-third`,
+`minimal`, `headline`, `compare`, `leaderboard`, `device`, `terminal`,
+`broll`. A treatment outranks the measured reading on its span (the
+author's word beats the heuristic), obeys the same spacing floor, and a
+`broll` row's `query` becomes the stock search for that span. Bad rows are
+dropped, never fatal. Write treatments for maybe one sentence in five —
+the sentences that name a number, a place, a date, a contrast, or the one
+claim the video exists for; a treatment on every line is a template, not a
+direction. `aspects: ["9:16", "1:1"]` at the brief's top level asks
+AUTO EDIT to ship companion exports beside the master (each its own
+editable project copy, re-filled to the new frame).
 Before choosing one direction, run a three-concept bake-off: write three
 different films that could answer the brief (different subject, structure,
 visual language and sound), say in one sentence what each would make the

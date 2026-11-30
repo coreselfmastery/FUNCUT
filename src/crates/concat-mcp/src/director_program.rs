@@ -6144,7 +6144,7 @@ fn take_second_at(
 /// keyed. The captions stage places them a batch earlier, so they are
 /// the words the run just landed - the one place a one-click run can
 /// give its type motion without a designer.
-fn entrance_targets(log: &[Value], takes: &[TakePaths]) -> Vec<(String, f64, f64, Vec<f64>)> {
+fn entrance_targets(log: &[Value], takes: &[TakePaths]) -> Vec<(String, f64, f64, Vec<f64>, bool)> {
     // The takes this reading runs over: the source's own, or - when the
     // run speaks its script and the source carried none - the ones the
     // run's own replies placed.
@@ -6180,13 +6180,25 @@ fn entrance_targets(log: &[Value], takes: &[TakePaths]) -> Vec<(String, f64, f64
             // of the frame, so the rise is keyed around wherever the
             // caption actually sits.
             let offset_y = clip["offsetY"].as_f64().unwrap_or(0.0);
-            let ease = clip["start"]
+            let line_at = clip["start"]
                 .as_f64()
                 .and_then(|start| take_second_at(view, &media, takes, start))
-                .and_then(|(path, file)| emotion_at(&read, &path, file))
+                .and_then(|(path, file)| emotion_at(&read, &path, file));
+            let ease = line_at
                 .map(|line| line.easing.clone())
                 .unwrap_or_else(default_ease);
-            (duration >= 0.4).then_some((id, duration, offset_y, ease))
+            // The pop entrance the 2026 reel wears: a hook group (the
+            // first three seconds, the only part a short cut's viewer is
+            // guaranteed to see) or a line the delivery itself raised -
+            // a hot or split temperature, or intensity at 0.7 - arrives
+            // on a back-out overshoot instead of the settle, because a
+            // word that lands should look like it landed.
+            let pop = clip["start"].as_f64().is_some_and(|start| start < 3.0)
+                || line_at.is_some_and(|line| {
+                    matches!(line.temperature.as_str(), "hot" | "split")
+                        || line.intensity >= 0.7
+                });
+            (duration >= 0.4).then_some((id, duration, offset_y, ease, pop))
         })
         .collect()
 }
@@ -6206,7 +6218,49 @@ fn default_ease() -> Vec<f64> {
 /// settles, instead of being dragged to mid-frame. The settle curve is
 /// the engine's own ease-out; a title too short to hold an entrance is
 /// left still, and one already keyed is left alone.
-fn entrance_keys(clip_id: &str, duration: f64, placed: f64, ease: &[f64]) -> Vec<Value> {
+fn entrance_keys(clip_id: &str, duration: f64, placed: f64, ease: &[f64], pop: bool) -> Vec<Value> {
+    // The pop entrance: the words arrive from a smaller scale on a
+    // back-out overshoot - 0.82 -> 1.055 -> 1.0 - over a shorter span
+    // than the settle, the arrival every viral caption reel wears. The
+    // overshoot is a real keyframe pair, not a curve trick, so the
+    // settle after it is its own ease and the word genuinely passes its
+    // landing size on the way in.
+    if pop {
+        let span = (0.28 / duration).clamp(0.05, 0.5);
+        let settle = (span * 1.3).min(0.85);
+        let pop_ease = json!([0.34, 1.56, 0.64, 1.0]);
+        let settle_ease = json!([0.16, 1.0, 0.3, 1.0]);
+        return vec![
+            json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "opacity",
+                "at": 0.0, "value": 0.0, "ease": pop_ease,
+            }),
+            json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "opacity",
+                "at": round3(span * 0.6), "value": 1.0, "ease": pop_ease,
+            }),
+            json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "scale",
+                "at": 0.0, "value": 0.82, "ease": pop_ease,
+            }),
+            json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "scale",
+                "at": round3(span), "value": 1.055, "ease": pop_ease,
+            }),
+            json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "scale",
+                "at": round3(settle), "value": 1.0, "ease": settle_ease,
+            }),
+            json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "offsetY",
+                "at": 0.0, "value": round3(placed + 0.02), "ease": pop_ease,
+            }),
+            json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "offsetY",
+                "at": round3(settle), "value": round3(placed), "ease": settle_ease,
+            }),
+        ];
+    }
     let span = (0.35 / duration).clamp(0.05, 0.6);
     let ease = json!(ease);
     vec![
@@ -14147,6 +14201,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // The transition the last placed shot cut in with: the
                 // next shot never wears the same move twice running.
                 let mut last_transition: Option<&'static str> = None;
+                // How many shots the Place phase has styled: the index the
+                // 2026 re-tune's variety rules rotate on - the drift's
+                // direction, and which shots carry a burst effect.
+                let mut placed_shots: usize = 0;
                 // The one lane every B-roll clip is placed on: a seam's
                 // transition only renders between same-lane neighbours
                 // (the export's resolver matches the outgoing clip that
@@ -15543,16 +15601,144 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 }
                             }
                             let drift = round3(drift);
+                            // The 2026 variety rules: a reel of same-way
+                            // push-ins is the Ken Burns slideshow the
+                            // critique's rhythm axis keeps naming. Every
+                            // fourth drifting shot changes its move - a
+                            // lateral drift on one, a pull-back on
+                            // another - so the push-in stays the pattern
+                            // and the exceptions keep it readable as one.
+                            // The hook keeps the push: it is the one
+                            // shot a viewer decides to stay on.
+                            let variety = placed_shots % 4;
+                            let lateral = drift_enabled && variety == 1 && !hook_shot;
+                            let pull_back = drift_enabled && variety == 3 && !hook_shot;
                             if drift_enabled {
+                                if pull_back {
+                                    // The pull-back: the shot starts
+                                    // inside its drift and settles to
+                                    // rest, the mirror of the push-in.
+                                    commands.push(json!({
+                                        "op": "setClipKey",
+                                        "clipId": clip_id,
+                                        "property": "scale",
+                                        "at": 0.0,
+                                        "value": drift,
+                                        "ease": [0.0, 0.0, 0.58, 1.0],
+                                    }));
+                                    commands.push(json!({
+                                        "op": "setClipKey",
+                                        "clipId": clip_id,
+                                        "property": "scale",
+                                        "at": 1.0,
+                                        "value": 1.0,
+                                        "ease": [0.0, 0.0, 0.58, 1.0],
+                                    }));
+                                } else {
+                                    commands.push(json!({
+                                        "op": "setClipKey",
+                                        "clipId": clip_id,
+                                        "property": "scale",
+                                        "at": 1.0,
+                                        "value": drift,
+                                        "ease": [0.0, 0.0, 0.58, 1.0],
+                                    }));
+                                    if lateral {
+                                        // The lateral drift: the frame
+                                        // travels across the shot rather
+                                        // than into it, the direction
+                                        // flipping every second lateral
+                                        // so the reel never leans one
+                                        // way.
+                                        let side = if (placed_shots / 4) % 2 == 0 {
+                                            -1.0
+                                        } else {
+                                            1.0
+                                        };
+                                        commands.push(json!({
+                                            "op": "setClipKey",
+                                            "clipId": clip_id,
+                                            "property": "offsetX",
+                                            "at": 0.0,
+                                            "value": round3(0.024 * side),
+                                            "ease": [0.0, 0.0, 0.58, 1.0],
+                                        }));
+                                        commands.push(json!({
+                                            "op": "setClipKey",
+                                            "clipId": clip_id,
+                                            "property": "offsetX",
+                                            "at": 1.0,
+                                            "value": round3(-0.024 * side),
+                                            "ease": [0.0, 0.0, 0.58, 1.0],
+                                        }));
+                                    }
+                                }
+                            }
+                            // The pattern-interrupt burst: one shot in
+                            // five wears a whole-frame effect for its
+                            // span - a zoom punch, a light leak, a speed
+                            // streak - and a line the delivery itself
+                            // raised (intensity 0.8) wears one whatever
+                            // the cadence says. The effect rides the
+                            // temperature the emotion read measured, so
+                            // the burst reads as the moment's own energy
+                            // rather than a random sticker: hot punches,
+                            // warm leaks, cool streaks.
+                            let line_read = emotion_lines(log, &gather_emotion)
+                                .into_iter()
+                                .find(|line| {
+                                    line.take == slot.take
+                                        && line.end > slot.from
+                                        && line.start < slot.to
+                                });
+                            let raised = line_read
+                                .as_ref()
+                                .is_some_and(|line| line.intensity >= 0.8);
+                            if placed_shots % 5 == 2 || raised {
+                                let temperature = line_read
+                                    .as_ref()
+                                    .map(|line| line.temperature.clone())
+                                    .unwrap_or_default();
+                                let burst = match temperature.as_str() {
+                                    "hot" | "split" => "concat.zoom-blur-punch",
+                                    "warm" => "concat.light-leak-warm",
+                                    "cool" | "cold" => "concat.light-leak-cool",
+                                    _ => match placed_shots % 3 {
+                                        0 => "concat.flash-social",
+                                        1 => "concat.speed-lines",
+                                        _ => "concat.chromatic-pulse",
+                                    },
+                                };
                                 commands.push(json!({
-                                    "op": "setClipKey",
+                                    "op": "updateClip",
                                     "clipId": clip_id,
-                                    "property": "scale",
-                                    "at": 1.0,
-                                    "value": drift,
-                                    "ease": [0.0, 0.0, 0.58, 1.0],
+                                    "patch": {
+                                        "videoEffects": [{ "id": burst }],
+                                    },
                                 }));
                             }
+                            // The speed ramp: the hook's shot and a line
+                            // the delivery raised get the S-curve - a
+                            // quick 1.2 snap that settles back under 1.0
+                            // and returns to unity, mean-preserving so
+                            // the clip still covers the span the
+                            // narration speaks over. This is the one
+                            // editorial move the whole spine had never
+                            // spent, on the two moments that carry it.
+                            if (hook_shot || raised) && pending_len >= 1.4 {
+                                commands.push(json!({
+                                    "op": "setClipSpeedCurve",
+                                    "clipId": clip_id,
+                                    "curve": [
+                                        { "at": 0.0, "speed": 1.0 },
+                                        { "at": 0.3, "speed": 1.22 },
+                                        { "at": 0.7, "speed": 0.82 },
+                                        { "at": 1.0, "speed": 1.0 },
+                                    ],
+                                    "ripple": false,
+                                }));
+                            }
+                            placed_shots += 1;
                             // The crop hint the sheet measured, spent on
                             // the axis the fill actually crops: the
                             // subject stands where the frame found it,
@@ -16110,6 +16296,27 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     } else {
                                         600
                                     },
+                                    // The 2026 re-tune, three additions the
+                                    // base style never carried:
+                                    // - the ink is explicit white, so a
+                                    //   brand colour can never leak into
+                                    //   the body of a caption;
+                                    // - the pop look - a portrait reel, a
+                                    //   hook group, or a peak line - wears
+                                    //   the ALL-CAPS + outline + shadow
+                                    //   stack every viral caption reel
+                                    //   wears, because a phone screen in
+                                    //   daylight is where captions are
+                                    //   actually read;
+                                    // - the case goes Upper only where the
+                                    //   delivery earned it: the hook and
+                                    //   the peaks in a horizontal edit,
+                                    //   every line in a portrait reel.
+                                    "color": "#ffffff",
+                                    "textCase": if portrait || at < 3.0 || intensity >= 0.7 { "Upper" } else { "Original" },
+                                    "strokeWidth": if portrait || at < 3.0 || intensity >= 0.65 { 0.0032 } else { 0.0 },
+                                    "strokeColor": "#000000",
+                                    "shadow": portrait || at < 3.0 || intensity >= 0.65,
                                     "content": group.text,
                                 },
                                 "offsetY": offset_y,
@@ -16299,6 +16506,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         let budget = plan.budget;
                         kinetic = Some(plan);
                         phase = 5;
+                        // The 2026 word-pop: each word scales in on a
+                        // back-out overshoot, 70 ms apart - the arrival
+                        // the viral caption reels all wear, on the curve
+                        // the library itself ships as BACK_OUT. The
+                        // words are still timed on the recogniser's own
+                        // measurements; only the arrival changed.
                         return Some(call(
                             "captions_animate",
                             json!({
@@ -16307,7 +16520,17 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 "wordsPerLine": budget,
                                 "maxLineSeconds": 3.5,
                                 "curtain": false,
-                                "kinetic": true,
+                                "kinetic": {
+                                    "stagger": "word",
+                                    "delay": 0.07,
+                                    "entrance": "scale-in",
+                                    "seconds": 0.42,
+                                    "curve": {
+                                        "kind": "bezier",
+                                        "x1": 0.34, "y1": 1.56,
+                                        "x2": 0.64, "y2": 1.0
+                                    }
+                                },
                                 "fps": round3(rate_num as f64 / rate_den.max(1) as f64),
                             }),
                         ));
@@ -16511,8 +16734,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         let targets = entrance_targets(log, &motion_source);
                         if !targets.is_empty() {
                             let mut commands: Vec<Value> = Vec::new();
-                            for (id, duration, placed, ease) in &targets {
-                                commands.extend(entrance_keys(id, *duration, *placed, ease));
+                            for (id, duration, placed, ease, pop) in &targets {
+                                commands.extend(entrance_keys(id, *duration, *placed, ease, *pop));
                             }
                             return Some(call(
                                 "edit_apply",
@@ -29183,7 +29406,7 @@ mod tests {
         let targets = entrance_targets(&log, &[]);
         assert_eq!(
             targets,
-            vec![("t1".to_owned(), 2.0, 0.0, default_ease())],
+            vec![("t1".to_owned(), 2.0, 0.0, default_ease(), false)],
             "only the picture-free title long enough to hold an entrance, on the settle a line was never read for"
         );
 
@@ -29225,8 +29448,8 @@ mod tests {
         let targets = entrance_targets(&log, &takes);
         let ease = targets
             .iter()
-            .find(|(id, _, _, _)| id == "c1")
-            .map(|(_, _, _, ease)| ease.clone())
+            .find(|(id, ..)| id == "c1")
+            .map(|(_, _, _, ease, _)| ease.clone())
             .expect("the caption over the take is keyed");
         assert_ne!(
             ease,
@@ -29236,7 +29459,7 @@ mod tests {
 
         // Two seconds of title: the entrance settles within the first
         // 0.35 s, a fraction of the title's own span.
-        let keys = entrance_keys("t1", 2.0, 0.0, &default_ease());
+        let keys = entrance_keys("t1", 2.0, 0.0, &default_ease(), false);
         assert_eq!(keys.len(), 6);
         assert_eq!(keys[0]["property"], "opacity");
         assert_eq!(keys[0]["at"], 0.0);
@@ -29254,12 +29477,24 @@ mod tests {
 
         // A placed caption rises around its own placement, not around
         // zero: a lower-third stays a lower-third while it settles.
-        let placed = entrance_keys("t1", 2.0, 0.22, &default_ease());
+        let placed = entrance_keys("t1", 2.0, 0.22, &default_ease(), false);
         assert_eq!(placed[4]["value"], 0.27);
         assert_eq!(placed[5]["value"], 0.22);
 
+        // The pop entrance overshoots its landing size and settles back:
+        // three scale keys, the middle one above 1.0.
+        let pop = entrance_keys("t1", 2.0, 0.0, &default_ease(), true);
+        let scales: Vec<&Value> = pop
+            .iter()
+            .filter(|key| key["property"] == "scale")
+            .collect();
+        assert_eq!(scales.len(), 3, "the pop carries its overshoot as a real key");
+        assert_eq!(scales[0]["value"], 0.82);
+        assert_eq!(scales[1]["value"], 1.055);
+        assert_eq!(scales[2]["value"], 1.0);
+
         // A very short title still settles inside its span, not past it.
-        let keys = entrance_keys("t", 0.5, 0.0, &default_ease());
+        let keys = entrance_keys("t", 0.5, 0.0, &default_ease(), false);
         assert!(keys[1]["at"].as_f64().unwrap() <= 0.6);
     }
 

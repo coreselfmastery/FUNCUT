@@ -145,6 +145,8 @@ pub enum Action {
     SenseFamily(&'static str),
     /// Read or write the project's persisted creative brief.
     CreativeBrief,
+    /// The optional intelligence layer: `llm_enrich`.
+    LlmEnrich,
     /// Composite a transparent motion bake over real footage.
     MotionOverlay,
     /// Motion made elsewhere, read here: a Lottie document become a
@@ -1213,6 +1215,15 @@ pub fn catalogue() -> Vec<Tool> {
             idempotent: true,
             action: Action::CreativeBrief,
         },
+        Tool {
+            name: "llm_enrich",
+            title: "The optional intelligence layer",
+            description: "Ask the configured OpenAI-compatible endpoint (FUNCUT_LLM_BASE_URL/API_KEY/MODEL) for the judgment no local heuristic carries: a stronger hook, the curiosity gap, the payoff, per-line graphic treatments, pattern-break placements. `status` says whether the layer is armed; an unconfigured or failing layer answers ok:false and the local measured plan stands - it never blocks a run.",
+            read_only: true,
+            destructive: false,
+            idempotent: false,
+            action: Action::LlmEnrich,
+        },
     ]
 }
 
@@ -1307,6 +1318,11 @@ impl Tool {
             // 4K still on a slow disk - is render work, not a metadata
             // read: the 60 s default killed healthy thumbnails.
             "preview_frame",
+            // The intelligence layer's own call budget is 120 s an
+            // attempt with one retry: a strong model holding the whole
+            // measured context is worth the wait, and the outer bound
+            // covers both attempts without cancelling the second.
+            "llm_enrich",
         ];
         const DEEP: &[&str] = &[
             // The two whose own internal deadline is 900 s: the local
@@ -1999,10 +2015,21 @@ fn sense_schema(name: &str) -> Option<Value> {
             "action": { "type": "string", "enum": ["get", "set"], "default": "get" },
             "brief": { "type": "object", "description": "Fields to merge: audience, platform, goal, thesis, curiosityGap, payoff, emotionalArc, referenceStyle, tone, durationSeconds, brandKit, constraints, avoid, monetized (true arms the licence gates: OpenVid stock and MobyGratis beds are then refused)." },
         }),
+        "llm_enrich" => json!({
+            "action": { "type": "string", "enum": ["status", "enrich"], "default": "enrich", "description": "status answers whether the layer is configured, with no network spent." },
+            "transcript": { "type": "string", "description": "The full narration transcript - the layer sees everything the run measured, never a summary." },
+            "lines": { "type": "array", "description": "The emotion lines as the spine reads them: [{at, text, emotion, intensity, act}] - the treatment indexes answer into this array." },
+            "subjects": { "type": "array", "items": { "type": "string" }, "description": "The entities the NER timed: what the piece is about." },
+            "treatmentsDetected": { "type": "array", "description": "The local detectors' own candidates, so the model confirms or overrides rather than starting blind." },
+            "pacing": { "type": "string", "description": "The delivery's measured pacing: punchy, conversational, editorial or slow." },
+            "brief": { "type": "object", "description": "The creative brief as measured, so the judgment does not contradict it." },
+            "runtime": { "type": "number", "description": "The timeline's runtime in seconds." },
+        }),
         _ => return None,
     };
     let required = match name {
         "creative_brief" => vec!["path"],
+        "llm_enrich" => vec!["transcript"],
         _ => vec![],
     };
     Some(json!({
@@ -3013,6 +3040,7 @@ fn run(
         Action::Sense(name) => crate::sense::sense_family(name, arguments),
         Action::SenseFamily(family) => crate::sense::sense_family_action(family, arguments),
         Action::CreativeBrief => crate::sense::creative_brief(arguments, backend),
+        Action::LlmEnrich => crate::llm::llm_enrich(arguments, backend),
         Action::MotionOverlay => crate::sense::motion_overlay(arguments, backend),
         Action::MotionImport => crate::motion::import(arguments),
         Action::MeasureLoudness => crate::sense::measure_loudness(arguments),

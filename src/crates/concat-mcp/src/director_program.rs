@@ -2357,6 +2357,14 @@ impl SnapBounds {
             // The phrase boundary: the narration's own breath-group
             // turned, so the picture can turn with it.
             .or_else(|| nearest(&self.phrases, window))
+            // The music's downbeat, ahead of the word-level bounds in
+            // the 18 re-tune: a cut on the bed's own grid reads as the
+            // edit hearing the music, and beat-synced cuts are the single
+            // most-asked-for upgrade the market's editors ship. It still
+            // sits behind the phrase - a spoken breath-group is the truer
+            // seam - but a downbeat near the target now outranks a bare
+            // stressed word, a pause and a transient.
+            .or_else(|| nearest(&self.downbeats, window))
             // The stressed word: the delivery leaned here, so a cut that
             // lands on it reads as the edit's own beat.
             .or_else(|| nearest(&self.emphasis, window))
@@ -2367,12 +2375,6 @@ impl SnapBounds {
             // The transient: a cut that lands on an attack reads as
             // intentional in a way a cut twenty frames later never does.
             .or_else(|| nearest(&self.onsets, onset_window))
-            // The music's downbeat, behind every moment the voice
-            // offered: a cut on the bed's own grid reads as the edit
-            // hearing the music, and it is the last bound because the
-            // voice stays first - a spoken moment near the target is
-            // always the truer seam.
-            .or_else(|| nearest(&self.downbeats, window))
     }
 }
 
@@ -2769,6 +2771,16 @@ fn coverage_slots(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
                         .map(|motif| card_words(&motif.phrase))
                         .filter(|query| !query.trim().is_empty())
                     {
+                        query
+                    } else if let Some(query) =
+                        llm_query_for_span(log, &take.take, from, next, &read)
+                    {
+                        // The intelligence layer's own suggestion for this
+                        // line, where it answered: a whole-transcript read
+                        // names the shot a sentence wants better than the
+                        // emotion register's generic vocabulary, but below
+                        // an entity or a motif - those are the measured
+                        // facts, and measurement outranks judgment.
                         query
                     } else {
                         // The emotional read's own vocabulary for the line
@@ -3462,7 +3474,10 @@ fn event_sounds(log: &[Value], source: &[TakePaths]) -> Vec<(f64, f64, Vec<&'sta
         .flatten()
         .filter_map(|clip| {
             let start = clip["start"].as_f64()?;
-            let id = clip.pointer("/transitionIn/id")?.to_owned();
+            let id = clip
+                .pointer("/transitionIn/id")
+                .and_then(Value::as_str)?
+                .to_owned();
             Some((start, id))
         })
         .find(|(_, id)| {
@@ -5183,6 +5198,61 @@ fn motion_specs(
             },
         ));
     }
+    // The intelligence layer's treatments, where it answered: the layer
+    // read the whole transcript and picked the lines worth a graphic, and
+    // its picks rank just under the act cards - a remote model's judgment
+    // is a strong opinion, but the measured act is still the stronger
+    // reading. The spacing pass holds the restraint rule either way.
+    if let Some(judgment) = log
+        .iter()
+        .rev()
+        .find(|reply| reply.get("judgment").is_some())
+        .and_then(|reply| reply.get("judgment"))
+        && let Some(treatments) = judgment.get("treatments").and_then(Value::as_array)
+    {
+        for treatment in treatments {
+            let word = treatment.get("treatment").and_then(Value::as_str).unwrap_or("");
+            let index = treatment.get("index").and_then(Value::as_u64).unwrap_or(u64::MAX) as usize;
+            let Some(preset) = llm_treatment_preset(word) else {
+                continue;
+            };
+            let Some(line) = lines.get(index) else {
+                continue;
+            };
+            let words = card_words(&line.text);
+            if words.is_empty() {
+                continue;
+            }
+            let at = emphasis_moment(voice, &line.take, line.start, line.end)
+                .unwrap_or(line.start)
+                .clamp(line.start, (line.end - 0.2).max(line.start));
+            if !motion_line_reliable(voice, &line.take, at) {
+                continue;
+            }
+            ranked.push((
+                0.85,
+                MotionSpec {
+                    take: line.take.clone(),
+                    at,
+                    end: line.end,
+                    preset,
+                    words,
+                    act: line.act.clone(),
+                    pace: line.pace.clone(),
+                    pitch_range: voice_line_at(voice, &line.take, at)
+                        .and_then(|line| line.pitch_range),
+                    pitch_lift: pitch_lift_at(voice, &line.take, at),
+                    earned_by: "llm",
+                    intensity: line.intensity,
+                    pulse: voice_read_of(voice, &line.take).and_then(|read| read.pulse_period()),
+                    motion_speed: motion_speed_at(log, &line.take, at),
+                    chapter: false,
+                    slot: None,
+                    slots: Vec::new(),
+                },
+            ));
+        }
+    }
     // The backdrop cards: a span the timeline shows no picture over is a
     // hole a viewer reads as a mistake, and the kinetic caption reel
     // covers at most one of them. The word backdrop is the designed
@@ -5309,6 +5379,62 @@ fn low_band(preset: &str) -> bool {
             | "funcut.ticker.count"
             | "funcut.chapter.chip"
     )
+}
+
+/// The motion preset a treatment word asks for: the vocabulary the
+/// intelligence layer may name, mapped onto the library the engine bakes.
+/// `broll` and an unknown word answer `None` - the first is footage by
+/// design, the second is a model over-answering, and neither is a card.
+fn llm_treatment_preset(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "chart" => "funcut.chart.bars",
+        "counter" => "funcut.ticker.count",
+        "map" => "funcut.map.pin-route",
+        "quote" => "funcut.quote.pull",
+        "kinetic" => "funcut.caption.kinetic",
+        "steps" => "funcut.explainer.steps",
+        "agenda" => "funcut.chapter.agenda",
+        "compare" => "funcut.compare.split",
+        "sting" => "funcut.sting.wordmark",
+        "chapter" => "funcut.chapter.numbered",
+        "lower-third" => "funcut.lower-third.minimal",
+        _ => return None,
+    })
+}
+
+/// The stock query the intelligence layer suggested for a span, where it
+/// answered: a layer that read the whole transcript names the shot a
+/// sentence wants better than six spoken words do. The suggestion rides
+/// only the spans the layer's own line-index covers, and the emotion
+/// register stays the fallback it always was.
+fn llm_query_for_span(log: &[Value], take: &str, from: f64, to: f64, lines: &[EmotionLine]) -> Option<String> {
+    let judgment = log
+        .iter()
+        .rev()
+        .find(|reply| reply.get("judgment").is_some())
+        .and_then(|reply| reply.get("judgment"))?;
+    let treatments = judgment.get("treatments").and_then(Value::as_array)?;
+    // The line-indices the layer saw are the emotion lines' own order;
+    // find the treatment whose line plays over this span, in this take.
+    for treatment in treatments {
+        let index = treatment.get("index").and_then(Value::as_u64)? as usize;
+        let query = treatment
+            .get("query")
+            .and_then(Value::as_str)?
+            .trim()
+            .to_owned();
+        if query.is_empty() {
+            continue;
+        }
+        if let Some(line) = lines.get(index)
+            && line.take == take
+            && line.end > from
+            && line.start < to
+        {
+            return Some(query);
+        }
+    }
+    None
 }
 
 /// The timeline stretches the edit shows no picture over: footage,
@@ -8131,6 +8257,75 @@ fn vary_segments(segments: &mut [Value], direction: VisualDirection) {
     }
 }
 
+/// The arguments the intelligence layer is asked with: the WHOLE measured
+/// context, never a summary. The transcript, every emotion line with its
+/// reading, the subjects the NER timed, the treatments the local detectors
+/// already found, the pacing, the brief as measured and the runtime - the
+/// same facts the local plan stands on, so the model's judgment competes
+/// with the heuristics on equal information rather than beating them on
+/// context the run never gave them.
+fn enrich_arguments(log: &[Value], source: &[TakePaths]) -> Value {
+    let lines: Vec<Value> = emotion_lines(log, source)
+        .into_iter()
+        .map(|line| {
+            json!({
+                "at": round3(line.start),
+                "text": line.text,
+                "emotion": line.emotion,
+                "intensity": line.intensity,
+                "act": line.act,
+            })
+        })
+        .collect();
+    let transcript: Vec<String> = lines
+        .iter()
+        .filter_map(|line| line["text"].as_str().map(str::to_owned))
+        .collect();
+    let subjects: Vec<String> = voice_reads(log, source)
+        .iter()
+        .flat_map(|read| read.entities.iter())
+        .filter(|entity| {
+            matches!(
+                entity.kind.as_str(),
+                "ORG" | "PERSON" | "GPE" | "LOC" | "FAC" | "WORK_OF_ART" | "PRODUCT"
+            )
+        })
+        .map(|entity| entity.text.clone())
+        .take(6)
+        .collect();
+    let treatments_detected: Vec<Value> = emotion_lines(log, source)
+        .iter()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            comp_for_treatment(line).map(|preset| json!({ "index": index, "treatment": preset }))
+        })
+        .collect();
+    let runtime = latest_view(log)
+        .and_then(|view| view["timeline"]["clips"].as_array())
+        .map(|clips| {
+            clips
+                .iter()
+                .map(|clip| {
+                    clip["start"].as_f64().unwrap_or(0.0) + clip["duration"].as_f64().unwrap_or(0.0)
+                })
+                .fold(0.0_f64, f64::max)
+        })
+        .unwrap_or(0.0);
+    let pacing = emotion_lines(log, source)
+        .iter()
+        .map(|line| line.pace.clone())
+        .find(|pace| !pace.is_empty())
+        .unwrap_or_default();
+    json!({
+        "transcript": transcript.join("\n"),
+        "lines": lines,
+        "subjects": subjects,
+        "treatmentsDetected": treatments_detected,
+        "pacing": pacing,
+        "runtime": round3(runtime),
+    })
+}
+
 /// The plan the run can write from what it measured - the spine it is
 /// about to cut, the sections its runtime falls into, and a `signalLog`
 /// that names the signal behind every decision. This is the blueprint
@@ -8143,8 +8338,17 @@ fn vary_segments(segments: &mut [Value], direction: VisualDirection) {
 /// its arc, the platform its aspect - and the ones it does not are left
 /// absent, so `plan_validate` reports them as blockers and the run says
 /// out loud which part of the brief no measurement answered. A stage that
-/// made up an audience would score green and be wrong.
-fn auto_plan(log: &[Value], takes: &[TakePaths], source: &AutoEditProgramSource) -> Option<Value> {
+/// made up an audience would score green and be wrong. When the
+/// intelligence layer answered, its judgment OVERRIDES the first-line
+/// heuristics for the fields it carried - a layer that sees the whole
+/// transcript names the gap the opening line buries - and every override
+/// is cited in the signal log as the layer's own.
+fn auto_plan(
+    log: &[Value],
+    takes: &[TakePaths],
+    source: &AutoEditProgramSource,
+    enriched: Option<&Value>,
+) -> Option<Value> {
     // The takes this reading runs over: the source's own, or - when the
     // run speaks its script and the source carried none - the ones the
     // run's own replies placed.
@@ -8481,6 +8685,45 @@ fn auto_plan(log: &[Value], takes: &[TakePaths], source: &AutoEditProgramSource)
     if let Some(last) = spoken.last().filter(|_| spoken.len() > 1) {
         brief.insert("payoff".to_owned(), json!(last));
     }
+    // The intelligence layer's overrides, where it answered: a layer that
+    // read the WHOLE transcript names the gap the first line buries and
+    // the payoff the last line understates, and its hook rewrite rides
+    // into the titles the YouTube package builds. The overrides are
+    // after the local fields, so a layer that answered nothing changes
+    // nothing - and each override is cited in the signal log below as
+    // the layer's own judgment, at the confidence an edited remote
+    // model's word honestly carries.
+    let mut llm_overrides: Vec<(&'static str, String)> = Vec::new();
+    if let Some(enriched) = enriched {
+        let say = |field: &str| -> Option<String> {
+            enriched
+                .get(field)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .filter(|text| !text.trim().is_empty())
+        };
+        for (field, label) in [
+            ("thesis", "thesis"),
+            ("curiosityGap", "curiosity gap"),
+            ("payoff", "payoff"),
+        ] {
+            if let Some(text) = say(field) {
+                llm_overrides.push((label, text.clone()));
+                brief.insert(field.to_owned(), json!(text));
+            }
+        }
+        // The hook rewrite is the titles' business: the youtube package
+        // reads it when it is present, and the spoken audio keeps the
+        // script's own words - the layer shapes the packaging, never the
+        // narration the voice already spoke.
+        if let Some(hook) = enriched
+            .pointer("/hook/rewritten")
+            .and_then(Value::as_str)
+            .filter(|text| !text.trim().is_empty())
+        {
+            llm_overrides.push(("hook rewrite", hook.to_owned()));
+        }
+    }
     let arc: Vec<String> = read.iter().map(|line| line.emotion.clone()).fold(
         Vec::new(),
         |mut seen: Vec<String>, emotion| {
@@ -8677,6 +8920,20 @@ fn auto_plan(log: &[Value], takes: &[TakePaths], source: &AutoEditProgramSource)
                 variety["entrances"].as_array().map(Vec::len).unwrap_or(0),
                 variety["categories"].as_array().map(Vec::len).unwrap_or(0),
             ),
+        }));
+    }
+    // The intelligence layer's overrides, each cited as its own: a plan
+    // whose brief was reshaped by a remote model says so in the record a
+    // reviewer reads, at the confidence an edited judgment carries - the
+    // layer is a reader of the measurements, not a measurement itself,
+    // so the signals it is cited against are the ones it read.
+    for (label, text) in &llm_overrides {
+        signal_log.push(json!({
+            "at": 0.0,
+            "decision": "graphic",
+            "signals": ["words", "emotion"],
+            "confidence": 0.75,
+            "note": format!("the intelligence layer's {label}, read over the measured words and emotion: {text}"),
         }));
     }
     // A cut names the signal that put it there. Every boundary is a gap
@@ -10884,7 +11141,7 @@ fn craft_facts(log: &[Value]) -> Option<&Value> {
 ///   never on all of them. The same zoom on every cut is the robotic
 ///   repetition the rule forbids, and two shots that differ in energy
 ///   read as a cut rather than as a still.
-fn revise_commands(log: &[Value]) -> Vec<Value> {
+fn revise_commands(log: &[Value], project: Option<&str>) -> Vec<Value> {
     let (Some(craft), Some(view)) = (craft_facts(log), latest_view(log)) else {
         return Vec::new();
     };
@@ -10950,7 +11207,55 @@ fn revise_commands(log: &[Value]) -> Vec<Value> {
     }
 
     commands.extend(critic_fix_commands(log, &picture_clips_with_media(view)));
+    // The craft loop's own memory: a project whose PREVIOUS passes scored
+    // shotChoice low is a project whose reel reads as same-scale mid-shots,
+    // and the one remedy a revise pass can add late is the drift variety
+    // the gather already knows - a lateral drift on every other static
+    // shot, the direction alternating. The history is the project's own
+    // craft journal (the file `craft_critique` appends to); a first run
+    // has none, which is the honest answer of a run with nothing to
+    // learn from yet.
+    if let Some(project) = project
+        && let Some(shot_choice) = craft_history_average(project, "shotChoice")
+        && shot_choice < 6.5
+    {
+        let ease = json!([0.0, 0.0, 0.58, 1.0]);
+        for (n, (id, _, duration, keyed)) in pictures.iter().enumerate() {
+            if n % 2 == 1 || *keyed || *duration < 1.2 {
+                continue;
+            }
+            let side = if n % 4 == 0 { -1.0 } else { 1.0 };
+            commands.push(json!({
+                "op": "setClipKey", "clipId": id, "property": "offsetX",
+                "at": 0.0, "value": round3(0.02 * side), "ease": ease,
+            }));
+            commands.push(json!({
+                "op": "setClipKey", "clipId": id, "property": "offsetX",
+                "at": 1.0, "value": round3(-0.02 * side), "ease": ease,
+            }));
+        }
+    }
     commands
+}
+
+/// The mean of one axis over the project's last craft passes, when the
+/// journal exists and carries the axis: the number a revision can learn
+/// from, so the tenth video is better than the first for a reason the
+/// record can name.
+fn craft_history_average(project: &str, axis: &str) -> Option<f64> {
+    let path = std::path::Path::new(project).join("craft-history.json");
+    let text = std::fs::read_to_string(path).ok()?;
+    let history: Vec<Value> = serde_json::from_str(&text).ok()?;
+    let recent: Vec<f64> = history
+        .iter()
+        .rev()
+        .take(3)
+        .filter_map(|entry| entry.pointer(&format!("/scores/{axis}")).and_then(Value::as_f64))
+        .collect();
+    if recent.is_empty() {
+        return None;
+    }
+    Some(recent.iter().sum::<f64>() / recent.len() as f64)
 }
 
 /// The critic's own structured fixes, as edit commands: the part of the
@@ -13466,6 +13771,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 let mut lofi_ready = false;
                 let mut lofi_asked = false;
                 let mut freepd_page: Option<Vec<Value>> = None;
+                // The intelligence layer's judgment, when the layer is
+                // armed and answered: the brief fields the plan was going
+                // to guess from the first line, and the treatments the
+                // motion stage mints cards from. `None` is the honest
+                // answer of a run on a machine with no layer configured.
+                let mut enriched: Option<Value> = None;
+                let mut enrich_tried = false;
                 move |log| {
                     if phase == 0 {
                         phase = 1;
@@ -13827,8 +14139,42 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         return Some(queue.remove(0));
                     }
                     if phase == 3 {
+                        // The intelligence layer, once, before the plan is
+                        // written: a configured layer is asked for the
+                        // judgment no local heuristic carries - the
+                        // curiosity gap the first line never names, the
+                        // payoff the last line buries, the treatments a
+                        // sentence's own structure asks for. The layer is
+                        // optional by design: not configured, not
+                        // answering, or answering anything but the strict
+                        // JSON asked for all leave `enriched` empty and
+                        // the plan stands on its measured local feet.
+                        if !enrich_tried {
+                            enrich_tried = true;
+                            if crate::llm::LlmConfig::from_env().is_some_and(|config| config.ready())
+                            {
+                                phase = 5;
+                                return Some(call("llm_enrich", enrich_arguments(log, &plan_source)));
+                            }
+                        }
                         phase = 4;
-                        let plan = auto_plan(log, &plan_source, &plan_settings)?;
+                        let plan = auto_plan(log, &plan_source, &plan_settings, enriched.as_ref())?;
+                        return Some(call("plan_validate", json!({ "plan": plan })));
+                    }
+                    if phase == 5 {
+                        // The layer's reply: an `ok` judgment is stashed for
+                        // the plan this same closure writes next entry;
+                        // anything else falls through to the local plan,
+                        // which was always the plan of record.
+                        phase = 4;
+                        if let Some(judgment) = log
+                            .last()
+                            .and_then(|reply| reply.get("judgment").cloned())
+                            .filter(|judgment| !judgment.is_null())
+                        {
+                            enriched = Some(judgment);
+                        }
+                        let plan = auto_plan(log, &plan_source, &plan_settings, enriched.as_ref())?;
                         return Some(call("plan_validate", json!({ "plan": plan })));
                     }
                     None
@@ -20302,7 +20648,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // A `None` here ends the stage: the runner reads it
                         // as "nothing to do", so a clean cut is a revise
                         // that succeeded, not one that failed.
-                        let commands = revise_commands(log);
+                        let commands = revise_commands(log, Some(&revise_project));
                         if commands.is_empty() {
                             return None;
                         }
@@ -23323,6 +23669,7 @@ mod tests {
                 frame_rate: None,
                 monetized: true,
             },
+            None,
         )
         .expect("a plan from the read");
         let log_rows = plan["signalLog"].as_array().expect("a signal log");
@@ -23406,6 +23753,7 @@ mod tests {
                 frame_rate: None,
                 monetized: true,
             },
+            None,
         )
         .expect("a plan from the read");
         let entries = plan["signalLog"].as_array().expect("a signal log");
@@ -23518,6 +23866,7 @@ mod tests {
                 frame_rate: None,
                 monetized: true,
             },
+            None,
         )
         .expect("a plan from the read");
         // The pacing entry is the one the enum used to refuse: prove the
@@ -23788,6 +24137,7 @@ mod tests {
                 frame_rate: None,
                 monetized: true,
             },
+            None,
         )
         .expect("a plan from the read");
         let entries = plan["signalLog"].as_array().expect("a signal log");
@@ -24259,7 +24609,7 @@ mod tests {
             ],
         })];
         let run = [vec![view.clone()], log].concat();
-        let commands = revise_commands(&run);
+        let commands = revise_commands(&run, None);
         let ops: Vec<&str> = commands
             .iter()
             .filter_map(|command| command["op"].as_str())
@@ -24767,7 +25117,7 @@ mod tests {
             monetized: true,
         };
         let pacing = |log: &[Value]| {
-            let plan = auto_plan(log, &takes, &source()).expect("a plan from the read");
+            let plan = auto_plan(log, &takes, &source(), None).expect("a plan from the read");
             plan["signalLog"]
                 .as_array()
                 .into_iter()
@@ -24948,7 +25298,7 @@ mod tests {
                 None => json!({ "audio": { "path": "/t/a.wav" } }),
             };
             let log = vec![view.clone(), read];
-            let plan = auto_plan(&log, &takes, &source()).expect("a plan from the read");
+            let plan = auto_plan(&log, &takes, &source(), None).expect("a plan from the read");
             plan["signalLog"]
                 .as_array()
                 .into_iter()
@@ -25111,7 +25461,7 @@ mod tests {
             ],
         })];
         let run = [vec![view.clone()], log].concat();
-        let commands = revise_commands(&run);
+        let commands = revise_commands(&run, None);
         let shift = commands
             .iter()
             .find(|command| command["op"] == json!("setClipTransform"))
@@ -25884,6 +26234,7 @@ mod tests {
                     frame_rate: None,
                     monetized: true,
                 },
+                None,
             )
             .expect("a plan from the read");
             plan.pointer("/audio/bgm/duckDb").and_then(Value::as_f64)
@@ -32614,7 +32965,7 @@ mod tests {
                 ],
             }),
         ];
-        let plan = auto_plan(&log, &source.takes, &source)
+        let plan = auto_plan(&log, &source.takes, &source, None)
             .expect("the plan is written from the measured log");
         let entries = plan["signalLog"].as_array().expect("a signalLog");
         let room = entries

@@ -1,5 +1,40 @@
 # AGENT_STATE.md — the mission's running state
 
+## Addendum — 2026-12-01, the Creative Cut (`.18`)
+
+PR #259 (branch `feat/creative-cut-2026-12-01`) carries the Creative
+Cut: `creative.rs` — the per-sentence treatment contract (`director`
+object in `creative-brief.json`, 20 kinds mapped to the engine's own
+presets, malformed rows drop never fail, 64-row cap, near-duplicate
+span guard) — spent by the Motion stage (director cards rank above
+every measured card but obey the same spacing floor and proof ladder,
+`earned_by: "director"`) and the Gather stage (a `broll` treatment's
+`query` overrides its span's slot query after the planner times the
+slots); word-class caption colouring (numbers gold `#f5c518`,
+entities cyan `#4dd8ff`, brand overrides `/palette/number` and
+`/palette/entity`, under the delivery's own accents — `word_class_number`
+reads digits, currency/percent marks and magnitude words); the
+visual-change law (`visual_change_gaps` measures the first change
+and the longest stretch between visual events on the certified
+timeline; a stretch past six seconds earns exactly one punch-in
+pattern interrupt at the gap's own midpoint in `revise_commands`);
+and the platform pack (`aspects: ["9:16","1:1"]` in the brief — the
+Deliver stage copies the finished project per companion, sets the
+copy's frame, re-fills its picture clips, renders beside the master
+as `auto-edit-<label>.mp4`, and re-opens the original; the copy skips
+the export folder; the master's own aspect is skipped; a failed
+companion is a warn, never a run-failure). `creative_brief`
+whitelists `director` and `aspects`; both schemas carry them; the
+protocol instructions and the Director skill's Phase 1b teach the
+contract. Twenty new tests hold it (the parser's eleven, the
+outranking treatment, the bare-span treatment, the law's measurement
+and its one interrupt, the word classes' shape, the aspects' parsing,
+the pack's whole walk against a scratch project). Every behaviour is
+opt-in: a brief with neither field runs the `.17` edit call for call.
+The `.17` letter's "no new stage" law holds — the register is still
+22, the tool count unchanged. Open: the InstaBox acceptance run with
+treatments and a pack aboard, the merge, the `.18` tag.
+
 ## Addendum — 2026-11-29 (later), the review pass and the proved spine
 
 PR #250's head `f8188c0c` carries the four-commit review pass over the

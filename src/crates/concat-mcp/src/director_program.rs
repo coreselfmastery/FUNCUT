@@ -4753,6 +4753,12 @@ fn motion_specs(
             continue;
         }
         let line_read = voice_line_at(voice, &take, at);
+        // The take's own readings, taken before the struct literal
+        // moves the take into the card: a field the literal computes
+        // after the move cannot borrow what it just gave away.
+        let pitch_lift = pitch_lift_at(voice, &take, at);
+        let pulse = voice_read_of(voice, &take).and_then(|read| read.pulse_period());
+        let motion_speed = motion_speed_at(log, &take, at);
         ranked.push((
             1.5,
             MotionSpec {
@@ -4764,11 +4770,11 @@ fn motion_specs(
                 act: line.map(|line| line.act.clone()).unwrap_or_default(),
                 pace: line.map(|line| line.pace.clone()).unwrap_or_default(),
                 pitch_range: line_read.and_then(|line| line.pitch_range),
-                pitch_lift: pitch_lift_at(voice, &take, at),
+                pitch_lift,
                 earned_by: "director",
                 intensity: line.map(|line| line.intensity).unwrap_or(0.7),
-                pulse: voice_read_of(voice, &take).and_then(|read| read.pulse_period()),
-                motion_speed: motion_speed_at(log, &take, at),
+                pulse,
+                motion_speed,
                 chapter: false,
                 slot: None,
                 slots: Vec::new(),
@@ -16153,6 +16159,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     accents.push(longest);
                                 }
                             }
+                            // The accent pass consumes its own vec below; the
+                            // word classes need to know which words it
+                            // painted, so the pointers are taken first - a
+                            // word the delivery stressed keeps its stronger
+                            // paint and never wears two.
+                            let accented: Vec<*const CaptionWord> =
+                                accents.iter().map(|word| *word as *const CaptionWord).collect();
                             for word in accents {
                                 let chars = word.text.chars().count();
                                 if chars == 0 || word.at + chars > group.text.chars().count() {
@@ -16209,7 +16222,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             for word in &group.words {
                                 // A word the delivery already accented keeps
                                 // its own stronger paint.
-                                if accents.iter().any(|accent| std::ptr::eq(*accent, word)) {
+                                if accented.contains(&(word as *const CaptionWord)) {
                                     continue;
                                 }
                                 let bare = word

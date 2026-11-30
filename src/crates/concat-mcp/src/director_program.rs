@@ -33771,7 +33771,7 @@ mod tests {
                 { "id": "c3", "kind": "video", "start": 6.0, "duration": 3.0 }
             ]}
         });
-        let clean = revise_commands(&vec![craft, obeying]);
+        let clean = revise_commands(&[craft, obeying]);
         assert!(clean.is_empty(), "a cut that obeys the law is left alone");
     }
 
@@ -33908,14 +33908,11 @@ mod tests {
                     log.push(json!({ "ok": true }));
                 }
                 "timeline_read" => {
-                    // The pack's own read is the companion's view; the
-                    // read-back after the re-open is the master's.
-                    let companion = calls.iter().any(|call| call == "project_set_video");
-                    if companion {
-                        log.push(master_view.clone());
-                    } else {
-                        log.push(master_view.clone());
-                    }
+                    // Every read answers with the same view shape: the
+                    // pack's own re-fill reads the clips from it, and
+                    // the read-back after the re-open needs only the
+                    // timeline's truth.
+                    log.push(master_view.clone());
                 }
                 "edit_apply" => {
                     fills += call.arguments["command"]["commands"]

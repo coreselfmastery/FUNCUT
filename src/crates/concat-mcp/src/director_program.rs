@@ -9583,10 +9583,10 @@ fn picture_clips_with_media(view: &Value) -> Vec<(String, f64, f64, bool, String
 /// timeline with one clip that never changes has no events past its
 /// opening and its whole runtime is the gap.
 ///
-/// This is the retention engineer's own ruler: the craft critique can
-/// SEE a boring stretch, but the gap is the number a revise can act on
-/// - a stretch longer than the law allows gets a pattern interrupt at
-/// the measured midpoint, not wherever a fix happened to land.
+/// This is the retention engineer's own ruler. The craft critique can
+/// SEE a boring stretch, but the gap is the number a revise can act
+/// on: a stretch longer than the law allows gets a pattern interrupt
+/// at the measured midpoint, not wherever a fix happened to land.
 fn visual_change_gaps(view: &Value) -> (f64, f64, f64) {
     let runtime = view["timeline"]["clips"]
         .as_array()
@@ -10636,24 +10636,24 @@ fn revise_commands(log: &[Value]) -> Vec<Value> {
         // when the midpoint fell where no picture plays, the picture
         // whose span comes nearest still takes it, because the eye is
         // watching that clip while the gap runs.
-        let mut interrupt: Option<&(String, f64, f64, bool)> = None;
-        let mut nearest: Option<(f64, &(String, f64, f64, bool))> = None;
-        for known in &pictures {
+        let mut interrupt: Option<usize> = None;
+        let mut nearest: Option<(f64, usize)> = None;
+        for (index, known) in pictures.iter().enumerate() {
             let (id, start, duration, keyed) = known;
             if *keyed || *duration < 1.2 || keyed_already(id) {
                 continue;
             }
             if gap_midpoint >= *start && gap_midpoint < start + duration {
-                interrupt = Some(known);
+                interrupt = Some(index);
                 break;
             }
             let distance = (gap_midpoint - start).abs();
-            if nearest.as_ref().is_none_or(|(best, _)| distance < *best) {
-                nearest = Some((distance, known));
+            if nearest.is_none_or(|(best, _)| distance < best) {
+                nearest = Some((distance, index));
             }
         }
-        let interrupt = interrupt.or(nearest.map(|(_, known)| known));
-        if let Some((id, _, _, _)) = interrupt {
+        let interrupt = interrupt.or(nearest.map(|(_, index)| index));
+        if let Some((id, _, _, _)) = interrupt.map(|index| &pictures[index]) {
             let ease = json!([0.42, 0.0, 0.58, 1.0]);
             commands.push(json!({
                 "op": "setClipKey", "clipId": id, "property": "scale",

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use concat_director::{
-    DerivedStep, EditProgram, FanStep, ProgramStep, ReplyGate, Stage, StageStep, ToolCall,
+    Derive, DerivedStep, EditProgram, FanStep, ProgramStep, ReplyGate, Stage, StageStep, ToolCall,
     ToolError,
 };
 use serde_json::{Value, json};
@@ -28095,11 +28095,7 @@ mod tests {
                 "visualScore": 74.0,
             }],
         });
-        let drive_to_gate = |log: &mut Vec<Value>,
-                             gather: &mut (
-                                      dyn FnMut(&[Value]) -> Result<Option<ToolCall>, ToolError>
-                                          + Send
-                                  )| {
+        let drive_to_gate = |log: &mut Vec<Value>, gather: &mut Derive| {
             let _ = (gather)(log); // stock_search
             log.push(search_reply.clone());
             let _ = (gather)(log); // stock_fetch
@@ -28132,7 +28128,7 @@ mod tests {
         let mut log = base(vec![]);
         let step = gather;
         {
-            let gather = &mut *step.next;
+            let gather = &mut step.next;
             drive_to_gate(&mut log, gather);
         }
         log.push(json!({ "ok": true, "order": [] }));
@@ -28155,7 +28151,7 @@ mod tests {
         };
         let mut log = base(vec![]);
         {
-            let gather = &mut *gather.next;
+            let gather = &mut gather.next;
             drive_to_gate(&mut log, gather);
         }
         log.push(json!({ "ok": false, "error": "the hosted model is unreachable" }));

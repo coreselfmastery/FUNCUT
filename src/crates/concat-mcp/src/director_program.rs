@@ -28110,7 +28110,23 @@ mod tests {
         assert_eq!(reel[1].arguments["wordsPerLine"], 4);
         assert_eq!(reel[1].arguments["maxLineSeconds"], 3.5);
         assert_eq!(reel[1].arguments["curtain"], false);
-        assert_eq!(reel[1].arguments["kinetic"], true);
+        // The 2026 word-pop: each word scales in on the back-out
+        // overshoot, 70 ms apart, on the curve the library itself ships
+        // as BACK_OUT.
+        assert_eq!(
+            reel[1].arguments["kinetic"],
+            json!({
+                "stagger": "word",
+                "delay": 0.07,
+                "entrance": "scale-in",
+                "seconds": 0.42,
+                "curve": {
+                    "kind": "bezier",
+                    "x1": 0.34, "y1": 1.56,
+                    "x2": 0.64, "y2": 1.0
+                }
+            })
+        );
         assert_eq!(reel[1].arguments["fps"], 30.0);
         // The reel goes to the bin first, then lands above the picture at
         // the piece's own zero.
@@ -29885,8 +29901,8 @@ mod tests {
         let targets = entrance_targets(&log, &[]);
         assert_eq!(
             targets,
-            vec![("t1".to_owned(), 2.0, 0.0, default_ease(), false)],
-            "only the picture-free title long enough to hold an entrance, on the settle a line was never read for"
+            vec![("t1".to_owned(), 2.0, 0.0, default_ease(), true)],
+            "only the picture-free title long enough to hold an entrance - and it pops, because it opens the cut (the hook's first three seconds)"
         );
 
         // A caption over a measured take reads the line that plays under
@@ -30758,9 +30774,11 @@ mod tests {
     }
 
     /// A coverage bound snaps to the music's downbeat when the voice
-    /// offered no moment of its own near the target - and never over a
-    /// spoken moment that is near: the voice stays first, the bed's grid
-    /// is the last bound that is still a measured moment.
+    /// offered no phrase of its own near the target - and never over a
+    /// spoken PHRASE that is near: the breath-group stays first; the
+    /// bed's grid outranks the word-level bounds (the 18 re-tune: a cut
+    /// on the music reads as the edit hearing it, and word-level moments
+    /// are weaker seams than the beat).
     #[test]
     fn a_coverage_bound_snaps_to_the_bed_s_downbeat_behind_the_voice() {
         let bounds = SnapBounds {
@@ -30772,14 +30790,24 @@ mod tests {
             Some(3.0),
             "the bed's grid answers where the voice offered nothing"
         );
-        // A stressed word near the target outranks the beat: the voice's
-        // own lean is the truer seam.
+        // A phrase boundary near the target outranks the beat: the
+        // breath-group is the truer seam, and it stays first.
+        let bounds = SnapBounds {
+            phrases: vec![3.2],
+            downbeats: vec![3.0],
+            ..Default::default()
+        };
+        assert_eq!(bounds.snap(3.1, 0.0, 0.8, 0.3), Some(3.2));
+        // A stressed word no longer outranks the beat: the 18 re-tune
+        // puts the downbeat ahead of the word-level bounds, because a
+        // cut on the music's own grid reads as intentional in a way a
+        // cut on a bare stressed word does not.
         let bounds = SnapBounds {
             emphasis: vec![3.2],
             downbeats: vec![3.0],
             ..Default::default()
         };
-        assert_eq!(bounds.snap(3.1, 0.0, 0.8, 0.3), Some(3.2));
+        assert_eq!(bounds.snap(3.1, 0.0, 0.8, 0.3), Some(3.0));
         // A bound before the floor keeps looking: the beat behind it
         // cannot shorten a tile past honesty.
         let bounds = SnapBounds {

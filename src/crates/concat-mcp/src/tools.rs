@@ -1218,7 +1218,7 @@ pub fn catalogue() -> Vec<Tool> {
         Tool {
             name: "llm_enrich",
             title: "The optional intelligence layer",
-            description: "Ask the configured OpenAI-compatible endpoint (FUNCUT_LLM_BASE_URL/API_KEY/MODEL) for the judgment no local heuristic carries: a stronger hook, the curiosity gap, the payoff, per-line graphic treatments, pattern-break placements. `status` says whether the layer is armed; an unconfigured or failing layer answers ok:false and the local measured plan stands - it never blocks a run.",
+            description: "Ask the configured OpenAI-compatible endpoint (FUNCUT_LLM_BASE_URL/API_KEY/MODEL) for a stronger hook, the curiosity gap, per-line graphic treatments and pattern breaks; ok:false when unarmed - it never blocks a run.",
             read_only: true,
             destructive: false,
             idempotent: false,
@@ -2030,7 +2030,10 @@ fn sense_schema(name: &str) -> Option<Value> {
     };
     let required = match name {
         "creative_brief" => vec!["path"],
-        "llm_enrich" => vec!["transcript"],
+        // The layer's transcript is required only by the enrich action -
+        // status answers without one - so the schema leaves it to the
+        // tool's own honest refusal rather than a shape a status call
+        // could never send.
         _ => vec![],
     };
     Some(json!({
@@ -5835,6 +5838,10 @@ mod tests {
             (
                 "creative_brief",
                 json!({ "path": "/tmp/Cut", "action": "get" }),
+            ),
+            (
+                "llm_enrich",
+                json!({ "action": "status" }),
             ),
             ("collision_check", json!({ "path": "/tmp/Cut" })),
             (

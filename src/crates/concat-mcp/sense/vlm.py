@@ -149,7 +149,7 @@ PROVIDERS = {
     },
     "gemini": {
         "base": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "model": "gemini-2.5-flash-lite",
+        "model": "gemini-3.5-flash-lite",
         "key_env": "GEMINI_API_KEY",
         "free": "free tier covers the Flash models (the Pro models left the free tier in April 2026); aistudio.google.com shows the live quotas",
         "keys": "https://aistudio.google.com/apikey",
@@ -224,6 +224,47 @@ def clear_config() -> bool:
     existed = config_path().exists()
     config_path().unlink(missing_ok=True)
     return existed
+
+
+# The tokens the hosted critics have spent in this process, as the
+# providers' own replies reported them: every `ask` counts the usage the
+# endpoint returned, so a run can report what its quality loop cost
+# without a second accounting system. Local endpoints report nothing and
+# stay uncounted; the counter is per-process and never reset.
+_USAGE = {
+    "calls": 0,
+    "prompt_tokens": 0,
+    "completion_tokens": 0,
+    "total_tokens": 0,
+    "by_model": {},
+}
+
+
+def usage():
+    """A copy of the token ledger, shaped for a tool reply."""
+    return {
+        "calls": _USAGE["calls"],
+        "promptTokens": _USAGE["prompt_tokens"],
+        "completionTokens": _USAGE["completion_tokens"],
+        "totalTokens": _USAGE["total_tokens"],
+        "byModel": {k: dict(v) for k, v in _USAGE["by_model"].items()},
+    }
+
+
+def _count_usage(reply, model):
+    """Count one endpoint reply's own usage, when it reported one."""
+    u = (reply or {}).get("usage") or {}
+    if not isinstance(u, dict):
+        return
+    if not any(u.get(k) for k in ("prompt_tokens", "completion_tokens", "total_tokens")):
+        return
+    _USAGE["calls"] += 1
+    _USAGE["prompt_tokens"] += int(u.get("prompt_tokens") or 0)
+    _USAGE["completion_tokens"] += int(u.get("completion_tokens") or 0)
+    _USAGE["total_tokens"] += int(u.get("total_tokens") or 0)
+    row = _USAGE["by_model"].setdefault(model or "local-model", {"calls": 0, "totalTokens": 0})
+    row["calls"] += 1
+    row["totalTokens"] += int(u.get("total_tokens") or 0)
 
 
 def _mask(key):
@@ -1001,7 +1042,9 @@ def ask(prompt: str, images=None, endpoint=None, model=None, timeout=90.0,
             payload["format"] = "json"
         d = send(payload)
     if ep.get("type") == "ollama":
+        _count_usage(d, chosen)
         return d.get("message", {}).get("content", "")
+    _count_usage(d, chosen)
     return d["choices"][0]["message"]["content"]
 
 

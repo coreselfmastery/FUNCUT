@@ -25,8 +25,9 @@ concat --version
 No root is needed. `--no-models` skips the model download, but
 transcription, captions and AUTO EDIT need the core models, so leave it
 out unless you already have them. `--with-openvid` adds the 435 MB
-research index; it is not rights-cleared stock and AUTO EDIT never uses
-it.
+research index; its clips carry no per-clip licence, so AUTO EDIT shops
+it only on a non-monetized run (`monetized: false`) and never on a
+monetized one.
 
 Check the binary before pointing an agent at it:
 
@@ -86,20 +87,24 @@ When the timeline already has narration audio, the one-call edit is:
 }
 ```
 
-`auto_edit` copies the project to `MyReel edit`, repairs and transcribes
-the voice, reads the delivery, cuts dead air, grades, adds captions,
-shops licensed B-roll, adds music and accents, previews, revises, saves,
-verifies and watches. It returns the edited project path, the terminal
-state, `auto-edit-report.json` and, on success, `auto-edit-receipt.json`.
+`auto_edit` copies the project to `MyReel edit` and walks the 22-stage
+register: preflight (models first), handoff, script voice (a script-only
+run), audio repair, transcription, voice signals, survey, understanding,
+plan, timeline, the three-shelf gather (bin, OpenVid on non-monetized
+runs, then the live shelf), captions, motion, music, SFX, preview,
+revise, verify, watch, export and deliver. It returns the edited project
+path, the terminal state, `auto-edit-report.json` and, on success,
+`auto-edit-receipt.json`.
 It renders its own export (`export/auto-edit.mp4`) and leaves the editable timeline beside it.
 
 Optional fields:
 
 - `script` - authoritative wording. The transcript is aligned to it and
   the measured timings are kept.
-- `stockProvider` - `pexels` (default) or `pixabay`. Without an API key
-  the run fills the picture from the project's own footage and
-  typography.
+- `stockProvider` - `pexels` (default) or `pixabay`, the third shelf the
+  gather walks. A non-monetized run also shops the local OpenVid index
+  before it; without a live-shelf key the run fills the picture from the
+  project's own bin, the OpenVid shelf (non-monetized) and typography.
 - `copy` - `true` edits the sibling; `false` edits `path` in place.
 
 The call is budgeted at 1200 seconds because transcription, stock fetches,
@@ -184,9 +189,10 @@ libraries load before an agent is pointed at it.
 - **`no narration audio`** - `auto_edit` edits narration. Add an audio
   clip outside the project's `bgm/` folder; a talking-head video is the
   GUI AUTO EDIT path.
-- **A stock search is refused** - save a Pexels or Pixabay key, or let the
-  run use the project's own footage. AUTO EDIT never silently uses
-  unlicensed stock.
+- **A stock search is refused** - save a Pexels or Pixabay key, run with
+  `monetized: false` to shop the local OpenVid shelf, or let the run use
+  the project's own footage. AUTO EDIT never silently uses stock a
+  licence does not cover.
 - **The server refuses a path** - it writes only under
   `CONCAT_MCP_ROOTS`; move the project there or start the server in that
   directory.

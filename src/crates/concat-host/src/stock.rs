@@ -410,7 +410,7 @@ impl Library {
         let key = provider.key(key);
         if key.is_empty() {
             return Err(format!(
-                "no {} key: set one in Settings > Stock APIs or export {}",
+                "no {} key: set one in Settings > Stock APIs or export {}; the keyless shelves are the project's own bin and, with monetized off, the local OpenVid index",
                 provider.name(),
                 provider.key_env()
             ));

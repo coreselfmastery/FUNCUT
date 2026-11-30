@@ -128,7 +128,7 @@ data dir, written by the `local_vlm {action: "configure"}` MCP tool),
 `vlm.py` also speaks to hosted vision APIs — the free tiers of groq
 (`https://api.groq.com/openai/v1`, default `meta-llama/llama-4-scout-17b-16e-instruct`),
 gemini (`https://generativelanguage.googleapis.com/v1beta/openai`,
-`gemini-2.5-flash-lite`), zai (`https://api.z.ai/api/paas/v4`,
+`gemini-3.5-flash-lite`), zai (`https://api.z.ai/api/paas/v4`,
 `glm-4v-flash`) and openrouter (`https://openrouter.ai/api/v1`,
 `qwen/qwen2.5-vl-72b-instruct:free`). `FUNCUT_VLM_API_KEY` (or the
 provider's own env var — `GROQ_API_KEY`, `GEMINI_API_KEY`, `ZAI_API_KEY`,

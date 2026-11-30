@@ -37,7 +37,7 @@
 | **Editor** | Multi-track, multi-timeline cutting, 55 commands, keyframes with curves, 327 effects/filters/transitions/audio packages, titles, captions, masks, stabilize, enhance, HDR/4K export |
 | **3D** | Native CPU 3D scenes: box, plane, sphere, cylinder, torus; ambient/directional/point lights; camera flight path; per-pixel Phong; no GPU and no browser |
 | **Motion** | 33 presets and 31 authoring ops: lower thirds, kinetic captions, charts, counters, code, devices, maps, social cards, 3D showcase |
-| **AUTO EDIT** | One click or one MCP call: voice repair, transcription, voice signals, emotion, plan, picture, B-roll, captions, motion, music, SFX, preview, revise, save, verify |
+| **AUTO EDIT** | One click or one MCP call: the 22-stage register — preflight, script voice, repair, transcription, voice signals, survey, understanding, plan, timeline, three-shelf gather (bin / OpenVid / live stock), captions, motion, music, SFX, preview, revise, verify, watch, export, deliver |
 | **Local AI** | Whisper transcription, Kokoro/Pocket/Chatterbox TTS, voice cloning, MediaPipe/RVM/IS-Net/SlimSAM cutout, Real-ESRGAN enhance |
 | **Agent stack** | 117 MCP tools (109 served to a director by default), 30-phase director skill, maestro and clip-skills judgment shelves, Forge harness |
 | **Libraries** | 937,957 OpenVid clips, 1,025 CC0 + 166 MobyGratis tracks, 530 CC0 sounds, 1,285 stickers, 41 fonts |

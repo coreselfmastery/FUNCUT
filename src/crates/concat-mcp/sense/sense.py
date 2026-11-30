@@ -1834,6 +1834,7 @@ def critique(spec):
                 "revisions": _string_list(parsed.get("revisions"), 6) or base["revisions"],
                 "fixes": _fix_list(parsed.get("fixes")) or base.get("fixes", []),
                 "measured": base["scores"],
+                "tokenUsage": local_vlm.usage(),
             }
         except Exception as exc:
             tried.append(f"vlm(strong):failed ({type(exc).__name__})")
@@ -1879,6 +1880,7 @@ def critique(spec):
             "revisions": revisions[:8],
             "fixes": base.get("fixes", []),
             "measured": base["scores"],
+            "tokenUsage": local_vlm.usage(),
         }
     except Exception as exc:
         tried.append(f"vlm-flags:failed ({type(exc).__name__})")

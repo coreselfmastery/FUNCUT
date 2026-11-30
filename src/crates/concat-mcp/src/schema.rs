@@ -685,8 +685,17 @@ mod tests {
         // and the silence on the same take after it transcribed, and
         // the newest job of any kind is not the words. 268,227 measured
         // with the field's doc at one line; function, not prose.
+        // 269,000 -> 270,500, 109 -> 110: `llm_enrich` rides the surface
+        // - the director asks the intelligence layer directly, with the
+        // same whole-measured-context arguments the spine sends - and
+        // its eight fields (the transcript, the emotion lines, the
+        // subjects, the local treatment candidates, the pacing, the
+        // brief, the runtime) are the function, not prose: a judgment
+        // asked on less than the whole context is a judgment the local
+        // heuristics already make. 269,802 measured with the
+        // descriptions at one line each.
         assert!(
-            director < 269_000,
+            director < 270_500,
             "the director's default surface is {director} characters - too much for an agent to hold"
         );
     }

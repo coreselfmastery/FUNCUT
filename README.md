@@ -9,7 +9,7 @@
 
 <a href="https://github.com/coreselfmastery/FUNCUT/releases"><img src="https://img.shields.io/github/downloads/coreselfmastery/FUNCUT/total?style=flat&logo=github&logoColor=F8F8F8&label=Downloads&labelColor=212123&color=0568FD" alt="Total Downloads" /></a>
 <a href="https://github.com/coreselfmastery/FUNCUT/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/coreselfmastery/FUNCUT/ci.yml?style=flat&logo=githubactions&logoColor=F8F8F8&label=Build&labelColor=000000" alt="Build Status" /></a>
-<a href="https://github.com/coreselfmastery/FUNCUT/releases"><img src="https://img.shields.io/badge/Version-0.2.8--funcut.17-0568FD?style=flat&logo=semver&logoColor=F8F8F8&labelColor=212123" alt="FUNCUT Version 0.2.8-funcut.17" /></a>
+<a href="https://github.com/coreselfmastery/FUNCUT/releases"><img src="https://img.shields.io/badge/Version-0.2.8--funcut.18-0568FD?style=flat&logo=semver&logoColor=F8F8F8&labelColor=212123" alt="FUNCUT Version 0.2.8-funcut.18" /></a>
 <img src="https://img.shields.io/badge/Native_3D-CPU-7C3AED?style=flat&logo=three.js&logoColor=F8F8F8&labelColor=212123" alt="Native CPU 3D" />
 <img src="https://img.shields.io/badge/MCP-118_tools-0EA5E9?style=flat&logo=json&logoColor=F8F8F8&labelColor=212123" alt="118 MCP tools" />
 <a href="https://discord.gg/DVuPfpXfqP"><img src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?style=flat&logo=discord&logoColor=F8F8F8&labelColor=000000" alt="Join Concat Discord" /></a>
@@ -46,37 +46,39 @@
 
 ---
 
-## What's new in `0.2.8-funcut.17` — 29 November 2026
+## What's new in `0.2.8-funcut.18` — 30 November 2026
 
-`.17` is `.16` plus the register grown to **22 stages**, a gather that walks **three shelves**, the all-signals pass, and a last-day sweep that made every promise the machinery makes mechanically honest.
+`.18` is `.17` with a first draft that looks **edited rather than assembled** — the creative re-tune, plus the optional **intelligence layer**.
 
-### The setup-first spine
+### Sentence-level visual storytelling
 
-A cold machine no longer meets a missing model three stages in: the run's preflight walks every model set its own spine spends — transcriber, sound ears, picture set, SFX sets, the written bed where the licence allows, the speaking voice's own model on a script-only run, the critic's eye last — each a `models_download` job waited on before the first stage runs. A failed download stops the run **at the setup, with the model named**.
+A line that names a **number** gets a counting ticker, a **place** a drawn map, a **quote** a pull quote, a **process** the new explainer steps, an **enumeration** the agenda, a **contrast** the split, a **superlative** the wordmark sting. Two new presets grow the library to **35** (`funcut.explainer.steps`, `funcut.backdrop.word`); a span the shelf could not cover gets a **designed drifting-gradient backdrop** instead of a hole.
 
-The register grows 19 → **22**: **ScriptVoice** speaks a script itself when no narration exists, **Survey** maps the take's dead air and the a-roll's scene cuts before anything is cut, and **Deliver** ships the folder — export, cover from the strongest measured moment, and the receipt beside it.
+### Density that scales with runtime
 
-### The three-shelf gather
+Cards 8 → `8 + runtime/40` (cap 40), entity stats 3 → `4 + runtime/50`, SFX accents 6 → `6 + runtime/45` — a twenty-minute video no longer carries the graphics layer of a forty-second reel. Every third plain-word stock query names its **shot scale** off a rotating ladder (close up, aerial, macro, wide, slow motion, drone).
 
-B-roll shopping walks the **project's own bin first** (a local clip whose name answers the query, probed for its length), then the open OpenVid index on the runs its research licence allows, then the licensed stock shelf. The local shelf is real: the probe reads the reply the server actually sends, on both the Rust spine and the Python watcher.
+### The 2026 caption look
 
-### The runner's own truth
+White ink, **ALL-CAPS on the hook and the peaks** (every line in a portrait reel), outline + shadow, and a **back-out overshoot pop** (0.82 → 1.055 → 1.0 as real keys) on hook groups and lines the delivery raised. The kinetic reel's words scale in on the same curve, 70 ms apart.
 
-A second review sweep closed every place the machinery could say one thing and do another: **CLI stage lines are real** (stage lines and export percent on stderr, early failures answer JSON on stdout, `--monetized=false` reachable, closed pipes don't panic), **the receipt names the file it shipped** (`renderedExport`), the words verification is the emotion verify's own reply, **the rollback only re-runs what it undid** (entry by entry, with durable per-stage key epochs), resumed runs keep their replayed warnings, and the words gate cannot pass on zero measured spans. A whole run's later measurements of a take can no longer stand in for its transcript when the export's words are verified.
+### The pro moves
 
-### All signals spent
+**Drift variety** (lateral, direction alternating; pull-back — every fourth shot), **pattern-interrupt bursts** (one shot in five wears `zoom-blur-punch` on hot lines, light leaks on warm/cool, flash/speed-lines/chromatic otherwise — 327 effect packages, the spine had spent two), and **speed ramps** (the mean-preserving S-curve) on the hook and the strongest lines. Cuts snap to the **music's downbeats**; the close is the **end card**.
 
-**76 non-voice readings, all 76 asked** by the spine and each wired to a decision; 71 voice readings across 14 families, every reading spent or named with a reason. The Director's **30 phases are receipted** (`phases_seen`), and the power-moves map is renumbered to match.
+### Sound design
 
-### The window's corners
+A **riser climbs into the strongest reveal**, a **whoosh lands on the hardest cut**, and the accent budget scales with runtime.
 
-The title bar's status word is localized in every tongue; `Shift+Z` zooms to fit and `Escape` clears the selection; an empty timeline says so; the dark theme's dimmest text passes AA small-text on the panels it sits on; the export sheet refuses before the render starts when a file the selected timeline plays has moved; and an edit burst that never pauses reaches disk within ten seconds — the autosave floor is a standing tick now.
+### The intelligence layer (`llm_enrich`, tool 118)
 
-### Licence honesty, in 26 tongues
+Three environment variables (`FUNCUT_LLM_BASE_URL` / `FUNCUT_LLM_API_KEY` / `FUNCUT_LLM_MODEL`, any OpenAI-compatible endpoint) arm an optional LLM the auto-edit consults with the **whole measured context** — full transcript, every emotion line, subjects, local treatment candidates, pacing, runtime — for the judgment no heuristic carries: a stronger hook, the curiosity gap, the payoff, per-line graphic treatments, pattern breaks. Answers are clamped to the engine's vocabulary and cited in the plan's signal log. **An unarmed layer never blocks or slows a run.**
 
-The Music page's welcome names both shelves' licences in every locale: FreePD is **CC0**, Lo-Fi is Moby's **MobyGratis, non-commercial only** — and the module docs, the sheet and the check agree.
+### Learning loop + agent cold start
 
-Read the full note: [`docs/RELEASE-LETTER-0.2.8-funcut.17.md`](docs/RELEASE-LETTER-0.2.8-funcut.17.md). For what `.14` and `.15` shipped, read [their letters](docs/RELEASE-LETTER-0.2.8-funcut.15.md).
+A project whose previous craft passes scored low on shot choice earns the variety remedy on the next run; **[docs/INSTABOX.md](docs/INSTABOX.md)** is the new machine-to-published-video recipe.
+
+Read the full note: [`docs/RELEASE-LETTER-0.2.8-funcut.18.md`](docs/RELEASE-LETTER-0.2.8-funcut.18.md). For what `.16` and `.17` shipped, read [their letters](docs/RELEASE-LETTER-0.2.8-funcut.17.md).
 
 ---
 
@@ -325,7 +327,7 @@ Read-only flags, a per-tool allowlist, per-tool timeouts, project locks between 
 |---|---|
 | [`docs/FEATURES.md`](docs/FEATURES.md) | The canonical inventory: every tool, page, engine and model, with exact counts |
 | [`docs/FUNCUT-CHANGES.md`](docs/FUNCUT-CHANGES.md) | The fork’s change ledger, newest first |
-| [`docs/RELEASE-LETTER-0.2.8-funcut.17.md`](docs/RELEASE-LETTER-0.2.8-funcut.17.md) | The `.17` release note |
+| [`docs/RELEASE-LETTER-0.2.8-funcut.18.md`](docs/RELEASE-LETTER-0.2.8-funcut.18.md) | The `.18` release note |
 | [`docs/MCP.md`](docs/MCP.md) | Connecting an agent; every tool area |
 | [`docs/SANDBOX.md`](docs/SANDBOX.md) | Install and run headless in a sandbox |
 | [`docs/MOTION.md`](docs/MOTION.md) | The Geneva comp document, its ops, presets, storyboard, farm |

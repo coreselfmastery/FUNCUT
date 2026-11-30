@@ -1613,7 +1613,8 @@ pub fn derive_gates_with_stages(
         let evidence = if bakes > 0 {
             format!("the motion stage baked {bakes} card(s) onto the timeline")
         } else {
-            "the motion stage baked no cards: the run's graphic layer is captions and picture only".to_owned()
+            "the motion stage baked no cards: the run's graphic layer is captions and picture only"
+                .to_owned()
         };
         gates.push(GateRecord::new("motion", GateStatus::Pass, evidence, false));
     }

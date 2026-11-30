@@ -6139,6 +6139,7 @@ mod tests {
                 | Action::Sense(_)
                 | Action::SenseFamily(_)
                 | Action::CreativeBrief
+                | Action::LlmEnrich
                 | Action::MotionOverlay
                 | Action::MeasureLoudness
                 | Action::SuggestCuts

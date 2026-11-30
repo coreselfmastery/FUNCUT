@@ -33,8 +33,11 @@ use concat_api::ApiError;
 /// the key, and the model name. `None` for a field that is not set.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct LlmConfig {
+    /// The endpoint's root URL; `/chat/completions` is appended.
     pub base_url: String,
+    /// The bearer token the endpoint answers.
     pub api_key: String,
+    /// The model name the endpoint serves.
     pub model: String,
 }
 
@@ -397,11 +400,17 @@ mod tests {
         }
     }
 
+    /// The one lock the two environment-touching tests share: the harness
+    /// runs tests in parallel, and two writers of the same process-wide
+    /// variables would be the race the edition's unsafe marks.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// The layer never blocks a run: no configuration answers `ok: false`
     /// with the reason and the how-to, not an error.
     #[test]
     fn an_unconfigured_layer_answers_false_with_the_reason() {
         // The test environment carries none of the three variables.
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let saved = capture_env();
         clear_env();
         let reply = llm_enrich(
@@ -409,9 +418,10 @@ mod tests {
             &NoBackend,
         )
         .expect("the unconfigured layer answers, it does not error");
-        assert_eq!(reply.structured["ok"], json!(false));
+        let structured = reply.structured.expect("the answer is structured JSON");
+        assert_eq!(structured["ok"], json!(false));
         assert!(
-            reply.structured["reason"]
+            structured["reason"]
                 .as_str()
                 .is_some_and(|reason| reason.contains("FUNCUT_LLM_BASE_URL")),
             "the reason names how to arm the layer"
@@ -472,17 +482,18 @@ mod tests {
     /// when a field is missing.
     #[test]
     fn the_config_resolves_from_either_shape() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let saved = capture_env();
         clear_env();
-        std::env::set_var("FUNCUT_LLM_BASE_URL", "https://api.example/v4");
-        std::env::set_var("FUNCUT_LLM_API_KEY", "k");
-        std::env::set_var("FUNCUT_LLM_MODEL", "m");
-        assert!(LlmConfig::from_env().is_some_and(LlmConfig::ready));
-        std::env::remove_var("FUNCUT_LLM_MODEL");
+        set_env("FUNCUT_LLM_BASE_URL", "https://api.example/v4");
+        set_env("FUNCUT_LLM_API_KEY", "k");
+        set_env("FUNCUT_LLM_MODEL", "m");
+        assert!(LlmConfig::from_env().is_some_and(|config| config.ready()));
+        remove_env("FUNCUT_LLM_MODEL");
         // The OPENAI_ fallback answers for the same field.
-        std::env::set_var("OPENAI_MODEL", "om");
+        set_env("OPENAI_MODEL", "om");
         assert!(LlmConfig::from_env().is_some_and(|config| config.model == "om"));
-        std::env::remove_var("OPENAI_MODEL");
+        remove_env("OPENAI_MODEL");
         assert!(LlmConfig::from_env().is_none(), "a missing field is no config");
         restore_env(saved);
     }
@@ -510,16 +521,31 @@ mod tests {
             "OPENAI_API_KEY",
             "OPENAI_MODEL",
         ] {
-            std::env::remove_var(name);
+            remove_env(name);
         }
     }
 
     fn restore_env(saved: Vec<(&'static str, Option<String>)>) {
         for (name, value) in saved {
             match value {
-                Some(value) => std::env::set_var(name, value),
-                None => std::env::remove_var(name),
+                Some(value) => set_env(name, &value),
+                None => remove_env(name),
             }
         }
+    }
+
+    /// The environment is process-wide state, and the edition makes
+    /// writing it explicit about being unsafe to race: both writers hold
+    /// `ENV_LOCK`, so no two tests touch the variables at once.
+    fn set_env(name: &str, value: &str) {
+        // SAFETY: every caller holds ENV_LOCK - the module's tests are
+        // the only writers of these six names, and they serialize.
+        unsafe { std::env::set_var(name, value) };
+    }
+
+    /// [`set_env`]'s mirror, with the same safety argument.
+    fn remove_env(name: &str) {
+        // SAFETY: as `set_env` - every caller holds ENV_LOCK.
+        unsafe { std::env::remove_var(name) };
     }
 }

@@ -25760,7 +25760,7 @@ mod tests {
             }),
             view,
         ];
-        let commands = revise_commands(&log);
+        let commands = revise_commands(&log, None);
         let ops: Vec<&str> = commands
             .iter()
             .filter_map(|command| command["op"].as_str())

@@ -1801,6 +1801,7 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
         | Action::VoiceSignals
         | Action::Sense(_)
         | Action::CreativeBrief
+        | Action::LlmEnrich
         | Action::MotionOverlay
         | Action::MeasureLoudness
         | Action::SuggestCuts

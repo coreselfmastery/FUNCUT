@@ -12250,18 +12250,29 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // duration here before the next section is
                             // butt-joined; a zero-length cursor would
                             // stack every section at the same instant.
-                            if length <= 0.0 {
-                                let Some(duration) = log.last().and_then(probed_wav_duration) else {
-                                    return Err(ToolError {
-                                        message: format!(
-                                            "the media_probe reply did not report a positive duration for {wav}"
-                                        ),
-                                        retryable: Some(false),
-                                        retry_after: None,
-                                        code: None,
-                                    });
-                                };
+                            // The probe's own measurement is the truth the
+                            // timeline will place: the speech job's
+                            // duration is an ESTIMATE, and a section the
+                            // job under-reported by half a second left the
+                            // next section's butt-join landing inside it -
+                            // the collision the verify stage then failed
+                            // the run for. The file's own duration wins
+                            // whenever the probe answered one; the job's
+                            // claim stands only when the probe stayed
+                            // silent, and a probe with neither is the
+                            // refusal it always was.
+                            if let Some(duration) = log.last().and_then(probed_wav_duration) {
                                 length = duration;
+                            }
+                            if length <= 0.0 {
+                                return Err(ToolError {
+                                    message: format!(
+                                        "the media_probe reply did not report a positive duration for {wav}"
+                                    ),
+                                    retryable: Some(false),
+                                    retry_after: None,
+                                    code: None,
+                                });
                             }
                             // The wav probed - a file the reader cannot
                             // open is a script the run cannot speak - and
@@ -21490,6 +21501,130 @@ mod tests {
             .expect("the body is placed after the hook");
         assert_eq!(place_second.tool, "clip_add");
         assert_eq!(place_second.arguments["start"], 3.25);
+    }
+
+    /// A speech job that under-reports its own duration must not drag
+    /// the next section's butt-join inside it: the probe's own
+    /// measurement is the truth the timeline will place. The job
+    /// claimed 3.1 seconds for a WAV the reader measured at 3.6, and
+    /// the cursor that trusted the claim landed the next section half
+    /// a second inside its neighbour - the collision the verify stage
+    /// then failed the whole run for.
+    #[test]
+    fn a_speech_job_that_under_reports_its_duration_loses_to_the_probe() {
+        use concat_director::ProgramStep;
+
+        let source = AutoEditProgramSource {
+            project: "/edits/Scripted".to_owned(),
+            takes: Vec::new(),
+            placements: Vec::new(),
+            export: "/edits/Scripted/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some("First section.\n\nSecond section.".to_owned()),
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::ScriptVoice)
+            .expect("the script voice stage is in the program");
+        let ProgramStep::Derived(script_voice) = &mut program.steps[at] else {
+            panic!("the script voice stage is driven by the generated take");
+        };
+        let timeline = json!({ "timeline": { "clips": [] }, "media": [] });
+
+        let first = (script_voice.next)(std::slice::from_ref(&timeline))
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the hook is spoken");
+        assert_eq!(first.tool, "tts_generate");
+        (script_voice.next)(&[
+            timeline.clone(),
+            json!({ "job": "hook", "state": "running" }),
+        ])
+        .expect("the ScriptVoice derivation did not fail");
+        // The modern job's own answer: a path AND a duration claim the
+        // file itself will not honour.
+        (script_voice.next)(&[
+            timeline.clone(),
+            json!({
+                "job": "hook",
+                "state": "done",
+                "output": "{\"path\":\"/edits/Scripted/audio/hook.wav\",\"duration\":3.1}"
+            }),
+        ])
+        .expect("the ScriptVoice derivation did not fail")
+        .expect("the claimed WAV is still probed");
+        // The probe's own measurement: half a second longer than the
+        // job claimed. THIS is the duration the next section owes.
+        let import = (script_voice.next)(&[
+            timeline.clone(),
+            json!({
+                "file": "/edits/Scripted/audio/hook.wav",
+                "probe": { "duration": 3.6 }
+            }),
+        ])
+        .expect("the ScriptVoice derivation did not fail")
+        .expect("the measured WAV is imported");
+        assert_eq!(import.tool, "media_import");
+        (script_voice.next)(&[timeline.clone(), json!({ "createdId": "hook-media" })])
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the voice lane is minted");
+        let place_hook = (script_voice.next)(&[
+            timeline.clone(),
+            json!({ "createdId": "voice-lane" }),
+        ])
+        .expect("the ScriptVoice derivation did not fail")
+        .expect("the hook is placed");
+        assert_eq!(place_hook.tool, "clip_add");
+        assert_eq!(place_hook.arguments["start"], 0.0);
+        // The hook's placement reply ends its section; the second
+        // section is then spoken, waited, probed and imported before
+        // its own placement - the walk the cursor's truth is for.
+        (script_voice.next)(&[
+            timeline.clone(),
+            json!({ "createdId": "hook-clip" }),
+        ])
+        .expect("the ScriptVoice derivation did not fail")
+        .expect("the second section is spoken");
+        (script_voice.next)(&[
+            timeline.clone(),
+            json!({ "job": "body", "state": "running" }),
+        ])
+        .expect("the ScriptVoice derivation did not fail");
+        (script_voice.next)(&[
+            timeline.clone(),
+            json!({
+                "job": "body",
+                "state": "done",
+                "output": "{\"path\":\"/edits/Scripted/audio/body.wav\",\"duration\":9.4}"
+            }),
+        ])
+        .expect("the ScriptVoice derivation did not fail")
+        .expect("the second WAV is probed");
+        (script_voice.next)(&[
+            timeline.clone(),
+            json!({
+                "file": "/edits/Scripted/audio/body.wav",
+                "probe": { "duration": 9.9 }
+            }),
+        ])
+        .expect("the ScriptVoice derivation did not fail")
+        .expect("the second WAV is imported");
+        let place_second = (script_voice.next)(&[
+            timeline,
+            json!({ "createdId": "body-media" }),
+        ])
+        .expect("the ScriptVoice derivation did not fail")
+        .expect("the second section is placed");
+        assert_eq!(place_second.tool, "clip_add");
+        assert_eq!(
+            place_second.arguments["start"], 3.6,
+            "the cursor advances by the probe's truth, not the job's claim"
+        );
     }
 
     /// A legacy speech job whose WAV probe cannot report duration is a

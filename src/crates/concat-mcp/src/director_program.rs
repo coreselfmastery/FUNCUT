@@ -22280,7 +22280,7 @@ mod tests {
         );
         log.push(json!({ "ok": true, "verdict": "pass", "matchRate": 1.0 }));
         assert!(
-            (step.next)(&log).is_ok_and(Option::is_none),
+            (step.next)(&log).is_ok_and(|call| call.is_none()),
             "the stage ends once every proof it owes is drawn"
         );
 
@@ -22318,7 +22318,7 @@ mod tests {
             }));
         }
         assert!(
-            (step.next)(&log).is_ok_and(Option::is_none),
+            (step.next)(&log).is_ok_and(|call| call.is_none()),
             "the fourth wait is the last: a render still running is the gate's, not the queue's"
         );
     }
@@ -24394,7 +24394,7 @@ mod tests {
             "/edits/Reel/auto-edit-sheet-preview.png"
         );
         assert_eq!(second.arguments["project"], source.project);
-        assert!((preview.next)(&[json!({}), json!({})]).is_ok_and(Option::is_none));
+        assert!((preview.next)(&[json!({}), json!({})]).is_ok_and(|call| call.is_none()));
     }
 
     /// The watch's critique runs on the sheet the watch's own render
@@ -24468,7 +24468,7 @@ mod tests {
             panic!("the watch reacts to the render it just made");
         };
         assert!(
-            (foreign_watch.next)(&[]).is_ok_and(Option::is_some),
+            (foreign_watch.next)(&[]).is_ok_and(|call| call.is_some()),
             "the fresh watch renders first"
         );
         let foreign = json!({
@@ -24476,7 +24476,7 @@ mod tests {
             "pngPath": "/edits/Reel/auto-edit-sheet-preview.png",
         });
         assert!(
-            (foreign_watch.next)(&[foreign]).is_ok_and(Option::is_none),
+            (foreign_watch.next)(&[foreign]).is_ok_and(|call| call.is_none()),
             "the preview's sheet is never scored as the final timeline"
         );
     }
@@ -24594,7 +24594,7 @@ mod tests {
             "timeline": { "clips": [] },
         });
         assert!(
-            (revise.next)(&[clean]).is_ok_and(Option::is_none),
+            (revise.next)(&[clean]).is_ok_and(|call| call.is_none()),
             "a clean cut is a revise that succeeded, not one to re-watch"
         );
     }
@@ -27992,7 +27992,7 @@ mod tests {
         assert!(commands.iter().any(|command| command["op"] == "frameClip"));
         assert!(commands.iter().any(|command| command["op"] == "updateClip"));
         assert!(
-            (gather.next)(&log).is_ok_and(Option::is_none),
+            (gather.next)(&log).is_ok_and(|call| call.is_none()),
             "one span is placed only once"
         );
     }
@@ -28137,7 +28137,7 @@ mod tests {
         }
         log.push(json!({ "ok": true, "order": [] }));
         assert!(
-            (step.next)(&log).is_ok_and(Option::is_none),
+            (step.next)(&log).is_ok_and(|call| call.is_none()),
             "a rejected beat is dropped, not imported, and the stage ends"
         );
 
@@ -28239,7 +28239,7 @@ mod tests {
         assert_eq!(photo.arguments["kind"], json!("photo"));
         log.push(json!({ "hits": [] }));
         assert!(
-            (gather.next)(&log).is_ok_and(Option::is_none),
+            (gather.next)(&log).is_ok_and(|call| call.is_none()),
             "a hit without licence metadata is left unused, and an empty              stills page leaves the gap empty"
         );
     }
@@ -31707,7 +31707,7 @@ mod tests {
             panic!("the sfx stage is derived");
         };
         assert!(
-            (sfx.next)(&log).is_ok_and(Option::is_none),
+            (sfx.next)(&log).is_ok_and(|call| call.is_none()),
             "a reverberant door reading retires the accent the estimate kept"
         );
 
@@ -31724,7 +31724,7 @@ mod tests {
             panic!("the sfx stage is derived");
         };
         assert!(
-            (sfx.next)(&log).is_ok_and(Option::is_none),
+            (sfx.next)(&log).is_ok_and(|call| call.is_none()),
             "an estimate with no door answer retires the accent, as it always did"
         );
     }

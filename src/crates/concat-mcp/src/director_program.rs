@@ -33612,7 +33612,7 @@ mod tests {
                 { "id": "c2", "kind": "video", "start": 4.0, "duration": 12.0 }
             ]}
         });
-        let log = vec![craft, view.clone()];
+        let log = vec![craft.clone(), view.clone()];
         let commands = revise_commands(&log);
         let keys: Vec<&Value> = commands
             .iter()

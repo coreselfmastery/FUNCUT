@@ -160,6 +160,8 @@ impl TreatmentKind {
 /// The treatments the brief carried, in the order the brief wrote them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DirectorNotes {
+    /// The treatments in the brief's own order, validated and
+    /// de-duplicated: first-play wins a span heard twice.
     pub treatments: Vec<Treatment>,
 }
 

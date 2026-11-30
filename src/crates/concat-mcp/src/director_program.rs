@@ -2188,7 +2188,10 @@ fn scale_variety(query: &str, index: usize) -> String {
     let scale = LADDER[(index / 3) % LADDER.len()];
     // A query that already names its scale keeps its own: "aerial city
     // establishing" needs no second framing word.
-    if LADDER.iter().any(|word| query.to_lowercase().contains(word)) {
+    if LADDER
+        .iter()
+        .any(|word| query.to_lowercase().contains(word))
+    {
         return query.to_owned();
     }
     format!("{query} {scale}")
@@ -2228,11 +2231,7 @@ fn broll_slots(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
 /// for: the gather stage passes the word it read from the critique's
 /// journal (2.6 s on a reel rhythm kept scoring low), and every other
 /// caller keeps the default above.
-fn broll_slots_at_cadence(
-    log: &[Value],
-    takes: &[TakePaths],
-    cadence: f64,
-) -> Vec<BrollSlot> {
+fn broll_slots_at_cadence(log: &[Value], takes: &[TakePaths], cadence: f64) -> Vec<BrollSlot> {
     // The takes this reading runs over: the source's own, or - when the
     // run speaks its script and the source carried none - the ones the
     // run's own replies placed.
@@ -2498,11 +2497,7 @@ fn surveyed_silences(log: &[Value], take: &str) -> Vec<(f64, f64)> {
 /// 2.6 s when the craft memory said the reel cuts slack. The bounds
 /// still land on the voice's own measured moments - a tighter cadence
 /// means more cuts on real seams, never more arbitrary frames.
-fn coverage_slots_at_cadence(
-    log: &[Value],
-    takes: &[TakePaths],
-    cadence: f64,
-) -> Vec<BrollSlot> {
+fn coverage_slots_at_cadence(log: &[Value], takes: &[TakePaths], cadence: f64) -> Vec<BrollSlot> {
     const CADENCE_CEILING: f64 = 6.5;
     const MOST: usize = 40;
     const SHORTEST_TILE: f64 = 1.6;
@@ -3522,9 +3517,7 @@ fn event_sounds(log: &[Value], source: &[TakePaths]) -> Vec<(f64, f64, Vec<&'sta
                 .any(|word| id.to_lowercase().contains(word))
         });
     if let Some((at, _)) = hard_cut
-        && !events
-            .iter()
-            .any(|(other, _, _)| (other - at).abs() < 0.6)
+        && !events.iter().any(|(other, _, _)| (other - at).abs() < 0.6)
     {
         events.push((at.max(0.05), -12.0, vec!["whoosh", "swish"]));
     }
@@ -4700,13 +4693,21 @@ fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
     let word = |needle: &str| words.iter().any(|word| *word == needle);
     // A process the narration walks through: the steps diagram is the
     // graphic that makes "here's how" readable at a glance.
-    let process = contains("here's how") || contains("how to ") || contains("step by step")
-        || contains("works like this") || contains("the way this works")
-        || contains("it works in") || (contains("process") && line.intensity >= 0.6);
+    let process = contains("here's how")
+        || contains("how to ")
+        || contains("step by step")
+        || contains("works like this")
+        || contains("the way this works")
+        || contains("it works in")
+        || (contains("process") && line.intensity >= 0.6);
     // An enumeration the narration counts out: the agenda list.
     let list = (word("first") && (word("second") || word("then") || word("finally")))
-        || contains("three ways") || contains("three things") || contains("three reasons")
-        || contains("two things") || contains("two reasons") || contains("the recipe has")
+        || contains("three ways")
+        || contains("three things")
+        || contains("three reasons")
+        || contains("two things")
+        || contains("two reasons")
+        || contains("the recipe has")
         || contains("ingredients");
     // A direct quotation: a pull quote is the treatment the quote family
     // exists for. A double-quoted span (straight or curly) or a quoting
@@ -4722,15 +4723,29 @@ fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
     // sides. Only a real pivot earns it - "but" is the most common word
     // in the language, so it needs intensity behind it.
     let contrast = line.intensity >= 0.55
-        && (word("but") || word("however") || word("instead") || word("yet")
-            || word("versus") || word("vs") || contains("on the other hand")
-            || contains("rather than") || contains("the difference between"));
+        && (word("but")
+            || word("however")
+            || word("instead")
+            || word("yet")
+            || word("versus")
+            || word("vs")
+            || contains("on the other hand")
+            || contains("rather than")
+            || contains("the difference between"));
     // A superlative the narration drops: the wordmark sting is one word
     // hitting the screen, which is what a superlative is in a sentence.
     let superlative = line.intensity >= 0.55
-        && (word("biggest") || word("largest") || word("never") || word("nobody")
-            || word("everyone") || word("always") || word("only") || word("best")
-            || word("worst") || word("everything") || contains("first ever")
+        && (word("biggest")
+            || word("largest")
+            || word("never")
+            || word("nobody")
+            || word("everyone")
+            || word("always")
+            || word("only")
+            || word("best")
+            || word("worst")
+            || word("everything")
+            || contains("first ever")
             || contains("no one"));
     // The most specific structure wins: a process is rarer than a list,
     // a list is rarer than a quote, a quote is rarer than a contrast,
@@ -5256,8 +5271,14 @@ fn motion_specs(
         && let Some(treatments) = judgment.get("treatments").and_then(Value::as_array)
     {
         for treatment in treatments {
-            let word = treatment.get("treatment").and_then(Value::as_str).unwrap_or("");
-            let index = treatment.get("index").and_then(Value::as_u64).unwrap_or(u64::MAX) as usize;
+            let word = treatment
+                .get("treatment")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let index = treatment
+                .get("index")
+                .and_then(Value::as_u64)
+                .unwrap_or(u64::MAX) as usize;
             let Some(preset) = llm_treatment_preset(word) else {
                 continue;
             };
@@ -5452,7 +5473,13 @@ fn llm_treatment_preset(word: &str) -> Option<&'static str> {
 /// sentence wants better than six spoken words do. The suggestion rides
 /// only the spans the layer's own line-index covers, and the emotion
 /// register stays the fallback it always was.
-fn llm_query_for_span(log: &[Value], take: &str, from: f64, to: f64, lines: &[EmotionLine]) -> Option<String> {
+fn llm_query_for_span(
+    log: &[Value],
+    take: &str,
+    from: f64,
+    to: f64,
+    lines: &[EmotionLine],
+) -> Option<String> {
     let judgment = log
         .iter()
         .rev()
@@ -5528,9 +5555,8 @@ fn pictureless_spans(view: &Value, runtime: f64) -> Vec<(f64, f64)> {
 /// asked for a designed moment, not a screensaver.
 fn backdrop_words(text: &str) -> String {
     const FILLERS: [&str; 24] = [
-        "the", "a", "an", "and", "or", "but", "of", "to", "in", "on", "for", "with",
-        "that", "this", "it", "is", "was", "are", "were", "be", "been", "have", "has",
-        "had",
+        "the", "a", "an", "and", "or", "but", "of", "to", "in", "on", "for", "with", "that",
+        "this", "it", "is", "was", "are", "were", "be", "been", "have", "has", "had",
     ];
     let kept: Vec<&str> = text
         .split_whitespace()
@@ -6420,8 +6446,7 @@ fn entrance_targets(log: &[Value], takes: &[TakePaths]) -> Vec<(String, f64, f64
             // word that lands should look like it landed.
             let pop = clip["start"].as_f64().is_some_and(|start| start < 3.0)
                 || line_at.is_some_and(|line| {
-                    matches!(line.temperature.as_str(), "hot" | "split")
-                        || line.intensity >= 0.7
+                    matches!(line.temperature.as_str(), "hot" | "split") || line.intensity >= 0.7
                 });
             (duration >= 0.4).then_some((id, duration, offset_y, ease, pop))
         })
@@ -11308,7 +11333,11 @@ fn craft_history_average(project: &str, axis: &str) -> Option<f64> {
         .iter()
         .rev()
         .take(3)
-        .filter_map(|entry| entry.pointer(&format!("/scores/{axis}")).and_then(Value::as_f64))
+        .filter_map(|entry| {
+            entry
+                .pointer(&format!("/scores/{axis}"))
+                .and_then(Value::as_f64)
+        })
         .collect();
     if recent.is_empty() {
         return None;
@@ -12235,11 +12264,10 @@ struct CreativeIntent {
 
 impl CreativeIntent {
     fn read(project: &str) -> Self {
-        let brief = std::fs::read_to_string(
-            std::path::Path::new(project).join("creative-brief.json"),
-        )
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        let brief =
+            std::fs::read_to_string(std::path::Path::new(project).join("creative-brief.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok());
         let caption_style = brief
             .as_ref()
             .and_then(|brief| brief.get("captionStyle"))
@@ -12257,7 +12285,10 @@ impl CreativeIntent {
             Some("safe") => 0.75,
             _ => 1.0,
         };
-        Self { caption_style, gain }
+        Self {
+            caption_style,
+            gain,
+        }
     }
 }
 
@@ -14349,10 +14380,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // the plan stands on its measured local feet.
                         if !enrich_tried {
                             enrich_tried = true;
-                            if crate::llm::LlmConfig::from_env().is_some_and(|config| config.ready())
+                            if crate::llm::LlmConfig::from_env()
+                                .is_some_and(|config| config.ready())
                             {
                                 phase = 5;
-                                return Some(call("llm_enrich", enrich_arguments(log, &plan_source)));
+                                return Some(call(
+                                    "llm_enrich",
+                                    enrich_arguments(log, &plan_source),
+                                ));
                             }
                         }
                         phase = 4;
@@ -17922,9 +17957,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             let read = emotion_lines(log, &music_source);
                             let mut reveals: Vec<(f64, f64)> = read
                                 .iter()
-                                .filter(|line| {
-                                    matches!(line.act.as_str(), "reveal" | "turn")
-                                })
+                                .filter(|line| matches!(line.act.as_str(), "reveal" | "turn"))
                                 .filter_map(|line| {
                                     timeline_at(view, &media, &line.take, line.start)
                                         .map(|at| (at, line.intensity))
@@ -17966,10 +17999,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     .flatten()
                                     .find(|clip| clip["id"].as_str() == Some(bed_id.as_str()));
                                 if let Some(clip) = placed {
-                                    let source_in =
-                                        clip["sourceStart"].as_f64().unwrap_or(0.0);
-                                    let speed =
-                                        clip["speed"].as_f64().unwrap_or(1.0).max(1e-6);
+                                    let source_in = clip["sourceStart"].as_f64().unwrap_or(0.0);
+                                    let speed = clip["speed"].as_f64().unwrap_or(1.0).max(1e-6);
                                     // The voice's own spans, the same
                                     // merged map the shape pass drew: a
                                     // pulse only where the map is open.
@@ -17979,16 +18010,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                             if let (Some(at), Some(to)) = (
                                                 timeline_at(view, &media, &voice.take, line.start),
                                                 timeline_at(view, &media, &voice.take, line.end),
-                                            )
-                                                && to > at
+                                            ) && to > at
                                             {
                                                 spans.push((at, to));
                                             }
                                         }
                                     }
                                     spans.sort_by(|left, right| {
-                                        left.0.total_cmp(&right.0)
-                                            .then(left.1.total_cmp(&right.1))
+                                        left.0.total_cmp(&right.0).then(left.1.total_cmp(&right.1))
                                     });
                                     let mut merged: Vec<(f64, f64)> = Vec::new();
                                     for (at, to) in spans {
@@ -18011,8 +18040,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         if pulses >= 12 || index % 2 == 1 {
                                             continue;
                                         }
-                                        let at =
-                                            bed_start + (bar - source_in) / speed;
+                                        let at = bed_start + (bar - source_in) / speed;
                                         if at <= bed_start + 1.0
                                             || at >= bed_start + bed_len - 3.0
                                             || !open(at)
@@ -20846,7 +20874,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     // them back here is exact: the peaks then shop from
                     // their own first index, as if the events had never
                     // touched the counter.
-                    if events_started && event_index >= events.as_ref().map_or(0, Vec::len) && !events_reset
+                    if events_started
+                        && event_index >= events.as_ref().map_or(0, Vec::len)
+                        && !events_reset
                     {
                         events_reset = true;
                         placed = 0;
@@ -20869,10 +20899,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             query,
                             context,
                         });
-                        return Some(call(
-                            "sounds_search",
-                            json!({ "query": query, "limit": 3 }),
-                        ));
+                        return Some(call("sounds_search", json!({ "query": query, "limit": 3 })));
                     }
                     // The next peak the timeline actually plays: a peak
                     // cut away or never placed is stepped over, not the
@@ -21433,261 +21460,259 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     // receipt names the run as timeline-only, and the deliver stage
     // still saves the project and draws its cover.
     if source.no_export {
-        steps.push(
-            DerivedStep::react(Stage::Export, Box::new(|_log| None)).into(),
-        );
+        steps.push(DerivedStep::react(Stage::Export, Box::new(|_log| None)).into());
     } else {
-    steps.push(
-        DerivedStep::react(
-            Stage::Export,
-            Box::new({
-                let export_project = export_project.clone();
-                let export_target = export_target.clone();
-                let export_takes = export_takes.clone();
-                let mut phase = 0u8;
-                // The waits the render has drawn, and the waits the
-                // rendered file's own transcript has drawn.
-                let mut render_waits = 0u8;
-                let mut read_waits = 0u8;
-                // The file the render wrote, in the job's own word.
-                let mut rendered = String::new();
-                move |log| {
-                    // The render: started, then waited to its end. The
-                    // start's reply names the job and the file it will
-                    // write; each wait returns the moment the job ends,
-                    // or "still running" when its own budget ran out.
-                    if phase == 0 {
-                        phase = 1;
-                        // The plan's own export block, verbatim: the
-                        // codec and the crf the run validated, so the
-                        // file is rendered as the plan promised and not
-                        // as a default nobody wrote down.
-                        return Some(call(
-                            "export_start",
-                            json!({
-                                "path": export_project.clone(),
-                                "output": export_target.clone(),
-                                "codec": "h264",
-                                "crf": 20,
-                            }),
-                        ));
-                    }
-                    if phase == 1 {
-                        // The job every reply about the render names: the
-                        // start's own word, and the waits' after it.
-                        let job = log
-                            .last()
-                            .and_then(|reply| reply.get("job").and_then(Value::as_str))
-                            .unwrap_or_default()
-                            .to_owned();
-                        if job.is_empty() {
-                            // A start that named no job rendered nothing:
-                            // the stage ends, and the gate below says so.
-                            return None;
-                        }
-                        // The last word about the render: nothing yet
-                        // (the start's own reply carries no state),
-                        // `running` (a wait's budget ended), or `done`. A
-                        // settled word that is not `done` is the gate's,
-                        // never another wait - the queue does not pretend
-                        // a refusal is a poll.
-                        let state = log
-                            .last()
-                            .and_then(|reply| reply.get("state").and_then(Value::as_str))
-                            .unwrap_or_default()
-                            .to_owned();
-                        if (state.is_empty() || state == "running") && render_waits < 4 {
-                            render_waits += 1;
+        steps.push(
+            DerivedStep::react(
+                Stage::Export,
+                Box::new({
+                    let export_project = export_project.clone();
+                    let export_target = export_target.clone();
+                    let export_takes = export_takes.clone();
+                    let mut phase = 0u8;
+                    // The waits the render has drawn, and the waits the
+                    // rendered file's own transcript has drawn.
+                    let mut render_waits = 0u8;
+                    let mut read_waits = 0u8;
+                    // The file the render wrote, in the job's own word.
+                    let mut rendered = String::new();
+                    move |log| {
+                        // The render: started, then waited to its end. The
+                        // start's reply names the job and the file it will
+                        // write; each wait returns the moment the job ends,
+                        // or "still running" when its own budget ran out.
+                        if phase == 0 {
+                            phase = 1;
+                            // The plan's own export block, verbatim: the
+                            // codec and the crf the run validated, so the
+                            // file is rendered as the plan promised and not
+                            // as a default nobody wrote down.
                             return Some(call(
-                                "export_wait",
-                                json!({ "job": job, "timeoutSeconds": 590 }),
+                                "export_start",
+                                json!({
+                                    "path": export_project.clone(),
+                                    "output": export_target.clone(),
+                                    "codec": "h264",
+                                    "crf": 20,
+                                }),
                             ));
                         }
-                        if state != "done" {
-                            // The budget is spent and the render is still
-                            // going: the gate reads the last wait's word
-                            // and fails the run honestly.
-                            return None;
+                        if phase == 1 {
+                            // The job every reply about the render names: the
+                            // start's own word, and the waits' after it.
+                            let job = log
+                                .last()
+                                .and_then(|reply| reply.get("job").and_then(Value::as_str))
+                                .unwrap_or_default()
+                                .to_owned();
+                            if job.is_empty() {
+                                // A start that named no job rendered nothing:
+                                // the stage ends, and the gate below says so.
+                                return None;
+                            }
+                            // The last word about the render: nothing yet
+                            // (the start's own reply carries no state),
+                            // `running` (a wait's budget ended), or `done`. A
+                            // settled word that is not `done` is the gate's,
+                            // never another wait - the queue does not pretend
+                            // a refusal is a poll.
+                            let state = log
+                                .last()
+                                .and_then(|reply| reply.get("state").and_then(Value::as_str))
+                                .unwrap_or_default()
+                                .to_owned();
+                            if (state.is_empty() || state == "running") && render_waits < 4 {
+                                render_waits += 1;
+                                return Some(call(
+                                    "export_wait",
+                                    json!({ "job": job, "timeoutSeconds": 590 }),
+                                ));
+                            }
+                            if state != "done" {
+                                // The budget is spent and the render is still
+                                // going: the gate reads the last wait's word
+                                // and fails the run honestly.
+                                return None;
+                            }
+                            // The file the render wrote, in the job's own
+                            // word - the path every probe below reads, not
+                            // one reconstructed from the ask.
+                            rendered = log
+                                .last()
+                                .and_then(|reply| reply.get("output").and_then(Value::as_str))
+                                .unwrap_or_default()
+                                .to_owned();
+                            if rendered.is_empty() {
+                                // A done render that named no file wrote
+                                // nothing the run can prove: the probes have
+                                // no path, and the receipt says so.
+                                return None;
+                            }
+                            phase = 2;
                         }
-                        // The file the render wrote, in the job's own
-                        // word - the path every probe below reads, not
-                        // one reconstructed from the ask.
-                        rendered = log
-                            .last()
-                            .and_then(|reply| reply.get("output").and_then(Value::as_str))
-                            .unwrap_or_default()
-                            .to_owned();
-                        if rendered.is_empty() {
-                            // A done render that named no file wrote
-                            // nothing the run can prove: the probes have
-                            // no path, and the receipt says so.
-                            return None;
+                        // The file the exporter wrote, proved three ways: the
+                        // reader opens it, the mix measures, and the words it
+                        // carries compare with the words the edit placed.
+                        if phase == 2 {
+                            phase = 3;
+                            return Some(call("motion_probe", json!({ "path": rendered.clone() })));
                         }
-                        phase = 2;
-                    }
-                    // The file the exporter wrote, proved three ways: the
-                    // reader opens it, the mix measures, and the words it
-                    // carries compare with the words the edit placed.
-                    if phase == 2 {
-                        phase = 3;
-                        return Some(call("motion_probe", json!({ "path": rendered.clone() })));
-                    }
-                    if phase == 3 {
-                        phase = 4;
-                        return Some(call(
-                            "measure_loudness",
-                            json!({ "path": rendered.clone() }),
-                        ));
-                    }
-                    if phase == 4 {
-                        // The mix the measure just read: a file that
-                        // missed the platform target gets one measured
-                        // normalize pass - the door's own rule, one
-                        // gain, never a stack - landing the
-                        // platform-ready master beside the export, its
-                        // video stream copied untouched. The master then
-                        // becomes the file every proof below reads: the
-                        // words, the verify, and the receipt's own
-                        // loudness gate judge the deliverable the
-                        // platforms will actually normalise toward the
-                        // target. A mix already on target spends
-                        // nothing here - the export is its own master.
-                        let on_target = log
-                            .last()
-                            .and_then(|reply| reply.get("platformTargetMet"))
-                            .and_then(Value::as_bool)
-                            .unwrap_or(true);
-                        if on_target {
-                            // Already on target: the export is its own
-                            // master, and the words are read from it.
+                        if phase == 3 {
+                            phase = 4;
+                            return Some(call(
+                                "measure_loudness",
+                                json!({ "path": rendered.clone() }),
+                            ));
+                        }
+                        if phase == 4 {
+                            // The mix the measure just read: a file that
+                            // missed the platform target gets one measured
+                            // normalize pass - the door's own rule, one
+                            // gain, never a stack - landing the
+                            // platform-ready master beside the export, its
+                            // video stream copied untouched. The master then
+                            // becomes the file every proof below reads: the
+                            // words, the verify, and the receipt's own
+                            // loudness gate judge the deliverable the
+                            // platforms will actually normalise toward the
+                            // target. A mix already on target spends
+                            // nothing here - the export is its own master.
+                            let on_target = log
+                                .last()
+                                .and_then(|reply| reply.get("platformTargetMet"))
+                                .and_then(Value::as_bool)
+                                .unwrap_or(true);
+                            if on_target {
+                                // Already on target: the export is its own
+                                // master, and the words are read from it.
+                                phase = 6;
+                            } else {
+                                phase = 5;
+                                let master = std::path::Path::new(&export_target)
+                                    .parent()
+                                    .map(|folder| folder.join("auto-edit-platform.mp4"))
+                                    .unwrap_or_else(|| {
+                                        std::path::PathBuf::from("auto-edit-platform.mp4")
+                                    })
+                                    .to_string_lossy()
+                                    .into_owned();
+                                return Some(call(
+                                    "sense_audio_repair",
+                                    json!({
+                                        "action": "normalize_loudness",
+                                        "audio": rendered.clone(),
+                                        "out": master,
+                                        "overwrite": true,
+                                        "targetLufs": -14.0,
+                                        "targetTruePeakDbtp": -1.0,
+                                    }),
+                                ));
+                            }
+                        }
+                        if phase == 5 {
+                            // The normalize's own file, in its reply's own
+                            // word: the master the rest of the stage proves.
+                            // A pass that wrote nothing leaves the export as
+                            // its own master and the stage walks on - the
+                            // level the mix measured is the one the record
+                            // keeps, honestly.
+                            if let Some(file) = log
+                                .last()
+                                .and_then(|reply| reply.get("file"))
+                                .and_then(Value::as_str)
+                                .filter(|file| !file.trim().is_empty())
+                            {
+                                rendered = file.to_owned();
+                            }
                             phase = 6;
-                        } else {
-                            phase = 5;
-                            let master = std::path::Path::new(&export_target)
-                                .parent()
-                                .map(|folder| folder.join("auto-edit-platform.mp4"))
-                                .unwrap_or_else(|| {
-                                    std::path::PathBuf::from("auto-edit-platform.mp4")
-                                })
-                                .to_string_lossy()
-                                .into_owned();
                             return Some(call(
-                                "sense_audio_repair",
+                                "measure_loudness",
+                                json!({ "path": rendered.clone() }),
+                            ));
+                        }
+                        if phase == 6 {
+                            phase = 7;
+                            // The render's own words, on the transcriber the
+                            // preflight already paid for: the words the
+                            // verify compares are the ones the file speaks,
+                            // not the ones the plan promised.
+                            return Some(call("transcribe", json!({ "path": rendered.clone() })));
+                        }
+                        if phase == 7 {
+                            // The transcript's own waits, the fan's pattern:
+                            // two 590-second waits cover the transcriber's
+                            // budget, and a read that outlasts them is the
+                            // gate's to judge, exactly as the render's was.
+                            // A settled word that is not `done` is the gate's
+                            // here too - never another wait.
+                            let state = log
+                                .last()
+                                .and_then(|reply| reply.get("state").and_then(Value::as_str))
+                                .unwrap_or_default()
+                                .to_owned();
+                            if (state.is_empty() || state == "running") && read_waits < 2 {
+                                read_waits += 1;
+                                return Some(call(
+                                    "analysis_wait",
+                                    json!({
+                                        "path": rendered.clone(),
+                                        "timeoutSeconds": 590,
+                                    }),
+                                ));
+                            }
+                            if state != "done" {
+                                return None;
+                            }
+                            phase = 8;
+                        }
+                        if phase == 8 {
+                            // The expected words, as the edit placed them:
+                            // the voiceover clips of the final view, each
+                            // mapped as the take it plays, so the comparison
+                            // is against the timeline's own coordinates.
+                            // This is the stage's last call: the phase
+                            // advances past it so the next ask answers
+                            // nothing and the stage completes - a phase
+                            // machine that re-issued its final call forever
+                            // would hold the run until the runner's own
+                            // call bound failed it.
+                            let rows = verify_expected_takes(log, &export_takes);
+                            if rows.is_empty() {
+                                // No narration spans to compare: the
+                                // receipt's words gate says the comparison
+                                // never ran, which is the honest answer for
+                                // an edit whose voiceover read back as
+                                // nothing.
+                                return None;
+                            }
+                            phase = 9;
+                            return Some(call(
+                                "emotion",
                                 json!({
-                                    "action": "normalize_loudness",
-                                    "audio": rendered.clone(),
-                                    "out": master,
-                                    "overwrite": true,
-                                    "targetLufs": -14.0,
-                                    "targetTruePeakDbtp": -1.0,
+                                    "action": "verify",
+                                    "expectedTakes": rows,
+                                    "actualPath": rendered.clone(),
+                                    "toleranceMs": 60,
                                 }),
                             ));
                         }
-                    }
-                    if phase == 5 {
-                        // The normalize's own file, in its reply's own
-                        // word: the master the rest of the stage proves.
-                        // A pass that wrote nothing leaves the export as
-                        // its own master and the stage walks on - the
-                        // level the mix measured is the one the record
-                        // keeps, honestly.
-                        if let Some(file) = log
-                            .last()
-                            .and_then(|reply| reply.get("file"))
-                            .and_then(Value::as_str)
-                            .filter(|file| !file.trim().is_empty())
-                        {
-                            rendered = file.to_owned();
-                        }
-                        phase = 6;
-                        return Some(call(
-                            "measure_loudness",
-                            json!({ "path": rendered.clone() }),
-                        ));
-                    }
-                    if phase == 6 {
-                        phase = 7;
-                        // The render's own words, on the transcriber the
-                        // preflight already paid for: the words the
-                        // verify compares are the ones the file speaks,
-                        // not the ones the plan promised.
-                        return Some(call("transcribe", json!({ "path": rendered.clone() })));
-                    }
-                    if phase == 7 {
-                        // The transcript's own waits, the fan's pattern:
-                        // two 590-second waits cover the transcriber's
-                        // budget, and a read that outlasts them is the
-                        // gate's to judge, exactly as the render's was.
-                        // A settled word that is not `done` is the gate's
-                        // here too - never another wait.
-                        let state = log
-                            .last()
-                            .and_then(|reply| reply.get("state").and_then(Value::as_str))
-                            .unwrap_or_default()
-                            .to_owned();
-                        if (state.is_empty() || state == "running") && read_waits < 2 {
-                            read_waits += 1;
-                            return Some(call(
-                                "analysis_wait",
-                                json!({
-                                    "path": rendered.clone(),
-                                    "timeoutSeconds": 590,
-                                }),
-                            ));
-                        }
-                        if state != "done" {
+                        // The verify's reply is in the log and the gate holds
+                        // it: the stage has nothing left to ask.
+                        if phase == 9 {
                             return None;
                         }
-                        phase = 8;
+                        None
                     }
-                    if phase == 8 {
-                        // The expected words, as the edit placed them:
-                        // the voiceover clips of the final view, each
-                        // mapped as the take it plays, so the comparison
-                        // is against the timeline's own coordinates.
-                        // This is the stage's last call: the phase
-                        // advances past it so the next ask answers
-                        // nothing and the stage completes - a phase
-                        // machine that re-issued its final call forever
-                        // would hold the run until the runner's own
-                        // call bound failed it.
-                        let rows = verify_expected_takes(log, &export_takes);
-                        if rows.is_empty() {
-                            // No narration spans to compare: the
-                            // receipt's words gate says the comparison
-                            // never ran, which is the honest answer for
-                            // an edit whose voiceover read back as
-                            // nothing.
-                            return None;
-                        }
-                        phase = 9;
-                        return Some(call(
-                            "emotion",
-                            json!({
-                                "action": "verify",
-                                "expectedTakes": rows,
-                                "actualPath": rendered.clone(),
-                                "toleranceMs": 60,
-                            }),
-                        ));
-                    }
-                    // The verify's reply is in the log and the gate holds
-                    // it: the stage has nothing left to ask.
-                    if phase == 9 {
-                        return None;
-                    }
-                    None
-                }
-            }),
-        )
-        .gate(ReplyGate::Word {
-            field: "state",
-            equals: "done",
-            what: "the run's export, or the transcript its words are verified against, \
+                }),
+            )
+            .gate(ReplyGate::Word {
+                field: "state",
+                equals: "done",
+                what: "the run's export, or the transcript its words are verified against, \
                    was still running when its waits ran out",
-        })
-        .into(),
-    );
+            })
+            .into(),
+        );
     }
     // 18. The delivery: what the user receives is a folder, not a path.
     //     The strongest moment the voice leaned on - the same measured
@@ -30481,7 +30506,11 @@ mod tests {
             .iter()
             .filter(|key| key["property"] == "scale")
             .collect();
-        assert_eq!(scales.len(), 3, "the pop carries its overshoot as a real key");
+        assert_eq!(
+            scales.len(),
+            3,
+            "the pop carries its overshoot as a real key"
+        );
         assert_eq!(scales[0]["value"], 0.82);
         assert_eq!(scales[1]["value"], 1.055);
         assert_eq!(scales[2]["value"], 1.0);

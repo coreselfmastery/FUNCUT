@@ -5846,10 +5846,7 @@ mod tests {
                 "creative_brief",
                 json!({ "path": "/tmp/Cut", "action": "get" }),
             ),
-            (
-                "llm_enrich",
-                json!({ "action": "status" }),
-            ),
+            ("llm_enrich", json!({ "action": "status" })),
             ("collision_check", json!({ "path": "/tmp/Cut" })),
             (
                 "openvid_search_batch",

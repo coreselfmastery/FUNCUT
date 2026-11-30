@@ -154,20 +154,20 @@ pub fn llm_enrich(arguments: Value, _backend: &dyn Backend) -> Result<Outcome, A
     let config = LlmConfig::from_env();
     if action == "status" {
         return Ok(Outcome::json(json!({
-                "ok": config.as_ref().is_some_and(LlmConfig::ready),
-                "configured": config.is_some(),
-                "baseUrl": config.as_ref().map(|config| config.base_url.clone()),
-                "model": config.as_ref().map(|config| config.model.clone()),
-                "howTo": "export FUNCUT_LLM_BASE_URL (an OpenAI-compatible root, e.g. https://api.z.ai/api/paas/v4), FUNCUT_LLM_API_KEY and FUNCUT_LLM_MODEL (e.g. glm-4.5)",
-                "note": "an unconfigured layer never blocks a run; the local measured plan stands",
-            })));
+            "ok": config.as_ref().is_some_and(LlmConfig::ready),
+            "configured": config.is_some(),
+            "baseUrl": config.as_ref().map(|config| config.base_url.clone()),
+            "model": config.as_ref().map(|config| config.model.clone()),
+            "howTo": "export FUNCUT_LLM_BASE_URL (an OpenAI-compatible root, e.g. https://api.z.ai/api/paas/v4), FUNCUT_LLM_API_KEY and FUNCUT_LLM_MODEL (e.g. glm-4.5)",
+            "note": "an unconfigured layer never blocks a run; the local measured plan stands",
+        })));
     }
     let Some(config) = config.filter(LlmConfig::ready) else {
         return Ok(Outcome::json(json!({
-                "ok": false,
-                "reason": "no LLM configured: FUNCUT_LLM_BASE_URL, FUNCUT_LLM_API_KEY and FUNCUT_LLM_MODEL are how the layer is armed",
-                "howTo": "export FUNCUT_LLM_BASE_URL=<openai-compatible root> FUNCUT_LLM_API_KEY=<key> FUNCUT_LLM_MODEL=<model>",
-            })));
+            "ok": false,
+            "reason": "no LLM configured: FUNCUT_LLM_BASE_URL, FUNCUT_LLM_API_KEY and FUNCUT_LLM_MODEL are how the layer is armed",
+            "howTo": "export FUNCUT_LLM_BASE_URL=<openai-compatible root> FUNCUT_LLM_API_KEY=<key> FUNCUT_LLM_MODEL=<model>",
+        })));
     };
     let transcript = arguments
         .get("transcript")
@@ -202,10 +202,7 @@ pub fn llm_enrich(arguments: Value, _backend: &dyn Backend) -> Result<Outcome, A
         "max_tokens": 4096,
         "temperature": 0.7,
     });
-    let url = format!(
-        "{}/chat/completions",
-        config.base_url.trim_end_matches('/')
-    );
+    let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
     // One call, one retry on the transient codes an endpoint actually
     // answers with. The timeout is the whole call's budget, generous on
     // purpose: a strong model with a long context is worth waiting for,
@@ -218,17 +215,17 @@ pub fn llm_enrich(arguments: Value, _backend: &dyn Backend) -> Result<Outcome, A
                 Some(mut judgment) => {
                     clamp_judgment(&mut judgment);
                     return Ok(Outcome::json(json!({
-                            "ok": true,
-                            "model": config.model,
-                            "judgment": judgment,
-                        })));
+                        "ok": true,
+                        "model": config.model,
+                        "judgment": judgment,
+                    })));
                 }
                 None => {
                     return Ok(Outcome::json(json!({
-                            "ok": false,
-                            "reason": "the endpoint answered, but not with the strict JSON asked for; the local measured plan stands",
-                            "model": config.model,
-                        })));
+                        "ok": false,
+                        "reason": "the endpoint answered, but not with the strict JSON asked for; the local measured plan stands",
+                        "model": config.model,
+                    })));
                 }
             },
             Err(error) => {
@@ -240,10 +237,10 @@ pub fn llm_enrich(arguments: Value, _backend: &dyn Backend) -> Result<Outcome, A
         }
     }
     Ok(Outcome::json(json!({
-            "ok": false,
-            "reason": format!("the endpoint did not answer: {last_error}"),
-            "model": config.model,
-        })))
+        "ok": false,
+        "reason": format!("the endpoint did not answer: {last_error}"),
+        "model": config.model,
+    })))
 }
 
 /// One POST to the endpoint, 120 s of budget, the key as a bearer token.
@@ -266,7 +263,9 @@ fn call_endpoint(url: &str, api_key: &str, body: &Value) -> Result<String, Strin
     let text: String = response
         .into_string()
         .map_err(|error: std::io::Error| error.to_string())?;
-    let reply: Value = text.parse().map_err(|error: serde_json::Error| error.to_string())?;
+    let reply: Value = text
+        .parse()
+        .map_err(|error: serde_json::Error| error.to_string())?;
     reply
         .pointer("/choices/0/message/content")
         .and_then(Value::as_str)
@@ -334,43 +333,55 @@ fn clamp_judgment(judgment: &mut Value) {
         }
         if let Some(treatments) = object.get_mut("treatments").and_then(Value::as_array_mut) {
             treatments.retain(|treatment| {
-                let word = treatment.get("treatment").and_then(Value::as_str).unwrap_or("");
+                let word = treatment
+                    .get("treatment")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
                 TREATMENTS.contains(&word)
             });
             for treatment in treatments.iter_mut() {
-                let clamped: Value = json!(treatment
-                    .get("query")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .chars()
-                    .take(80)
-                    .collect::<String>());
+                let clamped: Value = json!(
+                    treatment
+                        .get("query")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .chars()
+                        .take(80)
+                        .collect::<String>()
+                );
                 if let Some(query) = treatment.as_object_mut() {
                     query.insert("query".to_owned(), clamped);
                 }
-                let why: Value = json!(treatment
-                    .get("why")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .chars()
-                    .take(240)
-                    .collect::<String>());
+                let why: Value = json!(
+                    treatment
+                        .get("why")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .chars()
+                        .take(240)
+                        .collect::<String>()
+                );
                 if let Some(entry) = treatment.as_object_mut() {
                     entry.insert("why".to_owned(), why);
                 }
             }
             treatments.truncate(24);
         }
-        if let Some(breaks) = object.get_mut("patternBreaks").and_then(Value::as_array_mut) {
+        if let Some(breaks) = object
+            .get_mut("patternBreaks")
+            .and_then(Value::as_array_mut)
+        {
             breaks.retain(|entry| entry.get("at").and_then(Value::as_f64).is_some());
             for entry in breaks.iter_mut() {
-                let why: Value = json!(entry
-                    .get("why")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .chars()
-                    .take(240)
-                    .collect::<String>());
+                let why: Value = json!(
+                    entry
+                        .get("why")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .chars()
+                        .take(240)
+                        .collect::<String>()
+                );
                 if let Some(object) = entry.as_object_mut() {
                     object.insert("why".to_owned(), why);
                 }
@@ -410,14 +421,13 @@ mod tests {
     #[test]
     fn an_unconfigured_layer_answers_false_with_the_reason() {
         // The test environment carries none of the three variables.
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let saved = capture_env();
         clear_env();
-        let reply = llm_enrich(
-            json!({ "transcript": "one line of narration" }),
-            &NoBackend,
-        )
-        .expect("the unconfigured layer answers, it does not error");
+        let reply = llm_enrich(json!({ "transcript": "one line of narration" }), &NoBackend)
+            .expect("the unconfigured layer answers, it does not error");
         let structured = reply.structured.expect("the answer is structured JSON");
         assert_eq!(structured["ok"], json!(false));
         assert!(
@@ -433,7 +443,9 @@ mod tests {
     /// fenced it, prefaced it, or followed it with prose.
     #[test]
     fn the_extraction_reads_the_first_balanced_object() {
-        let judgment = extract_json("Sure! Here is the JSON you asked for:\n```json\n{\"thesis\": \"a\", \"treatments\": []}\n```\nHope that helps.");
+        let judgment = extract_json(
+            "Sure! Here is the JSON you asked for:\n```json\n{\"thesis\": \"a\", \"treatments\": []}\n```\nHope that helps.",
+        );
         assert_eq!(
             judgment.expect("the fenced object is read")["thesis"],
             json!("a")
@@ -466,9 +478,11 @@ mod tests {
         clamp_judgment(&mut judgment);
         let treatments = judgment["treatments"].as_array().unwrap();
         assert_eq!(treatments.len(), 2, "the invented treatment is dropped");
-        assert!(treatments
-            .iter()
-            .all(|treatment| treatment["treatment"] != json!("hologram")));
+        assert!(
+            treatments
+                .iter()
+                .all(|treatment| treatment["treatment"] != json!("hologram"))
+        );
         assert!(treatments[1]["query"].as_str().unwrap().len() <= 80);
         assert_eq!(
             judgment["patternBreaks"].as_array().unwrap().len(),
@@ -482,7 +496,9 @@ mod tests {
     /// when a field is missing.
     #[test]
     fn the_config_resolves_from_either_shape() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let saved = capture_env();
         clear_env();
         set_env("FUNCUT_LLM_BASE_URL", "https://api.example/v4");
@@ -494,7 +510,10 @@ mod tests {
         set_env("OPENAI_MODEL", "om");
         assert!(LlmConfig::from_env().is_some_and(|config| config.model == "om"));
         remove_env("OPENAI_MODEL");
-        assert!(LlmConfig::from_env().is_none(), "a missing field is no config");
+        assert!(
+            LlmConfig::from_env().is_none(),
+            "a missing field is no config"
+        );
         restore_env(saved);
     }
 
@@ -503,8 +522,14 @@ mod tests {
     /// into another's answer.
     fn capture_env() -> Vec<(&'static str, Option<String>)> {
         vec![
-            ("FUNCUT_LLM_BASE_URL", std::env::var("FUNCUT_LLM_BASE_URL").ok()),
-            ("FUNCUT_LLM_API_KEY", std::env::var("FUNCUT_LLM_API_KEY").ok()),
+            (
+                "FUNCUT_LLM_BASE_URL",
+                std::env::var("FUNCUT_LLM_BASE_URL").ok(),
+            ),
+            (
+                "FUNCUT_LLM_API_KEY",
+                std::env::var("FUNCUT_LLM_API_KEY").ok(),
+            ),
             ("FUNCUT_LLM_MODEL", std::env::var("FUNCUT_LLM_MODEL").ok()),
             ("OPENAI_BASE_URL", std::env::var("OPENAI_BASE_URL").ok()),
             ("OPENAI_API_KEY", std::env::var("OPENAI_API_KEY").ok()),

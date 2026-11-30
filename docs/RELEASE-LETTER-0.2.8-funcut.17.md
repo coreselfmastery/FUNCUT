@@ -33,6 +33,18 @@ as every fork tag. The installer, the updater and GitHub's "latest"
 pointer read these tags, so `.17` is a full release even though the
 version string inside the app still reads `0.2.8`.
 
+This is the 30 November re-cut of the tag: the 29 November `.17` was
+published one PR short of main, so the tag now sits on the merge that
+carries `#253` (ScriptVoice's honest failure on a duration-less probe)
+and `#255`, the first real AUTO EDIT's four findings: the missing-key
+refusal that now names the keyless shelves, the cards a calm read can
+earn (a raised setup line, the pin-route map for places, the per-band
+density floor), the SFX mood gate's fallback to the two strongest
+measured peaks, the receipt's motion gate that counts the cards it
+baked, and the critic's live default model - `gemini-3.5-flash-lite`,
+whose 2.5 predecessor answers new keys with a flat 404 - with the
+token usage every ask now counts riding the critique replies.
+
 ## The setup-first spine
 
 A cold machine no longer meets a missing model three stages in. The

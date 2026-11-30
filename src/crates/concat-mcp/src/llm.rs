@@ -150,25 +150,21 @@ pub fn llm_enrich(arguments: Value, _backend: &dyn Backend) -> Result<Outcome, A
         .unwrap_or("enrich");
     let config = LlmConfig::from_env();
     if action == "status" {
-        return Ok(Outcome {
-            result: json!({
+        return Ok(Outcome::json(json!({
                 "ok": config.as_ref().is_some_and(LlmConfig::ready),
                 "configured": config.is_some(),
                 "baseUrl": config.as_ref().map(|config| config.base_url.clone()),
                 "model": config.as_ref().map(|config| config.model.clone()),
                 "howTo": "export FUNCUT_LLM_BASE_URL (an OpenAI-compatible root, e.g. https://api.z.ai/api/paas/v4), FUNCUT_LLM_API_KEY and FUNCUT_LLM_MODEL (e.g. glm-4.5)",
                 "note": "an unconfigured layer never blocks a run; the local measured plan stands",
-            }),
-        });
+            })));
     }
     let Some(config) = config.filter(LlmConfig::ready) else {
-        return Ok(Outcome {
-            result: json!({
+        return Ok(Outcome::json(json!({
                 "ok": false,
                 "reason": "no LLM configured: FUNCUT_LLM_BASE_URL, FUNCUT_LLM_API_KEY and FUNCUT_LLM_MODEL are how the layer is armed",
                 "howTo": "export FUNCUT_LLM_BASE_URL=<openai-compatible root> FUNCUT_LLM_API_KEY=<key> FUNCUT_LLM_MODEL=<model>",
-            }),
-        });
+            })));
     };
     let transcript = arguments
         .get("transcript")
@@ -218,22 +214,18 @@ pub fn llm_enrich(arguments: Value, _backend: &dyn Backend) -> Result<Outcome, A
             Ok(content) => match extract_json(&content) {
                 Some(mut judgment) => {
                     clamp_judgment(&mut judgment);
-                    return Ok(Outcome {
-                        result: json!({
+                    return Ok(Outcome::json(json!({
                             "ok": true,
                             "model": config.model,
                             "judgment": judgment,
-                        }),
-                    });
+                        })));
                 }
                 None => {
-                    return Ok(Outcome {
-                        result: json!({
+                    return Ok(Outcome::json(json!({
                             "ok": false,
                             "reason": "the endpoint answered, but not with the strict JSON asked for; the local measured plan stands",
                             "model": config.model,
-                        }),
-                    });
+                        })));
                 }
             },
             Err(error) => {
@@ -244,13 +236,11 @@ pub fn llm_enrich(arguments: Value, _backend: &dyn Backend) -> Result<Outcome, A
             }
         }
     }
-    Ok(Outcome {
-        result: json!({
+    Ok(Outcome::json(json!({
             "ok": false,
             "reason": format!("the endpoint did not answer: {last_error}"),
             "model": config.model,
-        }),
-    })
+        })))
 }
 
 /// One POST to the endpoint, 120 s of budget, the key as a bearer token.
@@ -419,9 +409,9 @@ mod tests {
             &NoBackend,
         )
         .expect("the unconfigured layer answers, it does not error");
-        assert_eq!(reply.result["ok"], json!(false));
+        assert_eq!(reply.structured["ok"], json!(false));
         assert!(
-            reply.result["reason"]
+            reply.structured["reason"]
                 .as_str()
                 .is_some_and(|reason| reason.contains("FUNCUT_LLM_BASE_URL")),
             "the reason names how to arm the layer"

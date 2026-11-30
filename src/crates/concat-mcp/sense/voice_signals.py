@@ -2713,8 +2713,18 @@ def extract(spec):
                 degradations.append(f"{name}: the {owed} ear did not answer")
     else:
         if rust is None:
+            # The note names the real cause - a binary that is not
+            # there, an audio the convert could not read, an extractor
+            # that ran and did not answer - and the degradation carries
+            # it, because "binary absent" alone sent the 30 November
+            # investigation hunting a packaging bug in a bundle that had
+            # shipped the binary all along. The receipt's matcher reads
+            # the "voice-signals binary absent" prefix; the cause rides
+            # behind it.
+            cause = " ".join((rust_note or "the binary was not found").split())
             degradations.append(
-                "voice-signals binary absent: prosody/forensics/speakers/NER missing")
+                "voice-signals binary absent: prosody/forensics/speakers/NER "
+                "missing - " + cause[:160])
         if wx_words is None:
             degradations.append("whisperx words absent: word timings estimated")
         if not sources.get("loudness"):

@@ -6010,6 +6010,24 @@ fn texture_for_look(look: &str) -> Option<&'static str> {
     }
 }
 
+/// The texture package's own intensity parameter, at the whisper the
+/// craft asks for rather than the shout the package ships: the spine
+/// adds the texture layer for its FEEL, and at the package's default
+/// (grain at 12 of 40, haze at 70 of 100) the feel is a noise storm -
+/// a 108-second vertical at crf 20 measured 103 Mbps, a file a tenth
+/// of a gigabyte per ten seconds that no platform accepts and no disk
+/// on a small machine holds. The keyed values keep the texture
+/// readable at a fraction of the default: grain you feel, not grain
+/// you watch.
+fn texture_param(texture: &str) -> (&'static str, f64) {
+    match texture {
+        "concat.film-grain" => ("amount", 5.0),
+        "concat.vignette" => ("strength", 25.0),
+        "concat.bloom-haze" => ("amount", 30.0),
+        _ => ("amount", 30.0),
+    }
+}
+
 #[test]
 fn grade_textures_are_only_added_for_their_supported_looks() {
     assert_eq!(texture_for_look("concat.warm"), Some("concat.film-grain"));
@@ -13811,7 +13829,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             let layer = log
                                 .last()
                                 .and_then(|reply| reply.get("createdId").and_then(Value::as_str));
-                            let runtime = latest_view(log).and_then(|view| {
+                            let view = latest_view(log);
+                            let runtime = view.as_ref().and_then(|view| {
                                 view["timeline"]["clips"].as_array().map(|clips| {
                                     clips
                                         .iter()
@@ -13856,6 +13875,36 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                             ((runtime - 2.0) / runtime).max(0.0)
                                         ),
                                         "value": base,
+                                    }));
+                                }
+                                // The texture's own whisper: the layer the
+                                // batch minted beside the grade lands at the
+                                // package's default intensity, and the
+                                // default is the noise storm a full-strength
+                                // grain wears - a texture felt, not watched,
+                                // keyed to the fraction of its range the
+                                // craft asks for. The layer is found by its
+                                // own name, the one the batch gave it: the
+                                // batch's createdId is the grade's, and a
+                                // texture keyed with the grade's parameter
+                                // name is a key no package reads.
+                                if let Some(texture) = texture_for_look(&look)
+                                    && let Some(view) = view
+                                    && let Some(texture_layer) = view["timeline"]["clips"]
+                                        .as_array()
+                                        .into_iter()
+                                        .flatten()
+                                        .find(|clip| clip["name"].as_str() == Some("The texture"))
+                                    && let Some(texture_id) = texture_layer["id"].as_str()
+                                {
+                                    let (texture_key, whisper) = texture_param(texture);
+                                    commands.push(json!({
+                                        "op": "setEffectKey",
+                                        "clipId": texture_id,
+                                        "entry": 0,
+                                        "key": texture_key,
+                                        "at": 0.0,
+                                        "value": whisper,
                                     }));
                                 }
                                 return Some(call(

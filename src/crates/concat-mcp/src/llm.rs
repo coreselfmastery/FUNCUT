@@ -25,7 +25,8 @@
 use serde_json::{Value, json};
 
 use crate::backend::Backend;
-use crate::{ApiError, Outcome};
+use crate::tools::Outcome;
+use concat_api::ApiError;
 
 /// The configuration the layer resolves from the environment: the
 /// OpenAI-compatible base URL (the root; `/chat/completions` is appended),
@@ -263,16 +264,16 @@ fn call_endpoint(url: &str, api_key: &str, body: &Value) -> Result<String, Strin
         .set("Authorization", &format!("Bearer {api_key}"))
         .set("Content-Type", "application/json")
         .send_string(&serde_json::to_string(body).unwrap_or_default())
-        .map_err(|error| error.to_string())?;
+        .map_err(|error: ureq::Error| error.to_string())?;
+    // ureq 2 answers the status as a bare u16.
     let status = response.status();
-    if !status.is_success() {
+    if !(200..300).contains(&status) {
         return Err(format!("HTTP {status}"));
     }
-    let reply: Value = response
+    let text: String = response
         .into_string()
-        .map_err(|error| error.to_string())?
-        .parse()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error: std::io::Error| error.to_string())?;
+    let reply: Value = text.parse().map_err(|error: serde_json::Error| error.to_string())?;
     reply
         .pointer("/choices/0/message/content")
         .and_then(Value::as_str)
@@ -344,12 +345,25 @@ fn clamp_judgment(judgment: &mut Value) {
                 TREATMENTS.contains(&word)
             });
             for treatment in treatments.iter_mut() {
-                if let Some(query) = treatment.get("query").cloned() {
-                    let clamped: String = clamp_string(&query).chars().take(80).collect();
-                    treatment.insert("query".to_owned(), json!(clamped));
+                let clamped: Value = json!(treatment
+                    .get("query")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .chars()
+                    .take(80)
+                    .collect::<String>());
+                if let Some(query) = treatment.as_object_mut() {
+                    query.insert("query".to_owned(), clamped);
                 }
-                if let Some(why) = treatment.get("why").cloned() {
-                    treatment.insert("why".to_owned(), json!(clamp_string(&why)));
+                let why: Value = json!(treatment
+                    .get("why")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .chars()
+                    .take(240)
+                    .collect::<String>());
+                if let Some(entry) = treatment.as_object_mut() {
+                    entry.insert("why".to_owned(), why);
                 }
             }
             treatments.truncate(24);
@@ -357,8 +371,15 @@ fn clamp_judgment(judgment: &mut Value) {
         if let Some(breaks) = object.get_mut("patternBreaks").and_then(Value::as_array_mut) {
             breaks.retain(|entry| entry.get("at").and_then(Value::as_f64).is_some());
             for entry in breaks.iter_mut() {
-                if let Some(why) = entry.get("why").cloned() {
-                    entry.insert("why".to_owned(), json!(clamp_string(&why)));
+                let why: Value = json!(entry
+                    .get("why")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .chars()
+                    .take(240)
+                    .collect::<String>());
+                if let Some(object) = entry.as_object_mut() {
+                    object.insert("why".to_owned(), why);
                 }
             }
             breaks.truncate(12);

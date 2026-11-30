@@ -2772,9 +2772,7 @@ fn coverage_slots(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
                         .filter(|query| !query.trim().is_empty())
                     {
                         query
-                    } else if let Some(query) =
-                        llm_query_for_span(log, &take.take, from, next, &read)
-                    {
+                    } else if let Some(query) = llm_query_for_span(log, take, from, next, &read) {
                         // The intelligence layer's own suggestion for this
                         // line, where it answered: a whole-transcript read
                         // names the shot a sentence wants better than the

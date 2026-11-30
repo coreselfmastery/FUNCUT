@@ -1,5 +1,12 @@
 # FUNCUT — an agent's guide to this repository
 
+**Cold start?** [docs/INSTABOX.md](docs/INSTABOX.md) is the fastest path
+from nothing to a published first-draft video, and [docs/MCP.md](MCP.md)
+is the full tool contract. The optional LLM intelligence layer
+(`llm_enrich`) is armed with three environment variables —
+`FUNCUT_LLM_BASE_URL`, `FUNCUT_LLM_API_KEY`, `FUNCUT_LLM_MODEL` — and
+never blocks a run that has not armed it.
+
 You are an AI agent (Claude Code, Codex, Cursor, opencode, Zed, or any
 MCP client) about to work in FUNCUT, a Linux video editor with an agent
 stack bolted on. This file is the map. It mirrors `.claude/CLAUDE.md`
@@ -40,6 +47,7 @@ tuned for small low-memory Linux laptops and extended with:
 | --- | --- |
 | [docs/MCP.md](docs/MCP.md) | Connecting to the editor over MCP; every tool area |
 | [docs/SANDBOX.md](docs/SANDBOX.md) | Installing a release in a sandbox, running headless, editing and exporting |
+| [docs/INSTABOX.md](docs/INSTABOX.md) | The InstaBox recipe: machine to published video, every command verbatim |
 | [docs/FEATURES.md](docs/FEATURES.md) | The verified inventory: every tool, page, engine, model, with counts |
 | [docs/forge/FORGE.md](docs/forge/FORGE.md) | The Forge harness that drives a director run (any vision-capable model) |
 | [docs/EMOTION.md](docs/EMOTION.md) | The emotion read and the gate that drives easing, colour, sound, duck, stock |

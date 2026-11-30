@@ -12352,9 +12352,30 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             }
                             at += 1;
                             // The next section lands after this one: the
-                            // cursor advances by the placed section's own
-                            // measured length.
-                            cursor += length;
+                            // cursor advances by the placed clip's own
+                            // duration, as the placement's own reply
+                            // reads it - the timeline is the truth the
+                            // next section must clear, and every estimate
+                            // before it (the speech job's claim, the
+                            // probe's measurement) is only the fallback
+                            // a reply that named no view falls back to.
+                            // A job that under-reported by half a second
+                            // landed the next section inside its
+                            // neighbour; the placed clip cannot lie
+                            // about its own length.
+                            let placed_duration = log.last().and_then(|reply| {
+                                reply["timeline"]["clips"]
+                                    .as_array()
+                                    .and_then(|clips| {
+                                        clips
+                                            .iter()
+                                            .find(|clip| clip["id"] == json!(placed))
+                                    })
+                                    .and_then(|clip| clip["duration"].as_f64())
+                            });
+                            cursor += placed_duration
+                                .filter(|duration| *duration > 0.0)
+                                .unwrap_or(length);
                             if at >= sections.len() {
                                 phase = 6;
                                 return Ok(Some(call(
@@ -21581,12 +21602,19 @@ mod tests {
         .expect("the hook is placed");
         assert_eq!(place_hook.tool, "clip_add");
         assert_eq!(place_hook.arguments["start"], 0.0);
-        // The hook's placement reply ends its section; the second
-        // section is then spoken, waited, probed and imported before
-        // its own placement - the walk the cursor's truth is for.
+        // The hook's placement reply ends its section, and the reply
+        // the real server sends carries the whole view - the placed
+        // clip's own duration in the timeline's own truth, a hair off
+        // the probe's word. The cursor owes the NEXT section the
+        // view's number, not the probe's.
         (script_voice.next)(&[
             timeline.clone(),
-            json!({ "createdId": "hook-clip" }),
+            json!({
+                "createdId": "hook-clip",
+                "timeline": { "clips": [
+                    { "id": "hook-clip", "kind": "audio", "duration": 3.57 }
+                ]},
+            }),
         ])
         .expect("the ScriptVoice derivation did not fail")
         .expect("the second section is spoken");
@@ -21622,8 +21650,8 @@ mod tests {
         .expect("the second section is placed");
         assert_eq!(place_second.tool, "clip_add");
         assert_eq!(
-            place_second.arguments["start"], 3.6,
-            "the cursor advances by the probe's truth, not the job's claim"
+            place_second.arguments["start"], 3.57,
+            "the cursor advances by the placed clip's own duration, the timeline's truth"
         );
     }
 

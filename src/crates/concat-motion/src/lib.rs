@@ -147,4 +147,4 @@ pub use transition::{Cut, Direction};
 
 /// The library version of the preset set, bumped when a preset changes shape
 /// so a project's saved copies can be offered an upgrade.
-pub const PRESETS_VERSION: u32 = 2;
+pub const PRESETS_VERSION: u32 = 3;

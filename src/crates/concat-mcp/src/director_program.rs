@@ -2153,6 +2153,35 @@ fn tail_words(text: &str, n: usize) -> String {
     words[from..].join(" ")
 }
 
+/// The shot-scale ladder the coverage floor rotates through: the words a
+/// stock shelf answers with a different FRAMING, not a different subject.
+/// "close up" and "aerial view" shop different pictures than a bare noun
+/// phrase does, and the critique's shotChoice axis was the one that kept
+/// reading lowest on reels of same-scale mid-shots. Two of every three
+/// tiles keep their query pure - subject relevance still outranks scale
+/// variety, and a query dilution the shelf answers with nothing is a
+/// dropped beat, the defect the gather's own gate exists to avoid.
+fn scale_variety(query: &str, index: usize) -> String {
+    const LADDER: [&str; 6] = [
+        "close up",
+        "aerial view",
+        "macro",
+        "wide shot",
+        "slow motion",
+        "drone shot",
+    ];
+    if index % 3 != 2 {
+        return query.to_owned();
+    }
+    let scale = LADDER[(index / 3) % LADDER.len()];
+    // A query that already names its scale keeps its own: "aerial city
+    // establishing" needs no second framing word.
+    if LADDER.iter().any(|word| query.to_lowercase().contains(word)) {
+        return query.to_owned();
+    }
+    format!("{query} {scale}")
+}
+
 /// The B-roll slots a run should fill: a coverage floor first, the
 /// planner's asks on top of it.
 ///
@@ -2759,7 +2788,15 @@ fn coverage_slots(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
                         } else {
                             // The tile's own words: what the narration says
                             // while this shot plays is what the shot should
-                            // show.
+                            // show. Every third tile also names the shot's
+                            // SCALE - close up, aerial, macro - off a
+                            // rotating ladder, because a reel of same-scale
+                            // mid-shots is the monotony the critique's
+                            // shotChoice axis keeps naming, and the shelf's
+                            // own answers are only as varied as the queries
+                            // that shopped them. Entity, motif and
+                            // uncertain tiles keep their queries pure: their
+                            // subject is the stronger fact than the scale.
                             let mut words: Vec<&str> = spoken
                                 .iter()
                                 .filter(|(_, end, _)| *end > from)
@@ -2769,7 +2806,7 @@ fn coverage_slots(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
                             words.truncate(QUERY_WORDS);
                             let joined = words.join(" ");
                             if !joined.is_empty() {
-                                joined
+                                scale_variety(&joined, slots.len())
                             } else {
                                 // A silent tile with no words behind it: the
                                 // words that led into it, the way the gap
@@ -4410,7 +4447,24 @@ fn entity_graphics(log: &[Value], takes: &[TakePaths]) -> Vec<Entity> {
     // run's own replies placed.
     let resolved = run_takes(takes, log);
     let takes: &[TakePaths] = &resolved;
-    const MOST: usize = 3;
+    // The entity budget scales with the runtime: a fixed three meant a
+    // ten-minute explainer dense with numbers, dates and names carried
+    // the same three cards a thirty-second reel does. The `.18` re-tune
+    // grants one card per ~50 seconds of runtime, floored at four so a
+    // short reel still shows its key stats, capped at sixteen so a
+    // twenty-minute video does not become a slideshow of tickers.
+    let runtime = latest_view(log)
+        .and_then(|view| view["timeline"]["clips"].as_array())
+        .map(|clips| {
+            clips
+                .iter()
+                .map(|clip| {
+                    clip["start"].as_f64().unwrap_or(0.0) + clip["duration"].as_f64().unwrap_or(0.0)
+                })
+                .fold(0.0_f64, f64::max)
+        })
+        .unwrap_or(0.0);
+    let most = (4 + (runtime / 50.0) as usize).min(16);
     let view = latest_view(log);
     let media = view.map(media_paths);
     let mut cards: Vec<Entity> = Vec::new();
@@ -4460,7 +4514,7 @@ fn entity_graphics(log: &[Value], takes: &[TakePaths]) -> Vec<Entity> {
                 continue;
             }
             cards.push(entity.clone());
-            if cards.len() >= MOST {
+            if cards.len() >= most {
                 return cards;
             }
         }
@@ -4513,6 +4567,81 @@ fn comp_for_line(line: &EmotionLine) -> Option<&'static str> {
         // its chapters and its entities as its whole graphic layer.
         _ if line.intensity >= 0.6 => "funcut.lower-third.minimal",
         _ => return None,
+    })
+}
+
+/// The treatment card a line's own WORDS ask for, as distinct from the
+/// card its act or its entities earned: the sentence-level visual
+/// intelligence. A line that describes a process becomes the steps
+/// diagram; a line that enumerates becomes the agenda; a line that
+/// quotes becomes the pull quote; a line that contrasts two things
+/// becomes the split; a line that drops a superlative becomes the
+/// wordmark sting. These are the graphics a pro faceless editor reaches
+/// for first, because they make the narration's own structure visible.
+///
+/// The detectors are deliberately conservative: a treatment card needs
+/// the intensity to carry it (a mumbled "but" is a conjunction, not a
+/// turn) and the words to actually name the structure. The act cards
+/// outrank these in the ranking pass, so a reveal line that also quotes
+/// keeps its sting - the treatment card lands on a different line or
+/// not at all, which is the restraint rule holding.
+fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
+    if line.intensity < 0.5 && !matches!(line.act.as_str(), "hook" | "reveal") {
+        return None;
+    }
+    let text = line.text.to_lowercase();
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let contains = |needle: &str| text.contains(needle);
+    let word = |needle: &str| words.iter().any(|word| *word == needle);
+    // A process the narration walks through: the steps diagram is the
+    // graphic that makes "here's how" readable at a glance.
+    let process = contains("here's how") || contains("how to ") || contains("step by step")
+        || contains("works like this") || contains("the way this works")
+        || contains("it works in") || (contains("process") && line.intensity >= 0.6);
+    // An enumeration the narration counts out: the agenda list.
+    let list = (word("first") && (word("second") || word("then") || word("finally")))
+        || contains("three ways") || contains("three things") || contains("three reasons")
+        || contains("two things") || contains("two reasons") || contains("the recipe has")
+        || contains("ingredients");
+    // A direct quotation: a pull quote is the treatment the quote family
+    // exists for. A double-quoted span (straight or curly) or a quoting
+    // verb names one.
+    let quote = line.text.contains('"')
+        || line.text.contains('\u{201C}')
+        || line.text.contains('\u{201D}')
+        || words
+            .first()
+            .is_some_and(|first| matches!(*first, "said" | "says" | "told" | "asked"))
+        || (contains("according to") && line.intensity >= 0.6);
+    // A contrast the narration turns on: the split card holds both
+    // sides. Only a real pivot earns it - "but" is the most common word
+    // in the language, so it needs intensity behind it.
+    let contrast = line.intensity >= 0.55
+        && (word("but") || word("however") || word("instead") || word("yet")
+            || word("versus") || word("vs") || contains("on the other hand")
+            || contains("rather than") || contains("the difference between"));
+    // A superlative the narration drops: the wordmark sting is one word
+    // hitting the screen, which is what a superlative is in a sentence.
+    let superlative = line.intensity >= 0.55
+        && (word("biggest") || word("largest") || word("never") || word("nobody")
+            || word("everyone") || word("always") || word("only") || word("best")
+            || word("worst") || word("everything") || contains("first ever")
+            || contains("no one"));
+    // The most specific structure wins: a process is rarer than a list,
+    // a list is rarer than a quote, a quote is rarer than a contrast,
+    // and the superlative is the commonest of the five.
+    Some(if process {
+        "funcut.explainer.steps"
+    } else if list {
+        "funcut.chapter.agenda"
+    } else if quote {
+        "funcut.quote.pull"
+    } else if contrast {
+        "funcut.compare.split"
+    } else if superlative {
+        "funcut.sting.wordmark"
+    } else {
+        return None;
     })
 }
 
@@ -4627,6 +4756,14 @@ fn alternate_card(preset: &str) -> Option<&'static str> {
         "funcut.cta.endcard" => "funcut.sting.wordmark",
         "funcut.caption.kinetic" => "funcut.lower-third.glass",
         "funcut.map.pin-route" => "funcut.lower-third.minimal",
+        // The explainer walks to the agenda it paraphrases; the agenda
+        // walks to the chip; the compare walks to the stats that carry
+        // both its sides; the backdrop walks to the wordmark, which is
+        // the same designed floor with less colour.
+        "funcut.explainer.steps" => "funcut.chapter.agenda",
+        "funcut.chapter.agenda" => "funcut.chapter.chip",
+        "funcut.compare.split" => "funcut.stats.triptych",
+        "funcut.backdrop.word" => "funcut.sting.wordmark",
         _ => return None,
     })
 }
@@ -4657,11 +4794,40 @@ fn motion_specs(
     // them - the card is a captions-off run's answer, not a bonus.
     captions_placed: bool,
 ) -> Vec<MotionSpec> {
-    const SPACING: f64 = 15.0;
+    /// The spacing owed within one band. The plan schema's own floor was
+    /// fifteen seconds; the 18 re-tune holds a card every nine, because a
+    /// faceless first draft earns its picture from its graphics and the
+    /// critique's `design` axis was the one the `.17` receipts kept
+    /// scoring lowest on exactly this scarcity.
+    const SPACING: f64 = 9.0;
     /// The spacing owed across bands: a low strip and a centre card share
     /// no pixels, so they owe a third of the same-band floor.
-    const CROSS_BAND_SPACING: f64 = 5.0;
-    const MOST: usize = 8;
+    const CROSS_BAND_SPACING: f64 = 3.5;
+    /// The card floor the shortest reel still owes: a hook under ten
+    /// seconds cannot hold eight cards, and a reel that short is usually
+    /// one line and one act.
+    const LEAST: usize = 8;
+    /// The ceiling: a card per band every 3.5 s is the busiest the layout
+    /// reads before it turns into a slideshow, which is the defect the
+    /// restraint rule exists to stop.
+    const MOST_CEILING: usize = 40;
+    // The card budget scales with the runtime the view carries: the `.17`
+    // fixed eight meant a twenty-minute video carried the same graphics
+    // layer as a forty-second reel - the single biggest reason a long
+    // first draft read as sparse. One card per ~40 seconds of runtime,
+    // floored at eight, capped at the ceiling.
+    let runtime = latest_view(log)
+        .and_then(|view| view["timeline"]["clips"].as_array())
+        .map(|clips| {
+            clips
+                .iter()
+                .map(|clip| {
+                    clip["start"].as_f64().unwrap_or(0.0) + clip["duration"].as_f64().unwrap_or(0.0)
+                })
+                .fold(0.0_f64, f64::max)
+        })
+        .unwrap_or(0.0);
+    let most = (LEAST + (runtime / 40.0) as usize).min(MOST_CEILING);
     let mut ranked: Vec<(f64, MotionSpec)> = lines
         .iter()
         .filter_map(|line| {
@@ -4919,6 +5085,107 @@ fn motion_specs(
             },
         ));
     }
+    // The treatment cards: the sentence-level visual intelligence the 18
+    // re-tune adds. A line whose WORDS name a structure - a process, an
+    // enumeration, a quotation, a contrast, a superlative - earns the
+    // graphic that shows that structure, whatever its act was doing.
+    // These rank just under the act cards (the act is the stronger
+    // reading), so on a line that earned both, the act card wins and the
+    // treatment card's spacing rejection is the restraint rule working.
+    for line in lines {
+        let Some(preset) = comp_for_treatment(line) else {
+            continue;
+        };
+        let words = card_words(&line.text);
+        if words.is_empty() {
+            continue;
+        }
+        let at = emphasis_moment(voice, &line.take, line.start, line.end)
+            .unwrap_or(line.start)
+            .clamp(line.start, (line.end - 0.2).max(line.start));
+        if !motion_line_reliable(voice, &line.take, at) || !card_confident(line.confidence) {
+            continue;
+        }
+        let line_read = voice_line_at(voice, &line.take, at);
+        ranked.push((
+            line.intensity * line.confidence.unwrap_or(0.8) * 0.85,
+            MotionSpec {
+                take: line.take.clone(),
+                at,
+                end: line.end,
+                preset,
+                words,
+                act: line.act.clone(),
+                pace: line.pace.clone(),
+                pitch_range: line_read.and_then(|line| line.pitch_range),
+                pitch_lift: pitch_lift_at(voice, &line.take, at),
+                earned_by: "treatments",
+                intensity: line.intensity,
+                pulse: voice_read_of(voice, &line.take).and_then(|read| read.pulse_period()),
+                motion_speed: motion_speed_at(log, &line.take, at),
+                chapter: false,
+                slot: None,
+                slots: Vec::new(),
+            },
+        ));
+    }
+    // The backdrop cards: a span the timeline shows no picture over is a
+    // hole a viewer reads as a mistake, and the kinetic caption reel
+    // covers at most one of them. The word backdrop is the designed
+    // floor - a drifting gradient behind the span's own key word - so a
+    // beat the shelf could not cover becomes a deliberate colour moment.
+    // The spans are measured on the timeline the gather left, before the
+    // cards below are placed, so a backdrop never lands where another
+    // card already sits (the spacing pass enforces that too).
+    if let Some(view) = latest_view(log) {
+        for (from, to) in pictureless_spans(view, runtime) {
+            if to - from < 2.5 {
+                continue;
+            }
+            // The words the span speaks: the line with the strongest
+            // read inside the span, cut to the three words a backdrop
+            // holds. A span with no line read keeps its first words.
+            let line = lines
+                .iter()
+                .filter(|line| line.end > from && line.start < to)
+                .max_by(|left, right| left.intensity.total_cmp(&right.intensity));
+            let (take, at, words, intensity) = match line {
+                Some(line) => {
+                    // The card's own clock is the take's: the placement
+                    // phase maps it onto the timeline. The span length is
+                    // the same in both clocks at unity speed, so the hold
+                    // (the only other thing `end` feeds) stays honest.
+                    let words = backdrop_words(&line.text);
+                    (line.take.clone(), line.start, words, line.intensity)
+                }
+                None => continue,
+            };
+            if words.is_empty() {
+                continue;
+            }
+            ranked.push((
+                0.55 + 0.2 * intensity,
+                MotionSpec {
+                    take,
+                    at,
+                    end: at + (to - from).min(12.0),
+                    preset: "funcut.backdrop.word",
+                    words,
+                    act: String::new(),
+                    pace: String::new(),
+                    pitch_range: None,
+                    pitch_lift: None,
+                    earned_by: "backdrops",
+                    intensity,
+                    pulse: None,
+                    motion_speed: None,
+                    chapter: false,
+                    slot: Some("Word"),
+                    slots: Vec::new(),
+                },
+            ));
+        }
+    }
     ranked.sort_by(|left, right| right.0.total_cmp(&left.0));
     // Cards from different takes carry file seconds of different,
     // independent clocks - two cards at the same local second of two
@@ -4939,7 +5206,7 @@ fn motion_specs(
     };
     let mut kept: Vec<MotionSpec> = Vec::new();
     for (_, spec) in ranked {
-        if kept.len() >= MOST {
+        if kept.len() >= most {
             break;
         }
         let at = timeline_of(&spec);
@@ -4954,6 +5221,20 @@ fn motion_specs(
         });
         if !crowded {
             kept.push(spec);
+        }
+    }
+    // The close's ask is the end card, not the mid-roll subscribe: a cta
+    // line in the last fifth of the runtime is the last frame the viewer
+    // sees, and the library ships exactly that card - the ask plus the
+    // next thing - where the mid-roll's repeat would land.
+    if runtime > 8.0 {
+        for spec in &mut kept {
+            if spec.act == "cta" && spec.preset == "funcut.cta.subscribe" {
+                let at = timeline_of(spec);
+                if at >= runtime * 0.8 {
+                    spec.preset = "funcut.cta.endcard";
+                }
+            }
         }
     }
     kept.sort_by(|left, right| left.at.total_cmp(&right.at));
@@ -4974,6 +5255,78 @@ fn low_band(preset: &str) -> bool {
             | "funcut.ticker.count"
             | "funcut.chapter.chip"
     )
+}
+
+/// The timeline stretches the edit shows no picture over: footage,
+/// stills, motion cards and shapes merged into covered intervals, then
+/// complemented inside the runtime. The kinetic caption reel counts as
+/// picture - it is an opaque video - so a span it owns is not a hole.
+/// The captions' own titles are text and never counted: they are words,
+/// not a floor.
+fn pictureless_spans(view: &Value, runtime: f64) -> Vec<(f64, f64)> {
+    let mut picture: Vec<(f64, f64)> = view["timeline"]["clips"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|clip| {
+            matches!(
+                clip["kind"].as_str(),
+                Some("video" | "image" | "motion" | "shape")
+            )
+        })
+        .filter_map(|clip| {
+            let start = clip["start"].as_f64()?;
+            let duration = clip["duration"].as_f64()?;
+            Some((start, start + duration))
+        })
+        .collect();
+    picture.sort_by(|left, right| left.0.total_cmp(&right.0));
+    let mut spans: Vec<(f64, f64)> = Vec::new();
+    let mut cursor = 0.0_f64;
+    for (from, to) in picture {
+        if from - cursor >= 0.5 {
+            spans.push((cursor, from));
+        }
+        cursor = cursor.max(to);
+    }
+    if runtime - cursor >= 0.5 {
+        spans.push((cursor, runtime));
+    }
+    spans
+}
+
+/// The one-to-three words a backdrop holds: the line's own content words,
+/// stripped of the fillers a big centre word cannot carry, uppercased
+/// because the backdrop's type is a display face. A line that is all
+/// filler keeps its first two words rather than shipping nothing - a
+/// backdrop with no word is just a gradient, and the span it covers
+/// asked for a designed moment, not a screensaver.
+fn backdrop_words(text: &str) -> String {
+    const FILLERS: [&str; 24] = [
+        "the", "a", "an", "and", "or", "but", "of", "to", "in", "on", "for", "with",
+        "that", "this", "it", "is", "was", "are", "were", "be", "been", "have", "has",
+        "had",
+    ];
+    let kept: Vec<&str> = text
+        .split_whitespace()
+        .filter(|word| {
+            let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
+            !FILLERS.contains(&bare.to_lowercase().as_str())
+        })
+        .take(3)
+        .collect();
+    let words = if kept.is_empty() {
+        text.split_whitespace().take(2).collect::<Vec<_>>()
+    } else {
+        kept
+    };
+    let joined = words
+        .join(" ")
+        .chars()
+        .take(26)
+        .collect::<String>()
+        .to_uppercase();
+    joined.trim().to_owned()
 }
 
 /// The preset library's id, first text slot, all slot labels, and duration.
@@ -5046,6 +5399,15 @@ impl MotionSpec {
             // A chapter card is a signpost, not a beat: two seconds reads
             // it and gets out of the narration's way.
             return 2.0;
+        }
+        if self.preset == "funcut.backdrop.word" {
+            // A backdrop is a floor, not a beat: it holds the whole span
+            // it was minted for (clamped to the comp's own twelve
+            // seconds), because the span beneath it is a hole and a
+            // floor that ends early reopens the hole it was placed to
+            // close. No pacing math: the delivery's tempo has no opinion
+            // about a gradient.
+            return round3((self.end - self.at).clamp(2.0, 12.0));
         }
         let measured = (self.end - self.at).clamp(1.5, 5.0);
         // A punchy line has no time for a slow card and a slow line would

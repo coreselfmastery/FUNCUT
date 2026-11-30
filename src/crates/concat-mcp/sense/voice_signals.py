@@ -55,6 +55,17 @@ its source, and an ear that could not run says why.
 
 from __future__ import annotations
 
+# Before any import that can download: a first run of the WhisperX
+# alignment pulls a wav2vec2 checkpoint, and the progress bars it prints
+# begin with '%' - the exact byte that makes the host read the sidecar's
+# output as broken JSON and fail the whole voice-signals stage. No bar,
+# no pollution: the download is silent, the JSON stays the only thing on
+# the wire, and a cold machine's first read answers like a warm one's.
+import os
+
+os.environ.setdefault("TQDM_DISABLE", "1")
+os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+
 import argparse
 import difflib
 import json

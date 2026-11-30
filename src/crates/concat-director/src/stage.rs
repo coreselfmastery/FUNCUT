@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::error::ToolCall;
+use crate::error::{ToolCall, ToolError};
 
 /// One stage of an auto-edit. The names are the pipeline's own - the
 /// watcher's numbered phases (`scripts/auto_director.py`), gathered into
@@ -385,12 +385,19 @@ impl StageStep {
 /// A closure that derives a stage's next call from the replies the run
 /// has drawn so far: the whole reply log, in call order, successful calls
 /// only, growing as the stage's own calls land. Asked again and again
-/// until it answers `None`: the reactive queue a smart stage stands on.
-/// `Some(call)` is run exactly as a static stage's calls are - same
+/// until it answers `Ok(None)`: the reactive queue a smart stage stands on.
+/// `Ok(Some(call))` is run exactly as a static stage's calls are - same
 /// retries, same gates, same IDEM stamping - and the log it next sees
-/// carries that call's own reply, so a stage can shop, read back what it
-/// shopped, and act on it, one call at a time.
-pub type Derive = Box<dyn FnMut(&[Value]) -> Option<ToolCall> + Send>;
+/// carries that call's own reply. `Err` is a stage refusal when it cannot
+/// honestly derive another call from the evidence it received.
+pub type Derive = Box<dyn FnMut(&[Value]) -> Result<Option<ToolCall>, ToolError> + Send>;
+
+/// The infallible derive [`DerivedStep::react`] adapts: a closure that
+/// can only answer its next call or `None` (nothing more to do), never a
+/// refusal. `react` folds it into the fallible [`Derive`] by answering
+/// `Ok` for whatever it says, so a stage that cannot refuse keeps its
+/// plain reactive queue.
+pub type InfallibleDerive = Box<dyn FnMut(&[Value]) -> Option<ToolCall> + Send>;
 
 /// One stage of a program whose calls are not known until the run is:
 /// derived from the replies the earlier stages - and this stage's own
@@ -401,11 +408,12 @@ pub type Derive = Box<dyn FnMut(&[Value]) -> Option<ToolCall> + Send>;
 /// it is in hand, without the program having to guess any of it ahead of
 /// the run.
 ///
-/// A derive that answers `None` straight away is a stage that found
+/// A derive that answers `Ok(None)` straight away is a stage that found
 /// nothing to do, and completes: no dead air is a tighten that succeeded,
-/// not one that failed. Gates on a derived step are checked over
-/// whatever replies the derived calls drew; a gate that wants proving
-/// belongs on a derive that always makes its proving call.
+/// not one that failed. An `Err` is a real stage failure. Gates on a
+/// derived step are checked over whatever replies the derived calls drew;
+/// a gate that wants proving belongs on a derive that always makes its
+/// proving call.
 pub struct DerivedStep {
     /// The stage this step runs.
     pub stage: Stage,
@@ -420,7 +428,20 @@ pub struct DerivedStep {
 impl DerivedStep {
     /// A stage whose failure fails the run, deriving its calls from the
     /// run's reply log.
-    pub fn react(stage: Stage, next: Derive) -> DerivedStep {
+    pub fn react(stage: Stage, mut next: InfallibleDerive) -> DerivedStep {
+        DerivedStep {
+            stage,
+            policy: ErrorPolicy::Fail,
+            next: Box::new(move |log| Ok(next(log))),
+            gates: Vec::new(),
+        }
+    }
+
+    /// A stage whose derivation can refuse before it has another tool call
+    /// to make. `Ok(None)` still means the stage found nothing more to do;
+    /// `Err` is a real stage failure, recorded by the runner like a tool
+    /// refusal rather than mistaken for successful completion.
+    pub fn try_react(stage: Stage, next: Derive) -> DerivedStep {
         DerivedStep {
             stage,
             policy: ErrorPolicy::Fail,
@@ -843,9 +864,13 @@ mod tests {
         assert_eq!(step.stage, Stage::Captions);
         assert_eq!(step.policy, ErrorPolicy::Warn);
         // An empty log derives no calls; a log with segments derives one.
-        assert!((step.next)(&Vec::new()).is_none());
+        assert!(
+            (step.next)(&Vec::new())
+                .expect("the derive succeeds")
+                .is_none()
+        );
         let log = vec![serde_json::json!({ "segments": [{ "text": "a" }, { "text": "b" }] })];
-        assert!((step.next)(&log).is_some());
+        assert!((step.next)(&log).expect("the derive succeeds").is_some());
     }
 
     #[test]

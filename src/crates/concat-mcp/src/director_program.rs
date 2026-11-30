@@ -3426,6 +3426,60 @@ fn stressed_words(log: &[Value], takes: &[TakePaths]) -> Vec<(String, Vec<String
         .collect()
 }
 
+/// The event accents the 18 re-tune places before the emphasis peaks shop:
+/// the two placements a pro mixer makes that no emphasis peak names. A
+/// riser climbs into the piece's strongest reveal - the sound of the
+/// answer arriving - and a whoosh lands on the video's hardest cut, the
+/// first move-transition the gather placed (whip, crash, snap, zoom,
+/// glitch, flash or slice - a move, never a dissolve). Each answers
+/// (timeline moment, gain in dB, the shelf words to shop); an edit with
+/// no reveal and no move-transition answers none, which is the honest
+/// answer, not a missing one.
+fn event_sounds(log: &[Value], source: &[TakePaths]) -> Vec<(f64, f64, Vec<&'static str>)> {
+    let mut events: Vec<(f64, f64, Vec<&'static str>)> = Vec::new();
+    let Some(view) = latest_view(log) else {
+        return events;
+    };
+    let media = media_paths(view);
+    // The riser: the strongest reveal or turn the emotion read measured,
+    // climbed into over the 1.4 s before it lands.
+    let read = emotion_lines(log, source);
+    let mut reveals: Vec<(f64, f64)> = read
+        .iter()
+        .filter(|line| matches!(line.act.as_str(), "reveal" | "turn"))
+        .filter_map(|line| {
+            timeline_at(view, &media, &line.take, line.start).map(|at| (at, line.intensity))
+        })
+        .collect();
+    reveals.sort_by(|left, right| right.1.total_cmp(&left.1));
+    if let Some((at, _)) = reveals.first() {
+        events.push(((at - 1.4).max(0.2), -13.0, vec!["riser", "swell"]));
+    }
+    // The whoosh: the first hard cut on the timeline, its own moment.
+    let hard_cut = view["timeline"]["clips"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|clip| {
+            let start = clip["start"].as_f64()?;
+            let id = clip.pointer("/transitionIn/id")?.to_owned();
+            Some((start, id))
+        })
+        .find(|(_, id)| {
+            ["whip", "crash", "snap", "zoom", "glitch", "flash", "slice"]
+                .iter()
+                .any(|word| id.to_lowercase().contains(word))
+        });
+    if let Some((at, _)) = hard_cut
+        && !events
+            .iter()
+            .any(|(other, _, _)| (other - at).abs() < 0.6)
+    {
+        events.push((at.max(0.05), -12.0, vec!["whoosh", "swish"]));
+    }
+    events
+}
+
 /// The emphasis peaks the sound stage may spend, read from the same typed
 /// profile as captions and pacing. A raw walk through lines[].prosody can
 /// drift independently of the parser the other consumers use. Each peak
@@ -15687,9 +15741,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             let line_read = emotion_lines(log, &gather_emotion)
                                 .into_iter()
                                 .find(|line| {
-                                    line.take == slot.take
-                                        && line.end > slot.from
-                                        && line.start < slot.to
+                                    line.take == shop.slot.take
+                                        && line.end > shop.slot.from
+                                        && line.start < shop.slot.to
                                 });
                             let raised = line_read
                                 .as_ref()
@@ -18736,6 +18790,16 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // on the index the first shop just wrote, before the
                 // first rank spends it.
                 let mut designed = false;
+                // The event sounds the 18 re-tune adds, placed before the
+                // emphasis peaks shop: a riser that climbs into the
+                // piece's strongest reveal, and a whoosh on the video's
+                // hardest cut - the two placements a pro mixer makes that
+                // no emphasis peak names. (at on the timeline, gain in dB,
+                // the shelf words to shop.)
+                let mut events: Option<Vec<(f64, f64, Vec<&'static str>)>> = None;
+                let mut event_index = 0usize;
+                let mut events_started = false;
+                let mut events_reset = false;
                 move |log| {
                     let peaks = peaks.get_or_insert_with(|| {
                         // Each peak carries the take it was measured on:
@@ -18830,10 +18894,28 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 })
                                 .is_none_or(|tail| tail <= 0.4)
                         });
-                        // The strongest six, earliest first: the run's
-                        // accent budget, spent where the read peaked.
+                        // The strongest accents the run can spend, a
+                        // budget that scales with the runtime: a fixed six
+                        // meant a twenty-minute video carried the same
+                        // accent layer a thirty-second reel does. One peak
+                        // per ~45 seconds of runtime, floored at six,
+                        // capped at fourteen - past that the accents stop
+                        // punctuating and start wallpapering.
+                        let accent_budget = latest_view(log)
+                            .and_then(|view| view["timeline"]["clips"].as_array())
+                            .map(|clips| {
+                                clips
+                                    .iter()
+                                    .map(|clip| {
+                                        clip["start"].as_f64().unwrap_or(0.0)
+                                            + clip["duration"].as_f64().unwrap_or(0.0)
+                                    })
+                                    .fold(0.0_f64, f64::max)
+                            })
+                            .map(|runtime| (6 + (runtime / 45.0) as usize).min(14))
+                            .unwrap_or(6);
                         found.sort_by(|left, right| right.2.total_cmp(&left.2));
-                        found.truncate(6);
+                        found.truncate(accent_budget);
                         found.sort_by(|left, right| left.1.total_cmp(&right.1));
                         // The attenuation lands beside the peaks it
                         // softens, from the same readings, in the same
@@ -19948,6 +20030,54 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         None => {
                             // The next call is a fresh shop.
                         }
+                    }
+                    // The event sounds first, before the emphasis peaks
+                    // shop: each event is one search -> the same ladder the
+                    // peaks walk (Pick -> Add -> Verify), so a shelf that
+                    // answers one answers the other honestly. An event is
+                    // placed only once, and only after the accent lane
+                    // exists - it lands on that lane.
+                    if !events_started && accent_lane.is_some() {
+                        events_started = true;
+                        events = Some(event_sounds(log, &sfx_emotion));
+                    }
+                    // The ladder's states count a finished accent by
+                    // stepping `placed`, the index into the emphasis peaks -
+                    // an event that finishes there spends an index it never
+                    // owned. The events run strictly before the peaks (the
+                    // block below returns while any event remains), so the
+                    // only increments `placed` has taken by the time the
+                    // last event completes are the events' own, and giving
+                    // them back here is exact: the peaks then shop from
+                    // their own first index, as if the events had never
+                    // touched the counter.
+                    if events_started && event_index >= events.as_ref().map_or(0, Vec::len) && !events_reset
+                    {
+                        events_reset = true;
+                        placed = 0;
+                    }
+                    if let Some(events) = events.as_ref()
+                        && pending.is_none()
+                        && event_index < events.len()
+                    {
+                        let (at, gain_db, queries) = events[event_index].clone();
+                        event_index += 1;
+                        let query = queries[rotation % queries.len()];
+                        let context = format!(
+                            "an event accent: the {query} the edit itself asked for at its own turn"
+                        );
+                        pending = Some(SfxPending::Pick {
+                            at,
+                            gain_db,
+                            queries,
+                            tried: 0,
+                            query,
+                            context,
+                        });
+                        return Some(call(
+                            "sounds_search",
+                            json!({ "query": query, "limit": 3 }),
+                        ));
                     }
                     // The next peak the timeline actually plays: a peak
                     // cut away or never placed is stepped over, not the

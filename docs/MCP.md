@@ -744,7 +744,11 @@ and score it.
     "script": "optional authoritative wording",
     "stockProvider": "pexels",
     "copy": true,
-    "orientation": "vertical"
+    "orientation": "vertical",
+    "voice": 4,
+    "captionStyle": "pop",
+    "creative": "max",
+    "noExport": false
   }
 }
 ```
@@ -754,7 +758,18 @@ and score it.
 own rate - everything downstream (the stock orientation, the caption band,
 the motion canvas, the plan's aspect) follows the one early frame-set.
 Absent (or a frame the project already has) keeps the frame the project
-came with.
+came with. `voice` names the TTS voice a script-voiced run speaks with
+(the engine's own index; absent keeps the stock voice). `captionStyle`
+picks the caption look - `auto` (absent, the delivery's own verdict per
+line), `pop` (the ALL-CAPS outline viral look on every line) or `classic`
+(the calm read end to end). `creative` is the density dial - `max` spends
+about a quarter more pattern interrupts, motion cards and SFX accents,
+`safe` a quarter fewer, `balanced` (absent) keeps the measured law.
+`noExport` (`true`) stops the run at the certified timeline - no render,
+no waits - and the saved project is the deliverable. All four are clamped:
+no word doubles a layer, erases one, or fails a run. The `concat-cli
+auto-edit` command carries the same four as `--voice`, `--caption-style`,
+`--creative` and `--no-export`.
 
 The reply carries `project` (the folder to open next), `copy`, `outcome`
 (`completed`, `completed-with-warnings`, `failed` or `cancelled`) and the

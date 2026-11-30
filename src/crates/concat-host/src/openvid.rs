@@ -1977,7 +1977,7 @@ mod tests {
         let mini = Connection::open(index_path(&dirs)).expect("the mini index opens");
         mini.execute_batch(
             "CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB);
-             INSERT INTO meta VALUES ('version', '1');
+             INSERT INTO meta VALUES ('version', x'31');
              INSERT INTO meta VALUES ('captions-dict', x'');
              CREATE TABLE clips (
                  id INTEGER PRIMARY KEY, path TEXT, caption BLOB, aesthetic REAL,

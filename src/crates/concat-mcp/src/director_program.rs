@@ -4690,7 +4690,7 @@ fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
     let text = line.text.to_lowercase();
     let words: Vec<&str> = text.split_whitespace().collect();
     let contains = |needle: &str| text.contains(needle);
-    let word = |needle: &str| words.iter().any(|word| *word == needle);
+    let word = |needle: &str| words.contains(&needle);
     // A process the narration walks through: the steps diagram is the
     // graphic that makes "here's how" readable at a glance.
     let process = contains("here's how")
@@ -4954,9 +4954,7 @@ fn motion_specs(
                 .fold(0.0_f64, f64::max)
         })
         .unwrap_or(0.0);
-    let most = ((LEAST as f64 + (runtime / 40.0) * density) as usize)
-        .min(MOST_CEILING)
-        .max(LEAST);
+    let most = ((LEAST as f64 + (runtime / 40.0) * density) as usize).clamp(LEAST, MOST_CEILING);
     let mut ranked: Vec<(f64, MotionSpec)> = lines
         .iter()
         .filter_map(|line| {
@@ -16297,7 +16295,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         // flipping every second lateral
                                         // so the reel never leans one
                                         // way.
-                                        let side = if (placed_shots / 4) % 2 == 0 {
+                                        let side = if (placed_shots / 4).is_multiple_of(2) {
                                             -1.0
                                         } else {
                                             1.0
@@ -17935,12 +17933,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 return None;
                             }
                             finale = true;
-                            let Some((bed_id, bed_start, bed_len)) = bed_span.clone() else {
-                                return None;
-                            };
-                            let Some(view) = latest_view(log) else {
-                                return None;
-                            };
+                            let (bed_id, bed_start, bed_len) = bed_span.clone()?;
+                            let view = latest_view(log)?;
                             let media = media_paths(view);
                             let lift = bed_level.unwrap_or(0.1);
                             let at_fraction = |moment: f64| {

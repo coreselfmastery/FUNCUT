@@ -1051,13 +1051,7 @@ pub fn backdrop_word() -> Comp {
 "#;
     let mut built = comp("funcut.backdrop.word", "Word backdrop", 1920, 1080, 12.0);
     let node = with_track(
-        html_node(
-            "back",
-            markup,
-            &css,
-            Length::Px(1920.0),
-            Length::Px(1080.0),
-        ),
+        html_node("back", markup, &css, Length::Px(1920.0), Length::Px(1080.0)),
         "opacity",
         Track::new(vec![
             Key::eased(0.0, Value::number(0.0), Curve::EASE_OUT),

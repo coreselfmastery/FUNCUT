@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use concat_director::{
-    Derive, DerivedStep, EditProgram, FanStep, ProgramStep, ReplyGate, Stage, StageStep, ToolCall,
+    DerivedStep, EditProgram, FanStep, ProgramStep, ReplyGate, Stage, StageStep, ToolCall,
     ToolError,
 };
 use serde_json::{Value, json};
@@ -20171,6 +20171,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use concat_director::Derive;
 
     /// The brand guide is spent only where it can be painted: a real hex
     /// takes the caption accent, a name or a half-written colour does not,

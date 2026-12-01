@@ -814,6 +814,35 @@ def tile_metrics(rgb, w, h, gw=32, gh=18):
             x = (i * (gw - 1)) // 8
             bits = (bits << 1) | (1 if g[y][x] > g[y][x + 1] else 0)
 
+    # The content's own box: the largest rectangle of non-black pixels.
+    # A fit's padding - pillarbox bars a landscape source shows on a
+    # vertical tile, letterbox bands the other way - is geometry the
+    # placement's own `frameClip fill` crops away before any viewer sees
+    # it, so the floors that judge the CLIP should read the content's
+    # own share, not the padding's. The box is the rows and columns
+    # that carry more than a twentieth non-black pixels; a tile that is
+    # all padding (a fade-in's first frame) collapses to the frame and
+    # answers its own honest numbers.
+    content_black, content_bars = black, bar_ratio
+    try:
+        row_live = [sum(1 for x in range(gw) if g[y][x] >= 20) for y in range(gh)]
+        col_live = [sum(1 for y in range(gh) if g[y][x] >= 20) for x in range(gw)]
+        live_rows = [y for y, n in enumerate(row_live) if n * 20 > gw]
+        live_cols = [x for x, n in enumerate(col_live) if n * 20 > gh]
+        if live_rows and live_cols:
+            y0, y1 = live_rows[0], live_rows[-1] + 1
+            x0, x1 = live_cols[0], live_cols[-1] + 1
+            bh_, bw_ = y1 - y0, x1 - x0
+            inner = [g[y][x] for y in range(y0, y1) for x in range(x0, x1)]
+            content_black = sum(1 for v in inner if v < 14) / len(inner)
+            top = sum(1 for x in range(x0, x1) if g[y0][x] < 20) / bw_
+            bot = sum(1 for x in range(x0, x1) if g[y1 - 1][x] < 20) / bw_
+            left = sum(1 for y in range(y0, y1) if g[y][x0] < 20) / bh_
+            right = sum(1 for y in range(y0, y1) if g[y][x1 - 1] < 20) / bh_
+            content_bars = max(min(top, bot), min(left, right))
+    except Exception:
+        pass
+
     return {
         "luma": round(mean, 1),
         "contrast": round(std, 1),
@@ -821,6 +850,8 @@ def tile_metrics(rgb, w, h, gw=32, gh=18):
         "blackFraction": round(black, 3),
         "blownFraction": round(blown, 3),
         "barRatio": round(bar_ratio, 3),
+        "contentBlackFraction": round(content_black, 3),
+        "contentBarRatio": round(content_bars, 3),
         "saturation": round(saturation, 3),
         "warmth": round(warmth, 3),
         "cropHint": {

@@ -945,7 +945,17 @@ impl StockCandidate {
         // padding's area is spent before the black floor judges, and
         // the bar floor rides only a clip whose aspect already matches
         // the frame (the one case where the bars are the clip's own).
-        let (black, bars) = if self.width > 0.0
+        // The sheet's own content box is the ground truth when it spoke:
+        // the black and the bars INSIDE the content's box are the clip's
+        // own, measured past the fit's padding. The candidate-dims path
+        // stands only for a tile whose sheet did not carry the content
+        // fields - the two agree wherever both can speak.
+        let content_black_raw = tile["contentBlackFraction"].as_f64();
+        let content_bars_raw = tile["contentBarRatio"].as_f64();
+        let (black, bars) = if let (Some(black), Some(bars)) = (content_black_raw, content_bars_raw)
+        {
+            (black, bars)
+        } else if self.width > 0.0
             && self.height > 0.0
             && frame_aspect > 0.0
             && (self.width / self.height - frame_aspect).abs() > 0.05
@@ -9185,7 +9195,7 @@ fn auto_plan(
     if let Some(note) = CraftMemory::read(&source.project).note() {
         signal_log.push(json!({
             "at": 0.0,
-            "decision": "plan",
+            "decision": "assemble",
             "signals": ["craftHistory"],
             "note": note,
         }));
@@ -9199,7 +9209,7 @@ fn auto_plan(
     if author_style != StyleKind::Measured {
         signal_log.push(json!({
             "at": 0.0,
-            "decision": "plan",
+            "decision": "assemble",
             "signals": ["authorStyle"],
             "note": format!(
                 "the author's style word: {} - the cut cadence, burst cadence, drift energy, accent budget and caption lean follow it",

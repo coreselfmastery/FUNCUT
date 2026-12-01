@@ -17875,9 +17875,15 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             }
                             // Never run into the next caption: the hold's
                             // extension is capped by the next group's own
-                            // start when one is already placed.
+                            // start, whenever one is already placed. The
+                            // cap rides on `next_at > at`, not on
+                            // `next_at > to` - two groups the keeping walk
+                            // let touch inside 0.05 s escaped the old cap
+                            // and the hold's extension stacked them on
+                            // screen together, the overlap the v5 frames
+                            // read as two caption layers.
                             if let Some(next_at) = next_starts.get(index + 1).copied()
-                                && next_at > to
+                                && next_at > at
                             {
                                 duration = duration.min(next_at - at);
                             }

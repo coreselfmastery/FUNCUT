@@ -109,7 +109,7 @@ impl Category {
 }
 
 /// Every preset, in library order.
-pub const ALL: [Preset; 33] = [
+pub const ALL: [Preset; 35] = [
     Preset {
         id: "funcut.lower-third.glass",
         name: "Glass lower third",
@@ -308,6 +308,18 @@ pub const ALL: [Preset; 33] = [
         category: Category::Backdrop,
         engine: crate::engine::EngineKind::Native,
     },
+    Preset {
+        id: "funcut.explainer.steps",
+        name: "Explainer steps",
+        category: Category::Diagram,
+        engine: crate::engine::EngineKind::Geneva,
+    },
+    Preset {
+        id: "funcut.backdrop.word",
+        name: "Word backdrop",
+        category: Category::Backdrop,
+        engine: crate::engine::EngineKind::Geneva,
+    },
 ];
 
 /// Build a preset by id.
@@ -346,6 +358,8 @@ pub fn build(id: &str) -> Option<Comp> {
         "funcut.timeline.horizontal" => Some(horizontal_timeline()),
         "funcut.diagram.flowchart" => Some(flowchart()),
         "funcut.scene3d.showcase" => Some(scene3d_showcase()),
+        "funcut.explainer.steps" => Some(explainer_steps()),
+        "funcut.backdrop.word" => Some(backdrop_word()),
         _ => None,
     }
 }
@@ -912,6 +926,158 @@ pub fn chapter_chip() -> Comp {
         field: SlotField::Text,
         sample: "02 / 06".into(),
         label: "Number".into(),
+    });
+    built
+}
+
+/// An explainer: a title and three numbered steps arriving one after the
+/// other along a rule that draws downward - the card a "here's how it
+/// works" line earns, so a process the narration describes becomes a
+/// diagram the viewer can follow instead of three sentences they must
+/// re-read to hold.
+pub fn explainer_steps() -> Comp {
+    let css = format!(
+        r#"
+.wrap {{ position: absolute; left: 260px; top: 250px; width: 940px;
+  display: flex; flex-direction: column; }}
+.head {{ font-family: {MONO}; font-size: 17px; font-weight: 600;
+  letter-spacing: 0.3em; color: {ACCENT}; padding-bottom: 30px;
+  animation: rise 0.5s cubic-bezier(0.16,1,0.3,1) 0.08s both; }}
+.rail {{ position: absolute; left: -46px; top: 8px; width: 3px; height: 320px;
+  background: {ACCENT}; transform-origin: top center;
+  animation: rail 1.1s cubic-bezier(0.16,1,0.3,1) 0.15s both; }}
+.step {{ display: flex; flex-direction: row; align-items: center; gap: 28px;
+  padding: 26px 6px; }}
+.chip {{ width: 58px; height: 58px; border-radius: 999px; flex: none;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(12,13,16,0.92); border: 1.5px solid {ACCENT};
+  font-family: {MONO}; font-size: 22px; font-weight: 700; color: {ACCENT}; }}
+.txt {{ font-family: {DISPLAY}; font-size: 44px; font-weight: 700;
+  letter-spacing: -0.015em; color: {INK}; line-height: 1.12; }}
+.s1 {{ animation: rise 0.55s cubic-bezier(0.16,1,0.3,1) 0.30s both; }}
+.s2 {{ animation: rise 0.55s cubic-bezier(0.16,1,0.3,1) 0.55s both; }}
+.s3 {{ animation: rise 0.55s cubic-bezier(0.16,1,0.3,1) 0.80s both; }}
+@keyframes rise {{ from {{ opacity: 0; transform: translateY(16px) }} to {{ opacity: 1; transform: translateY(0) }} }}
+@keyframes rail {{ from {{ transform: scaleY(0) }} to {{ transform: scaleY(1) }} }}
+"#
+    );
+    let markup = r#"
+<div class="wrap">
+  <div class="rail"></div>
+  <div class="head">HOW IT WORKS</div>
+  <div class="step s1"><div class="chip">1</div><div class="txt">The habit starts</div></div>
+  <div class="step s2"><div class="chip">2</div><div class="txt">The interest compounds</div></div>
+  <div class="step s3"><div class="chip">3</div><div class="txt">The decades pay</div></div>
+</div>
+"#;
+    let mut built = comp("funcut.explainer.steps", "Explainer steps", 1920, 1080, 6.5);
+    let node = with_track(
+        html_node(
+            "steps",
+            markup,
+            &css,
+            Length::Px(1920.0),
+            Length::Px(1080.0),
+        ),
+        "opacity",
+        Track::new(vec![
+            Key::eased(0.0, Value::number(0.0), Curve::EASE_OUT),
+            Key::new(0.3, Value::number(1.0)),
+        ]),
+    );
+    built.nodes.push(node);
+    built.slots.push(Slot {
+        node: "steps".into(),
+        field: SlotField::Text,
+        sample: "HOW IT WORKS".into(),
+        label: "Title".into(),
+    });
+    built.slots.push(Slot {
+        node: "steps".into(),
+        field: SlotField::Text,
+        sample: "The habit starts".into(),
+        label: "Step 1".into(),
+    });
+    built.slots.push(Slot {
+        node: "steps".into(),
+        field: SlotField::Text,
+        sample: "The interest compounds".into(),
+        label: "Step 2".into(),
+    });
+    built.slots.push(Slot {
+        node: "steps".into(),
+        field: SlotField::Text,
+        sample: "The decades pay".into(),
+        label: "Step 3".into(),
+    });
+    built
+}
+
+/// A word backdrop: two drifting radial gradients behind one spring-settled
+/// word - the designed floor a picture-less span gets, so a beat the shelf
+/// could not cover reads as a deliberate colour moment instead of a hole.
+/// Cheap on purpose: two gradient layers and one text node, no grid, no
+/// third layer - the card a long video can afford on many spans.
+pub fn backdrop_word() -> Comp {
+    let css = format!(
+        r#"
+.a {{ position: absolute; inset: -20%;
+  background: radial-gradient(58% 62% at 30% 34%, rgba(217,164,65,0.30), transparent 70%);
+  animation: drift-a 19s ease-in-out infinite alternate; }}
+.b {{ position: absolute; inset: -20%;
+  background: radial-gradient(52% 58% at 72% 68%, rgba(64,105,180,0.32), transparent 72%);
+  animation: drift-b 23s ease-in-out infinite alternate; }}
+.vin {{ position: absolute; inset: 0;
+  background: radial-gradient(75% 75% at 50% 50%, transparent 55%, rgba(0,0,0,0.5)); }}
+.wrap {{ position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 26px; }}
+.word {{ font-family: {DISPLAY}; font-size: 132px; font-weight: 800;
+  letter-spacing: -0.04em; color: {INK}; text-align: center; line-height: 0.98;
+  text-shadow: 0 6px 34px rgba(0,0,0,0.5); }}
+.sub {{ font-family: {MONO}; font-size: 19px; font-weight: 600;
+  letter-spacing: 0.34em; color: {ACCENT}; }}
+@keyframes drift-a {{ from {{ transform: translate(0, 0) scale(1) }} to {{ transform: translate(9%, -7%) scale(1.14) }} }}
+@keyframes drift-b {{ from {{ transform: translate(0, 0) scale(1.05) }} to {{ transform: translate(-8%, 6%) scale(0.94) }} }}
+"#
+    );
+    let markup = r#"
+<div class="a"></div>
+<div class="b"></div>
+<div class="vin"></div>
+<div class="wrap">
+  <div class="word">COMPOUNDING</div>
+  <div class="sub">THE EIGHTH WONDER</div>
+</div>
+"#;
+    let mut built = comp("funcut.backdrop.word", "Word backdrop", 1920, 1080, 12.0);
+    let node = with_track(
+        html_node("back", markup, &css, Length::Px(1920.0), Length::Px(1080.0)),
+        "opacity",
+        Track::new(vec![
+            Key::eased(0.0, Value::number(0.0), Curve::EASE_OUT),
+            Key::new(0.18, Value::number(1.0)),
+        ]),
+    );
+    let node = with_track(
+        node,
+        "scale",
+        Track::new(vec![
+            Key::eased(0.0, Value::number(1.06), Curve::SPRING_POP),
+            Key::new(0.55, Value::number(1.0)),
+        ]),
+    );
+    built.nodes.push(node);
+    built.slots.push(Slot {
+        node: "back".into(),
+        field: SlotField::Text,
+        sample: "COMPOUNDING".into(),
+        label: "Word".into(),
+    });
+    built.slots.push(Slot {
+        node: "back".into(),
+        field: SlotField::Text,
+        sample: "THE EIGHTH WONDER".into(),
+        label: "Subline".into(),
     });
     built
 }

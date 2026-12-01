@@ -591,7 +591,12 @@ mod tests {
         // the "vlm" word in the download's kind description - so the
         // one preflight call a cold machine makes names every family
         // it fetches.
-        assert!(total < 282_000, "{total}: {sizes:?}");
+        // 282,000 -> 284,000: the creative first draft's plan
+        // carries the author's own words - the caption look and
+        // the creativity dial on the plan schema, the craft
+        // memory's journal read at plan time - 282,701 measured
+        // on the .18 creative tree; function, not prose.
+        assert!(total < 284_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
         }
@@ -685,15 +690,17 @@ mod tests {
         // and the silence on the same take after it transcribed, and
         // the newest job of any kind is not the words. 268,227 measured
         // with the field's doc at one line; function, not prose.
-        // 269,000 -> 270,000 at 109: the Creative Cut's own contract
-        // rides the surface - the server's instructions teach
-        // `director.treatments` and `aspects` beside the creative loop,
-        // and the brief's own field docs spell the kinds a treatment
-        // may name. The words a director must spell to direct are
-        // function, not prose; 269,075 measured with the teaching at
-        // its terse form.
+// 269,000 -> 270,000 at 109 for the Creative Cut's own contract
+        // (the server's instructions teach `director.treatments` and
+        // `aspects` beside the creative loop), then -> 270,500 as
+        // `llm_enrich` rides the surface (109 -> 110) with its eight
+        // whole-measured-context fields, and -> 272,000 for the creative
+        // first draft's own words - the caption look, the creativity
+        // dial, the craft memory's journal read at plan time. The
+        // reconciliation keeps every rung: the union's surface is the
+        // ladder both lines climbed, function, not prose.
         assert!(
-            director < 270_000,
+            director < 272_000,
             "the director's default surface is {director} characters - too much for an agent to hold"
         );
     }

@@ -180,6 +180,10 @@ pub(crate) const DIRECTOR_ALLOWLIST: &[&str] = &[
     "voice_signals",
     "emotion",
     "creative_brief",
+    // The optional intelligence layer: a director with a key configured
+    // asks it directly; a director without one never hears a refusal the
+    // spine does not already answer.
+    "llm_enrich",
     "sense_discourse",
     "sense_voice_quality",
     "sense_prosody_style",

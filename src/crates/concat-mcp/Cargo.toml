@@ -29,6 +29,9 @@ geneva-adapter.workspace = true
 # BackendToolCaller adapter (see `director`).
 concat-director.workspace = true
 serde_json.workspace = true
+# The optional intelligence layer's HTTP: the same ureq 2 the speech and
+# host crates already speak, so no second TLS stack joins the tree.
+ureq = "2"
 # The reel contact sheet decodes and encodes PNG frames: the same crate
 # the API's frame method hands back through.
 png.workspace = true

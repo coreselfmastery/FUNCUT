@@ -4744,10 +4744,20 @@ fn motion_specs(
         };
         let at = line.map(|line| line.start).unwrap_or(treatment.start);
         let end = line.map(|line| line.end).unwrap_or(treatment.end);
+        // A card still needs words a viewer reads. The treatment's own
+        // words come first, then the line it covers; a bare span - no
+        // line read, no words written - takes the query it asked for
+        // (the place a map pins, the stock phrase a broll row shops
+        // by) and then its note, because those are the only words the
+        // author gave the span. A treatment that wrote nothing at all
+        // has nothing for its card to say, and drops the way a
+        // malformed row drops.
         let words = treatment
             .words
             .clone()
             .or_else(|| line.map(|line| card_words(&line.text)))
+            .or_else(|| treatment.query.as_deref().map(card_words))
+            .or_else(|| treatment.note.as_deref().map(card_words))
             .unwrap_or_default();
         if words.is_empty() {
             continue;
@@ -33768,8 +33778,10 @@ mod tests {
         // The craft facts the revise reads: a clean sheet, so the only
         // commands the gap law can be blamed for are its own.
         let craft = json!({
-            "samples": 12, "letterboxedFrames": 0.0, "blackFrames": 0.0,
-            "staticTransitions": 0.0
+            "craft": {
+                "samples": 12, "letterboxedFrames": 0.0, "blackFrames": 0.0,
+                "staticTransitions": 0.0
+            }
         });
         let view = json!({
             "timeline": { "clips": [
@@ -33867,12 +33879,12 @@ mod tests {
     fn the_platform_pack_ships_a_companion_beside_the_master() {
         let folder = tempfile::tempdir().expect("a scratch folder");
         let project_path = folder.path().join("Reel");
-        std::fs::create_dir_all(project_path.join("auto-edit")).expect("the export folder");
+        std::fs::create_dir_all(project_path.join("export")).expect("the export folder");
         std::fs::write(project_path.join("concat.json"), "{}").expect("the project file");
         std::fs::create_dir_all(project_path.join("media")).expect("the media folder");
         std::fs::write(project_path.join("media/take.wav"), "bytes").expect("the take");
         // The export folder is the one thing the copy skips.
-        std::fs::write(project_path.join("auto-edit/auto-edit.mp4"), "the master")
+        std::fs::write(project_path.join("export/auto-edit.mp4"), "the master")
             .expect("the master");
         std::fs::write(
             project_path.join("creative-brief.json"),
@@ -33888,7 +33900,7 @@ mod tests {
             takes: Vec::new(),
             placements: Vec::new(),
             export: project_path
-                .join("auto-edit/auto-edit.mp4")
+                .join("export/auto-edit.mp4")
                 .to_string_lossy()
                 .into_owned(),
             sheet: "auto-edit-sheet.png".to_owned(),
@@ -33995,7 +34007,7 @@ mod tests {
         assert!(companion.join("concat.json").is_file());
         assert!(companion.join("media/take.wav").is_file());
         assert!(
-            !companion.join("auto-edit").exists(),
+            !companion.join("export").exists(),
             "the master's export is not copied"
         );
     }

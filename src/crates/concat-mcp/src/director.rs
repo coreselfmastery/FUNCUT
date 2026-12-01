@@ -136,10 +136,39 @@ impl ToolCaller for BackendToolCaller<'_> {
             cancelled: self.cancelled,
             progress: self.progress,
         };
-        match self
-            .toolbox
-            .call(&call.tool, call.arguments.clone(), context)
+        let made = self.toolbox.call(&call.tool, call.arguments.clone(), context);
+        // The spine's own evidence tap: FUNCUT_TRACE_REPLIES names a file
+        // every call the run makes lands in, one JSON line per call - the
+        // tool, its arguments, and the reply exactly as the runner reads
+        // it. An acceptance run that fails on a reply's shape can name
+        // the seam without a debugger: the tap is off unless the variable
+        // names a path, and a path that will not open is dropped on
+        // purpose - a diagnostic may never change the run it watches.
+        if let Some(path) = std::env::var_os("FUNCUT_TRACE_REPLIES").filter(|path| !path.is_empty())
         {
+            use std::io::Write as _;
+            let said = match &made {
+                Some(outcome) => outcome
+                    .structured
+                    .clone()
+                    .unwrap_or_else(|| serde_json::json!({})),
+                None => serde_json::json!({ "unavailable": true }),
+            };
+            let line = format!(
+                "{}\t{}\t{}\n",
+                call.tool,
+                serde_json::to_string(&call.arguments).unwrap_or_default(),
+                serde_json::to_string(&said).unwrap_or_default(),
+            );
+            if let Ok(mut tap) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+            {
+                let _ = tap.write_all(line.as_bytes());
+            }
+        }
+        match made {
             None => Err(ToolError {
                 message: format!("there is no {} tool on this server", call.tool),
                 // A tool this server does not serve will not be served by

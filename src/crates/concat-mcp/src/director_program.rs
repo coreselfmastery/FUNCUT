@@ -8349,10 +8349,10 @@ fn vary_segments(segments: &mut [Value], direction: VisualDirection) {
 fn authored_brief(project: &str, monetized: bool) -> Value {
     let mut brief =
         std::fs::read_to_string(std::path::Path::new(project).join("creative-brief.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|value| value.as_object().cloned())
+            .unwrap_or_default();
     if monetized {
         brief.insert("monetized".to_owned(), json!(true));
     }
@@ -21904,8 +21904,8 @@ mod tests {
 
         let personal = enrich_arguments(&[], &[], path, false);
         assert_eq!(personal["brief"]["monetized"].as_bool(), Some(false));
-
     }
+
     /// The brand guide is spent only where it can be painted: a real hex
     /// takes the caption accent, a name or a half-written colour does not,
     /// and the base grade replaces the house default while a look the read

@@ -32,8 +32,7 @@ and its one interrupt, the word classes' shape, the aspects' parsing,
 the pack's whole walk against a scratch project). Every behaviour is
 opt-in: a brief with neither field runs the `.17` edit call for call.
 The `.17` letter's "no new stage" law holds — the register is still
-22, the tool count unchanged. Open: the InstaBox acceptance run with
-treatments and a pack aboard, the merge, the `.18` tag.
+22, the tool count unchanged. The InstaBox acceptance run with treatments and a pack aboard is recorded in TEST_EVIDENCE.md (eight of twelve gates passing; the coverage, visual, words and audio seams named in KNOWN_ISSUES.md item 21, the .19 work list). The Creative Cut merged to `main` as `c05e2104` (PR #259); the grain-whisper fix and this evidence ride the follow-up. Open: the `v0.2.8-funcut.18` tag.
 
 ## Addendum — 2026-11-29 (later), the review pass and the proved spine
 

@@ -33860,7 +33860,7 @@ mod tests {
     #[test]
     fn a_fetch_reply_names_its_local_file_whichever_shelf_spelled_it() {
         let open = json!({ "clips": [
-            { "id": 193273530671,
+            { "id": 193273530671i64,
               "localPath": "/cache/openvid/clips/193273530671.mp4",
               "seconds": 6.0 }
         ]});

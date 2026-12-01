@@ -2964,6 +2964,31 @@ fn slots_from_plan(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
     ranked.into_iter().map(|(_, _, slot)| slot).collect()
 }
 
+/// The local file a fetch reply landed, whichever shelf spelled it:
+/// the licensed shelf answers a top-level `path` (or `localPath`), and
+/// the open shelf answers a page of clip rows whose `localPath` is the
+/// one the cache holds. A reply that names no file is a fetch that
+/// refused - the caller leaves the slot empty rather than importing a
+/// guess. The gather that read only the licensed shelf's spelling
+/// dropped every open-shelf candidate the fetch had already paid for,
+/// and a non-monetized run shipped its whole B-roll floor empty: the
+/// black-screen first draft the critic kept scoring low.
+fn fetched_local_path(reply: &Value) -> Option<&str> {
+    let direct = reply
+        .get("path")
+        .or_else(|| reply.get("localPath"))
+        .and_then(Value::as_str)
+        .filter(|path| !path.trim().is_empty());
+    direct.or_else(|| {
+        reply["clips"]
+            .as_array()
+            .and_then(|clips| clips.first())
+            .and_then(|clip| clip.get("localPath"))
+            .and_then(Value::as_str)
+            .filter(|path| !path.trim().is_empty())
+    })
+}
+
 /// The plain gap scan: the read the button made before it had a planner.
 fn broll_slots_from_gaps(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
     // The takes this reading runs over: the source's own, or - when the
@@ -10596,7 +10621,23 @@ fn revise_commands(log: &[Value]) -> Vec<Value> {
         && let Some((id, start, duration, _)) = pictures.first()
     {
         let cut = (duration * 0.25).min(0.5);
-        if *start < 0.05 && cut >= 0.08 {
+        // The trim ripples, and a ripple moves every clip that follows
+        // the span it takes - so the span it takes must be one the AUDIO
+        // lane does not cover. An opening whose speech already started
+        // is a picture that fades in under words, not dead lead-in:
+        // trimming it cuts words the verify's own gate would then miss,
+        // and the ripple drags the takes into the collision the same
+        // gate fails the run for. The first audio clip's own start is
+        // the silence the trim may honestly spend; no audio clip at all
+        // is a slate over silence, the trim's own case.
+        let first_audio = view["timeline"]["clips"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|clip| clip["kind"].as_str() == Some("audio"))
+            .filter_map(|clip| clip["start"].as_f64())
+            .fold(f64::INFINITY, f64::min);
+        if *start < 0.05 && cut >= 0.08 && first_audio >= cut {
             commands.push(json!({
                 "op": "trimClip",
                 "clipId": id,
@@ -14400,9 +14441,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             let hit = fetch_queue.remove(0);
                             let path = log
                                 .last()
-                                .and_then(|reply| reply["path"].as_str())
-                                .map(str::to_owned)
-                                .filter(|path| !path.trim().is_empty());
+                                .and_then(fetched_local_path)
+                                .map(str::to_owned);
                             if let Some(path) = path {
                                 // The hit's id, either word a shelf
                                 // spells it in: the licensed shelf's own
@@ -33808,6 +33848,82 @@ mod tests {
         });
         let clean = revise_commands(&[craft, obeying]);
         assert!(clean.is_empty(), "a cut that obeys the law is left alone");
+    }
+
+    /// A fetch reply names its local file whichever shelf spelled it:
+    /// the open shelf answers a page of clip rows whose `localPath` is
+    /// the one the cache holds, and the licensed shelf answers a
+    /// top-level `path`. The gather that read only the licensed
+    /// spelling dropped every open-shelf candidate the fetch had
+    /// already paid for, and a non-monetized run shipped its whole
+    /// B-roll floor empty.
+    #[test]
+    fn a_fetch_reply_names_its_local_file_whichever_shelf_spelled_it() {
+        let open = json!({ "clips": [
+            { "id": 193273530671,
+              "localPath": "/cache/openvid/clips/193273530671.mp4",
+              "seconds": 6.0 }
+        ]});
+        assert_eq!(
+            fetched_local_path(&open),
+            Some("/cache/openvid/clips/193273530671.mp4"),
+            "the open shelf's fetch lands inside its clip row"
+        );
+        let licensed = json!({ "path": "/cache/pixabay/harbor.mp4" });
+        assert_eq!(
+            fetched_local_path(&licensed),
+            Some("/cache/pixabay/harbor.mp4")
+        );
+        let bare = json!({ "localPath": "/cache/pexels/harbor.mp4" });
+        assert_eq!(fetched_local_path(&bare), Some("/cache/pexels/harbor.mp4"));
+        assert_eq!(fetched_local_path(&json!({ "clips": [] })), None);
+        assert_eq!(fetched_local_path(&json!({ "path": "   " })), None);
+        assert_eq!(fetched_local_path(&json!({})), None);
+    }
+
+    /// A black opening whose speech already started is a picture that
+    /// fades in under words, not dead lead-in: the ripple trim that
+    /// would take it cuts words the verify's own gate then misses, and
+    /// drags the takes into the collision the same gate fails the run
+    /// for. The trim fires only over the silence before the first
+    /// audio clip - a slate over silence, its own case.
+    #[test]
+    fn a_black_opening_under_speech_is_not_trimmed() {
+        let craft = json!({
+            "craft": {
+                "samples": 12, "letterboxedFrames": 0.0, "blackFrames": 12.0,
+                "staticTransitions": 0.0
+            },
+            "tiles": [{ "blackFraction": 0.9 }]
+        });
+        let speaking = json!({
+            "timeline": { "clips": [
+                { "id": "v1", "kind": "video", "start": 0.0, "duration": 4.0 },
+                { "id": "a1", "kind": "audio", "start": 0.0, "duration": 4.0 }
+            ]}
+        });
+        let commands = revise_commands(&[craft.clone(), speaking]);
+        assert!(
+            commands
+                .iter()
+                .all(|command| command["op"] != json!("trimClip")),
+            "an opening the speech already covers is never ripple-trimmed: {commands:?}"
+        );
+        // The slate over silence is the trim's own case: no audio clip
+        // before the cut, the lead-in goes.
+        let silent = json!({
+            "timeline": { "clips": [
+                { "id": "v1", "kind": "video", "start": 0.0, "duration": 4.0 },
+                { "id": "a1", "kind": "audio", "start": 1.0, "duration": 3.0 }
+            ]}
+        });
+        let commands = revise_commands(&[craft, silent]);
+        assert!(
+            commands
+                .iter()
+                .any(|command| command["op"] == json!("trimClip")),
+            "a black lead-in over silence is still trimmed"
+        );
     }
 
     /// The caption word classes read the words' own shape: the digits,

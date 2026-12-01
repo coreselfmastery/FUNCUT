@@ -1304,6 +1304,7 @@ dependencies = [
  "png 0.17.16",
  "serde_json",
  "tempfile",
+ "ureq 2.12.1",
 ]
 
 [[package]]

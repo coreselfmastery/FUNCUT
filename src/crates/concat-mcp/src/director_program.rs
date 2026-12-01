@@ -11543,17 +11543,22 @@ fn revise_commands(log: &[Value], project: Option<&str>) -> Vec<Value> {
     let static_cuts = craft["staticTransitions"].as_f64().unwrap_or(0.0);
     if static_cuts >= 3.0 && static_cuts / (samples - 1.0).max(1.0) > 0.4 {
         let ease = json!([0.42, 0.0, 0.58, 1.0]);
+        let bases = picture_scales(view);
         for (n, (id, _, duration, keyed)) in pictures.iter().enumerate() {
             if n % 2 == 1 || *keyed || *duration < 1.2 {
                 continue;
             }
+            // The choreography rides the standing scale, never 1.0: the
+            // push reads on a filled clip as a move ON the fill, not as
+            // a flattening of it.
+            let base = bases.get(id.as_str()).copied().unwrap_or(1.0);
             commands.push(json!({
                 "op": "setClipKey", "clipId": id, "property": "scale",
-                "at": 0.0, "value": 1.0, "ease": ease,
+                "at": 0.0, "value": round3(base), "ease": ease,
             }));
             commands.push(json!({
                 "op": "setClipKey", "clipId": id, "property": "scale",
-                "at": 1.0, "value": 1.04, "ease": ease,
+                "at": 1.0, "value": round3(base * 1.04), "ease": ease,
             }));
         }
     }
@@ -11598,13 +11603,17 @@ fn revise_commands(log: &[Value], project: Option<&str>) -> Vec<Value> {
         let interrupt = interrupt.or(nearest.map(|(_, index)| index));
         if let Some((id, _, _, _)) = interrupt.map(|index| &pictures[index]) {
             let ease = json!([0.42, 0.0, 0.58, 1.0]);
+            let base = picture_scales(view)
+                .get(id.as_str())
+                .copied()
+                .unwrap_or(1.0);
             commands.push(json!({
                 "op": "setClipKey", "clipId": id, "property": "scale",
-                "at": 0.0, "value": 1.0, "ease": ease,
+                "at": 0.0, "value": round3(base), "ease": ease,
             }));
             commands.push(json!({
                 "op": "setClipKey", "clipId": id, "property": "scale",
-                "at": 1.0, "value": 1.06, "ease": ease,
+                "at": 1.0, "value": round3(base * 1.06), "ease": ease,
             }));
         }
     }
@@ -11616,7 +11625,11 @@ fn revise_commands(log: &[Value], project: Option<&str>) -> Vec<Value> {
     if let Some(beats) = latest_downbeats(log) {
         commands.extend(beat_snap_commands(view, &beats));
     }
-    commands.extend(critic_fix_commands(log, &picture_clips_with_media(view)));
+    commands.extend(critic_fix_commands(
+        log,
+        &picture_clips_with_media(view),
+        &picture_scales(view),
+    ));
     // The craft loop's own memory: a project whose PREVIOUS passes scored
     // shotChoice low is a project whose reel reads as same-scale mid-shots,
     // and the one remedy a revise pass can add late is the drift variety
@@ -11660,6 +11673,27 @@ fn revise_commands(log: &[Value], project: Option<&str>) -> Vec<Value> {
 /// lane's coverage never shrinks and the tail never runs past the
 /// narration it plays under. Captions and motion cards sit on their
 /// own lanes and never move with the picture lane's ripple.
+/// Each picture clip's standing scale, read once from the view: the
+/// base every revise-stage scale key must ride on. A 1.0-based key on a
+/// filled clip flattens the fill back to the fit - the clip plays
+/// pillarboxed under its own move, the .18 seam's second face.
+fn picture_scales(view: &Value) -> std::collections::HashMap<String, f64> {
+    view["timeline"]["clips"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|clip| {
+            (
+                clip["id"].as_str().unwrap_or_default().to_owned(),
+                clip["scale"]
+                    .as_f64()
+                    .filter(|scale| *scale > 0.0)
+                    .unwrap_or(1.0),
+            )
+        })
+        .collect()
+}
+
 fn beat_snap_commands(view: &Value, beats: &[f64]) -> Vec<Value> {
     let mut commands = Vec::new();
     if beats.len() < 4 {
@@ -11764,7 +11798,11 @@ fn craft_history_average(project: &str, axis: &str) -> Option<f64> {
 /// business - not a blind edit. Every fix carries its confidence, and a
 /// fix under the bar is left to the report for the same reason: the run
 /// would rather ship a flaw it named than an edit it guessed.
-fn critic_fix_commands(log: &[Value], pictures: &[(String, f64, f64, bool, String)]) -> Vec<Value> {
+fn critic_fix_commands(
+    log: &[Value],
+    pictures: &[(String, f64, f64, bool, String)],
+    scales: &std::collections::HashMap<String, f64>,
+) -> Vec<Value> {
     const LEAST_CONFIDENCE: f64 = 0.6;
     let Some(critique) = log.iter().rev().find(|reply| {
         reply.get("fixes").and_then(Value::as_array).is_some() || reply.get("scores").is_some()
@@ -11867,13 +11905,16 @@ fn critic_fix_commands(log: &[Value], pictures: &[(String, f64, f64, bool, Strin
                 }
                 already.push(key);
                 let ease = json!([0.42, 0.0, 0.58, 1.0]);
+                // The resize rides the clip's standing scale: a 1.0-based
+                // key on a filled clip flattens the fill back to the fit.
+                let base = scales.get(clip_id.as_str()).copied().unwrap_or(1.0);
                 commands.push(json!({
                     "op": "setClipKey", "clipId": clip_id, "property": "scale",
-                    "at": 0.0, "value": 1.0, "ease": ease,
+                    "at": 0.0, "value": round3(base), "ease": ease,
                 }));
                 commands.push(json!({
                     "op": "setClipKey", "clipId": clip_id, "property": "scale",
-                    "at": 1.0, "value": round3(factor), "ease": ease,
+                    "at": 1.0, "value": round3(base * factor), "ease": ease,
                 }));
             }
             // Position: a shift the critic measured in the frames, as the
@@ -17011,20 +17052,42 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             }));
                             // The fill's own scale, so the drift below
                             // rides ON the fill rather than flattening
-                            // it: a 16:9 stock clip on a 9:16 frame
-                            // fills at ~1.78, and a drift baseline
-                            // written at 1.0 - the .18 seam - played the
-                            // whole clip pillarboxed under its own zoom.
-                            // The drift multiplies this number; a clip
-                            // with unknown dims keeps 1.0, the old law.
-                            let (frame_w, frame_h) =
-                                frame_dimensions(latest_view(log));
-                            let fill_scale = if candidate.width > 0.0
-                                && candidate.height > 0.0
-                            {
-                                ((frame_w / candidate.width)
-                                    .max(frame_h / candidate.height))
-                                    .max(1.0)
+                            // it. The engine's fill is RELATIVE TO THE
+                            // FIT: a 16:9 stock clip on a 9:16 frame fits
+                            // at 0.5625 and fills at 3.16 - the same
+                            // number the frameClip command itself writes
+                            // - so the drift baseline must ride the
+                            // engine's own formula, read from the media
+                            // table's own dims (the shelf's hit row
+                            // carries none). A drift baseline written at
+                            // 1.0 - the .18 seam - played the whole clip
+                            // pillarboxed under its own zoom; a baseline
+                            // written at the cover ratio but not the
+                            // engine's own math played it half-filled.
+                            let view = latest_view(log);
+                            let (frame_w, frame_h) = frame_dimensions(view);
+                            let media_dims = view.and_then(|view| {
+                                let mid = media_id.as_deref()?;
+                                view["media"].as_array().and_then(|rows| {
+                                    rows.iter().find_map(|row| {
+                                        (row["id"].as_str() == Some(mid)).then(|| {
+                                            let w = row["width"].as_f64()?;
+                                            let h = row["height"].as_f64()?;
+                                            (w > 0.0 && h > 0.0).then_some((w, h))
+                                        })
+                                    })
+                                })
+                            }).flatten();
+                            let fill_scale = if let Some((mw, mh)) = media_dims {
+                                let fit = (frame_w / mw).min(frame_h / mh);
+                                let cover = (frame_w / mw).max(frame_h / mh);
+                                (cover / fit.max(f64::EPSILON)).max(1.0)
+                            } else if candidate.width > 0.0 && candidate.height > 0.0 {
+                                let fit =
+                                    (frame_w / candidate.width).min(frame_h / candidate.height);
+                                let cover = (frame_w / candidate.width)
+                                    .max(frame_h / candidate.height);
+                                (cover / fit.max(f64::EPSILON)).max(1.0)
                             } else {
                                 1.0
                             };

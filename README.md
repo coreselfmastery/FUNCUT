@@ -9,7 +9,7 @@
 
 <a href="https://github.com/coreselfmastery/FUNCUT/releases"><img src="https://img.shields.io/github/downloads/coreselfmastery/FUNCUT/total?style=flat&logo=github&logoColor=F8F8F8&label=Downloads&labelColor=212123&color=0568FD" alt="Total Downloads" /></a>
 <a href="https://github.com/coreselfmastery/FUNCUT/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/coreselfmastery/FUNCUT/ci.yml?style=flat&logo=githubactions&logoColor=F8F8F8&label=Build&labelColor=000000" alt="Build Status" /></a>
-<a href="https://github.com/coreselfmastery/FUNCUT/releases"><img src="https://img.shields.io/badge/Version-0.2.8--funcut.17-0568FD?style=flat&logo=semver&logoColor=F8F8F8&labelColor=212123" alt="FUNCUT Version 0.2.8-funcut.17" /></a>
+<a href="https://github.com/coreselfmastery/FUNCUT/releases"><img src="https://img.shields.io/badge/Version-0.2.8--funcut.18-0568FD?style=flat&logo=semver&logoColor=F8F8F8&labelColor=212123" alt="FUNCUT Version 0.2.8-funcut.18" /></a>
 <img src="https://img.shields.io/badge/Native_3D-CPU-7C3AED?style=flat&logo=three.js&logoColor=F8F8F8&labelColor=212123" alt="Native CPU 3D" />
 <img src="https://img.shields.io/badge/MCP-117_tools-0EA5E9?style=flat&logo=json&logoColor=F8F8F8&labelColor=212123" alt="117 MCP tools" />
 <a href="https://discord.gg/DVuPfpXfqP"><img src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?style=flat&logo=discord&logoColor=F8F8F8&labelColor=000000" alt="Join Concat Discord" /></a>
@@ -46,37 +46,27 @@
 
 ---
 
-## What's new in `0.2.8-funcut.17` — 29 November 2026
+## What's new in `0.2.8-funcut.18` — 1 December 2026
 
-`.17` is `.16` plus the register grown to **22 stages**, a gather that walks **three shelves**, the all-signals pass, and a last-day sweep that made every promise the machinery makes mechanically honest.
+`.18` is the **Creative Cut**: the first draft a one-click run ships stops being the measured default and becomes a *directed* one. Four new powers, each spent only where the brief asked — a brief that carries none of them runs the edit it always ran.
 
-### The setup-first spine
+### Per-sentence visual direction (`director.treatments`)
 
-A cold machine no longer meets a missing model three stages in: the run's preflight walks every model set its own spine spends — transcriber, sound ears, picture set, SFX sets, the written bed where the licence allows, the speaking voice's own model on a script-only run, the critic's eye last — each a `models_download` job waited on before the first stage runs. A failed download stops the run **at the setup, with the model named**.
+An author — or any AI agent acting for one — now has a seat inside the fixed spine. Write `director` rows into the same creative brief (`{start, end, kind, words?, query?, note?}`) and a treatment **outranks the measured reading on its span** while obeying the same spacing floor and proof ladder: the engine's own card vocabulary — `stat`, `count`, `chart`, `map`, `timeline`, `scene3d`, `quote`, `chapter`, `chip`, `sting`, `cta`, `question`, `lower-third`, `headline`, `compare`, `leaderboard`, `device`, `terminal`, `broll` — is the whole menu, so a treatment can add a card and can never break one. A `broll` row's `query` steers that span's stock search; malformed rows drop, never fail. The server's own instructions and the Director skill's new **Phase 1b** teach the contract to every agent that connects.
 
-The register grows 19 → **22**: **ScriptVoice** speaks a script itself when no narration exists, **Survey** maps the take's dead air and the a-roll's scene cuts before anything is cut, and **Deliver** ships the folder — export, cover from the strongest measured moment, and the receipt beside it.
+### Word-class caption colouring
 
-### The three-shelf gather
+The captions the delivery stresses already took the accent colour; now the **words' own shape** earns paint too — numbers (digits, currency, percent, magnitude words) in gold, named entities in cyan, both a notch under the delivery's own accents, with brand-kit overrides (`/palette/number`, `/palette/entity`). A word the voice stressed keeps its stronger paint and never wears two.
 
-B-roll shopping walks the **project's own bin first** (a local clip whose name answers the query, probed for its length), then the open OpenVid index on the runs its research licence allows, then the licensed stock shelf. The local shelf is real: the probe reads the reply the server actually sends, on both the Rust spine and the Python watcher.
+### The visual-change law
 
-### The runner's own truth
+`visual_change_gaps` measures the first change and the **longest stretch between visual events** on the certified timeline. A stretch past six seconds earns exactly one **pattern interrupt** — a punch-in aimed at the gap's own midpoint — in the revise stage. Retention engineering stops being a critique the run writes and becomes an edit the run makes.
 
-A second review sweep closed every place the machinery could say one thing and do another: **CLI stage lines are real** (stage lines and export percent on stderr, early failures answer JSON on stdout, `--monetized=false` reachable, closed pipes don't panic), **the receipt names the file it shipped** (`renderedExport`), the words verification is the emotion verify's own reply, **the rollback only re-runs what it undid** (entry by entry, with durable per-stage key epochs), resumed runs keep their replayed warnings, and the words gate cannot pass on zero measured spans. A whole run's later measurements of a take can no longer stand in for its transcript when the export's words are verified.
+### The platform pack (`aspects`)
 
-### All signals spent
+`"aspects": ["9:16", "1:1"]` in the brief ships companion exports beside the master: the finished project is **copied per companion** (each its own editable project), the copy's frame is set, its picture clips re-filled, the render landed beside the master, and the original project re-opened. The certified master is never touched.
 
-**76 non-voice readings, all 76 asked** by the spine and each wired to a decision; 71 voice readings across 14 families, every reading spent or named with a reason. The Director's **30 phases are receipted** (`phases_seen`), and the power-moves map is renumbered to match.
-
-### The window's corners
-
-The title bar's status word is localized in every tongue; `Shift+Z` zooms to fit and `Escape` clears the selection; an empty timeline says so; the dark theme's dimmest text passes AA small-text on the panels it sits on; the export sheet refuses before the render starts when a file the selected timeline plays has moved; and an edit burst that never pauses reaches disk within ten seconds — the autosave floor is a standing tick now.
-
-### Licence honesty, in 26 tongues
-
-The Music page's welcome names both shelves' licences in every locale: FreePD is **CC0**, Lo-Fi is Moby's **MobyGratis, non-commercial only** — and the module docs, the sheet and the check agree.
-
-Read the full note: [`docs/RELEASE-LETTER-0.2.8-funcut.17.md`](docs/RELEASE-LETTER-0.2.8-funcut.17.md). For what `.14` and `.15` shipped, read [their letters](docs/RELEASE-LETTER-0.2.8-funcut.15.md).
+Read the full note: [`docs/RELEASE-LETTER-0.2.8-funcut.18.md`](docs/RELEASE-LETTER-0.2.8-funcut.18.md). For what `.17` shipped, read [its letter](docs/RELEASE-LETTER-0.2.8-funcut.17.md).
 
 ---
 
@@ -325,6 +315,7 @@ Read-only flags, a per-tool allowlist, per-tool timeouts, project locks between 
 |---|---|
 | [`docs/FEATURES.md`](docs/FEATURES.md) | The canonical inventory: every tool, page, engine and model, with exact counts |
 | [`docs/FUNCUT-CHANGES.md`](docs/FUNCUT-CHANGES.md) | The fork’s change ledger, newest first |
+| [`docs/RELEASE-LETTER-0.2.8-funcut.18.md`](docs/RELEASE-LETTER-0.2.8-funcut.18.md) | The `.18` release note |
 | [`docs/RELEASE-LETTER-0.2.8-funcut.17.md`](docs/RELEASE-LETTER-0.2.8-funcut.17.md) | The `.17` release note |
 | [`docs/MCP.md`](docs/MCP.md) | Connecting an agent; every tool area |
 | [`docs/SANDBOX.md`](docs/SANDBOX.md) | Install and run headless in a sandbox |

@@ -685,8 +685,15 @@ mod tests {
         // and the silence on the same take after it transcribed, and
         // the newest job of any kind is not the words. 268,227 measured
         // with the field's doc at one line; function, not prose.
+        // 269,000 -> 270,000 at 109: the Creative Cut's own contract
+        // rides the surface - the server's instructions teach
+        // `director.treatments` and `aspects` beside the creative loop,
+        // and the brief's own field docs spell the kinds a treatment
+        // may name. The words a director must spell to direct are
+        // function, not prose; 269,075 measured with the teaching at
+        // its terse form.
         assert!(
-            director < 269_000,
+            director < 270_000,
             "the director's default surface is {director} characters - too much for an agent to hold"
         );
     }

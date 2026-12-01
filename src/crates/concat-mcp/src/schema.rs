@@ -591,7 +591,12 @@ mod tests {
         // the "vlm" word in the download's kind description - so the
         // one preflight call a cold machine makes names every family
         // it fetches.
-        assert!(total < 282_000, "{total}: {sizes:?}");
+        // 282,000 -> 284,000: the creative first draft's plan
+        // carries the author's own words - the caption look and
+        // the creativity dial on the plan schema, the craft
+        // memory's journal read at plan time - 282,701 measured
+        // on the .18 creative tree; function, not prose.
+        assert!(total < 284_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
         }
@@ -694,8 +699,13 @@ mod tests {
         // asked on less than the whole context is a judgment the local
         // heuristics already make. 269,802 measured with the
         // descriptions at one line each.
+        // 270,500 -> 272,000: the creative first draft grows
+        // the words the director plans with - the caption look
+        // and the creativity dial, the craft memory's journal
+        // read at plan time - 271,004 measured; function, not
+        // prose.
         assert!(
-            director < 270_500,
+            director < 272_000,
             "the director's default surface is {director} characters - too much for an agent to hold"
         );
     }

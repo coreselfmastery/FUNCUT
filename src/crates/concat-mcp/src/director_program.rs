@@ -24946,6 +24946,7 @@ mod tests {
             "musicSegments",    // the profile's `forensic`
             "emphasisWords",    // the profile's `prosody`
             "discourseMarkers", // a lexicon match, rated as the fillers are
+            "craftHistory",     // the craft memory's journal, read at plan time
         ];
         // The families the log can actually carry, taken from the program's
         // own source rather than a list that can drift: every name in a

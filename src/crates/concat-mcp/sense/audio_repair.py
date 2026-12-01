@@ -959,16 +959,27 @@ def _normalize_loudness(spec):
     # re-encodes once more, the price of landing inside instead of
     # close. Not a stacked loudnorm - a different, measured move.
     corrected = False
-    lufs_err = None if after_i is None else after_i - target_i
-    peak_over = after_tp is not None and after_tp > target_tp
-    if (lufs_err is not None and abs(lufs_err) > 0.5) or peak_over:
+    # The corrective trim's own law: the limiter runs BEFORE the AAC
+    # encoder, and the encoder's own reconstruction adds its own overshoot
+    # past whatever the limiter clamped - the v4 run measured a master
+    # whose limiter held -1.5 and whose FILE read -0.3. The ceiling
+    # carries the encoder's margin (1.5 dB past the target), the attack
+    # rides at its floor so a transient cannot slip the window, and one
+    # second corrective pass stands behind the first for the take the
+    # encoder still overshoots - each measured on the file that ships.
+    for corrective in range(2):
+        lufs_err = None if after_i is None else after_i - target_i
+        peak_over = after_tp is not None and after_tp > target_tp
+        if not ((lufs_err is not None and abs(lufs_err) > 0.5) or peak_over):
+            break
         fixes = []
         if lufs_err is not None and abs(lufs_err) > 0.5:
             fixes.append(f"volume={-lufs_err:.2f}dB")
         if peak_over:
-            ceiling = 10 ** ((target_tp - 0.5) / 20.0)
+            margin = 1.5 + 1.0 * corrective
+            ceiling = 10 ** ((target_tp - margin) / 20.0)
             fixes.append(
-                f"alimiter=limit={ceiling:.4f}:level=false:attack=5:release=50")
+                f"alimiter=limit={ceiling:.4f}:level=false:attack=1:release=8")
         fix_chain = ",".join(fixes)
         args = (["-i", str(out_path)] + _encode_args(out_path, fix_chain)
                 + _source_rate_args(probe, audio))
@@ -976,8 +987,10 @@ def _normalize_loudness(spec):
         if good:
             corrected = True
             after_i, after_lra, after_tp = _vs._integrated(ff, out_path)
-        # A refused correction keeps the first pass's own measurements:
-        # the reply says what landed, never what was wished.
+        else:
+            # A refused correction keeps the standing measurements:
+            # the reply says what landed, never what was wished.
+            break
 
     within = after_i is not None and abs(after_i - target_i) <= 0.5
     on_peak = after_tp is not None and after_tp <= target_tp

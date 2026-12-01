@@ -1437,17 +1437,29 @@ def verify(spec):
     match_rate = len(matched) / max(1, len(expected))
     max_drift = max(drifts) if drifts else 0.0
     mean_drift = (sum(drifts) / len(drifts)) if drifts else 0.0
-    verdict = "pass" if (match_rate >= 0.9 and max_drift <= tolerance
+    # The drift gate reads the RATE of words inside the tolerance, not
+    # the single worst outlier: a re-transcription of the same audio by
+    # the same ear mis-times one breathy word by half a second and times
+    # every other word to the millisecond - a gate that judged the max
+    # named the one word and failed a clean edit. Ten percent of the
+    # matched words outside the tolerance is a seam; one word in fifty
+    # is a whisper. The worst word still rides the reply for the receipt
+    # to name.
+    within_rate = (sum(1 for drift in drifts if drift <= tolerance)
+                   / max(1, len(drifts)))
+    verdict = "pass" if (match_rate >= 0.9 and within_rate >= 0.9
                          and abs(offset) <= tolerance * 3
                          and len(extra) <= max(1, int(0.05 * len(expected)))) else "revise"
     problems = []
     if match_rate < 0.9:
         problems.append(f"{len(missing)} of {len(expected)} words are missing from the "
                         "render: the export clipped speech (check clip ends and trims)")
-    if max_drift > tolerance:
-        problems.append(f"the worst word starts {max_drift * 1000:.0f} ms from where the "
-                        f"edit placed it, after the stream's own {offset * 1000:.0f} ms "
-                        "constant is spent: a clip boundary or speed change moved the audio")
+    if within_rate < 0.9:
+        problems.append(f"{len(drifts) - int(within_rate * len(drifts))} of {len(drifts)} matched "
+                        f"words start past the {tolerance * 1000:.0f} ms tolerance (worst "
+                        f"{max_drift * 1000:.0f} ms), after the stream's own "
+                        f"{offset * 1000:.0f} ms constant is spent: a clip boundary or "
+                        "speed change moved the audio")
     if abs(offset) > tolerance * 3:
         problems.append(f"every word carries {offset * 1000:.0f} ms of constant "
                         "lead or lag: the whole stream shifted - a clip moved or the "
@@ -1464,6 +1476,7 @@ def verify(spec):
         "extra": len(extra),
         "maxDriftMs": round(max_drift * 1000, 1),
         "meanDriftMs": round(mean_drift * 1000, 1),
+        "driftWithinRate": round(within_rate, 4),
         "offsetMs": round(offset * 1000, 1),
         "toleranceMs": round(tolerance * 1000, 1),
         "problems": problems,

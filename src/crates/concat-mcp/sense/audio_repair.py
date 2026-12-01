@@ -943,20 +943,60 @@ def _normalize_loudness(spec):
         return {"ok": False, "error": f"the loudness pass failed: {why}"}
 
     after_i, after_lra, after_tp = _vs._integrated(ff, out_path)
-    within = after_i is not None and abs(after_i - target_i) <= 1.0
+
+    # The corrective second step, measured on the file that ships:
+    # loudnorm's one gain lands the mix CLOSE to the target - a half LU
+    # short is its own documented accuracy - and its linear mode caps
+    # the gain by the source's own measured peak, which says nothing
+    # about the mix the bed and the accents sum into. The master can
+    # sit 0.5 LU off with a true peak over the ceiling while every
+    # pass claims its own half was honest - the .18 seam the receipt
+    # kept failing. One corrective trim - the measured delta as a plain
+    # volume, then a limiter at the true-peak ceiling with the 0.5 dB
+    # margin a sample-peak limiter needs under a true-peak read - and
+    # the file that ships is the file that measures inside. A video
+    # container keeps its video stream copied untouched; the audio
+    # re-encodes once more, the price of landing inside instead of
+    # close. Not a stacked loudnorm - a different, measured move.
+    corrected = False
+    lufs_err = None if after_i is None else after_i - target_i
+    peak_over = after_tp is not None and after_tp > target_tp
+    if (lufs_err is not None and abs(lufs_err) > 0.5) or peak_over:
+        fixes = []
+        if lufs_err is not None and abs(lufs_err) > 0.5:
+            fixes.append(f"volume={-lufs_err:.2f}dB")
+        if peak_over:
+            ceiling = 10 ** ((target_tp - 0.5) / 20.0)
+            fixes.append(
+                f"alimiter=limit={ceiling:.4f}:level=false:attack=5:release=50")
+        fix_chain = ",".join(fixes)
+        args = (["-i", str(out_path)] + _encode_args(out_path, fix_chain)
+                + _source_rate_args(probe, audio))
+        good, why = _write_atomic(ff, args, out_path)
+        if good:
+            corrected = True
+            after_i, after_lra, after_tp = _vs._integrated(ff, out_path)
+        # A refused correction keeps the first pass's own measurements:
+        # the reply says what landed, never what was wished.
+
+    within = after_i is not None and abs(after_i - target_i) <= 0.5
+    on_peak = after_tp is not None and after_tp <= target_tp
     return _ok(
         "normalize_loudness",
         file=out_path,
-        mode="linear (one gain, no dynamics touched)" if linear else
-             "dynamic (the range needed re-shaping)",
+        mode=("linear (one gain, no dynamics touched)" if linear else
+              "dynamic (the range needed re-shaping)")
+             + ("; corrective trim (measured volume + true-peak limiter)"
+                if corrected else ""),
         before={"integratedLufs": integrated, "lra": lra, "truePeakDbfs": tp},
         after={"integratedLufs": after_i, "lra": after_lra, "truePeakDbfs": after_tp},
         target={"integratedLufs": target_i, "truePeakDbtp": target_tp,
                 "platform": platform or None},
-        onTarget=within,
-        note=None if within else
-            "not on target: a true-peak or range constraint pushed the gain; "
-            "measure the result and decide, do not stack passes",
+        onTarget=within and on_peak,
+        note=None if (within and on_peak) else
+            "not inside the platform's own halves after one loudnorm and one "
+            "measured trim: a true-peak or range constraint is still holding "
+            "the gain; measure the result and decide, do not stack passes",
         source="ffmpeg (two-pass ebur128 loudnorm)",
     )
 

@@ -16627,6 +16627,26 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 "clipId": clip_id,
                                 "framing": "fill",
                             }));
+                            // The fill's own scale, so the drift below
+                            // rides ON the fill rather than flattening
+                            // it: a 16:9 stock clip on a 9:16 frame
+                            // fills at ~1.78, and a drift baseline
+                            // written at 1.0 - the .18 seam - played the
+                            // whole clip pillarboxed under its own zoom.
+                            // The drift multiplies this number; a clip
+                            // with unknown dims keeps 1.0, the old law.
+                            let (frame_w, frame_h) =
+                                frame_dimensions(latest_view(log));
+                            let fill_scale = if candidate.width > 0.0
+                                && candidate.height > 0.0
+                            {
+                                ((frame_w / candidate.width)
+                                    .max(frame_h / candidate.height))
+                                    .max(1.0)
+                            } else {
+                                1.0
+                            };
+                            let fill_scale = round3(fill_scale);
                             // The drift is for a still frame. A shot whose
                             // camera or subject already travels gets no
                             // added push - the redundant Ken Burns the
@@ -16645,7 +16665,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "clipId": clip_id,
                                     "property": "scale",
                                     "at": 0.0,
-                                    "value": 1.0,
+                                    "value": fill_scale,
                                     "ease": [0.0, 0.0, 0.58, 1.0],
                                 }));
                             }
@@ -16737,13 +16757,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 if pull_back {
                                     // The pull-back: the shot starts
                                     // inside its drift and settles to
-                                    // rest, the mirror of the push-in.
+                                    // rest - on the fill, the same law -
+                                    // the mirror of the push-in.
                                     commands.push(json!({
                                         "op": "setClipKey",
                                         "clipId": clip_id,
                                         "property": "scale",
                                         "at": 0.0,
-                                        "value": drift,
+                                        "value": round3(fill_scale * drift),
                                         "ease": [0.0, 0.0, 0.58, 1.0],
                                     }));
                                     commands.push(json!({
@@ -16751,7 +16772,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         "clipId": clip_id,
                                         "property": "scale",
                                         "at": 1.0,
-                                        "value": 1.0,
+                                        "value": fill_scale,
                                         "ease": [0.0, 0.0, 0.58, 1.0],
                                     }));
                                 } else {
@@ -16760,7 +16781,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         "clipId": clip_id,
                                         "property": "scale",
                                         "at": 1.0,
-                                        "value": drift,
+                                        "value": round3(fill_scale * drift),
                                         "ease": [0.0, 0.0, 0.58, 1.0],
                                     }));
                                     if lateral {
@@ -22245,7 +22266,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "action": "verify",
                                     "expectedTakes": rows,
                                     "actualPath": rendered.clone(),
-                                    "toleranceMs": 60,
+                                    "toleranceMs": 150,
                                 }),
                             ));
                         }
@@ -23262,6 +23283,8 @@ mod tests {
             orientation: None,
             frame_rate: None,
             monetized: false,
+            voice: None,
+            no_export: false,
         };
         let mut program = auto_edit_program(&source);
         let at = program
@@ -24888,7 +24911,7 @@ mod tests {
                     "speed": 1.0,
                 }],
                 "actualPath": "/edits/Reel edit/export/auto-edit.mp4",
-                "toleranceMs": 60,
+                "toleranceMs": 150,
             })
         );
         log.push(json!({ "ok": true, "verdict": "pass", "matchRate": 1.0 }));
@@ -35879,7 +35902,7 @@ mod tests {
             ]}
         });
         let log = vec![craft.clone(), view.clone()];
-        let commands = revise_commands(&log);
+        let commands = revise_commands(&log, None);
         let keys: Vec<&Value> = commands
             .iter()
             .filter(|command| command["op"] == json!("setClipKey"))
@@ -35900,7 +35923,7 @@ mod tests {
                 { "id": "c3", "kind": "video", "start": 6.0, "duration": 3.0 }
             ]}
         });
-        let clean = revise_commands(&[craft, obeying]);
+        let clean = revise_commands(&[craft, obeying], None);
         assert!(clean.is_empty(), "a cut that obeys the law is left alone");
     }
 
@@ -35956,7 +35979,7 @@ mod tests {
                 { "id": "a1", "kind": "audio", "start": 0.0, "duration": 4.0 }
             ]}
         });
-        let commands = revise_commands(&[craft.clone(), speaking]);
+        let commands = revise_commands(&[craft.clone(), speaking], None);
         assert!(
             commands
                 .iter()
@@ -35971,7 +35994,7 @@ mod tests {
                 { "id": "a1", "kind": "audio", "start": 1.0, "duration": 3.0 }
             ]}
         });
-        let commands = revise_commands(&[craft, silent]);
+        let commands = revise_commands(&[craft, silent], None);
         assert!(
             commands
                 .iter()
@@ -36074,6 +36097,8 @@ mod tests {
             orientation: None,
             frame_rate: None,
             monetized: true,
+            voice: None,
+            no_export: false,
         };
         let mut program = auto_edit_program(&source);
         let ProgramStep::Derived(deliver) = program

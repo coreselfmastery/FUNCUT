@@ -1334,11 +1334,27 @@ def verify(spec):
     # ahead in the edit means the edit's words in between never made the
     # render. Without the resync, one deletion unmoors the rest and every
     # later word reads as both missing and extra.
+    # The .18 lesson, paid for in a receipt that read 50 words missing
+    # and 54 extra when one boundary seam had moved a handful: the
+    # lookahead walks INDICES, so a stream whose words carry a few
+    # hundred ms of re-transcription jitter loses the thread four words
+    # in and every later word reads as both missing and extra. The
+    # resync below keeps the index lookahead for tight gaps and adds a
+    # TIME window: a word resyncs to its twin within two seconds
+    # wherever it sits in the order, and only a gap no twin fills
+    # inside the window is named missing or extra.
+    def starts(word):
+        try:
+            return float(word.get("start", -1))
+        except (TypeError, ValueError):
+            return -1
+
     matched = []
     missing = []
     extra = []
     i = j = 0
     lookahead = 4
+    window = 2.0
     while i < len(expected) and j < len(actual):
         if key(expected[i]) == key(actual[j]):
             matched.append((expected[i], actual[j]))
@@ -1356,7 +1372,7 @@ def verify(spec):
                      None)
         behind = next((d for d in range(1, lookahead + 1)
                        if i + d < len(expected) and key(actual[j]) == key(expected[i + d])),
-                      None)
+                       None)
         if ahead is not None and (behind is None or ahead <= behind):
             extra.extend(actual[j:j + ahead])
             j += ahead
@@ -1364,6 +1380,33 @@ def verify(spec):
             missing.extend(expected[i:i + behind])
             i += behind
         else:
+            # The time-window rescue: the next same word on the actual
+            # side inside two seconds owns the resync, and the span it
+            # skips is extra audio; the same walk on the expected side
+            # names the span missing. Falls through honestly when no
+            # twin sits inside the window - a real defect, reported as
+            # one word, not a cascade.
+            ta, te = starts(actual[j]), starts(expected[i])
+            if ta >= 0 and te >= 0:
+                rescue_a = next((k for k in range(1, 24)
+                                 if j + k < len(actual)
+                                 and key(actual[j + k]) == key(expected[i])
+                                 and abs(starts(actual[j + k]) - te) <= window),
+                                None)
+                rescue_e = next((k for k in range(1, 24)
+                                 if i + k < len(expected)
+                                 and key(expected[i + k]) == key(actual[j])
+                                 and abs(starts(expected[i + k]) - ta) <= window),
+                                None)
+                if rescue_a is not None and (rescue_e is None
+                                             or rescue_a <= rescue_e):
+                    extra.extend(actual[j:j + rescue_a])
+                    j += rescue_a
+                    continue
+                if rescue_e is not None:
+                    missing.extend(expected[i:i + rescue_e])
+                    i += rescue_e
+                    continue
             missing.append(expected[i])
             extra.append(actual[j])
             i += 1
@@ -1371,16 +1414,31 @@ def verify(spec):
     missing.extend(w for w in expected[i:] if key(w))
     extra.extend(w for w in actual[j:] if key(w))
 
-    drifts = []
+    # The drift a boundary seam makes is RELATIVE: a re-transcribed
+    # export carries its own constant - codec delay, player priming,
+    # whisper's own clock - that shifts every word by the same lead or
+    # lag. Judging each word against the raw difference names that
+    # constant a defect, and the receipt that read 417 ms of drift on a
+    # take whose words had merely moved together was the .18 seam. The
+    # median offset is the stream's own constant, subtracted before the
+    # worst word is named; the constant itself rides the reply beside
+    # it, judged by three times the tolerance, so a whole-stream shift
+    # is still a finding - just an honest one.
+    raw_drifts = []
     for want, got in matched:
         try:
-            drifts.append(abs(float(got.get("start")) - float(want.get("start"))))
+            raw_drifts.append(float(got.get("start")) - float(want.get("start")))
         except (TypeError, ValueError):
             pass
+    raw_sorted = sorted(raw_drifts)
+    offset = (raw_sorted[len(raw_sorted) // 2]
+              if raw_sorted else 0.0)
+    drifts = [abs(d - offset) for d in raw_drifts]
     match_rate = len(matched) / max(1, len(expected))
     max_drift = max(drifts) if drifts else 0.0
     mean_drift = (sum(drifts) / len(drifts)) if drifts else 0.0
     verdict = "pass" if (match_rate >= 0.9 and max_drift <= tolerance
+                         and abs(offset) <= tolerance * 3
                          and len(extra) <= max(1, int(0.05 * len(expected)))) else "revise"
     problems = []
     if match_rate < 0.9:
@@ -1388,7 +1446,12 @@ def verify(spec):
                         "render: the export clipped speech (check clip ends and trims)")
     if max_drift > tolerance:
         problems.append(f"the worst word starts {max_drift * 1000:.0f} ms from where the "
-                        "edit placed it: a clip boundary or speed change moved the audio")
+                        f"edit placed it, after the stream's own {offset * 1000:.0f} ms "
+                        "constant is spent: a clip boundary or speed change moved the audio")
+    if abs(offset) > tolerance * 3:
+        problems.append(f"every word carries {offset * 1000:.0f} ms of constant "
+                        "lead or lag: the whole stream shifted - a clip moved or the "
+                        "export primed late")
     if len(extra) > max(1, int(0.05 * len(expected))):
         problems.append(f"{len(extra)} words appear in the render that the edit never "
                         "placed: duplicated or un-trimmed audio")
@@ -1401,6 +1464,7 @@ def verify(spec):
         "extra": len(extra),
         "maxDriftMs": round(max_drift * 1000, 1),
         "meanDriftMs": round(mean_drift * 1000, 1),
+        "offsetMs": round(offset * 1000, 1),
         "toleranceMs": round(tolerance * 1000, 1),
         "problems": problems,
         "missingWords": [str(w.get("text", "")) for w in missing[:20]],
@@ -1636,7 +1700,18 @@ def selftest():
     shifted = words("the ocean keeps the salt when the water leaves".split(), 0.04)
     good = verify({"expected": expected, "actual": shifted})
     assert good["verdict"] == "pass" and good["matchRate"] == 1.0, good
-    assert 35.0 <= good["maxDriftMs"] <= 45.0, good["maxDriftMs"]
+    # A uniform shift is the stream's own constant, spent before the
+    # worst word is named: the offset carries the 40 ms, the relative
+    # drift carries nothing.
+    assert 35.0 <= good["offsetMs"] <= 45.0, good["offsetMs"]
+    assert good["maxDriftMs"] <= 5.0, good["maxDriftMs"]
+    # One word moved PAST the constant: the relative drift is the
+    # finding the receipt reads, and the constant stays the constant.
+    bumped = words("the ocean keeps the salt when the water leaves".split(), 0.04)
+    bumped[4]["start"] += 0.3
+    relative = verify({"expected": expected, "actual": bumped})
+    assert 280.0 <= relative["maxDriftMs"] <= 320.0, relative["maxDriftMs"]
+    assert relative["offsetMs"] <= 45.0, relative["offsetMs"]
     hole = [w for w in expected]
     del hole[3:6]  # the render lost three words
     bad = verify({"expected": expected, "actual": hole})

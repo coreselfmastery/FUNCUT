@@ -9151,6 +9151,23 @@ fn auto_plan(
             "note": note,
         }));
     }
+    // The author's style word, when the brief named one, is the plan's
+    // own record: the package's dials are spent downstream - the tiling's
+    // cadence, the interrupt cadence, the drift energy, the accent
+    // budget, the caption lean - and the entry names them so the
+    // receipt can audit the word's weight.
+    let author_style = CreativeIntent::read(&source.project).style;
+    if author_style != StyleKind::Measured {
+        signal_log.push(json!({
+            "at": 0.0,
+            "decision": "plan",
+            "signals": ["authorStyle"],
+            "note": format!(
+                "the author's style word: {} - the cut cadence, burst cadence, drift energy, accent budget and caption lean follow it",
+                author_style.label()
+            ),
+        }));
+    }
     // A cut names the signal that put it there. Every boundary is a gap
     // between two clips of the voiceover, so the word boundary always
     // drove it; the pause reading adds the class when the profile
@@ -11543,6 +11560,13 @@ fn revise_commands(log: &[Value], project: Option<&str>) -> Vec<Value> {
         }
     }
 
+    // The beat snap rides every revise the beats can steer: it is not
+    // a remedy for a measured fault but the cut's own alignment with
+    // the music the run placed - the one law the .18 letter wrote and
+    // the code never spent.
+    if let Some(beats) = latest_downbeats(log) {
+        commands.extend(beat_snap_commands(view, &beats));
+    }
     commands.extend(critic_fix_commands(log, &picture_clips_with_media(view)));
     // The craft loop's own memory: a project whose PREVIOUS passes scored
     // shotChoice low is a project whose reel reads as same-scale mid-shots,
@@ -11569,6 +11593,86 @@ fn revise_commands(log: &[Value], project: Option<&str>) -> Vec<Value> {
             commands.push(json!({
                 "op": "setClipKey", "clipId": id, "property": "offsetX",
                 "at": 1.0, "value": round3(-0.02 * side), "ease": ease,
+            }));
+        }
+    }
+    commands
+}
+
+/// The music's own downbeats, spent on the picture lane's cuts: each
+/// interior boundary between two B-roll clips snaps to the nearest
+/// measured beat inside a third of a second, and the ripple each trim
+/// carries moves the rest of the lane so the join never gaps. A cut
+/// that lands ON the music reads as the editor cut it there; a cut
+/// that lands between beats reads as a slideshow whatever the cadence
+/// said - the one remedy the .18 line promised in prose and never
+/// spent. The last clip's own end is held: the total drift the snaps
+/// accumulate is answered by one final trim on the last clip, so the
+/// lane's coverage never shrinks and the tail never runs past the
+/// narration it plays under. Captions and motion cards sit on their
+/// own lanes and never move with the picture lane's ripple.
+fn beat_snap_commands(view: &Value, beats: &[f64]) -> Vec<Value> {
+    let mut commands = Vec::new();
+    if beats.len() < 4 {
+        return commands;
+    }
+    // The clips of each picture lane, in play order: the snap walks one
+    // lane at a time, and only a lane the spine itself tiled (three or
+    // more butt-joined shots) is a lane the beats can steer.
+    let mut lanes: std::collections::BTreeMap<String, Vec<(String, f64, f64)>> =
+        std::collections::BTreeMap::new();
+    for (id, start, duration, _keyed, track) in picture_clips_with_media(view) {
+        if track.is_empty() {
+            continue;
+        }
+        lanes.entry(track).or_default().push((id, start, duration));
+    }
+    for (_lane, clips) in lanes.iter_mut() {
+        clips.sort_by(|a, b| a.1.total_cmp(&b.1));
+        if clips.len() < 3 {
+            continue;
+        }
+        // The interior boundaries, walked in play order with the
+        // accumulated ripple the earlier snaps already moved the lane
+        // by: each boundary is judged where the previous trims left it,
+        // and its own delta joins the same walk.
+        let mut acc = 0.0_f64;
+        let mut snaps = 0usize;
+        for (id, start, duration) in clips.iter().take(clips.len().saturating_sub(2)) {
+            let boundary = start + duration + acc;
+            let nearest = beats
+                .iter()
+                .copied()
+                .min_by(|a, b| (a - boundary).abs().total_cmp(&(b - boundary).abs()))
+                .unwrap_or(boundary);
+            let delta = nearest - boundary;
+            if delta.abs() > 0.35 || delta.abs() < 0.08 {
+                continue;
+            }
+            acc += delta;
+            snaps += 1;
+            commands.push(json!({
+                "op": "trimClip",
+                "clipId": id,
+                "edge": "end",
+                "delta": round3(delta),
+                "ripple": true,
+            }));
+        }
+        // The lane's tail: the snaps moved the last clip by `acc`; one
+        // trim against its own end restores the absolute end the lane
+        // always had, so the coverage the gather tiled is the coverage
+        // the export plays. A drift larger than half a second drops the
+        // tail trim and clamps the run at the last boundary instead -
+        // honesty over reach.
+        if snaps > 0 && acc.abs() > 0.02 && acc.abs() <= 0.5 {
+            let (id, _, _) = clips.last().expect("the lane has clips");
+            commands.push(json!({
+                "op": "trimClip",
+                "clipId": id,
+                "edge": "end",
+                "delta": round3(-acc),
+                "ripple": false,
             }));
         }
     }
@@ -12573,6 +12677,164 @@ fn word_class_number(word: &str) -> bool {
     )
 }
 
+/// The author's one-word style dial: a named package of the spine's own
+/// measured dials - the cut cadence, the pattern-interrupt cadence, the
+/// drift energy, the accent budget, the caption look, the grade bias -
+/// spent only where the brief's `style` word named one. A brief with no
+/// style word runs the measured edit it always ran; the author's word
+/// outranks the craft memory's defaults but never the measurements
+/// themselves (the grade still follows the emotion read, the beats still
+/// answer the music). Twelve named looks plus the measured default.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+enum StyleKind {
+    #[default]
+    Measured,
+    Documentary,
+    Kinetic,
+    Cinematic,
+    Editorial,
+    Retro,
+    Neon,
+    Luxury,
+    Brutal,
+    Tech,
+    Cozy,
+    Broadcast,
+    WordsFirst,
+}
+
+impl StyleKind {
+    /// The style the brief's own word names; an unknown word is the
+    /// measured default, never a guess.
+    fn from_word(word: &str) -> Self {
+        match word.trim().to_ascii_lowercase().as_str() {
+            "documentary" | "evidence" => Self::Documentary,
+            "kinetic" | "explainer" | "hype" => Self::Kinetic,
+            "cinematic" | "essay" | "film" => Self::Cinematic,
+            "editorial" | "magazine" | "clean" => Self::Editorial,
+            "retro" | "vintage" | "film-grain" => Self::Retro,
+            "neon" | "cyber" | "night" => Self::Neon,
+            "luxury" | "minimal" | "gold" => Self::Luxury,
+            "brutal" | "bold" | "raw" => Self::Brutal,
+            "tech" | "sleek" | "startup" => Self::Tech,
+            "cozy" | "warm" | "soft" => Self::Cozy,
+            "broadcast" | "news" => Self::Broadcast,
+            "words" | "quote" | "minimal-text" => Self::WordsFirst,
+            _ => Self::Measured,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Measured => "the measured cut",
+            Self::Documentary => "evidence-first documentary",
+            Self::Kinetic => "kinetic explainer",
+            Self::Cinematic => "cinematic essay",
+            Self::Editorial => "clean editorial",
+            Self::Retro => "retro film",
+            Self::Neon => "neon night",
+            Self::Luxury => "luxury minimal",
+            Self::Brutal => "brutal bold",
+            Self::Tech => "sleek tech",
+            Self::Cozy => "cozy warm",
+            Self::Broadcast => "broadcast news",
+            Self::WordsFirst => "words-first",
+        }
+    }
+
+    /// The cut cadence the style asks for, in seconds.
+    fn cadence(self) -> f64 {
+        match self {
+            Self::Measured | Self::Editorial | Self::Broadcast => 3.0,
+            Self::Documentary => 3.2,
+            Self::Cinematic => 3.6,
+            Self::Retro | Self::Tech => 3.1,
+            Self::Cozy => 3.3,
+            Self::Neon => 2.6,
+            Self::Kinetic => 2.4,
+            Self::Brutal => 2.2,
+            Self::WordsFirst => 3.8,
+            Self::Luxury => 3.4,
+        }
+    }
+
+    /// One burst every N shots.
+    fn burst_every(self) -> usize {
+        match self {
+            Self::Measured | Self::Editorial | Self::Retro | Self::Tech | Self::Broadcast => 5,
+            Self::Documentary | Self::Cinematic | Self::Luxury | Self::WordsFirst => 7,
+            Self::Cozy => 6,
+            Self::Kinetic => 4,
+            Self::Neon => 4,
+            Self::Brutal => 3,
+        }
+    }
+
+    /// The drift energy multiplier.
+    fn drift_gain(self) -> f64 {
+        match self {
+            Self::Measured | Self::Editorial => 1.0,
+            Self::Documentary | Self::Cozy => 0.9,
+            Self::Cinematic | Self::Luxury | Self::WordsFirst => 0.8,
+            Self::Retro => 0.95,
+            Self::Tech => 1.05,
+            Self::Kinetic => 1.2,
+            Self::Neon => 1.15,
+            Self::Brutal => 1.3,
+            Self::Broadcast => 0.95,
+        }
+    }
+
+    /// The accent budget multiplier.
+    fn accent_gain(self) -> f64 {
+        match self {
+            Self::Measured | Self::Editorial | Self::Tech => 1.0,
+            Self::Documentary => 0.8,
+            Self::Cinematic => 0.7,
+            Self::Cozy => 0.7,
+            Self::Luxury => 0.6,
+            Self::WordsFirst => 0.5,
+            Self::Retro => 1.1,
+            Self::Broadcast => 1.05,
+            Self::Kinetic => 1.2,
+            Self::Neon => 1.25,
+            Self::Brutal => 1.3,
+        }
+    }
+
+    /// The caption look the style leans to when the author forced none:
+    /// "classic" plain ink or "pop" the kinetic word - `None` keeps the
+    /// delivery's own verdict per line.
+    fn caption_lean(self) -> Option<&'static str> {
+        match self {
+            Self::Kinetic | Self::Neon | Self::Brutal | Self::Tech => Some("pop"),
+            Self::Documentary
+            | Self::Cinematic
+            | Self::Editorial
+            | Self::Retro
+            | Self::Luxury
+            | Self::Cozy
+            | Self::Broadcast
+            | Self::WordsFirst => Some("classic"),
+            Self::Measured => None,
+        }
+    }
+
+    /// The grade the style leans to when the emotion read is silent: an
+    /// honest bias, never an override - a measured temperature still
+    /// wins.
+    fn grade_lean(self) -> Option<&'static str> {
+        match self {
+            Self::Retro => Some("concat.vintage"),
+            Self::Neon => Some("concat.cool-blue"),
+            Self::Luxury => Some("concat.warm"),
+            Self::Cinematic => Some("concat.golden-hour"),
+            Self::Documentary => Some("concat.cool-blue"),
+            _ => None,
+        }
+    }
+}
+
 /// The author's own two words about the craft, read from the same
 /// creative brief every stage reads: the caption look the run wears
 /// ("auto" keeps the delivery's own verdict - the 2026 emotion-driven
@@ -12590,6 +12852,9 @@ struct CreativeIntent {
     /// The density multiplier the aggressive layers ride at: 1.25 for
     /// "max", 0.75 for "safe", 1.0 for "balanced" and for silence.
     gain: f64,
+    /// The author's one-word style dial: a named package of the spine's
+    /// own dials, spent only when the brief named one.
+    style: StyleKind,
 }
 
 impl CreativeIntent {
@@ -12615,9 +12880,19 @@ impl CreativeIntent {
             Some("safe") => 0.75,
             _ => 1.0,
         };
+        let style = brief
+            .as_ref()
+            .and_then(|brief| brief.get("style"))
+            .and_then(Value::as_str)
+            .map(StyleKind::from_word)
+            .unwrap_or_default();
+        // The style's own caption lean applies only when the author
+        // forced no look of their own: their word outranks the package's.
+        let caption_style = caption_style.or_else(|| style.caption_lean().map(str::to_owned));
         Self {
             caption_style,
             gain,
+            style,
         }
     }
 }
@@ -14832,6 +15107,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     let tighten_source = takes.clone();
     let tighten_project = project.clone();
     let grade_source = takes.clone();
+    // The style word's own grade lean, read once beside the brand: the
+    // look bias the author's package carries, `None` when the brief
+    // named no style or the style leans nowhere.
+    let author_grade_lean = CreativeIntent::read(&project).style.grade_lean();
     let grade_project = project.clone();
     let grade_brand = brand.clone();
     let level_source = takes.clone();
@@ -14891,7 +15170,22 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             if let (Some(layer), Some(runtime)) = (layer, runtime)
                                 && runtime > 1.0
                             {
-                                let choice = grade_decision(log, &grade_source);
+                                let mut choice = grade_decision(log, &grade_source);
+                                // The author's style word leans the grade
+                                // only where the measurements stayed
+                                // silent: a measured temperature still
+                                // wins, and the bias is named in the
+                                // choice's own note, not hidden in it.
+                                if !choice.signals.contains(&"emotion")
+                                    && let Some(lean) = author_grade_lean
+                                {
+                                    choice.look = lean;
+                                    choice.signals.push("authorStyle");
+                                    choice.note = format!(
+                                        "{}; the author's style word leaned the look: {}",
+                                        choice.note, lean
+                                    );
+                                }
                                 let look = look_with_brand(&grade_brand, choice.look);
                                 let (key, base) = grade_param(&look);
                                 let body = base * 0.85;
@@ -15129,8 +15423,29 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     // tiling cuts at, the shot-count cadence the pattern interrupts
     // ride at, and whether the hook owes its own burst whatever the
     // count says - all read once, before the shopping began.
-    let gather_cadence = memory.cadence();
-    let gather_burst_every = memory.burst_every(intent.gain);
+    // The author's style word sets the cut cadence the tiling walks and
+    // the burst cadence the interrupts ride; a styleless run keeps the
+    // craft memory's own words, exactly as before. A memory that scored
+    // rhythm low still tightens the author's cadence by a step - the
+    // journal's finding outranks the package's default, not the author.
+    let gather_cadence = if intent.style != StyleKind::Measured {
+        if memory.rhythm.is_some_and(|rhythm| rhythm < 6.5) {
+            (intent.style.cadence() - 0.4).max(2.0)
+        } else {
+            intent.style.cadence()
+        }
+    } else {
+        memory.cadence()
+    };
+    let gather_burst_every = if intent.style != StyleKind::Measured {
+        if memory.design.is_some_and(|design| design < 6.5) {
+            intent.style.burst_every().saturating_sub(1).max(3)
+        } else {
+            intent.style.burst_every()
+        }
+    } else {
+        memory.burst_every(intent.gain)
+    };
     let gather_hook_hot = memory.hook_hot();
     let gather_brand = brand.clone();
     let gather_provider = source.stock_provider.clone();
@@ -17951,6 +18266,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     // over the memory's own design verdict, clamped so no word doubles
     // a layer or erases one.
     let motion_density = (intent.gain
+        * intent.style.drift_gain()
         * if memory.design.is_some_and(|design| design < 6.5) {
             1.3
         } else {
@@ -19729,7 +20045,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     let sfx_project = project.clone();
     // The accent budget's own dial: the author's creativity word, spent
     // as the multiplier on the runtime-scaled count the stage computed.
-    let sfx_gain = intent.gain;
+    let sfx_gain = intent.gain * intent.style.accent_gain();
     let sfx_emotion = takes.clone();
     /// Where the accent shopping stands: the reply each state reads is its
     /// own, so a stage never has to guess from a reply's shape what it was
@@ -25878,6 +26194,7 @@ mod tests {
             "emphasisWords",    // the profile's `prosody`
             "discourseMarkers", // a lexicon match, rated as the fillers are
             "craftHistory",     // the craft memory's journal, read at plan time
+            "authorStyle",      // the author's own style word, read at plan time
         ];
         // The families the log can actually carry, taken from the program's
         // own source rather than a list that can drift: every name in a

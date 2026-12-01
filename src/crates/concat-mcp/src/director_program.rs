@@ -15711,21 +15711,74 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     .find(|index| !duplicate_of_placed(*index))
                                     .or_else(|| pool.first().copied())
                             };
+                            // The lexical gate's total refusal is not the
+                            // last word when the semantic half measured
+                            // the frames. The gate reads the shelf's
+                            // caption words; the rerank reads what the
+                            // pixels SHOW against the slot's own query -
+                            // and the `.18` acceptance named the
+                            // disagreement: 19 of 37 slots dropped every
+                            // fetched candidate on caption-register
+                            // checks while the frames matched, and the
+                            // spans read black. A candidate the rerank
+                            // scored is the pixel confirmation the gate's
+                            // own note asks for, so it takes the slot the
+                            // gate refused - never one a brand taboo
+                            // named, the one check a rescue cannot
+                            // outrank. A machine without the pair (or a
+                            // candidate it could not read) keeps the
+                            // drop, exactly as before.
+                            let brand_taboo = |index: usize| {
+                                log.last()
+                                    .and_then(|reply| reply["candidates"].as_array())
+                                    .is_some_and(|verdicts| {
+                                        verdicts.iter().any(|verdict| {
+                                            verdict["index"].as_i64() == Some(index as i64)
+                                                && verdict["failedChecks"]
+                                                    .as_array()
+                                                    .is_some_and(|checks| {
+                                                        checks.iter().any(|check| {
+                                                            check.as_str().is_some_and(|check| {
+                                                                check.starts_with("brand:")
+                                                            })
+                                                        })
+                                                    })
+                                        })
+                                    })
+                            };
+                            let rescued: Vec<usize> = visual
+                                .iter()
+                                .copied()
+                                .filter(|index| !brand_taboo(*index))
+                                .filter(|index| semantic_of(*index).is_some())
+                                .collect();
+                            let rescue_pick = if gate_answered && passing.is_empty() {
+                                eligible(&rescued)
+                            } else {
+                                None
+                            };
+                            let rescued_choice = rescue_pick.is_some();
                             let chosen = if gate_answered {
-                                eligible(&passing)
+                                eligible(&passing).or(rescue_pick)
                             } else {
                                 eligible(&visual)
                             };
                             // The approved set the swap walks: the pool the
                             // choice itself was drawn from - the gate's own
                             // order when it answered, the visually-scored
-                            // page when it did not - still carrying the
+                            // page when it did not, the rescued pool when
+                            // the frames took a slot the gate's words
+                            // refused - still carrying the
                             // picture's veto and the visual-score floor
                             // `eligible` itself applies. A later continuity
                             // swap may only spend what these gates already
                             // passed.
                             let approved: Vec<usize> = (if gate_answered {
-                                passing.clone()
+                                if rescued_choice {
+                                    rescued.clone()
+                                } else {
+                                    passing.clone()
+                                }
                             } else {
                                 visual.clone()
                             })
@@ -29973,6 +30026,200 @@ mod tests {
             .expect("the derive owed a call");
         assert_eq!(import.tool, "stock_import");
         assert_eq!(import.arguments["id"], "2499611");
+    }
+
+    /// The semantic half's measured frames rescue a beat the lexical
+    /// gate refused outright. The `.18` acceptance named the seam: 19 of
+    /// 37 slots dropped every fetched candidate because the captions
+    /// carried none of the beat's register words while the frames
+    /// matched the slot's own query, and the spans read black. A
+    /// candidate the rerank scored takes the refused slot - and a brand
+    /// taboo still outranks the rescue: the author's own check is the
+    /// one refusal the frames never buy past.
+    #[test]
+    fn the_semantic_rerank_rescues_the_beat_the_lexical_gate_refused() {
+        use concat_director::ProgramStep;
+
+        let take = "/takes/a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: "/takes/a-enhanced.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+            voice: None,
+            no_export: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(gather) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "gather")
+            .expect("the program has a gather stage")
+        else {
+            panic!("the gather stage is derived");
+        };
+        let view = json!({
+            "project": { "name": "Reel", "width": 1080, "height": 1920 },
+            "timeline": { "clips": [{
+                "id": "voice", "media": "voice-media",
+                "start": 0.0, "duration": 4.0,
+                "sourceStart": 0.0, "speed": 1.0,
+            }]},
+            "media": [{ "id": "voice-media", "path": take }],
+        });
+        let transcript = json!({
+            "segments": [
+                { "start": 0.0, "end": 2.0, "text": "the city skyline at dusk tonight" },
+                { "start": 4.0, "end": 6.0, "text": "the crowds crossing" },
+            ],
+        });
+        let base = |log: Vec<Value>| -> Vec<Value> {
+            let mut log = log;
+            log.insert(0, view.clone());
+            log.insert(1, json!({ "path": take, "output": transcript.to_string() }));
+            log
+        };
+        let search_reply = json!({
+            "provider": "pexels",
+            "license": "Pexels License",
+            "hits": [{
+                "id": "2499611", "provider": "pexels",
+                "url": "https://videos.pexels.com/files/hd.mp4",
+                "license": "Pexels License",
+                "caption": "aerial city skyline at dusk",
+                "width": 1080.0, "height": 1920.0, "seconds": 10.0,
+            }],
+        });
+        let fetch_reply = json!({
+            "id": "2499611", "provider": "pexels",
+            "path": "/cache/stock/pexels/2499611.mp4", "bytes": 8_000_000,
+        });
+        let sheet_reply = json!({
+            "pngPath": "/cache/sense/sheet-1.png",
+            "tiles": [{
+                "index": 0,
+                "localPath": "/cache/stock/pexels/2499611.mp4",
+                "luma": 128.0, "contrast": 40.0, "detail": 4.0,
+                "blackFraction": 0.0, "blownFraction": 0.0, "barRatio": 0.0,
+                "saturation": 0.4, "warmth": 0.2,
+                "hash": "ab12cd34ef56ab12",
+                "cropHint": { "x": 0.0, "y": 0.0 },
+                "reframeHint": { "clipTransform": { "offsetX": 0.0, "offsetY": 0.0 } },
+            }],
+        });
+        let visual_reply = json!({
+            "clips": [{
+                "path": "/cache/stock/pexels/2499611.mp4",
+                "ok": true,
+                "motion": { "mean": 0.03, "peak": 0.09, "peakAt": 1.2, "still": false },
+                "camera": { "kind": "pan", "cameraMoving": true,
+                            "subjectMoving": false, "travel": "left" },
+                "shotScale": { "scale": "wide" },
+                "quality": { "verdict": "pass" },
+                "saliency": { "focus": "center" },
+                "scene": { "cuts": 0 },
+                "visualScore": 74.0,
+            }],
+        });
+        // The rerank answered this time: the frames measured against the
+        // slot's own words, and the only candidate scored.
+        let rerank_reply = json!({ "ok": true, "scores": { "0": 0.31 } });
+        // The gate answered too - and refused the candidate on its
+        // caption words alone, the exact shape the acceptance named.
+        let refused_reply = json!({
+            "ok": true,
+            "order": [],
+            "candidates": [{
+                "index": 0, "id": "2499611",
+                "failed": 2,
+                "failedChecks": [
+                    "emotion: the caption/keywords carry none of this beat's neutral visual register",
+                    "act: no setup shot semantics (establishing, wide, context)",
+                ],
+                "matched": [],
+                "verdict": "reject",
+            }],
+            "recommendation": "every candidate failed 2+ checks: DROP THE BEAT",
+        });
+        let drive_to_gate = |log: &mut Vec<Value>, gather: &mut Derive| {
+            let _ = (gather)(log); // stock_search
+            log.push(search_reply.clone());
+            let _ = (gather)(log); // stock_fetch
+            log.push(fetch_reply.clone());
+            let _ = (gather)(log); // stock_contact_sheet
+            log.push(sheet_reply.clone());
+            let visual = (gather)(log)
+                .expect("the clip's picture is measured")
+                .expect("the derive owed a call");
+            assert_eq!(visual.tool, "sense_visual");
+            assert_eq!(visual.arguments["action"], "measure_clips");
+            log.push(visual_reply.clone());
+            let rerank = (gather)(log)
+                .expect("the candidates' frames are ranked")
+                .expect("the derive owed a call");
+            assert_eq!(rerank.tool, "sense_visual");
+            assert_eq!(rerank.arguments["action"], "rank_frames");
+            log.push(rerank_reply.clone());
+            let gate = (gather)(log)
+                .expect("the gate is asked")
+                .expect("the derive owed a call");
+            assert_eq!(gate.tool, "emotion");
+        };
+
+        // The rescue: the import the gate's words refused, the frames
+        // measured. The beat is placed, not dropped.
+        let mut log = base(vec![]);
+        let step = gather;
+        {
+            let gather = &mut step.next;
+            drive_to_gate(&mut log, gather);
+        }
+        log.push(refused_reply.clone());
+        let import = (step.next)(&log)
+            .expect("the refused beat is rescued by the measured frames")
+            .expect("the derive owed a call");
+        assert_eq!(import.tool, "stock_import");
+        assert_eq!(import.arguments["id"], "2499611");
+
+        // A brand taboo outranks the rescue: the same measured frames,
+        // the same refused order - but the verdict names a taboo, so the
+        // beat is dropped, never padded with what the author forbade.
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(gather) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "gather")
+            .expect("the program has a gather stage")
+        else {
+            panic!("the gather stage is derived");
+        };
+        let mut taboo_reply = refused_reply.clone();
+        taboo_reply["candidates"][0]["failedChecks"] = json!([
+            "emotion: the caption/keywords carry none of this beat's neutral visual register",
+            "act: no setup shot semantics (establishing, wide, context)",
+            "brand: taboo [\"casino\"] in the candidate",
+        ]);
+        let mut log = base(vec![]);
+        let step = gather;
+        {
+            let gather = &mut step.next;
+            drive_to_gate(&mut log, gather);
+        }
+        log.push(taboo_reply);
+        assert!(
+            (step.next)(&log).is_ok_and(|call| call.is_none()),
+            "a brand taboo is the one refusal the rescue never outranks"
+        );
     }
 
     /// A malformed live-stock hit without a provider licence is not

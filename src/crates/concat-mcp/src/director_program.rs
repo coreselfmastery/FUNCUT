@@ -907,6 +907,18 @@ fn cosine(left: &[f64], right: &[f64]) -> f64 {
     dot / (left_sq * right_sq).sqrt()
 }
 
+/// The aspect label's own ratio, w/h: "9:16" is a vertical frame's
+/// 0.5625. The label's own words win over a guessed pair.
+fn aspect_ratio(label: &str) -> f64 {
+    match label.trim() {
+        "9:16" => 9.0 / 16.0,
+        "1:1" => 1.0,
+        "4:5" => 4.0 / 5.0,
+        "16:9" => 16.0 / 9.0,
+        _ => 9.0 / 16.0,
+    }
+}
+
 impl StockCandidate {
     /// The visual score the sheet measured for this candidate, or `None`
     /// when the frame disqualifies itself. The rejects are the sheet's
@@ -917,11 +929,38 @@ impl StockCandidate {
     /// the run already placed (same dHash, different shelf id) is not a
     /// candidate again, so two visually identical clips never cut back
     /// to back.
-    fn visual_score(&self, used_hashes: &[String]) -> Option<f64> {
+    fn visual_score(&self, used_hashes: &[String], frame_aspect: f64) -> Option<f64> {
         let tile = &self.tile;
-        let black = tile["blackFraction"].as_f64().unwrap_or(0.0);
+        let black_raw = tile["blackFraction"].as_f64().unwrap_or(0.0);
         let blown = tile["blownFraction"].as_f64().unwrap_or(0.0);
-        let bars = tile["barRatio"].as_f64().unwrap_or(0.0);
+        let bars_raw = tile["barRatio"].as_f64().unwrap_or(0.0);
+        // The tile's own fit padding is not the clip's defect: a source
+        // whose aspect is not the frame's shows the fit's bars in the
+        // tile - the padding the placement's own `frameClip fill` crops
+        // away before the viewer ever sees it. The .19 fill rides the
+        // fill's own scale, so a landscape stock clip on a vertical run
+        // is EXPECTED to measure bars - refusing it read the padding as
+        // the defect and left the span black, the .18 seam in its
+        // sharpest form. The floors read the CONTENT's own share: the
+        // padding's area is spent before the black floor judges, and
+        // the bar floor rides only a clip whose aspect already matches
+        // the frame (the one case where the bars are the clip's own).
+        let (black, bars) = if self.width > 0.0
+            && self.height > 0.0
+            && frame_aspect > 0.0
+            && (self.width / self.height - frame_aspect).abs() > 0.05
+        {
+            let clip_aspect = self.width / self.height;
+            let share = frame_aspect.min(clip_aspect) / frame_aspect.max(clip_aspect);
+            let content_black = if share > 0.0 {
+                ((black_raw - (1.0 - share)) / share).max(0.0)
+            } else {
+                black_raw
+            };
+            (content_black, 0.0)
+        } else {
+            (black_raw, bars_raw)
+        };
         if black > 0.55 || blown > 0.35 || bars > 0.6 {
             return None;
         }
@@ -14265,7 +14304,19 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 let mut queue: Option<Vec<ToolCall>> = None;
                 move |log| {
                     let queue = queue.get_or_insert_with(|| {
-                        let mut calls: Vec<ToolCall> = understand_source
+                        // The script-only run speaks its own takes: the
+                        // source carried none, and the run's replies
+                        // placed them. An unresolved list iterated empty
+                        // and the whole stage no-op'd - no topics, no
+                        // discourse, no speech acts, no claims, no
+                        // emotion extract, no prosody, no fillers, no
+                        // voice quality, and the intelligence layer's
+                        // transcript read empty - the script path ran
+                        // half-blind since the brief spoke for itself.
+                        // The survey resolved this the right way already;
+                        // this stage now stands on the same legs.
+                        let spoken = run_takes(&understand_source, log);
+                        let mut calls: Vec<ToolCall> = spoken
                             .iter()
                             .map(|take| {
                                 call(
@@ -14274,7 +14325,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 )
                             })
                             .collect();
-                        for take in &understand_source {
+                        for take in spoken.iter() {
                             let lines = spoken_lines(log, &take.take);
                             if lines.is_empty() {
                                 continue;
@@ -15958,8 +16009,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // nothing at all was measured.
                             let mut candidates = std::mem::take(&mut fetched);
                             candidates.sort_by(|left, right| {
-                                let left = left.visual_score(&used_hashes);
-                                let right = right.visual_score(&used_hashes);
+                                let frame_aspect = latest_view(log)
+                                    .map(|view| aspect_ratio(aspect_of(view)))
+                                    .unwrap_or(9.0 / 16.0);
+                                let left = left.visual_score(&used_hashes, frame_aspect);
+                                let right = right.visual_score(&used_hashes, frame_aspect);
                                 match (left, right) {
                                     (Some(left), Some(right)) => right.total_cmp(&left),
                                     (Some(_), None) => std::cmp::Ordering::Less,
@@ -16306,11 +16360,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         .collect()
                                 })
                                 .unwrap_or_default();
+                            let frame_aspect = latest_view(log)
+                                .map(|view| aspect_ratio(aspect_of(view)))
+                                .unwrap_or(9.0 / 16.0);
                             let visual: Vec<usize> = pending_gate
                                 .iter()
                                 .enumerate()
                                 .filter(|(_, candidate)| {
-                                    candidate.visual_score(&used_hashes).is_some()
+                                    candidate.visual_score(&used_hashes, frame_aspect).is_some()
                                 })
                                 .map(|(index, _)| index)
                                 .collect();
@@ -30705,8 +30762,8 @@ mod tests {
             unmeasured,
         ];
         ranked.sort_by(|left, right| {
-            let left = left.visual_score(&[]);
-            let right = right.visual_score(&[]);
+            let left = left.visual_score(&[], 9.0 / 16.0);
+            let right = right.visual_score(&[], 9.0 / 16.0);
             match (left, right) {
                 (Some(left), Some(right)) => right.total_cmp(&left),
                 (Some(_), None) => std::cmp::Ordering::Less,
@@ -30740,9 +30797,11 @@ mod tests {
         });
         let used = vec!["aaaa1111aaaa1111".to_owned()];
         let duplicate_score = duplicate
-            .visual_score(&used)
+            .visual_score(&used, 9.0 / 16.0)
             .expect("a duplicate is still scored");
-        let fresh_score = fresh.visual_score(&used).expect("a fresh frame is scored");
+        let fresh_score = fresh
+            .visual_score(&used, 9.0 / 16.0)
+            .expect("a fresh frame is scored");
         assert!(
             fresh_score > duplicate_score,
             "the visually duplicate frame ranks below the fresh one"

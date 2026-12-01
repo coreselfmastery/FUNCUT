@@ -8343,6 +8343,20 @@ fn vary_segments(segments: &mut [Value], direction: VisualDirection) {
     }
 }
 
+/// The authored brief the intelligence layer must see beside the measured
+/// transcript. A monetized run's explicit choice is authoritative over a
+/// persisted personal-use value, matching the plan builder's own merge.
+fn authored_brief(project: &str, monetized: bool) -> Value {
+    let mut brief = std::fs::read_to_string(std::path::Path::new(project).join("creative-brief.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default();
+    if monetized {
+        brief.insert("monetized".to_owned(), json!(true));
+    }
+    Value::Object(brief)
+}
 /// The arguments the intelligence layer is asked with: the WHOLE measured
 /// context, never a summary. The transcript, every emotion line with its
 /// reading, the subjects the NER timed, the treatments the local detectors
@@ -8350,7 +8364,12 @@ fn vary_segments(segments: &mut [Value], direction: VisualDirection) {
 /// same facts the local plan stands on, so the model's judgment competes
 /// with the heuristics on equal information rather than beating them on
 /// context the run never gave them.
-fn enrich_arguments(log: &[Value], source: &[TakePaths]) -> Value {
+fn enrich_arguments(
+    log: &[Value],
+    source: &[TakePaths],
+    project: &str,
+    monetized: bool,
+) -> Value {
     let lines: Vec<Value> = emotion_lines(log, source)
         .into_iter()
         .map(|line| {
@@ -8402,12 +8421,14 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths]) -> Value {
         .map(|line| line.pace.clone())
         .find(|pace| !pace.is_empty())
         .unwrap_or_default();
+    let brief = authored_brief(project, monetized);
     json!({
         "transcript": transcript.join("\n"),
         "lines": lines,
         "subjects": subjects,
         "treatmentsDetected": treatments_detected,
         "pacing": pacing,
+        "brief": brief,
         "runtime": round3(runtime),
     })
 }
@@ -14402,7 +14423,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 phase = 5;
                                 return Some(call(
                                     "llm_enrich",
-                                    enrich_arguments(log, &plan_source),
+                                    enrich_arguments(log, &plan_source, &plan_project, plan_settings.monetized),
                                 ));
                             }
                         }
@@ -21861,6 +21882,24 @@ mod tests {
     use super::*;
     use concat_director::Derive;
 
+    #[test]
+    fn llm_context_carries_the_authored_brief_and_preserves_the_monetization_gate() {
+        let project = tempfile::tempdir().expect("temporary project");
+        std::fs::write(
+            project.path().join("creative-brief.json"),
+            r#"{"audience":"first-time founders","monetized":false,"avoid":["generic handshake"]}"#,
+        )
+        .expect("write creative brief");
+
+        let path = project.path().to_str().expect("UTF-8 project path");
+        let brief = authored_brief(path, true);
+        assert_eq!(brief["audience"], "first-time founders");
+        assert_eq!(brief["avoid"][0], "generic handshake");
+        assert_eq!(brief["monetized"], true);
+
+        let personal = authored_brief(path, false);
+        assert_eq!(personal["monetized"], false);
+    }
     /// The brand guide is spent only where it can be painted: a real hex
     /// takes the caption accent, a name or a half-written colour does not,
     /// and the base grade replaces the house default while a look the read

@@ -8347,7 +8347,8 @@ fn vary_segments(segments: &mut [Value], direction: VisualDirection) {
 /// transcript. A monetized run's explicit choice is authoritative over a
 /// persisted personal-use value, matching the plan builder's own merge.
 fn authored_brief(project: &str, monetized: bool) -> Value {
-    let mut brief = std::fs::read_to_string(std::path::Path::new(project).join("creative-brief.json"))
+    let mut brief =
+        std::fs::read_to_string(std::path::Path::new(project).join("creative-brief.json"))
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| value.as_object().cloned())
@@ -21887,18 +21888,23 @@ mod tests {
         let project = tempfile::tempdir().expect("temporary project");
         std::fs::write(
             project.path().join("creative-brief.json"),
-            r#"{"audience":"first-time founders","monetized":false,"avoid":["generic handshake"]}"#,
+            r#"{
+                "audience": "first-time founders",
+                "monetized": false,
+                "avoid": ["generic handshake"]
+            }"#,
         )
         .expect("write creative brief");
 
         let path = project.path().to_str().expect("UTF-8 project path");
-        let brief = authored_brief(path, true);
-        assert_eq!(brief["audience"], "first-time founders");
-        assert_eq!(brief["avoid"][0], "generic handshake");
-        assert_eq!(brief["monetized"], true);
+        let context = enrich_arguments(&[], &[], path, true);
+        assert_eq!(context["brief"]["audience"], "first-time founders");
+        assert_eq!(context["brief"]["avoid"][0], "generic handshake");
+        assert_eq!(context["brief"]["monetized"].as_bool(), Some(true));
 
-        let personal = authored_brief(path, false);
-        assert_eq!(personal["monetized"], false);
+        let personal = enrich_arguments(&[], &[], path, false);
+        assert_eq!(personal["brief"]["monetized"].as_bool(), Some(false));
+
     }
     /// The brand guide is spent only where it can be painted: a real hex
     /// takes the caption accent, a name or a half-written colour does not,

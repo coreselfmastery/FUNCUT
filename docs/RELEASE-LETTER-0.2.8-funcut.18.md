@@ -147,6 +147,20 @@ re-fill, render, re-open - proved against a scratch project with its
 media and its export folder skipped. The schema budget re-measured
 under its 282,000 bound with the two new brief fields aboard.
 
+Two more honesty notes this cut carries. The texture layers the
+grade mints (film grain, vignette, bloom haze) now land at the whisper the
+craft asks for rather than the package's default shout: a default-intensity
+grain measured a 103 Mbps master - a file no platform accepts and no small
+disk holds - and the keyed values keep the texture a feel at a fraction of
+the bits (the acceptance master measured 1111 MB against 1352 MB at
+defaults). And the acceptance run this letter's evidence rides is recorded
+with its gates as they fell, in TEST_EVIDENCE.md and KNOWN_ISSUES.md item
+21: eight of twelve gates pass, the craft critic's trend on the same brief
+and box is 2.6 before this cut and 4.7 with it and the semantic half
+installed - climbing, still short of the 7 bar, with the emotion gate's
+caption-register refusals and the pillarboxed placements named as the
+`.19`'s work list.
+
 Target-machine acceptance remains the open work it was: the pack's
 companions and the treatments' cards are proved by the tests and the
 run's own receipts, and a real brief-to-export run on the actual

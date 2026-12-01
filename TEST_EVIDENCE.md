@@ -3,6 +3,49 @@
 Every entry names the commit and the command. CI results are read from the
 GitHub check-runs API for the exact SHA.
 
+## `33a2722ae1` — the `.18` Creative Cut acceptance head (2026-12-01)
+
+- The local gates on the InstaBox box (4 vCPU / 8 GiB, the repo's own
+  `scripts/funcut-env.sh` environment): `cargo fmt --check` clean;
+  `cargo test -j2 --release -p concat-mcp --lib` **308 passed, 0 failed** -
+  the twenty new Creative Cut tests aboard, and the open-shelf fixture's
+  id at the i64 width the wire sends.
+- The MobileCLIP2-S0 pair installed operator-side (the `analysis/rerank.py`
+  contract: `mobileclip2_s0_vision.onnx` and `mobileclip2_s0_text.onnx`
+  plus the CLIP BPE files, in the app data dir's `models/mobileclip2-s0/`),
+  so the semantic half answered for the first time on this box: 36 stock
+  slots measured through the sense doors (541 `sense_visual` calls), 171
+  clips fetched, 37 emotion gates run, the depth, aesthetic and rerank
+  doors all live.
+- The acceptance run (`e2e_creative.py`: a fresh script-only project, the
+  finance brief, five director treatments and a 1:1 companion aboard),
+  2926 s end to end: outcome `completed-with-warnings`, the vertical master
+  rendered and proved (**1111 MB, 108.7 s, 1080x1920 h264+aac**; the
+  grain-whisper fix carried from the parallel line trimmed the 1352 MB
+  default-texture master), the loudness-normalized platform master measured
+  in its place. Eight of twelve gates pass: story, signal-evidence,
+  export-integrity, timeline-integrity, content-completeness, collisions,
+  captions, motion. Four fail honestly: words (verdict=revise, a 417 ms
+  drift and duplicated words on the read-back), audio (-13.5 LUFS,
+  platformTargetMet=false on this take), visual (craft 4.7 under the 7
+  bar), coverage (the spans the emotion gate dropped).
+- The craft critic's trend on the same brief and box: **2.6** before the
+  Creative Cut, **3.1** with it but no semantic half, **4.7** with the
+  MobileCLIP pair installed - climbing, still under the bar, and its own
+  notes name exactly why: the dropped spans read black, and the few placed
+  clips sit pillarboxed on the vertical frame.
+- The companion 1:1: the deliver stage copied the project, set the
+  1080x1080 frame, re-filled its picture clips (`frameClip`, framing
+  `fill`), and started the render - which the 20 GB disk refused (three
+  concurrent ~1.1 GB renders, `No space left`), exactly the
+  skip-with-warning the platform pack's letter promises. The copied
+  project itself renders: driven through `project_open` + `export_start`
+  once the disk was freed, it produced `auto-edit-1x1.mp4`
+  (**633 MB, 108.7 s, 1080x1080 h264+aac**) - the pack's walk proved, one render at a time on a
+  small disk.
+- CI on the merged head `c05e2104` (PR #259): every lane green - read
+  from the check-runs API for the exact SHA.
+
 ## `f8188c0c` — the `.17` review-pass head (2026-11-29)
 
 - **The sandbox lane (InstaBox, 4 vCPU / 8 GiB, Debian 13, the repo's

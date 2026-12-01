@@ -690,7 +690,7 @@ mod tests {
         // and the silence on the same take after it transcribed, and
         // the newest job of any kind is not the words. 268,227 measured
         // with the field's doc at one line; function, not prose.
-// 269,000 -> 270,000 at 109 for the Creative Cut's own contract
+        // 269,000 -> 270,000 at 109 for the Creative Cut's own contract
         // (the server's instructions teach `director.treatments` and
         // `aspects` beside the creative loop), then -> 270,500 as
         // `llm_enrich` rides the surface (109 -> 110) with its eight

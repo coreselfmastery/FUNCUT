@@ -35761,7 +35761,19 @@ mod tests {
                 { "start": 40.0, "end": 43.0, "kind": "map", "query": "harbor aerial" }
             ] }
         }));
-        let specs = motion_specs(&[], &[line], &[], &[], &[], &[], &[], &[], false, &director, 1.0);
+        let specs = motion_specs(
+            &[],
+            &[line],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            false,
+            &director,
+            1.0,
+        );
         assert_eq!(specs.len(), 2, "the named line and the bare span both ship");
         let named = specs
             .iter()

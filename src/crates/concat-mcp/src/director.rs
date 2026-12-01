@@ -136,7 +136,9 @@ impl ToolCaller for BackendToolCaller<'_> {
             cancelled: self.cancelled,
             progress: self.progress,
         };
-        let made = self.toolbox.call(&call.tool, call.arguments.clone(), context);
+        let made = self
+            .toolbox
+            .call(&call.tool, call.arguments.clone(), context);
         // The spine's own evidence tap: FUNCUT_TRACE_REPLIES names a file
         // every call the run makes lands in, one JSON line per call - the
         // tool, its arguments, and the reply exactly as the runner reads

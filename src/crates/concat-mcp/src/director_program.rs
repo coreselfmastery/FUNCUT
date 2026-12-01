@@ -21604,12 +21604,10 @@ mod tests {
         (script_voice.next)(&[timeline.clone(), json!({ "createdId": "hook-media" })])
             .expect("the ScriptVoice derivation did not fail")
             .expect("the voice lane is minted");
-        let place_hook = (script_voice.next)(&[
-            timeline.clone(),
-            json!({ "createdId": "voice-lane" }),
-        ])
-        .expect("the ScriptVoice derivation did not fail")
-        .expect("the hook is placed");
+        let place_hook =
+            (script_voice.next)(&[timeline.clone(), json!({ "createdId": "voice-lane" })])
+                .expect("the ScriptVoice derivation did not fail")
+                .expect("the hook is placed");
         assert_eq!(place_hook.tool, "clip_add");
         assert_eq!(place_hook.arguments["start"], 0.0);
         // The hook's placement reply ends its section, and the reply
@@ -21652,12 +21650,9 @@ mod tests {
         ])
         .expect("the ScriptVoice derivation did not fail")
         .expect("the second WAV is imported");
-        let place_second = (script_voice.next)(&[
-            timeline,
-            json!({ "createdId": "body-media" }),
-        ])
-        .expect("the ScriptVoice derivation did not fail")
-        .expect("the second section is placed");
+        let place_second = (script_voice.next)(&[timeline, json!({ "createdId": "body-media" })])
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the second section is placed");
         assert_eq!(place_second.tool, "clip_add");
         assert_eq!(
             place_second.arguments["start"], 3.57,

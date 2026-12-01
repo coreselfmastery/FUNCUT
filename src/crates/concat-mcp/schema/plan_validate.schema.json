@@ -110,11 +110,10 @@
           "type": "string"
         },
         "creativeBrief": {
-          "description": "Brief: audience, platform, goal, thesis, curiosity gap, payoff, emotional arc, style, tone, brand kit, constraints, avoidances, monetized flag. Missing brief returns blockers. Monetized true arms the licence gates: OpenVid stock and MobyGratis beds are refused.",
+          "description": "Brief: audience, platform, goal, thesis, curiosity gap, payoff, emotional arc, style, tone, brand kit, constraints, avoidances, monetized flag. Missing brief returns blockers. Monetized true arms the licence gates: OpenVid stock and MobyGratis beds are refused. The Creative Cut's own fields ride the same brief: director.treatments (per-sentence visual treatments the motion and gather stages spend) and aspects (companion frames the deliver stage's platform pack ships).",
           "minProperties": 7,
           "properties": {
             "aspects": {
-              "description": "Companion aspect ratios the deliver stage's platform pack ships beside the master, e.g. [\"9:16\", \"1:1\"]. Each becomes its own editable project copy, re-filled to the new frame and rendered beside the master.",
               "items": {
                 "type": "string"
               },
@@ -165,7 +164,6 @@
               "type": "string"
             },
             "director": {
-              "description": "Per-sentence visual treatments an author or an AI agent writes for the fixed spine to spend: {treatments: [{start, end, kind, words?, query?, note?}]}. The kind names one of the engine's card presets (stat, count, chart, map, timeline, scene3d, quote, chapter, chip, sting, cta, question, lower-third, minimal, headline, compare, leaderboard, device, terminal, broll); a broll row's query steers that span's stock search. A treatment outranks the measured reading on its span; a malformed row is dropped, never a failure.",
               "type": "object"
             },
             "emotionalArc": {

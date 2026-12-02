@@ -524,7 +524,6 @@
   "mask.star": "별",
   "mask.thickness": "두께",
   "mask.title": "마스크",
-  "mediaBin.importFailedSome": "{1}개 중 {0}개를 가져올 수 없습니다: {2}",
   "mediaBin.importedFiles": "파일 {0}개를 가져왔습니다",
   "mediaBin.importedOneFile": "파일 1개를 가져왔습니다",
   "mediaPane.addAdjustmentLayer": "조정 레이어 추가",

@@ -523,7 +523,6 @@
   "mask.star": "כוכב",
   "mask.thickness": "עובי",
   "mask.title": "מסכה",
-  "mediaBin.importFailedSome": "ייבוא {0} מתוך {1} נכשל: {2}",
   "mediaBin.importedFiles": "יובאו {0} קבצים",
   "mediaBin.importedOneFile": "יובא קובץ אחד",
   "mediaPane.addAdjustmentLayer": "הוספת שכבת התאמה",

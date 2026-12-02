@@ -523,7 +523,6 @@
   "mask.star": "ستاره",
   "mask.thickness": "ضخامت",
   "mask.title": "ماسک",
-  "mediaBin.importFailedSome": "وارد کردن {0} فایل از {1} ممکن نشد: {2}",
   "mediaBin.importedFiles": "{0} فایل وارد کردن شد",
   "mediaBin.importedOneFile": "1 فایل وارد کردن شد",
   "mediaPane.addAdjustmentLayer": "افزودن لایه تنظیم",

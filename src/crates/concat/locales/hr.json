@@ -523,7 +523,6 @@
   "mask.star": "Zvijezda",
   "mask.thickness": "Debljina",
   "mask.title": "Maska",
-  "mediaBin.importFailedSome": "Nije moguće uvesti {0} od {1}: {2}",
   "mediaBin.importedFiles": "Uvezeno {0} datoteka",
   "mediaBin.importedOneFile": "Uvezena 1 datoteka",
   "mediaPane.addAdjustmentLayer": "Dodaj sloj prilagodbe",

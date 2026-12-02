@@ -524,7 +524,6 @@
   "mask.star": "Ster",
   "mask.thickness": "Dikte",
   "mask.title": "Masker",
-  "mediaBin.importFailedSome": "Kan {0} van {1} niet importeren: {2}",
   "mediaBin.importedFiles": "Bestanden geïmporteerd: {0}",
   "mediaBin.importedOneFile": "1 bestand geïmporteerd",
   "mediaPane.addAdjustmentLayer": "Aanpassingslaag toevoegen",

@@ -524,7 +524,6 @@
   "mask.star": "星形",
   "mask.thickness": "厚度",
   "mask.title": "蒙版",
-  "mediaBin.importFailedSome": "无法导入 {1} 个文件中的 {0} 个：{2}",
   "mediaBin.importedFiles": "已导入 {0} 个文件",
   "mediaBin.importedOneFile": "已导入 1 个文件",
   "mediaPane.addAdjustmentLayer": "添加调节图层",

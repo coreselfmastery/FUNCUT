@@ -524,7 +524,6 @@
   "mask.star": "Yıldız",
   "mask.thickness": "Kalınlık",
   "mask.title": "Maske",
-  "mediaBin.importFailedSome": "{1} dosyadan {0} tanesi içe aktarılamadı: {2}",
   "mediaBin.importedFiles": "{0} dosya içe aktarıldı",
   "mediaBin.importedOneFile": "1 dosya içe aktarıldı",
   "mediaPane.addAdjustmentLayer": "Ayarlama katmanı ekle",

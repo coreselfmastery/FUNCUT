@@ -524,7 +524,6 @@
   "mask.star": "Звезда",
   "mask.thickness": "Толщина",
   "mask.title": "Маска",
-  "mediaBin.importFailedSome": "Не удалось импортировать {0} из {1}: {2}",
   "mediaBin.importedFiles": "Импортировано файлов: {0}",
   "mediaBin.importedOneFile": "Импортирован 1 файл",
   "mediaPane.addAdjustmentLayer": "Добавить корректирующий слой",

@@ -523,7 +523,6 @@
   "mask.star": "Stern",
   "mask.thickness": "Stärke",
   "mask.title": "Maske",
-  "mediaBin.importFailedSome": "{0} von {1} konnten nicht importiert werden: {2}",
   "mediaBin.importedFiles": "{0} Dateien importiert",
   "mediaBin.importedOneFile": "1 Datei importiert",
   "mediaPane.addAdjustmentLayer": "Einstellungsebene hinzufügen",

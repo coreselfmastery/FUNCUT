@@ -523,7 +523,6 @@
   "mask.star": "نجمة",
   "mask.thickness": "السماكة",
   "mask.title": "قناع",
-  "mediaBin.importFailedSome": "تعذّر استيراد {0} من {1}: {2}",
   "mediaBin.importedFiles": "تم استيراد {0} ملفات",
   "mediaBin.importedOneFile": "تم استيراد ملف واحد",
   "mediaPane.addAdjustmentLayer": "إضافة طبقة تعديل",

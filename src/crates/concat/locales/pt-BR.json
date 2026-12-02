@@ -524,7 +524,6 @@
   "mask.star": "Estrela",
   "mask.thickness": "Espessura",
   "mask.title": "Máscara",
-  "mediaBin.importFailedSome": "Não foi possível importar {0} de {1}: {2}",
   "mediaBin.importedFiles": "{0} arquivos importados",
   "mediaBin.importedOneFile": "1 arquivo importado",
   "mediaPane.addAdjustmentLayer": "Adicionar camada de ajuste",

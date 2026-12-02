@@ -523,7 +523,6 @@
   "mask.star": "तारा",
   "mask.thickness": "मोटाई",
   "mask.title": "मास्क",
-  "mediaBin.importFailedSome": "{1} में से {0} इंपोर्ट नहीं हो सकीं: {2}",
   "mediaBin.importedFiles": "{0} फ़ाइलें इंपोर्ट की गईं",
   "mediaBin.importedOneFile": "1 फ़ाइल इंपोर्ट की गई",
   "mediaPane.addAdjustmentLayer": "एडजस्टमेंट लेयर जोड़ें",

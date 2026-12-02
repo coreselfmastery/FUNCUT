@@ -524,7 +524,6 @@
   "mask.star": "Зірка",
   "mask.thickness": "Товщина",
   "mask.title": "Маска",
-  "mediaBin.importFailedSome": "Не вдалося імпортувати {0} із {1}: {2}",
   "mediaBin.importedFiles": "Імпортовано файлів: {0}",
   "mediaBin.importedOneFile": "Імпортовано 1 файл",
   "mediaPane.addAdjustmentLayer": "Додати коригувальний шар",

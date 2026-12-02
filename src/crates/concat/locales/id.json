@@ -524,7 +524,6 @@
   "mask.star": "Bintang",
   "mask.thickness": "Ketebalan",
   "mask.title": "Masker",
-  "mediaBin.importFailedSome": "Tidak dapat mengimpor {0} dari {1}: {2}",
   "mediaBin.importedFiles": "{0} file diimpor",
   "mediaBin.importedOneFile": "1 file diimpor",
   "mediaPane.addAdjustmentLayer": "Tambah lapisan penyesuaian",

@@ -524,7 +524,6 @@
   "mask.star": "星",
   "mask.thickness": "太さ",
   "mask.title": "マスク",
-  "mediaBin.importFailedSome": "{1} 個のうち {0} 個を読み込めませんでした : {2}",
   "mediaBin.importedFiles": "{0} 個のファイルを読み込みました",
   "mediaBin.importedOneFile": "1 個のファイルを読み込みました",
   "mediaPane.addAdjustmentLayer": "調整レイヤーを追加",

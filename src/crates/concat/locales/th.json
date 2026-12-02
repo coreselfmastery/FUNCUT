@@ -524,7 +524,6 @@
   "mask.star": "ดาว",
   "mask.thickness": "ความหนา",
   "mask.title": "มาสก์",
-  "mediaBin.importFailedSome": "นำเข้าไม่ได้ {0} จาก {1} ไฟล์: {2}",
   "mediaBin.importedFiles": "นำเข้า {0} ไฟล์แล้ว",
   "mediaBin.importedOneFile": "นำเข้า 1 ไฟล์แล้ว",
   "mediaPane.addAdjustmentLayer": "เพิ่มเลเยอร์ปรับแต่ง",

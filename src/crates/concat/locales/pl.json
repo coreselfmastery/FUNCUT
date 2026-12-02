@@ -524,7 +524,6 @@
   "mask.star": "Gwiazda",
   "mask.thickness": "Grubość",
   "mask.title": "Maska",
-  "mediaBin.importFailedSome": "Nie udało się zaimportować {0} z {1}: {2}",
   "mediaBin.importedFiles": "Zaimportowane pliki: {0}",
   "mediaBin.importedOneFile": "Zaimportowano 1 plik",
   "mediaPane.addAdjustmentLayer": "Dodaj warstwę korekcyjną",

@@ -2032,13 +2032,12 @@ pub fn line_chart() -> Comp {
 .plot svg {{ width: 100%; height: 100%; }}
 .grid line {{ stroke: rgba(244,241,234,0.08); stroke-width: 1; }}
 .line {{ fill: none; stroke: {INK}; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round;
-  stroke-dasharray: 3200; stroke-dashoffset: 3200;
   animation: draw 1.3s cubic-bezier(0.16,1,0.3,1) 0.35s both; }}
 .dot {{ fill: {ACCENT}; opacity: 0; transform-box: fill-box; transform-origin: center;
   animation: pop 0.5s cubic-bezier(0.16,1,0.3,1) both; }}
 .lab {{ font-family: {MONO}; font-size: 17px; letter-spacing: 0.12em; fill: {MUTED};
   text-anchor: middle; opacity: 0; animation: fade 0.4s ease-out both; }}
-@keyframes draw {{ to {{ stroke-dashoffset: 0 }} }}
+@keyframes draw {{ from {{ clip-path: inset(0 100% 0 0) }} to {{ clip-path: inset(0) }} }}
 @keyframes pop {{ from {{ opacity: 0; transform: scale(0.4) }} to {{ opacity: 1; transform: scale(1) }} }}
 @keyframes fade {{ from {{ opacity: 0 }} to {{ opacity: 1 }} }}
 "#
@@ -2669,10 +2668,10 @@ pub fn social_stat() -> Comp {
 .spark {{ margin-top: auto; margin-bottom: 36px; }}
 .spark svg {{ width: 100%; height: 130px; }}
 .rise {{ stroke: {ACCENT}; stroke-width: 3; fill: none; stroke-linejoin: round; stroke-linecap: round;
-  stroke-dasharray: 700; stroke-dashoffset: 700; animation: draw 1.2s cubic-bezier(0.16,1,0.3,1) 0.5s both; }}
+  animation: draw 1.2s cubic-bezier(0.16,1,0.3,1) 0.5s both; }}
 .delta {{ align-self: flex-start; font-family: {MONO}; font-size: 20px; color: {ACCENT}; }}
 @keyframes rise {{ from {{ opacity: 0; transform: translateY(18px) }} to {{ opacity: 1; transform: translateY(0) }} }}
-@keyframes draw {{ to {{ stroke-dashoffset: 0 }} }}
+@keyframes draw {{ from {{ clip-path: inset(0 100% 0 0) }} to {{ clip-path: inset(0) }} }}
 "#
     );
     let markup = r#"
@@ -3090,7 +3089,6 @@ pub fn pin_route() -> Comp {
 .streets line {{ stroke: rgba(244,241,234,0.07); stroke-width: 1; }}
 .blocks rect {{ fill: rgba(244,241,234,0.045); }}
 .route {{ fill: none; stroke: {ACCENT}; stroke-width: 5; stroke-linecap: round;
-  stroke-dasharray: 2600; stroke-dashoffset: 2600;
   animation: draw 1.6s cubic-bezier(0.16,1,0.3,1) 0.3s both; }}
 .pin {{ opacity: 0; animation: drop 0.55s cubic-bezier(0.34,1.56,0.64,1) both; }}
 .pin circle {{ fill: {ACCENT}; }}
@@ -3100,7 +3098,7 @@ pub fn pin_route() -> Comp {
   color: {INK}; background: rgba(12,13,16,0.92); border: 1px solid rgba(244,241,234,0.18);
   border-radius: 999px; padding: 10px 20px; opacity: 0;
   animation: rise 0.5s cubic-bezier(0.16,1,0.3,1) both; }}
-@keyframes draw {{ to {{ stroke-dashoffset: 0 }} }}
+@keyframes draw {{ from {{ clip-path: inset(0 100% 0 0) }} to {{ clip-path: inset(0) }} }}
 @keyframes drop {{ from {{ opacity: 0; transform: translateY(-22px) scale(0.8) }} to {{ opacity: 1; transform: translateY(0) scale(1) }} }}
 @keyframes rise {{ from {{ opacity: 0; transform: translateY(10px) }} to {{ opacity: 1; transform: translateY(0) }} }}
 "#
@@ -3284,7 +3282,6 @@ pub fn flowchart() -> Comp {
 .sheet {{ position: absolute; left: 160px; top: 150px; width: 1600px; height: 780px; }}
 .sheet svg {{ position: absolute; inset: 0; width: 100%; height: 100%; }}
 .wire {{ fill: none; stroke: rgba(244,241,234,0.28); stroke-width: 2;
-  stroke-dasharray: 700; stroke-dashoffset: 700;
   animation: draw 0.8s cubic-bezier(0.16,1,0.3,1) both; }}
 .wire.gold {{ stroke: {ACCENT}; stroke-width: 3; }}
 .box {{ position: absolute; background: rgba(12,13,16,0.92); border: 1px solid rgba(244,241,234,0.16);
@@ -3294,7 +3291,7 @@ pub fn flowchart() -> Comp {
 .box .what {{ font-family: {DISPLAY}; font-size: 34px; font-weight: 800; color: {INK}; }}
 .box.end {{ border-color: {ACCENT}; }}
 .box.end .what {{ color: {ACCENT}; }}
-@keyframes draw {{ to {{ stroke-dashoffset: 0 }} }}
+@keyframes draw {{ from {{ clip-path: inset(0 50% 0 50%) }} to {{ clip-path: inset(0) }} }}
 @keyframes rise {{ from {{ opacity: 0; transform: translateY(16px) }} to {{ opacity: 1; transform: translateY(0) }} }}
 "#
     );

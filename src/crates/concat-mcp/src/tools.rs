@@ -6131,7 +6131,7 @@ mod tests {
         std::fs::create_dir_all(&project).expect("the project folder");
         let mut backend = Confined {
             roots: vec![dir.path().canonicalize().expect("the real root")],
-        open: true,
+            open: true,
         };
         // The plan the acceptance gate re-reads: the one write this tool
         // exists for, on the director's own surface.
@@ -6195,7 +6195,7 @@ mod tests {
                 }),
                 &mut backend,
             )
-            .unwrap_or_else(|| panic!("{file} was written"));
+            .expect_err(&format!("{file} was written"));
             let said = refused.to_string();
             assert!(
                 said.contains("not one of the files this tool writes"),
@@ -6256,7 +6256,9 @@ mod tests {
         )
         .expect_err("an arbitrary folder is not a writable project");
         assert!(
-            refused.to_string().contains("outside this session's write roots"),
+            refused
+                .to_string()
+                .contains("outside this session's write roots"),
             "{refused}"
         );
         assert!(!project.join("edit-plan.json").exists());
@@ -6283,7 +6285,10 @@ mod tests {
             &mut backend,
         )
         .expect_err("an unopened project is refused");
-        assert!(refused.to_string().contains("project is not open"), "{refused}");
+        assert!(
+            refused.to_string().contains("project is not open"),
+            "{refused}"
+        );
         assert!(!project.join("edit-plan.json").exists());
     }
 
@@ -6302,11 +6307,10 @@ mod tests {
         let sibling = dir.path().join("Other");
         std::fs::create_dir_all(&project).expect("the project folder");
         std::fs::create_dir_all(&sibling).expect("the sibling project");
-        std::os::unix::fs::symlink(&sibling, project.join("director"))
-            .expect("the sibling link");
+        std::os::unix::fs::symlink(&sibling, project.join("director")).expect("the sibling link");
         let mut backend = Confined {
             roots: vec![dir.path().canonicalize().expect("the session root")],
-        open: true,
+            open: true,
         };
         let refused = project_file_write(
             json!({
@@ -6317,10 +6321,7 @@ mod tests {
             &mut backend,
         )
         .expect_err("a sibling project is not the open project");
-        assert!(
-            refused.to_string().contains("symlink"),
-            "{refused}"
-        );
+        assert!(refused.to_string().contains("symlink"), "{refused}");
         assert!(
             !sibling.join("notes.md").exists(),
             "no write landed in the sibling project"
@@ -6337,7 +6338,7 @@ mod tests {
             .expect("the escape hatch");
         let mut backend = Confined {
             roots: vec![dir.path().canonicalize().expect("the real root")],
-        open: true,
+            open: true,
         };
         let refused = project_file_write(
             json!({
@@ -6448,7 +6449,7 @@ mod tests {
                         sample,
                         &mut Confined {
                             roots: vec![dir.path().canonicalize().expect("the real root")],
-                        open: true,
+                            open: true,
                         },
                     )
                     .expect("the sample writes");

@@ -25785,6 +25785,12 @@ mod tests {
                 // The preflight's critic's eye: the plain-warn second
                 // step of the setup, soft where its downloads are hard.
                 "preflight",
+                // The census's own word: the handoff's second step, the
+                // capability ask's answer named under the warn policy so a
+                // machine with every visual door unready says so once,
+                // instead of shipping a blander edit nobody can account
+                // for. A seeing machine never hears a word of it.
+                "handoff-voiceover",
                 "audio-repair",
                 "transcribe",
                 "survey",

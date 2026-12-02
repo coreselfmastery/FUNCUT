@@ -1341,10 +1341,63 @@ def _word_start(word):
         return None
 
 
+# Whisper's greedy read can loop on music and silence - the same word or
+# short phrase repeated until the window ends - and the .18 acceptance
+# counted 31 duplicated words on the read-back, failing the words gate for
+# words the render never placed. A loop is the transcriber's, not the
+# render's: an edit never places the same phrase three times in a row,
+# while a clip-boundary seam can duplicate a word once. The verify
+# collapses a run of the same word or phrase (up to four words) repeated
+# three or more times in a row to the one turn the read needed, on BOTH
+# sides of the comparison, and counts the repeats apart - so the gate
+# judges the render on what the render can owe.
+_LOOP_MIN_REPEATS = 3
+_LOOP_MAX_GRAM = 4
+
+
+def _collapse_loops(words, key):
+    """Collapse transcription loops to one turn of the phrase: a word or
+    short phrase repeated `_LOOP_MIN_REPEATS` or more times in a row is one
+    turn, and the repeats come back apart as the transcriber's own, so the
+    caller can name them without calling them the render's extras."""
+    kept = []
+    looped = 0
+    i = 0
+    while i < len(words):
+        fired = False
+        for n in range(1, _LOOP_MAX_GRAM + 1):
+            if i + _LOOP_MIN_REPEATS * n > len(words):
+                break
+            block = [key(w) for w in words[i:i + n]]
+            if not all(block):
+                # A word with no text is no loop's anchor.
+                continue
+            repeats = 1
+            while (i + (repeats + 1) * n <= len(words)
+                   and [key(w) for w in
+                        words[i + repeats * n:i + (repeats + 1) * n]] == block):
+                repeats += 1
+            if repeats >= _LOOP_MIN_REPEATS:
+                # One turn kept - the word the edit may have placed once -
+                # the rest is the loop the transcriber made.
+                kept.extend(words[i:i + n])
+                looped += (repeats - 1) * n
+                i += repeats * n
+                fired = True
+                break
+        if not fired:
+            kept.append(words[i])
+            i += 1
+    return kept, looped
+
+
 def verify(spec):
     """Align the expected words (the plan's, from the pre-edit transcript)
     against the exported file's re-transcribed words: what a render loses,
-    duplicates or shifts is a defect the eye cannot see."""
+    duplicates or shifts is a defect the eye cannot see. The transcriber's
+    own loops are collapsed out of both reads first - a phrase repeated
+    three-plus times in a row is one turn of it - so only the render's
+    duplicates count as the render's."""
     expected = _word_stream(spec.get("expected"))
     actual = _word_stream(spec.get("actual"))
     if not expected or not actual:
@@ -1361,6 +1414,13 @@ def verify(spec):
     def key(word):
         # None-safe: the lookahead below hands it the word past the end.
         return _normalise(str(word.get("text", ""))) if isinstance(word, dict) else ""
+
+    # The transcriber's own loops, collapsed out of both reads before the
+    # comparison: the repeats are counted apart, so the gate's extras are
+    # the render's duplicates (the seam's), never the whisper's loops.
+    expected, looped_expected = _collapse_loops(expected, key)
+    actual, looped_actual = _collapse_loops(actual, key)
+    looped_words = looped_expected + looped_actual
 
     # A greedy in-order alignment with a bounded lookahead: transcripts are
     # near-sorted, and an editing defect is a run of missing/duplicated
@@ -1447,6 +1507,7 @@ def verify(spec):
         "matched": len(matched),
         "missing": len(missing),
         "extra": len(extra),
+        "loopedWords": looped_words,
         "maxDriftMs": round(max_drift * 1000, 1),
         "meanDriftMs": round(mean_drift * 1000, 1),
         "toleranceMs": round(tolerance * 1000, 1),
@@ -1726,6 +1787,34 @@ def selftest():
     seam = verify({"expected": late, "actual": seam_drift})
     assert seam["verdict"] == "revise" and seam["driftBeyondBandMs"] >= 50.0, seam
     out["verify-band"] = "ok"
+
+    # The transcriber's own loops are not the render's extras: a phrase
+    # repeated three-plus times in a row collapses to the one turn the
+    # read needed, on both sides, and the repeats are counted apart - the
+    # .18 acceptance's 31 "duplicated words" were loops the gate called
+    # the render's.
+    stutter = (words("the ocean keeps".split(), 0.0)
+               + words("the salt the salt the salt".split(), 0.3)
+               + words("when the water leaves".split(), 0.7))
+    loop_case = verify({"expected": expected, "actual": stutter})
+    assert loop_case["verdict"] == "pass", loop_case
+    assert loop_case["extra"] == 0 and loop_case["loopedWords"] == 4, loop_case
+    # A loop the edit never placed at all still collapses to one word,
+    # which the extras bar (5%, one word on this stream) forgives.
+    invented = expected + words("thank thank thank thank".split(), 5.0)
+    invented_case = verify({"expected": expected, "actual": invented})
+    assert invented_case["verdict"] == "pass", invented_case
+    assert invented_case["loopedWords"] == 3 and invented_case["extra"] == 1, invented_case
+    # A seam that duplicates a phrase ONCE is a real render defect: no
+    # collapse, the extras count, the verdict says revise.
+    duplicated = (words("the ocean keeps".split(), 0.0)
+                  + words("the salt the salt".split(), 0.3)
+                  + words("when the water leaves".split(), 0.6))
+    seam_case = verify({"expected": expected, "actual": duplicated})
+    assert seam_case["verdict"] == "revise", seam_case
+    assert seam_case["loopedWords"] == 0, seam_case
+    assert any("duplicated" in p for p in seam_case["problems"]), seam_case["problems"]
+    out["verify-loops"] = "ok"
 
     # The model+lexicon merge is pure arithmetic and must stay honest about
     # weights: the model is the read, the lexicon the marginal signal.

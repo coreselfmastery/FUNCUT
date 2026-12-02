@@ -2040,6 +2040,73 @@ mod tests {
         );
     }
 
+    /// A slow clip eats more source a timeline second than it shows, so
+    /// the ceiling on its in-point is the source the clip consumes: five
+    /// timeline seconds at twice the rate are the whole file, and no
+    /// in-point past zero can keep the last frame on the timeline the last
+    /// frame the file has.
+    #[test]
+    fn a_slow_clips_in_point_cannot_run_off_the_end_of_the_file() {
+        let (mut editor, _, first) = fixture();
+        editor
+            .apply(Command::SetClipSpeed {
+                clip_id: first.clone(),
+                ripple: false,
+                speed: 2.0,
+            })
+            .expect("slows to 5 s of timeline");
+        editor
+            .apply(Command::SetClipSource {
+                clip_id: first.clone(),
+                source_start: 4.0,
+            })
+            .expect("re-points");
+        let clip = editor
+            .project()
+            .active()
+            .clip(&first)
+            .expect("kept")
+            .clone();
+        assert_eq!(
+            clip.source_start, 0.0,
+            "5 s at twice the rate is the whole file: nothing to start later at"
+        );
+    }
+
+    /// A fast clip eats less source than its timeline span shows, so the
+    /// ceiling is the source it consumes there too: an in-point the plain
+    /// span would refuse is still inside the file the clip plays.
+    #[test]
+    fn a_fast_clips_in_point_may_sit_in_the_tail_the_plain_span_refused() {
+        let (mut editor, _, first) = fixture();
+        editor
+            .apply(Command::SetClipSpeed {
+                clip_id: first.clone(),
+                ripple: false,
+                speed: 0.5,
+            })
+            .expect("doubles to 20 s of timeline");
+        editor
+            .apply(trim(&first, TrimEdge::End, -16.0, false))
+            .expect("shortens to 4 s");
+        editor
+            .apply(Command::SetClipSource {
+                clip_id: first.clone(),
+                source_start: 7.5,
+            })
+            .expect("re-points");
+        let clip = editor
+            .project()
+            .active()
+            .clip(&first)
+            .expect("kept")
+            .clone();
+        assert_eq!(
+            clip.source_start, 7.5,
+            "4 s at half the rate eats 2 s of file: 7.5 leaves half a second to spare"
+        );
+    }
+
     #[test]
     fn a_trim_clip_document_without_the_ripple_field_still_parses_as_a_plain_trim() {
         let command: Command = serde_json::from_value(json!({

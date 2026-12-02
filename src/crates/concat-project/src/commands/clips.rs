@@ -55,10 +55,14 @@ pub(super) fn apply(
                 .active()
                 .clip(&clip_id)
                 .map(|clip| clip.media_id.clone());
-            let duration = project
+            // How much source the clip consumes: its timeline span at its
+            // rate, which a curve's clip carries as its mean - the window
+            // `split_source` cuts and `SetClipSpeed` holds constant, not
+            // the timeline span alone.
+            let span = project
                 .active()
                 .clip(&clip_id)
-                .map(|clip| clip.duration)
+                .map(|clip| clip.duration * clip.speed)
                 .unwrap_or(0.0);
             let source_length = media_id
                 .as_deref()
@@ -67,7 +71,7 @@ pub(super) fn apply(
                 .unwrap_or(0.0);
             // The in-point may not push the clip past the media's end:
             // the last frame on the timeline is the last frame the file has.
-            let limit = (source_length - duration).max(0.0);
+            let limit = (source_length - span).max(0.0);
             let timeline = project.active_mut();
             let Some(clip) = timeline.clip_mut(&clip_id) else {
                 return Ok(Outcome::default());

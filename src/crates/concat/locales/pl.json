@@ -576,6 +576,7 @@
   "meters.peak": "Szczyt: najgłośniejszy poziom z ostatniej chwili, w dB poniżej pełnej skali.",
   "modal.copied": "Skopiowano",
   "monitor.previewFailed": "Podgląd nie powiódł się: {0}",
+  "monitor.softwarePreview": "Podgląd jest rysowany programowo, a nie na GPU, więc jakość podglądu została obniżona, aby zachować płynność.",
   "motion.add": "Dodaj",
   "motion.empty": "W tym projekcie nie ma jeszcze kompozycji motion. Reżyser ze strony Forge i narzędzia motion zapisują je w trakcie pracy.",
   "motion.motion": "Motion",

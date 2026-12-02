@@ -575,6 +575,7 @@
   "meters.peak": "Pico: lo más alto que llegó el último momento, en dB por debajo de la escala completa.",
   "modal.copied": "Copiado",
   "monitor.previewFailed": "La vista previa falló: {0}",
+  "monitor.softwarePreview": "La vista previa se dibuja por software en lugar de en la GPU, así que se baja la calidad de la vista previa para mantenerla fluida.",
   "motion.add": "Añadir",
   "motion.empty": "Aún no hay composiciones de movimiento en este proyecto. El director de la página Forge y las herramientas de motion las escriben mientras trabajan.",
   "motion.motion": "Motion",

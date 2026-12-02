@@ -576,6 +576,7 @@
   "meters.peak": "ピーク：直前の最大レベル。フルスケールからの dB。",
   "modal.copied": "コピーしました",
   "monitor.previewFailed": "プレビューに失敗しました : {0}",
+  "monitor.softwarePreview": "プレビューは GPU ではなくソフトウェアで描画されているため、滑らかに保つためにプレビュー品質を下げています。",
   "motion.add": "追加",
   "motion.empty": "このプロジェクトにはまだモーションコンポがありません。Forge ページのディレクターとモーションツールが作業しながら書き出します。",
   "motion.motion": "モーション",

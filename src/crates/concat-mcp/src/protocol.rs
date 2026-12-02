@@ -15,11 +15,15 @@
 //! kept per connection either way - the protocol version of a legacy
 //! client is only remembered to answer `initialize` - so the two can mix.
 //!
-//! Requests run one at a time, in order, on the caller's thread; a reader
-//! thread takes lines in meanwhile, so `ping` is answered and
-//! `notifications/cancelled` is heard while a long call - `export_wait` -
-//! is in progress. A cancelled call sends nothing more, as the protocol
-//! requires.
+//! Tool calls run one at a time, in order, on an answering thread that
+//! owns the backend; a reader thread takes lines in meanwhile, so `ping`
+//! is answered and `notifications/cancelled` is heard while a long call
+//! - `export_wait` - is in progress. A cancelled call sends nothing more,
+//! as the protocol requires. The requests that need no backend are
+//! answered on the serving thread at once, and a call that outlives its
+//! tool's own limit is answered for at that limit: the serving thread
+//! never stands inside a call, so one stuck tool cannot hold every
+//! queued request behind it.
 
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
@@ -432,6 +436,19 @@ impl Serving {
     }
 }
 
+/// A `tools/call` handed from the serving thread to the answering
+/// thread: the request's id and params, the cancel flag the client's
+/// notifications set, and the one-use channel the answer travels back
+/// on. A fresh channel per call is what keeps a late answer - a stuck
+/// tool that finally gives up after its deadline was answered for - from
+/// ever being read as the next call's.
+struct BackendCall {
+    id: Value,
+    params: Value,
+    cancelled: Arc<AtomicBool>,
+    reply: mpsc::Sender<Value>,
+}
+
 /// Serves MCP on `input` and `output` until `input` ends, with `backend`
 /// behind every tool. Returns once the last request has been answered and
 /// the backend has finished.
@@ -448,7 +465,7 @@ pub fn serve(
 pub fn serve_with(
     input: impl BufRead + Send + 'static,
     output: impl Write + Send + 'static,
-    mut backend: Box<dyn Backend>,
+    backend: Box<dyn Backend>,
     serving: Serving,
 ) {
     let output = Output(Arc::new(Mutex::new(Box::new(output))));
@@ -465,17 +482,52 @@ pub fn serve_with(
         eprintln!("concat mcp: could not start the reader");
         return;
     }
-    let toolbox = Toolbox::new();
+    // The answering thread: it owns the backend, so the calls that need
+    // it run one at a time, in order, on one thread - the order the client
+    // sent them - while the serving thread below never stands inside a
+    // call. A call that outlives its own limit is answered for at the
+    // deadline BY the serving thread, which then serves the next request
+    // at once: one stuck tool can no longer hold every queued request
+    // behind it, because the thread serving the queue is never the
+    // thread running the tool.
+    let toolbox = Arc::new(Toolbox::new());
+    let (calls, call_queue) = mpsc::channel::<BackendCall>();
+    let answerer = {
+        let toolbox = Arc::clone(&toolbox);
+        let output = output.clone();
+        let cancels = Arc::clone(&cancels);
+        let serving = serving.clone();
+        std::thread::Builder::new()
+            .name("concat mcp answer".to_owned())
+            .spawn(move || {
+                let mut backend = backend;
+                let mut server = Server {
+                    toolbox,
+                    output,
+                    cancels,
+                    serving,
+                };
+                for call in call_queue {
+                    server.answer_backend(call, backend.as_mut());
+                }
+                // The session is over: stop what is running, and wait
+                // for it - the plain `serve` contract, kept.
+                backend.finish();
+            })
+    };
     let mut server = Server {
         toolbox,
-        output: output.clone(),
+        output,
         cancels,
         serving,
     };
     for incoming in queue {
-        server.handle(incoming, backend.as_mut());
+        server.handle(incoming, &calls);
     }
-    backend.finish();
+    // The queue is drained: let the answering thread see it, so it can
+    // finish the backend, and wait for both of them to end.
+    drop(calls);
+    let _ = answerer.join();
 }
 
 /// Reads lines until the input ends: answers what needs no backend at
@@ -673,32 +725,103 @@ fn modern_version(params: &Value) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
+/// The version gate every request walks before anything else: a modern
+/// request names its protocol version in `_meta`, a version this server
+/// does not speak is refused with the names of the ones it does, and a
+/// modern request must carry its client capabilities.
+fn modern_gate(id: &Value, params: &Value) -> Option<Value> {
+    let version = modern_version(params)?;
+    if !supported().contains(&version) {
+        return Some(failure(
+            id.clone(),
+            code::UNSUPPORTED_VERSION,
+            "Unsupported protocol version",
+            Some(json!({ "supported": supported(), "requested": version })),
+        ));
+    }
+    if version == MODERN
+        && params
+            .pointer(&format!("/_meta/{}", META_CAPABILITIES.replace('/', "~1")))
+            .is_none()
+    {
+        return Some(failure(
+            id.clone(),
+            code::INVALID_PARAMS,
+            &format!("a {MODERN} request carries {META_CAPABILITIES} in _meta"),
+            None,
+        ));
+    }
+    None
+}
+
 struct Server {
-    toolbox: Toolbox,
+    toolbox: Arc<Toolbox>,
     output: Output,
     cancels: Arc<Mutex<Cancels>>,
     serving: Serving,
 }
 
 impl Server {
-    fn handle(&mut self, incoming: Incoming, backend: &mut dyn Backend) {
+    /// One queued request. The ones that need no backend are answered
+    /// here, at once; a `tools/call` is handed to the answering thread,
+    /// and this thread waits for its answer no longer than the tool's
+    /// own limit - so the queue is never held behind one stuck call.
+    /// A client cancellation of a request not yet begun is checked here,
+    /// between every pair of queued requests, so it is honoured even
+    /// while the answering thread is busy.
+    fn handle(&mut self, incoming: Incoming, calls: &mpsc::Sender<BackendCall>) {
         let Incoming { id, method, params } = incoming;
         let key = id.to_string();
         let flag = Arc::new(AtomicBool::new(false));
         if let Ok(mut cancels) = self.cancels.lock() {
             if cancels.early.remove(&key) {
+                // A client cancellation of a request not yet begun: the
+                // request is never answered, as the protocol requires.
                 return;
             }
-            cancels.running = Some((key, Arc::clone(&flag)));
+            cancels.running = Some((key.clone(), Arc::clone(&flag)));
         }
-        // The per-tool deadline: a call that outlives its tool's own
-        // limit is answered for at the deadline - the reply names the
-        // limit, the cancel flag every patient tool already polls is
-        // set, and the work stops where it can. The answer runs on the
-        // calling thread as it always did; a watcher races it against
-        // the deadline and is the one voice that decides the reply. A
-        // test scales the table down through CONCAT_MCP_TIMEOUT_SCALE
-        // (a fraction of a second per second); production never sets it.
+        let (reply, sent) = match self.answer_here(&id, &method, &params) {
+            Some(reply) => {
+                // Answered here, at once: the running entry this handle
+                // set is this handle's to clear. A forwarded call's entry
+                // stays standing past its deadline - so a late
+                // cancellation can still set the stuck tool's own flag -
+                // and is cleared by the answering thread when the call
+                // truly ends.
+                if let Ok(mut cancels) = self.cancels.lock() {
+                    cancels.running = None;
+                }
+                (reply, false)
+            }
+            None => self.answer_within_limit(&id, &params, &flag, calls),
+        };
+        // A client cancellation drops the reply, as the protocol
+        // requires; a bounded deadline answer was already sent when it
+        // was made.
+        if !sent && !flag.load(Ordering::Relaxed) {
+            self.output.send(&reply);
+        }
+    }
+
+    /// A `tools/call`, handed to the answering thread and waited for no
+    /// longer than the tool's own limit - the per-tool deadline: a call
+    /// that outlives it is answered for at the deadline, with the limit
+    /// in the message, and the cancel flag every patient tool already
+    /// polls is set, so the work itself stops where it can. The serving
+    /// thread then moves on to the next request rather than standing
+    /// inside the call: the late answer, when a stuck tool finally gives
+    /// up, is dropped on the floor - the agent has been told, and no
+    /// other request waited. A test scales the table down through
+    /// CONCAT_MCP_TIMEOUT_SCALE (a fraction of a second per second);
+    /// production never sets it.
+    fn answer_within_limit(
+        &mut self,
+        id: &Value,
+        params: &Value,
+        flag: &Arc<AtomicBool>,
+        calls: &mpsc::Sender<BackendCall>,
+    ) -> (Value, bool) {
         let tool = params.get("name").and_then(Value::as_str);
         let limit = tool
             .and_then(|name| self.toolbox.find(name).map(|(tool, _)| tool.timeout_secs()))
@@ -706,81 +829,93 @@ impl Server {
         let scale = self.serving.timeout_scale.unwrap_or(1.0);
         let deadline = Duration::from_millis((limit as f64 * scale * 1000.0) as u64);
         let (reply_tx, reply_rx) = mpsc::channel::<Value>();
-        let output = self.output.clone();
-        let watcher = {
-            let flag = Arc::clone(&flag);
-            let id = id.clone();
-            let tool = tool.map(str::to_owned);
-            std::thread::spawn(move || match reply_rx.recv_timeout(deadline) {
-                Ok(reply) => (reply, false),
-                Err(_) => {
-                    // The tool did not answer in time: cancel it - the
-                    // patient tools poll this flag and stop - and answer
-                    // for it NOW, at the deadline, named and bounded.
-                    // The late answer, when the call finally gives up,
-                    // is dropped on the floor: the agent has been told.
-                    flag.store(true, Ordering::Relaxed);
-                    let reply = failure(
-                        id,
-                        code::INTERNAL,
-                        &format!(
-                            "the {} tool did not answer within its {limit} s limit and was \
-                             cancelled",
-                            tool.as_deref().unwrap_or("unknown")
-                        ),
-                        None,
-                    );
-                    output.send(&reply);
-                    (Value::Null, true)
-                }
-            })
+        let call = BackendCall {
+            id: id.clone(),
+            params: params.clone(),
+            cancelled: Arc::clone(flag),
+            reply: reply_tx,
         };
-        let reply = self.answer(&id, &method, &params, backend, &flag);
-        // The watcher is the one voice: it either took this reply or had
-        // already answered for the call at the deadline.
-        let _ = reply_tx.send(reply);
-        let (reply, timed_out) = watcher.join().unwrap_or((Value::Null, true));
-        if let Ok(mut cancels) = self.cancels.lock() {
-            cancels.running = None;
+        let stuck = failure(
+            id.clone(),
+            code::INTERNAL,
+            &format!(
+                "the {} tool did not answer within its {limit} s limit and was cancelled",
+                tool.unwrap_or("unknown")
+            ),
+            None,
+        );
+        if calls.send(call).is_err() {
+            return (
+                failure(
+                    id.clone(),
+                    code::INTERNAL,
+                    "the answering thread has ended",
+                    None,
+                ),
+                false,
+            );
         }
-        // A client cancellation drops the reply, as the protocol
-        // requires; a timeout has already had its own.
-        if !timed_out && !flag.load(Ordering::Relaxed) {
-            self.output.send(&reply);
+        match reply_rx.recv_timeout(deadline) {
+            Ok(reply) => (reply, false),
+            Err(mpsc::RecvTimeoutError::Disconnected) => (
+                failure(
+                    id.clone(),
+                    code::INTERNAL,
+                    "the answering thread has ended",
+                    None,
+                ),
+                false,
+            ),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                // The tool did not answer in time: cancel it - the
+                // patient tools poll this flag and stop - and answer for
+                // it NOW, at the deadline, named and bounded.
+                flag.store(true, Ordering::Relaxed);
+                self.output.send(&stuck);
+                (stuck, true)
+            }
         }
     }
 
-    fn answer(
-        &mut self,
-        id: &Value,
-        method: &str,
-        params: &Value,
-        backend: &mut dyn Backend,
-        cancelled: &AtomicBool,
-    ) -> Value {
-        // A modern request is checked before anything else: its version,
-        // then the metadata every modern request must carry.
-        if let Some(version) = modern_version(params) {
-            if !supported().contains(&version) {
-                return failure(
-                    id.clone(),
-                    code::UNSUPPORTED_VERSION,
-                    "Unsupported protocol version",
-                    Some(json!({ "supported": supported(), "requested": version })),
-                );
-            }
-            if version == MODERN
-                && params
-                    .pointer(&format!("/_meta/{}", META_CAPABILITIES.replace('/', "~1")))
-                    .is_none()
-            {
-                return failure(
-                    id.clone(),
-                    code::INVALID_PARAMS,
-                    &format!("a {MODERN} request carries {META_CAPABILITIES} in _meta"),
-                    None,
-                );
-            }
+    /// One `tools/call` answered with the backend: the answering
+    /// thread's half of the work. The reply travels back on the channel
+    /// the serving thread waits on - which has either taken it within
+    /// the tool's own limit or already answered for the call at that
+    /// limit, in which case this send lands on a dropped receiver and
+    /// the late answer is discarded: the agent has been told, and the
+    /// queue has moved on.
+    fn answer_backend(&mut self, call: BackendCall, backend: &mut dyn Backend) {
+        let BackendCall {
+            id,
+            params,
+            cancelled,
+            reply,
+        } = call;
+        let answered = match modern_gate(&id, &params) {
+            Some(refused) => refused,
+            None => self.call(&id, &params, backend, &cancelled),
+        };
+        let _ = reply.send(answered);
+        // The call is over, however it ended: its entry in the running
+        // set goes only when the key is still this call's - a later
+        // request's entry must survive the stuck call behind it.
+        let key = id.to_string();
+        if let Ok(mut cancels) = self.cancels.lock()
+            && matches!(&cancels.running, Some((running, _)) if *running == key)
+        {
+            cancels.running = None;
+        }
+    }
+
+    /// The requests that need no backend - `initialize`,
+    /// `server/discover`, `tools/list`, and the method-not-found
+    /// refusal - answered on the serving thread, at once: none of them
+    /// has any business waiting behind a tool call. `None` when the
+    /// request is a `tools/call`, the answering thread's business with
+    /// the backend.
+    fn answer_here(&mut self, id: &Value, method: &str, params: &Value) -> Option<Value> {
+        if let Some(refused) = modern_gate(id, params) {
+            return Some(refused);
         }
         match method {
             "initialize" => {
@@ -796,7 +931,7 @@ impl Server {
                     .find(|known| **known == asked)
                     .copied()
                     .unwrap_or(LEGACY[0]);
-                success(
+                Some(success(
                     id,
                     json!({
                         "protocolVersion": version,
@@ -805,7 +940,7 @@ impl Server {
                         "instructions": INSTRUCTIONS,
                     }),
                     params,
-                )
+                ))
             }
             "server/discover" => {
                 let mut result = json!({
@@ -818,7 +953,7 @@ impl Server {
                 result["_meta"] = Value::Object(meta);
                 let mut reply = success(id, result, params);
                 reply["result"]["resultType"] = json!("complete");
-                cacheable(reply)
+                Some(cacheable(reply))
             }
             "tools/list" => {
                 // The list is the surface: what an operator allowed is
@@ -837,15 +972,17 @@ impl Server {
                         })
                     })
                     .collect();
-                cacheable(success(id, json!({ "tools": tools }), params))
+                Some(cacheable(success(id, json!({ "tools": tools }), params)))
             }
-            "tools/call" => self.call(id, params, backend, cancelled),
-            _ => failure(
+            // A tool call needs the backend: the answering thread's
+            // half, handed over by `handle`.
+            "tools/call" => None,
+            other => Some(failure(
                 id.clone(),
                 code::METHOD_NOT_FOUND,
-                &format!("Method not found: {method}"),
+                &format!("Method not found: {other}"),
                 None,
-            ),
+            )),
         }
     }
 
@@ -1443,6 +1580,75 @@ mod tests {
             message.contains("timeline_read") && message.contains("limit"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn a_stuck_call_does_not_block_the_requests_behind_it() {
+        // The head-of-line rule: a tool call that outlives its own limit is
+        // answered for at the deadline, and the requests queued BEHIND it
+        // are served at once - the serving thread never stands inside a
+        // call. The hang is the same shape the deadline test uses; the
+        // proof is the second reply's arrival while the first call still
+        // hangs: with the old design, `tools/list` waited inside
+        // `answer()` behind the hung call and nothing arrived until the
+        // hang gave up.
+        struct Hangs;
+
+        impl Backend for Hangs {
+            fn call(&mut self, _request: Request) -> Result<Value, ApiError> {
+                // Two seconds is thirty times the scaled deadline, and the
+                // one-second window the test waits is half the hang: a
+                // reply within the window can only have been served past
+                // the stuck call, not after it.
+                std::thread::sleep(Duration::from_secs(2));
+                Ok(json!({}))
+            }
+
+            fn describe(&self) -> Value {
+                json!({ "mode": "hangs" })
+            }
+        }
+
+        let written = Shared::default();
+        let watched = written.clone();
+        let mut input = call("timeline_read", json!({ "path": "/tmp/p" })).into_bytes();
+        input.extend_from_slice(br#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#);
+        input.push(b'\n');
+        let serving = std::thread::spawn(move || {
+            serve_with(
+                Cursor::new(input),
+                watched,
+                Box::new(Hangs),
+                Serving {
+                    timeout_scale: Some(0.001),
+                    ..Serving::default()
+                },
+            );
+        });
+        // Both replies - the deadline's bounded failure for the hung
+        // call, and `tools/list` - must land within a window half the
+        // hang's length: the queue moved past the stuck call.
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        let lines = loop {
+            let bytes = written.0.lock().expect("lock").clone();
+            let count = String::from_utf8(bytes)
+                .expect("UTF-8")
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .count();
+            if count >= 2 {
+                break 2;
+            }
+            if std::time::Instant::now() > deadline {
+                break count;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        };
+        assert!(
+            lines >= 2,
+            "the queued tools/list was never answered while the hung call's 2 s window was open"
+        );
+        let _ = serving.join();
     }
 
     #[test]

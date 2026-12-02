@@ -2417,12 +2417,61 @@ def _bgm_decision(rust, speech_ratio, duration=None):
 # ---------------------------------------------------------------------------
 
 
+def _absent_profile(spec):
+    """The honest absent reading for a spec with no usable lines (A3-1,
+    FUNCUT audit #3).
+
+    This call used to be the sidecar's one refusal - ``no lines: pass
+    transcript ...`` - and the only hard fail the spine's VoiceSignals
+    step could hit: a whisper run that completes with zero usable
+    segments (a silent, music-only or fully hallucinated take) passed the
+    Transcribe gate, then killed the whole run here after the preflight,
+    repair and transcription minutes were already spent. The answer is
+    the pattern the Rust ears already model (``ProsodyOut::absent``): a
+    structured profile with ``status: "absent"`` and a reason row the
+    spine gates on - never a refused call.
+    """
+    audio = spec.get("audio") or spec.get("path")
+    asked = (spec.get("transcript") is not None
+             or isinstance(spec.get("lines"), list)
+             or str(spec.get("script") or "").strip())
+    detail = ("the transcript carried zero usable segments: a silent, "
+              "music-only or fully hallucinated take" if asked else
+              "no transcript, lines or script in the spec: pass transcript "
+              "(a transcribe job's output), lines [{text, start, end}], or "
+              "script (raw text)")
+    return {
+        "ok": True,
+        "schema": SCHEMA,
+        "status": "absent",
+        # The reason row: the machine-readable why, so a gate can name
+        # the cause (a take that transcribed to nothing) without parsing
+        # prose or killing the run on it.
+        "reason": {
+            "cause": "no usable lines to read",
+            "detail": detail,
+        },
+        "audio": {"path": audio, "durationSec": None},
+        "lines": [],
+        "pauses": [],
+        "motifs": [],
+        "entities": [],
+        "entitiesAvailable": False,
+        "speaker": None,
+        "wholeTake": None,
+        "sources": {},
+        "notes": [detail],
+    }
+
+
 def extract(spec):
     lines = _collect_lines(spec)
     if not lines:
-        return {"ok": False,
-                "error": "no lines: pass transcript (a transcribe job's output), "
-                         "lines [{text, start, end}], or script (raw text)"}
+        # A3-1 (FUNCUT audit #3): a zero-segment transcript is an honest
+        # absent reading, never a refused call - the refusal was the one
+        # hard fail that could kill the whole run after the repair and
+        # transcription minutes were already spent.
+        return _absent_profile(spec)
     audio = spec.get("audio") or spec.get("path")
     if audio and not os.path.isfile(audio):
         return {"ok": False, "error": f"no such audio file: {audio}"}
@@ -3204,6 +3253,26 @@ def selftest():
         refused = extract({"script": "hello", "signals": ["not.a.signal"]})
         if refused.get("ok") or "unknown signal name" not in str(refused.get("error")):
             failures.append(f"an unknown signal name was not refused: {refused}")
+        # A3-1 (FUNCUT audit #3): the zero-segment transcript is an
+        # honest absent reading, never a refused call - the refusal was
+        # the one hard fail that could kill the run after the repair and
+        # transcription minutes were already spent, and the profile the
+        # spine gates on must carry a reason row, not an error string.
+        empty = extract({"transcript": {"segments": []}, "audio": wav})
+        if not empty.get("ok") or empty.get("status") != "absent":
+            failures.append(f"zero segments were not an absent reading: {empty}")
+        elif not isinstance(empty.get("reason"), dict) \
+                or not empty["reason"].get("detail"):
+            failures.append(f"the absent reading carries no reason row: {empty}")
+        elif empty.get("reason", {}).get("cause") != "no usable lines to read":
+            failures.append(f"the absent reason names the wrong cause: {empty['reason']}")
+        # A spec that named nothing at all is absent too, with its own
+        # reason - the old refusal's remedy lives on as the detail.
+        nothing = extract({"audio": wav})
+        if not nothing.get("ok") or nothing.get("status") != "absent":
+            failures.append(f"an empty spec was not an absent reading: {nothing}")
+        elif "pass transcript" not in str(nothing["reason"].get("detail")):
+            failures.append(f"the empty-spec reason names no remedy: {nothing['reason']}")
         if failures:
             return {"ok": False, "selftest": "failures", "failures": failures}
         return {"ok": True, "selftest": "python signals answer",

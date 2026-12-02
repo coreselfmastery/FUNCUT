@@ -89,6 +89,10 @@ pub enum Action {
     PlanValidate,
     /// Run the fixed AUTO EDIT spine over a project, or a sibling copy.
     AutoEdit,
+    /// Watch a started auto edit.
+    AutoEditStatus,
+    /// Stop a started auto edit.
+    JobCancel,
     /// `preview.frame`, as an image.
     PreviewFrame,
     /// The motion library, with the engine's own availability.
@@ -344,12 +348,29 @@ pub fn catalogue() -> Vec<Tool> {
         Tool {
             name: "auto_edit",
             title: "Auto Edit a narration timeline",
-            description: "Run the one-click AUTO EDIT spine on narration audio, or a script the run speaks. `copy` and `monetized` \
-             default true; the run renders its own export.",
+            description: "Start the one-click AUTO EDIT spine on narration audio, or a script the run speaks: the call lays the groundwork - a sibling copy by default, the brief, the runner - and answers a job id at once, and the edit goes on without the call. Watch it with auto_edit_status, stop it with job_cancel; the reply's `project` is the `resumeFrom` a later run can reuse. `copy` and `monetized` default true.",
             read_only: false,
             destructive: true,
             idempotent: false,
             action: Action::AutoEdit,
+        },
+        Tool {
+            name: "auto_edit_status",
+            title: "Watch a started auto edit",
+            description: "One started run's standing, read the way the window's own button reads it: the stage and state the runner holds, its latest progress reading, the stage lines that arrived since the last look, and - once it ended - the outcome, report and receipt the waiting call would have answered. `job` is the id auto_edit answered.",
+            read_only: true,
+            destructive: false,
+            idempotent: true,
+            action: Action::AutoEditStatus,
+        },
+        Tool {
+            name: "job_cancel",
+            title: "Cancel a started auto edit",
+            description: "Ask a started auto edit to stop at the next stage boundary; the edits it applied are rolled back one undo at a time, the way the window's own stop button does it. A run that already ended is not refused: the reply says there was nothing to stop. `job` is the id auto_edit answered.",
+            read_only: false,
+            destructive: true,
+            idempotent: true,
+            action: Action::JobCancel,
         },
         Tool {
             name: "clip_audio_levels_db",
@@ -1331,17 +1352,14 @@ impl Tool {
             // arithmetic of every budget at once.
             "openvid_search_batch",
         ];
-        // The whole unattended spine in one call, in a class of its
-        // own: the preflight's downloads, the transcription (and its
-        // non-English upgrade), the stock fetches, the motion bakes,
-        // the watch renders, the VLM critiques and the export render
-        // with its own re-read and verify all run under it. A real run
-        // on a modest machine measures past twenty minutes - the DEEP
-        // cap it used to share cut healthy runs at exactly 1200 s and
-        // answered the agent with an empty result while the edit kept
-        // going without it - so the spine's outer bound is an hour: the
-        // ceiling a whole edit with every model cold can honestly need,
-        // and still a net that answers a run that genuinely hangs.
+        // The auto_edit start: the whole sibling copy of a big project
+        // on a slow disk is the one long thing the call still does before
+        // it answers a job id and the run goes on without it (watched
+        // via auto_edit_status, stopped via job_cancel) - the run itself
+        // is bounded by its own stages, and this is the net over a
+        // start whose copy is the slow half. It stays in a class of its
+        // own because the class below it (1200 s) is the transcriber's,
+        // and a copy of a video project is not a transcription.
         const SPINE: &[&str] = &["auto_edit"];
         if SPINE.contains(&self.name) {
             3600
@@ -1575,6 +1593,8 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
         Action::TimelineRead => schemas.method("project.get"),
         Action::PlanValidate => plan_validate_schema(),
         Action::AutoEdit => Some(auto_edit_schema()),
+        Action::AutoEditStatus => Some(auto_edit_status_schema()),
+        Action::JobCancel => Some(job_cancel_schema()),
         Action::AudioLevelsDb => audio_levels_schema(schemas),
         Action::ExportWait => {
             let mut schema = schemas.method("export.status")?;
@@ -2023,8 +2043,10 @@ fn canonical_plan_schema() -> Option<Value> {
 
 /// `auto_edit`'s inputs: the project, the optional authoritative script,
 /// the live stock shelf the B-roll plan names, whether to edit a sibling
-/// copy (the default) or the project itself, and the optional orientation
-/// the edit is built for - absent, the frame the project already has.
+/// copy (the default) or the project itself, the optional orientation
+/// the edit is built for - absent, the frame the project already has -
+/// and the optional sibling a prior run edited, which this run reuses
+/// instead of making a fresh copy.
 fn auto_edit_schema() -> Value {
     json!({
         "type": "object",
@@ -2033,6 +2055,7 @@ fn auto_edit_schema() -> Value {
             "script": { "type": "string", "description": "Optional authoritative wording." },
             "stockProvider": { "type": "string", "enum": ["pexels", "pixabay"], "default": "pexels" },
             "copy": { "type": "boolean", "default": true, "description": "Edit a sibling copy." },
+            "resumeFrom": { "type": "string", "description": "The sibling a prior run edited, as that run's reply named it in `project`: reused where it lies instead of a fresh copy, with the stages its receipt says completed skipped - the reply notes which stages re-run." },
             "orientation": { "type": "string", "enum": ["horizontal", "vertical", "square"], "description": "The frame the edit is built for; horizontal maps 1920x1080, vertical 1080x1920, square 1080x1080, keeping the project's own rate. Absent keeps the frame the project already has." },
             "monetized": { "type": "boolean", "default": true, "description": "True by default: refuses non-commercial beds and the research-only OpenVid shelf. Set false explicitly only for personal/research use." },
             "brief": {
@@ -2041,6 +2064,32 @@ fn auto_edit_schema() -> Value {
             },
         },
         "required": ["path"],
+        "additionalProperties": false,
+    })
+}
+
+/// `auto_edit_status`'s inputs: the started run's own id, as the start's
+/// reply spelled it.
+fn auto_edit_status_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "job": { "type": "string", "minLength": 1, "description": "The id auto_edit answered when it started the run." },
+        },
+        "required": ["job"],
+        "additionalProperties": false,
+    })
+}
+
+/// `job_cancel`'s inputs: the started run's own id, as the start's reply
+/// spelled it.
+fn job_cancel_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "job": { "type": "string", "minLength": 1, "description": "The id auto_edit answered when it started the run." },
+        },
+        "required": ["job"],
         "additionalProperties": false,
     })
 }
@@ -2916,7 +2965,7 @@ fn run(
     context: Context<'_>,
 ) -> Result<Outcome, ApiError> {
     if let Action::AutoEdit = tool.action {
-        return crate::auto_edit::run(toolbox, arguments, context);
+        return crate::auto_edit::start(arguments, context);
     }
     let backend = context.backend;
     match tool.action {
@@ -2983,6 +3032,10 @@ fn run(
         }
         Action::PlanValidate => Ok(Outcome::json(validate_plan_tool(arguments)?)),
         Action::AutoEdit => unreachable!("auto_edit is handled before the dispatch match"),
+        // The job model's own doors: registry reads and signals, with no
+        // request behind them - the run they watch is the request.
+        Action::AutoEditStatus => crate::auto_edit::status(&arguments),
+        Action::JobCancel => crate::auto_edit::cancel(&arguments),
         Action::ExportWait => export_wait(
             tool.name,
             arguments,
@@ -5561,6 +5614,8 @@ mod tests {
                     "copy": true
                 }),
             ),
+            ("auto_edit_status", json!({ "job": "1" })),
+            ("job_cancel", json!({ "job": "1" })),
             (
                 "clip_audio_levels_db",
                 json!({
@@ -5914,12 +5969,63 @@ mod tests {
         assert_eq!(
             tool.timeout_secs(),
             3600,
-            "the unattended spine includes cold model downloads and full renders"
+            "the start lays the whole sibling copy before it answers - a big project on a slow disk"
         );
         assert_eq!(schema["properties"]["copy"]["default"], json!(true));
         assert!(
             crate::protocol::DIRECTOR_ALLOWLIST.contains(&"auto_edit"),
             "the director can run the fixed spine"
+        );
+    }
+
+    /// The job model's own trio: the start is patient, the watch and the
+    /// stop answer at once; the watch reads, the stop changes; all three
+    /// are on the director's default surface, because a director that
+    /// can start a run it can neither watch nor stop has been handed a
+    /// door that opens onto nothing.
+    #[test]
+    fn the_auto_edit_trio_starts_watches_and_stops_on_the_director_surface() {
+        let toolbox = Toolbox::new();
+        for name in ["auto_edit", "auto_edit_status", "job_cancel"] {
+            let (tool, _) = toolbox
+                .find(name)
+                .unwrap_or_else(|| panic!("{name} is served"));
+            assert!(
+                crate::protocol::DIRECTOR_ALLOWLIST.contains(&name),
+                "{name} is on the director's default surface"
+            );
+        }
+        let (watch, watch_schema) = toolbox
+            .find("auto_edit_status")
+            .expect("auto_edit_status is served");
+        assert!(watch.read_only, "watching changes nothing");
+        assert_eq!(watch.timeout_secs(), 60, "a bounded read, not a wait");
+        assert_eq!(watch_schema["required"], json!(["job"]));
+        assert_eq!(
+            watch_schema["properties"]["job"]["minLength"],
+            json!(1),
+            "an absent id is the door's own refusal, not an empty lookup"
+        );
+        let (stop, stop_schema) = toolbox.find("job_cancel").expect("job_cancel is served");
+        assert!(stop.destructive, "stopping rolls the timeline back");
+        assert_eq!(stop.timeout_secs(), 60);
+        assert_eq!(stop_schema["required"], json!(["job"]));
+        // The door the schema names is the door the arguments go through:
+        // a resume carries its own folder, and a caller that names one
+        // the schema does not know is refused by name.
+        let (_, schema) = toolbox.find("auto_edit").expect("auto_edit is served");
+        check(
+            &schema,
+            &json!({ "path": "/tmp/Cut", "resumeFrom": "/tmp/Cut edit" }),
+            &schema,
+            "auto_edit",
+        )
+        .expect("resumeFrom is a door the schema names");
+        assert!(
+            schema["properties"]["resumeFrom"]["description"]
+                .as_str()
+                .is_some_and(|text| text.contains("re-run")),
+            "the schema says which stages a resume runs again"
         );
     }
 
@@ -5946,8 +6052,12 @@ mod tests {
             .expect("timeline_read is listed");
         assert_eq!(ordered_names[timeline + 1], "timeline_seek");
         assert_eq!(ordered_names[timeline + 2], "plan_validate");
+        // The job model's own three, beside each other the way an agent
+        // reads them: the start, the watch, the stop.
         assert_eq!(ordered_names[timeline + 3], "auto_edit");
-        assert_eq!(ordered_names[timeline + 4], "clip_audio_levels_db");
+        assert_eq!(ordered_names[timeline + 4], "auto_edit_status");
+        assert_eq!(ordered_names[timeline + 5], "job_cancel");
+        assert_eq!(ordered_names[timeline + 6], "clip_audio_levels_db");
         for tool in &listed {
             let name = tool["name"].as_str().expect("named");
             assert!(
@@ -5985,8 +6095,11 @@ mod tests {
                 }
                 // auto_edit is a runner over other tools, not one API
                 // request: its schema is checked above, and its sample
-                // is not sent anywhere by this test.
-                Action::AutoEdit => continue,
+                // is not sent anywhere by this test. The job model's
+                // watch and stop read the run the start registered, not
+                // the API: their samples are checked against their
+                // schemas above and sent nowhere either.
+                Action::AutoEdit | Action::AutoEditStatus | Action::JobCancel => continue,
                 Action::ExportWait => {
                     let mut sample = sample.clone();
                     sample

@@ -11,22 +11,48 @@
 //! terminal state the button shows, the report and receipt it writes
 //! beside the edit, and the path an agent opens next.
 //!
+//! The call is a start, not a wait: the tool lays the groundwork - the
+//! copy, the brief, the runner - and answers a job id at once, and the
+//! walk goes on without the call, on a backend of its own, because a
+//! forty-minute edit must not be a forty-minute `tools/call` an agent
+//! can neither watch, cancel nor outlive. The watching and the stopping
+//! are their own tools (`auto_edit_status`, `job_cancel`), reading the
+//! same runner the window's own button reads. The one synchronous door
+//! left is [`run`], the command line's, whose process is the wait.
+//!
+//! The started runs live in one registry for the process, keyed by the
+//! ids their starts answered, because the call that watches a run and
+//! the call that stops it are never the call that started it. A
+//! registry entry holds the runner (the same share the window's own
+//! watcher reads, so a status poll and the button's own bar can never
+//! disagree), the run's own stop flag, the runner's event feed (drained
+//! into every status reply as its bounded batch of recent lines), and
+//! the walk's own answer once it ended - the same value the
+//! synchronous run returns, kept for the status calls that outlive the
+//! run.
+//!
 //! The Director handoff stays the GUI's: it needs the Forge harness, a
 //! model key and a skill installation, none of which belong in a
 //! headless server's default call. An agent that wants the Director can
 //! still run the harness itself; `auto_edit` is the deterministic edit
 //! that always works.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc;
 use std::time::Duration;
 
-use concat_api::ApiError;
-use concat_director::{AutoEditEvent, AutoEditState, RunOutcome, Runner};
+use concat_api::{ApiError, ErrorCode};
+use concat_director::{
+    AcceptanceReceipt, AutoEditEvent, AutoEditState, RunOutcome, Runner, Stage, StageRecord,
+};
 use serde_json::{Value, json};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, Mode};
 use crate::director::{BackendToolCaller, LaneOpener};
 use crate::director_program::{
     AutoEditProgramSource, auto_edit_program, auto_edit_source_from_view,
@@ -143,26 +169,50 @@ fn monetized_argument(arguments: &Value) -> bool {
         .unwrap_or(true)
 }
 
-/// Run the fixed AUTO EDIT spine over `path`, or over a sibling copy of
-/// it. The terminal state is returned whether the run completed, warned,
-/// failed or was cancelled; a failed or cancelled run is marked as an
-/// error outcome so an agent does not mistake it for a finished edit.
-pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<Outcome, ApiError> {
-    let Context {
-        backend,
-        cancelled,
-        progress,
-    } = context;
+/// The arguments both doors parse the same way - the synchronous command
+/// line run and the job a `tools/call` starts - so a caller that spells
+/// one can never be read differently by the other.
+struct Arguments {
+    /// The project folder, as the caller spelled it.
+    path: String,
+    /// Whether to edit a fresh sibling copy (the default) or the source
+    /// folder where it lies.
+    copy: bool,
+    /// The sibling a prior run edited, when this run resumes it instead
+    /// of making a fresh copy.
+    resume: Option<String>,
+    /// The words the run was started with - everything the program source
+    /// is built from that is not the project it reads.
+    words: Words,
+    /// The author's own creative intent, when the caller carries one.
+    brief: Option<Value>,
+}
+
+/// The words a run was started with: the authoritative wording, the
+/// stock shelf, the frame and the licence word.
+struct Words {
+    /// The authoritative wording, when the caller carries one.
+    script: Option<String>,
+    /// The live stock shelf the B-roll plan names.
+    stock_provider: String,
+    /// The frame the edit is built for: one of the three words, or
+    /// nothing at all.
+    orientation: Option<String>,
+    /// The licence word: true arms the gates, the unattended default.
+    monetized: bool,
+}
+
+/// Read the arguments the way the run always read them: `path` present
+/// and spelled, `copy` defaulting true, the orientation one of the three
+/// words or nothing at all - never a failure over a pick it cannot read -
+/// and the licence word on the safe side. Which folder the run actually
+/// needs is [`groundwork`]'s to answer, where the intent says.
+fn parse_arguments(arguments: &Value) -> Result<Arguments, ApiError> {
     let path = arguments["path"]
         .as_str()
         .filter(|path| !path.trim().is_empty())
-        .ok_or_else(|| ApiError::invalid("missing field `path`: the project folder"))?;
-    let source = PathBuf::from(path);
-    if !source.is_dir() {
-        return Err(ApiError::invalid(format!(
-            "the project folder {path} does not exist"
-        )));
-    }
+        .ok_or_else(|| ApiError::invalid("missing field `path`: the project folder"))?
+        .to_owned();
     let copy = arguments
         .get("copy")
         .and_then(Value::as_bool)
@@ -189,7 +239,17 @@ pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<
     // calls. The unattended default is the licence-safe side: non-commercial
     // beds and the research-only OpenVid shelf stay refused unless a caller
     // explicitly opts into a personal/research edit with `monetized: false`.
-    let monetized = monetized_argument(&arguments);
+    let monetized = monetized_argument(arguments);
+    // The sibling a prior run edited, when the caller carries one: the
+    // run reuses that folder instead of making a fresh copy, and the
+    // stages the prior run's receipt says completed are the ones this
+    // run skips. A blank spelling is no resume, never a refusal over
+    // it.
+    let resume = arguments
+        .get("resumeFrom")
+        .and_then(Value::as_str)
+        .map(|from| from.trim().to_owned())
+        .filter(|from| !from.is_empty());
     // The author's own creative intent, when the caller carries one: the
     // same `creative-brief.json` every later turn reads, merged field by
     // field over whatever the project already persisted so a second run
@@ -198,11 +258,104 @@ pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<
         .get("brief")
         .filter(|brief| brief.is_object())
         .cloned();
+    Ok(Arguments {
+        path,
+        copy,
+        resume,
+        words: Words {
+            script,
+            stock_provider,
+            orientation,
+            monetized,
+        },
+        brief,
+    })
+}
 
-    let project = if copy {
-        copy_project(&source)?
+/// The half of a run the filesystem alone answers: the folder the run
+/// edits - a reserved sibling copy by default, the source itself for
+/// `copy: false`, or a prior run's sibling for `resumeFrom` - with the
+/// creative brief merged into it, and the runner the walk will drive with
+/// its events beside it. The half after this - the open, the program, the
+/// walk itself, the writes - is [`walk`]'s, over a backend.
+struct Groundwork {
+    /// The folder the run edits.
+    project: PathBuf,
+    /// The project as the caller spelled it: the reply's own word for
+    /// where the edit came from.
+    source: String,
+    /// Whether the run edits a fresh sibling copy.
+    copy: bool,
+    /// The runner the walk drives.
+    runner: Runner,
+    /// The runner's events, the caller's to forward or drop: the
+    /// synchronous run drains them into its progress reporter (or drops
+    /// them when nobody asked to watch), and a job keeps them for its
+    /// status replies - taken out of here before the walk, which then
+    /// holds none.
+    events: Option<mpsc::Receiver<AutoEditEvent>>,
+    /// The resume note, when the run reuses a prior run's sibling: the
+    /// folder, the stages the prior receipt says landed (the ones this
+    /// run skips), and the stages this run will walk again.
+    resume: Option<ResumeNote>,
+}
+
+/// The resume record a `resumeFrom` run reads back: which stages the
+/// prior run's receipt says landed, and which this run will walk again.
+struct ResumeNote {
+    /// The folder the run reuses, as the caller spelled it.
+    from: String,
+    /// The stages the prior receipt says landed: skipped by this run
+    /// (IDEM), their work already on the timeline the runner reopens.
+    completed: Vec<&'static str>,
+    /// The stages this run will walk again, in the program's own order.
+    re_runs: Vec<&'static str>,
+}
+
+impl ResumeNote {
+    /// The note as the replies carry it: the folder, the stages skipped
+    /// and the stages re-run - the same fields for the start's immediate
+    /// answer and the walk's own answer when it ends.
+    fn as_json(&self) -> Value {
+        json!({
+            "resumeFrom": self.from,
+            "resumedStages": self.completed,
+            "reRuns": self.re_runs,
+        })
+    }
+}
+
+/// Lay the groundwork for one run: validate the folder, make the sibling
+/// copy the run edits (or take the source as it lies, or reuse a prior
+/// run's sibling when the caller names one), merge the brief into it,
+/// and stand the runner up.
+fn groundwork(args: &Arguments) -> Result<Groundwork, ApiError> {
+    let source = PathBuf::from(&args.path);
+    if !source.is_dir() {
+        return Err(ApiError::invalid(format!(
+            "the project folder {} does not exist",
+            args.path
+        )));
+    }
+    // The folder the run edits: a prior run's sibling when the caller
+    // names one (its completed stages are the ones this run skips, and
+    // its own timeline is the one the runner reopens - a fresh copy
+    // would pay for the repair, the transcription and every reading
+    // again before discovering the ledger had already answered for
+    // them), a fresh sibling copy by default, the source itself for
+    // `copy: false`.
+    let (project, copy) = if let Some(from) = args.resume.as_deref() {
+        let folder = PathBuf::from(from);
+        if !folder.is_dir() {
+            return Err(ApiError::invalid(format!(
+                "the resume folder {from} does not exist"
+            )));
+        }
+        (folder, false)
+    } else if args.copy {
+        (copy_project(&source)?, true)
     } else {
-        source.clone()
+        (source, false)
     };
     let project_path = project.to_string_lossy().into_owned();
     std::fs::create_dir_all(project.join("auto-edit")).map_err(|error| {
@@ -210,7 +363,7 @@ pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<
             "could not make the auto-edit folder in {project_path}: {error}"
         ))
     })?;
-    if let Some(brief) = brief {
+    if let Some(brief) = &args.brief {
         let path = project.join("creative-brief.json");
         let mut merged = std::fs::read_to_string(&path)
             .ok()
@@ -235,6 +388,88 @@ pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<
         })?;
     }
 
+    let (runner, events) = Runner::new(project.clone());
+    let resume = args
+        .resume
+        .as_deref()
+        .map(|from| seed_resume(&runner, &project, from));
+    Ok(Groundwork {
+        project,
+        source: args.path.clone(),
+        copy,
+        runner,
+        events: Some(events),
+        resume,
+    })
+}
+
+/// Seed the runner's skip record from the prior run's receipt beside the
+/// resumed sibling (IDEM): a fresh runner has no memory of the run that
+/// came before, and the receipt is the durable word of what that run
+/// finished - its landed stages (completed or skipped) are the ones this
+/// run skips, their work already on the timeline the runner reopens. A
+/// receipt that cannot be read is not a refusal: the run still reuses the
+/// folder, with every stage walked again and the durable ledger answering
+/// the edits that already stand as the no-ops they are - and the note says
+/// which stages will run either way, so the caller knows what it is
+/// paying for.
+fn seed_resume(runner: &Runner, project: &Path, from: &str) -> ResumeNote {
+    let completed: Vec<Stage> = std::fs::read_to_string(project.join("auto-edit-receipt.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<AcceptanceReceipt>(&text).ok())
+        .map(|receipt| {
+            receipt
+                .stages
+                .iter()
+                .filter(|stage| stage.outcome.landed())
+                .map(|stage| stage.stage)
+                .collect()
+        })
+        .unwrap_or_default();
+    runner.resume(completed.iter().copied());
+    ResumeNote {
+        from: from.to_owned(),
+        completed: completed.iter().map(|stage| stage.label()).collect(),
+        re_runs: Stage::ALL
+            .iter()
+            .copied()
+            .filter(|stage| !completed.contains(stage))
+            .map(Stage::label)
+            .collect(),
+    }
+}
+
+/// One whole run over one backend: the open, the read, the program
+/// source, the walk itself with its lanes, the report and receipt
+/// beside the edit, and the close that hands the project back - every
+/// step after [`groundwork`]. The caller's own reporter rides the run's
+/// tool calls and its stage lines when it asked for one; a job passes
+/// none, its status replies read the runner instead. Answers the reply
+/// value and whether the run's end is an error a caller must not read
+/// as a landed edit.
+fn walk(
+    toolbox: &Toolbox,
+    backend: &mut dyn Backend,
+    cancelled: &AtomicBool,
+    progress: Option<&(dyn Fn(f64, f64, String) + Sync)>,
+    ground: Groundwork,
+    words: Words,
+) -> Result<(Value, bool), ApiError> {
+    let Groundwork {
+        project,
+        source,
+        copy,
+        runner,
+        events,
+        resume,
+    } = ground;
+    let Words {
+        script,
+        stock_provider,
+        orientation,
+        monetized,
+    } = words;
+    let project_path = project.to_string_lossy().into_owned();
     call_json(
         toolbox,
         backend,
@@ -283,16 +518,6 @@ pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<
         }));
     }
     let mut program = auto_edit_program(&program_source);
-    // The runner's event feed is the stage-line stream a caller that
-    // asked for progress gets: the receiver is drained while the run
-    // emits, so nothing buffers, and every line names the stage it
-    // walked with the stage's number over the program's total. A
-    // caller that asked for none leaves the receiver dropped on
-    // purpose - a receiver held and never drained buffers every
-    // progress event the run emits in memory for the whole run;
-    // dropped, the runner's sends fail and discard, the contract its
-    // own "a receiver nobody reads is fine" note names.
-    let (runner, events) = Runner::new(project.clone());
     // The mode is read before the caller takes the backend: the lanes
     // open the way this run's own backend was opened, so a run served by
     // the window's server gets more connections to it and a headless
@@ -319,9 +544,18 @@ pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<
         // The stage lines, drained while the run emits them: the loop
         // ends with the run (the flag the guard above sets), so the
         // join the scope makes waits for the last line before the
-        // run's answer is read. No watcher asked, no thread: the
-        // receiver drops right here and the sends discard.
-        let _stage_lines = match (progress, Some(events)) {
+        // run's answer is read. The runner's event feed is the
+        // stage-line stream a caller that asked for progress gets: the
+        // receiver is drained while the run emits, so nothing buffers,
+        // and every line names the stage it walked with the stage's
+        // number over the program's total. A caller that asked for
+        // none - or a job, whose events live in its registry - leaves
+        // the receiver dropped (or never handed over) on purpose: a
+        // receiver held and never drained buffers every progress event
+        // the run emits in memory for the whole run; dropped, the
+        // runner's sends fail and discard, the contract its own "a
+        // receiver nobody reads is fine" note names.
+        let _stage_lines = match (progress, events) {
             (Some(report), Some(events)) => {
                 Some(scope.spawn(move || stage_lines(events, report, &run_over)))
             }
@@ -373,7 +607,7 @@ pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<
     }
     let mut value = json!({
         "project": project_path,
-        "source": path,
+        "source": source,
         "copy": copy,
         "outcome": outcome_label(&outcome),
         "state": state_value,
@@ -383,21 +617,358 @@ pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<
     if !write_errors.is_empty() {
         value["writeErrors"] = json!(write_errors);
     }
-    let mut result = Outcome::json(value);
+    // The resume note a started run answered at once is the same note
+    // its end answers again, so a caller that read the start's answer
+    // and one that read the end's never disagree about what ran.
+    if let Some(note) = &resume {
+        for (key, field) in note.as_json().as_object().into_iter().flatten() {
+            value[key] = field.clone();
+        }
+    }
     // The outcome is the truth the state also carries, and the two can
     // disagree in exactly one place a fresh runner never reaches: a run
     // refused before it began ("another run is already going") answers
     // Failed with no state to show for it. The error flag must follow
     // the outcome, or a caller reads "failed" in the reply and still
     // has to parse the JSON to learn it.
-    if matches!(
+    let failed = matches!(
         state,
         AutoEditState::Failed { .. } | AutoEditState::Cancelled { .. }
-    ) || matches!(outcome, RunOutcome::Failed(_) | RunOutcome::Cancelled)
-    {
+    ) || matches!(outcome, RunOutcome::Failed(_) | RunOutcome::Cancelled);
+    Ok((value, failed))
+}
+
+/// Run the fixed AUTO EDIT spine over `path`, or over a sibling copy of
+/// it, and wait. The command line's door, whose process is the wait: a
+/// command whose whole purpose is the edit keeps the synchronous shape
+/// it always had - its stage lines on the reporter it was handed, its
+/// answer when the walk ends. The call the protocol serves never waits
+/// here; it starts the run ([`start`]) and watches it from its own calls
+/// ([`status`], [`cancel`]). The terminal state is returned whether the
+/// run completed, warned, failed or was cancelled; a failed or cancelled
+/// run is marked as an error outcome so an agent does not mistake it for
+/// a finished edit.
+pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<Outcome, ApiError> {
+    let Context {
+        backend,
+        cancelled,
+        progress,
+    } = context;
+    let args = parse_arguments(&arguments)?;
+    let ground = groundwork(&args)?;
+    let (value, failed) = walk(toolbox, backend, cancelled, progress, ground, args.words)?;
+    let mut result = Outcome::json(value);
+    if failed {
         result.is_error = true;
     }
     Ok(result)
+}
+
+/// One started run: the runner its status reads, the stop its cancel
+/// sets, and the walk's own answer once it ended - everything the calls
+/// that outlive the run that started it need.
+struct Job {
+    /// The runner the walk drives - the same share the window's own
+    /// watcher reads, so a status poll and the button's own bar can
+    /// never disagree about one run.
+    runner: Runner,
+    /// The job's own stop flag: [`cancel`] sets it, and the walk's own
+    /// watch thread carries the rise to the lanes and the runner the
+    /// way the client's hang-up bridge does for a synchronous run - the
+    /// flag of a call that has already returned is no flag at all, so
+    /// the job carries its own.
+    stop: Arc<AtomicBool>,
+    /// The folder the run edits.
+    project: String,
+    /// The project as the caller spelled it.
+    source: String,
+    /// Whether the run edits a fresh sibling copy.
+    copy: bool,
+    /// Whether the walk is still going: raised before the walk's thread
+    /// starts and lowered when its answer lands, because a runner
+    /// between its first stage and its first event answers `idle`, and
+    /// a status read must never mistake that for a run that already
+    /// ended.
+    walking: AtomicBool,
+    /// The runner's event feed, kept for the status replies: drained
+    /// into every status read as its bounded batch of recent lines, the
+    /// way the window's own drain thread batches them into its log.
+    events: Mutex<Option<mpsc::Receiver<AutoEditEvent>>>,
+    /// The walk's own answer when it ended - the same value and error
+    /// flag the synchronous run returns - kept for the status calls
+    /// that outlive it.
+    answer: Mutex<Option<(Value, bool)>>,
+}
+
+/// The started runs, by the ids their starts answered. One registry for
+/// the process, because the call that watches a run and the call that
+/// stops it are never the call that started it.
+fn jobs() -> &'static Mutex<HashMap<String, Arc<Job>>> {
+    static JOBS: OnceLock<Mutex<HashMap<String, Arc<Job>>>> = OnceLock::new();
+    JOBS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The next started run's id, counted from one: a plain number, because
+/// the only callers that need to know it are the ones the start's own
+/// answer told.
+fn next_job_id() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed).to_string()
+}
+
+/// The job its arguments name, or the refusal that names the id no run
+/// answers. The id is spelled, so a misspelled one is a refusal naming
+/// it, not a silent empty reply.
+fn find_job(arguments: &Value) -> Result<(String, Arc<Job>), ApiError> {
+    let id = arguments["job"]
+        .as_str()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| ApiError::invalid("missing field `job`: the started run's id"))?
+        .to_owned();
+    let job = jobs()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::NotFound,
+                format!("no job {id}: no auto edit this server started answers it"),
+            )
+        })?;
+    Ok((id, job))
+}
+
+/// How many of the run's event lines one status reply carries: a
+/// bounded batch, so a watcher that polls sees the run's story and a
+/// reply never grows with the run.
+const RECENT_LINES: usize = 32;
+
+/// The lines that arrived since the last look, drained from the run's
+/// own event feed: each line names the stage it walked with the stage's
+/// own detail, the way the stage-line stream a watching synchronous run
+/// prints. More lines than the batch carries keep the most recent ones,
+/// so a reply is bounded without losing the end of the story.
+fn recent_lines(events: &mut Option<mpsc::Receiver<AutoEditEvent>>) -> Vec<String> {
+    let Some(events) = events else {
+        return Vec::new();
+    };
+    let mut lines: Vec<String> = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        let reading = event.progress;
+        lines.push(format!("{}: {}", reading.stage.label(), reading.detail));
+    }
+    if lines.len() > RECENT_LINES {
+        lines.drain(..lines.len() - RECENT_LINES);
+    }
+    lines
+}
+
+/// `auto_edit` over the protocol: the start, not the wait. The call lays
+/// the groundwork - the sibling copy, the brief, the runner - and
+/// answers the job id, the project path and what happens next; the walk
+/// itself goes on in a thread of its own, on a backend of its own
+/// opened the way this call's backend was opened, because a
+/// forty-minute edit must not be a forty-minute `tools/call` an agent
+/// can neither watch, cancel nor outlive. Watching is
+/// `auto_edit_status`'s, stopping is `job_cancel`'s, and the reply's
+/// `project` is the `resumeFrom` a later run can reuse.
+pub fn start(arguments: Value, context: Context<'_>) -> Result<Outcome, ApiError> {
+    // The mode is read before the thread takes over: the borrow of this
+    // call's backend cannot cross threads, but its mode can - the walk
+    // opens its own backend the way this call's backend was opened, so
+    // a run served by the window's server keeps serving through it and
+    // a headless one keeps its APIs in this process.
+    let mode = context.backend.mode();
+    let args = parse_arguments(&arguments)?;
+    let mut ground = groundwork(&args)?;
+    // The runner's event feed is the job's: the walk hands none of it to
+    // a reporter (nobody asked for one), and the registry's receiver is
+    // the one place the run's lines are kept - drained, bounded, at
+    // every status read.
+    let events = ground.events.take();
+    let (project, source, copy) = (
+        ground.project.to_string_lossy().into_owned(),
+        ground.source.clone(),
+        ground.copy,
+    );
+    // The resume note rides both answers - the start's own and the
+    // walk's when it ends - so a caller that starts a resumed run
+    // knows which stages it is paying for again before it waits.
+    let resume = ground.resume.as_ref().map(ResumeNote::as_json);
+    let job = Arc::new(Job {
+        runner: ground.runner.clone(),
+        stop: Arc::new(AtomicBool::new(false)),
+        project: project.clone(),
+        source: source.clone(),
+        copy,
+        walking: AtomicBool::new(true),
+        events: Mutex::new(events),
+        answer: Mutex::new(None),
+    });
+    let id = next_job_id();
+    jobs()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(id.clone(), Arc::clone(&job));
+    spawn_walk(mode, ground, args.words, Arc::clone(&job));
+    let mut value = json!({
+        "job": id,
+        "project": project,
+        "source": source,
+        "copy": copy,
+        "outcome": "started",
+    });
+    if let Some(note) = resume {
+        for (key, field) in note.as_object().into_iter().flatten() {
+            value[key] = field.clone();
+        }
+    }
+    // What happens next, with the job's own id in the calls: an answer
+    // that names its own watch and stop is one an agent can follow
+    // without reading a manual.
+    value["next"] = json!(format!(
+        "the run goes on without this call: auto_edit_status {{\"job\": \"{id}\"}} watches it, \
+         job_cancel {{\"job\": \"{id}\"}} stops it at the next stage boundary"
+    ));
+    Ok(Outcome::json(value))
+}
+
+/// Send one started run on its walk, in a thread of its own. A toolbox
+/// of its own - the same one the protocol serves, so a call the runner
+/// makes means exactly what the same call from an agent would - and a
+/// backend of its own, both built under catch_unwind so a build-time
+/// inconsistency or an unreachable backend is a failed answer with a
+/// sentence, not a thread that dies quietly and leaves the job saying
+/// "running" forever. Whatever the walk answers - value, refusal or
+/// panic - is the job's recorded answer, and the walking flag comes
+/// down with it, so a watching call never reads a run as still going
+/// after its end.
+fn spawn_walk(mode: Mode, ground: Groundwork, words: Words, job: Arc<Job>) {
+    // The stop flag is shared by borrow and by Arc: the walk reads it
+    // through its own reference, and the job below still owns it for
+    // the cancel that comes after the thread has moved on.
+    let stop = Arc::clone(&job.stop);
+    std::thread::spawn(move || {
+        let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let toolbox = Toolbox::new();
+            let mut backend = crate::backend::open(mode).map_err(ApiError::failed)?;
+            walk(&toolbox, backend.as_mut(), &stop, None, ground, words)
+        }));
+        let (value, failed) = match made {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(error)) => (
+                json!({
+                    "project": job.project,
+                    "source": job.source,
+                    "copy": job.copy,
+                    "outcome": "failed",
+                    "error": { "message": error.to_string() },
+                }),
+                true,
+            ),
+            Err(panic) => {
+                let what = if let Some(text) = panic.downcast_ref::<&str>() {
+                    (*text).to_owned()
+                } else if let Some(text) = panic.downcast_ref::<String>() {
+                    text.clone()
+                } else {
+                    "the walk ended without a sentence".to_owned()
+                };
+                (
+                    json!({
+                        "project": job.project,
+                        "source": job.source,
+                        "copy": job.copy,
+                        "outcome": "failed",
+                        "error": { "message": format!("the auto edit panicked: {what}") },
+                    }),
+                    true,
+                )
+            }
+        };
+        *job.answer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((value, failed));
+        job.walking.store(false, Ordering::Relaxed);
+    });
+}
+
+/// `auto_edit_status`: one started run's standing, read the way the
+/// window reads it - the runner's own state, its latest progress
+/// reading, and the lines that arrived since the last look - with the
+/// walk's whole answer (its outcome, report and receipt) once it ended.
+/// The reply is bounded: the state and the progress are the runner's
+/// own single source of truth, and the lines are a bounded batch, so a
+/// watcher that polls once a minute and one that polls once a second
+/// both see where the run stands without either growing the answer.
+/// A failed or cancelled run answers as an error outcome, the way the
+/// synchronous run's own answer does, so a watching agent's client
+/// surfaces the failure instead of filing it as one more reading.
+pub fn status(arguments: &Value) -> Result<Outcome, ApiError> {
+    let (id, job) = find_job(arguments)?;
+    let state = job.runner.state();
+    let mut value = json!({
+        "job": id,
+        "project": job.project,
+        "source": job.source,
+        "copy": job.copy,
+        "running": job.walking.load(Ordering::Relaxed),
+        "state": serde_json::to_value(&state).unwrap_or_else(|_| json!({})),
+        "progress": job
+            .runner
+            .progress()
+            .and_then(|reading| serde_json::to_value(&reading).ok())
+            .unwrap_or(Value::Null),
+        "recent": recent_lines(&mut job
+            .events
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())),
+    });
+    // The walk's own answer, when it ended: the same fields the
+    // synchronous run returns - outcome, report, receipt, write errors,
+    // the resume note - ride the status reply, so a caller that watched
+    // the run loses nothing by the asynchronous door.
+    let answered = job
+        .answer
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let failed = matches!(
+        state,
+        AutoEditState::Failed { .. } | AutoEditState::Cancelled { .. }
+    ) || answered.as_ref().is_some_and(|(_, failed)| *failed);
+    if let Some((answer, _)) = answered {
+        for (key, field) in answer.as_object().into_iter().flatten() {
+            value[key] = field.clone();
+        }
+    }
+    let mut result = Outcome::json(value);
+    if failed {
+        result.is_error = true;
+    }
+    Ok(result)
+}
+
+/// `job_cancel`: ask a started run to stop at the next stage boundary.
+/// The ask goes to both halves of the run the way a synchronous
+/// client's hang-up does - the lanes' own flag (so the in-flight calls
+/// of the fan stages come back) and the runner's cancel (so the joined
+/// failure is a cancellation with rollback rather than an ordinary
+/// failed stage) - because the job's stop flag is the walk's client
+/// flag. A run that already ended is not refused: there is nothing to
+/// stop, the reply says so, and the id is still the one the start
+/// answered.
+pub fn cancel(arguments: &Value) -> Result<Outcome, ApiError> {
+    let (id, job) = find_job(arguments)?;
+    let stopping = job.walking.load(Ordering::Relaxed);
+    job.stop.store(true, Ordering::SeqCst);
+    job.runner.cancel();
+    Ok(Outcome::json(json!({
+        "job": id,
+        "stopping": stopping,
+    })))
 }
 
 /// Close the project a run opened, saving what it left. The first close
@@ -878,6 +1449,327 @@ mod tests {
         });
         assert!(!lanes.load(Ordering::Relaxed));
         assert!(!runner.cancelled());
+    }
+
+    /// A backend that only names its mode: the start reads the mode and
+    /// hands the walk a backend of its own, so a test's backend answers
+    /// headless and the walk's thread opens the real one.
+    struct ModeOnly;
+
+    impl crate::backend::Backend for ModeOnly {
+        fn call(&mut self, _request: concat_api::Request) -> Result<Value, ApiError> {
+            unreachable!("the start reads a backend's mode, never its calls")
+        }
+
+        fn describe(&self) -> Value {
+            json!({ "mode": "test" })
+        }
+    }
+
+    /// One started job in the registry, standing in for a walk the test
+    /// never runs: the doors the tests exercise are the registry's own
+    /// reads and signals, which need no run behind them.
+    fn a_standing_job(project: &Path, running: bool) -> (String, Arc<Job>) {
+        let (runner, events) = Runner::new(project.to_path_buf());
+        let job = Arc::new(Job {
+            runner,
+            stop: Arc::new(AtomicBool::new(false)),
+            project: project.to_string_lossy().into_owned(),
+            source: project
+                .parent()
+                .unwrap_or(Path::new("."))
+                .join("Reel")
+                .to_string_lossy()
+                .into_owned(),
+            copy: true,
+            walking: AtomicBool::new(running),
+            events: Mutex::new(Some(events)),
+            answer: Mutex::new(None),
+        });
+        let id = next_job_id();
+        jobs()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(id.clone(), Arc::clone(&job));
+        (id, job)
+    }
+
+    #[test]
+    fn a_status_read_answers_a_started_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("Reel edit");
+        std::fs::create_dir_all(&project).unwrap();
+        let (id, job) = a_standing_job(&project, true);
+        // A watching read before the first stage: the job says it is
+        // going while the runner says it has not begun - both the truth,
+        // neither mistaken for the other.
+        let read = status(&json!({ "job": id })).expect("the status answers");
+        let said = read.structured.expect("the status is JSON");
+        assert_eq!(said["job"].as_str().map(str::to_owned), Some(id.clone()));
+        assert_eq!(said["running"], json!(true));
+        assert_eq!(said["state"]["state"], json!("idle"));
+        assert!(said["progress"].is_null(), "no reading before a stage");
+        assert_eq!(
+            said["recent"].as_array().map(Vec::len),
+            Some(0),
+            "no lines before a stage"
+        );
+        assert!(!read.is_error, "a run that has not begun is no failure");
+        // The walk's own answer, once it lands, rides the reply: the
+        // watcher that outlives the run reads the same outcome the
+        // synchronous door would have answered.
+        *job.answer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((
+            json!({ "outcome": "completed", "report": "auto-edit-report.json" }),
+            false,
+        ));
+        job.walking.store(false, Ordering::Relaxed);
+        let read = status(&json!({ "job": id })).expect("the status answers");
+        let said = read.structured.expect("the status is JSON");
+        assert_eq!(said["running"], json!(false));
+        assert_eq!(said["outcome"], json!("completed"));
+        assert_eq!(said["report"], json!("auto-edit-report.json"));
+        assert!(!read.is_error, "a completed run is no failure");
+        // A failed walk's answer is an error outcome, the way the
+        // synchronous door answers it, so a watching client surfaces the
+        // failure instead of filing it as one more reading.
+        *job.answer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((
+            json!({ "outcome": "failed", "error": { "message": "the stage refused" } }),
+            true,
+        ));
+        let read = status(&json!({ "job": id })).expect("the status answers");
+        assert!(read.is_error, "the failed run is the error it ended as");
+        assert_eq!(
+            read.structured.expect("the status is JSON")["error"]["message"],
+            json!("the stage refused")
+        );
+    }
+
+    #[test]
+    fn a_cancel_reaches_the_runner_and_the_lanes_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("Reel edit");
+        std::fs::create_dir_all(&project).unwrap();
+        let (id, job) = a_standing_job(&project, true);
+        let read = cancel(&json!({ "job": id })).expect("the cancel answers");
+        let said = read.structured.expect("the cancel is JSON");
+        assert_eq!(said["stopping"], json!(true));
+        assert!(
+            job.stop.load(Ordering::Relaxed),
+            "the lanes hear the ask too: it is the walk's client flag"
+        );
+        assert!(
+            job.runner.cancelled(),
+            "the runner was asked to stop and roll back"
+        );
+        // A run that already ended is not refused: there is nothing to
+        // stop, and the reply says so rather than pretending the ask
+        // landed on a walk.
+        job.walking.store(false, Ordering::Relaxed);
+        let read = cancel(&json!({ "job": id })).expect("the cancel answers");
+        assert_eq!(
+            read.structured.expect("the cancel is JSON")["stopping"],
+            json!(false)
+        );
+    }
+
+    #[test]
+    fn a_job_this_server_never_started_is_refused_by_name() {
+        let error = status(&json!({ "job": "424242" })).expect_err("no such job");
+        assert!(error.to_string().contains("424242"), "{error}");
+        let error = cancel(&json!({ "job": "nonsense" })).expect_err("no such job");
+        assert!(error.to_string().contains("nonsense"), "{error}");
+        // An absent id is the missing-field refusal, the same words the
+        // other tools answer: the door's own checker says it first.
+        let error = status(&json!({})).expect_err("a blank id is no id");
+        assert!(error.to_string().contains("job"), "{error}");
+    }
+
+    #[test]
+    fn a_started_job_answers_its_id_and_the_walk_records_its_refusal() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("Reel");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(
+            source.join("concat.json"),
+            serde_json::to_vec(&json!({ "media": [] })).unwrap(),
+        )
+        .unwrap();
+        let path_text = source.to_string_lossy().into_owned();
+        let mut backend = ModeOnly;
+        let cancelled = AtomicBool::new(false);
+        let started = start(
+            json!({ "path": path_text, "copy": true }),
+            Context {
+                backend: &mut backend,
+                cancelled: &cancelled,
+                progress: None,
+            },
+        )
+        .expect("the start answers");
+        assert!(!started.is_error, "the start itself succeeded");
+        let said = started.structured.expect("the start is JSON");
+        let id = said["job"]
+            .as_str()
+            .expect("the job id is spelled")
+            .to_owned();
+        assert!(!id.is_empty());
+        let project = PathBuf::from(said["project"].as_str().expect("the project path"));
+        assert!(
+            project.is_dir(),
+            "the sibling copy exists: {}",
+            project.display()
+        );
+        assert_eq!(
+            project.file_name().and_then(|name| name.to_str()),
+            Some("Reel edit"),
+            "the copy is the reserved sibling"
+        );
+        assert_eq!(said["source"], json!(path_text));
+        assert_eq!(said["outcome"], json!("started"));
+        let next = said["next"].as_str().expect("what happens next");
+        assert!(next.contains("auto_edit_status"), "{next}");
+        assert!(next.contains("job_cancel"), "{next}");
+        assert!(next.contains(&id), "the id rides the next call: {next}");
+        // The walk goes on without the call, and this project gives it
+        // nothing to walk: no narration take, no script. Poll the job
+        // the way a watching agent would, until its answer lands - a
+        // refusal with a sentence, not a run that pays for models first.
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let ended = loop {
+            let read = status(&json!({ "job": id })).expect("the status answers");
+            let said = read.structured.as_ref().expect("the status is JSON");
+            if said["running"] == json!(false) {
+                break read;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the started job never answered; last reading: {said}"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let said = ended.structured.as_ref().expect("the status is JSON");
+        assert_eq!(said["outcome"], json!("failed"));
+        assert!(
+            ended.is_error,
+            "the refused run is the error outcome, the way the synchronous door answers it"
+        );
+        let message = said["error"]["message"]
+            .as_str()
+            .or_else(|| said["state"]["error"]["message"].as_str())
+            .unwrap_or_default();
+        assert!(
+            !message.is_empty(),
+            "the refusal carries its sentence: {said}"
+        );
+    }
+
+    #[test]
+    fn a_resume_reuses_the_prior_siblings_folder_and_skips_its_landed_stages() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("Reel");
+        std::fs::create_dir_all(&source).unwrap();
+        let sibling = dir.path().join("Reel edit");
+        std::fs::create_dir_all(sibling.join("auto-edit")).unwrap();
+        // The prior run's receipt: the preflight and the transcription
+        // landed, the script-voice stage was one a prior resume skipped -
+        // landed too - and nothing else ever ran.
+        let receipt = AcceptanceReceipt::new(
+            sibling.to_string_lossy(),
+            "export/auto-edit.mp4",
+            vec![
+                StageRecord::completed(Stage::Preflight, vec!["models_list".to_owned()]),
+                StageRecord::skipped(Stage::ScriptVoice),
+                StageRecord::completed(Stage::Transcribe, vec![]),
+            ],
+            vec![],
+            vec![],
+        );
+        std::fs::write(
+            sibling.join("auto-edit-receipt.json"),
+            serde_json::to_vec_pretty(&receipt).unwrap(),
+        )
+        .unwrap();
+        let args = parse_arguments(&json!({
+            "path": source.to_string_lossy(),
+            "resumeFrom": sibling.to_string_lossy(),
+        }))
+        .expect("the arguments read");
+        let ground = groundwork(&args).expect("the groundwork answers");
+        // The folder is the prior run's own sibling, not a fresh copy:
+        // the sibling's name is taken and no second one is reserved.
+        assert_eq!(ground.project, sibling);
+        assert!(!ground.copy, "a resume edits the sibling where it lies");
+        assert!(
+            !dir.path().join("Reel edit 2").exists(),
+            "no fresh sibling is reserved for a resume"
+        );
+        // The skip record is the receipt's own landed stages (IDEM), in
+        // the register's order, and the note says which stages run
+        // again - the rest, in the register's order too.
+        assert_eq!(
+            ground.runner.completed(),
+            vec![Stage::Preflight, Stage::ScriptVoice, Stage::Transcribe]
+        );
+        let note = ground.resume.expect("the resume is noted");
+        assert_eq!(
+            note.completed,
+            vec!["preflight", "script-voice", "transcribe"]
+        );
+        assert!(!note.re_runs.contains(&"preflight"));
+        assert!(!note.re_runs.contains(&"transcribe"));
+        assert!(note.re_runs.contains(&"plan"));
+        assert_eq!(note.re_runs.len(), Stage::ALL.len() - 3);
+    }
+
+    #[test]
+    fn a_resume_without_a_receipt_walks_every_stage_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("Reel");
+        std::fs::create_dir_all(&source).unwrap();
+        let sibling = dir.path().join("Reel edit");
+        std::fs::create_dir_all(&sibling).unwrap();
+        let args = parse_arguments(&json!({
+            "path": source.to_string_lossy(),
+            "resumeFrom": sibling.to_string_lossy(),
+        }))
+        .expect("the arguments read");
+        let ground = groundwork(&args).expect("the groundwork answers");
+        assert_eq!(ground.project, sibling);
+        let note = ground.resume.expect("the resume is noted");
+        assert!(
+            note.completed.is_empty(),
+            "no receipt, no landed stages to skip"
+        );
+        assert_eq!(
+            note.re_runs.len(),
+            Stage::ALL.len(),
+            "every stage is walked again"
+        );
+        assert!(ground.runner.completed().is_empty());
+        // A blank spelling is no resume at all - never a refusal over
+        // it, never a resume of nothing - and a folder a prior run
+        // never made is a refusal by its own name, not a quiet
+        // fallback to a fresh copy.
+        let blank = parse_arguments(&json!({
+            "path": source.to_string_lossy(),
+            "resumeFrom": "  ",
+        }))
+        .expect("a blank spelling is no refusal");
+        assert!(blank.resume.is_none());
+        let error = groundwork(
+            &parse_arguments(&json!({
+                "path": source.to_string_lossy(),
+                "resumeFrom": dir.path().join("nowhere").to_string_lossy(),
+            }))
+            .expect("the arguments read"),
+        )
+        .expect_err("the resume folder is named and refused");
+        assert!(error.to_string().contains("resume folder"), "{error}");
+        assert!(error.to_string().contains("nowhere"), "{error}");
     }
 
     #[test]

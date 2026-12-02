@@ -165,8 +165,13 @@ pub(crate) const DIRECTOR_ALLOWLIST: &[&str] = &[
     "timeline_read",
     "collision_check",
     "plan_validate",
-    // The one-click edit, callable headlessly.
+    // The one-click edit, callable headlessly, and the watch and the
+    // stop that go with it: the start answers a job id at once, so a
+    // surface that serves the start without its watch and stop hands
+    // the director a door that opens onto nothing.
     "auto_edit",
+    "auto_edit_status",
+    "job_cancel",
     // Scrubbing the window the agent edits beside, when there is one.
     "timeline_seek",
     // Media in.

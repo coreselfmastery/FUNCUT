@@ -1231,7 +1231,7 @@ impl Runner {
                                 });
                                 log.push(refusal.clone());
                                 record_reply_warnings(stage, refused_call, &refusal, &mut warnings);
-                                respite_for = refused_call.clone();
+                                respite_for = Some(refused_call.clone());
                                 continue;
                             }
                             // A call that landed clears the marker: a

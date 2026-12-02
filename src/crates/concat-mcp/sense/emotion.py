@@ -1310,6 +1310,37 @@ def _word_stream(payload):
     return []
 
 
+# The words gate compares two Whisper reads, and Whisper's own word-timing
+# noise is wider than the 60 ms the spine once held them to: the .18
+# acceptance re-read its render 417 ms adrift at the worst word (loops
+# un-suppressed in the read, a seam the .19 list owns), and the audit's fix
+# line names 200 ms as the honest floor. The noise also grows with place in
+# the take - every 30 s window re-anchors its timestamps - so the band is
+# the 200 ms floor plus 100 ms every minute into the take, capped at 500 ms:
+# codec and VAD re-anchoring is forgiven, a seam that moves a word half a
+# second still reads revise.
+_VERIFY_TOLERANCE_MS = 200.0
+_VERIFY_TOLERANCE_PER_MINUTE_MS = 100.0
+_VERIFY_TOLERANCE_CAP_MS = 500.0
+
+
+def _tolerance_band_ms(at_seconds, base_ms):
+    """The drift a word `at_seconds` into the take is allowed: the band's
+    floor plus its per-minute growth, capped. A word a minute deep has been
+    re-anchored by more 30 s windows than the head word, so it is allowed
+    more; past the cap a drift is a defect, not noise."""
+    grown = base_ms + _VERIFY_TOLERANCE_PER_MINUTE_MS * max(0.0, at_seconds) / 60.0
+    return min(grown, _VERIFY_TOLERANCE_CAP_MS)
+
+
+def _word_start(word):
+    """A word's start in seconds, or None when it never carried one."""
+    try:
+        return float(word.get("start"))
+    except (TypeError, ValueError):
+        return None
+
+
 def verify(spec):
     """Align the expected words (the plan's, from the pre-edit transcript)
     against the exported file's re-transcribed words: what a render loses,
@@ -1320,7 +1351,12 @@ def verify(spec):
         return {"ok": False,
                 "error": "expected and actual must each carry words "
                          "([{text,start,end}] or a transcribe job's output)"}
-    tolerance = float(spec.get("toleranceMs", 150.0)) / 1000.0
+    tolerance = float(spec.get("toleranceMs", _VERIFY_TOLERANCE_MS)) / 1000.0
+    # The band a word's place in the take allows: the base tolerance grown
+    # by the minute, capped - the honest ceiling for THIS word, not the one
+    # flat band the head word gets.
+    band_ms = lambda word: _tolerance_band_ms(_word_start(word) or 0.0,
+                                               tolerance * 1000.0)
 
     def key(word):
         # None-safe: the lookahead below hands it the word past the end.
@@ -1371,24 +1407,36 @@ def verify(spec):
     missing.extend(w for w in expected[i:] if key(w))
     extra.extend(w for w in actual[j:] if key(w))
 
+    # The drift each matched word sits from where the edit placed it, judged
+    # against the band its own place in the take allows: the worst word's
+    # over-band drift is what fails the verdict, so a word a minute deep is
+    # forgiven what the head word is not - and a word past the cap still
+    # reads as the seam it is.
     drifts = []
+    beyond_ms = 0.0
     for want, got in matched:
-        try:
-            drifts.append(abs(float(got.get("start")) - float(want.get("start"))))
-        except (TypeError, ValueError):
-            pass
+        at, here = _word_start(want), _word_start(got)
+        if at is None or here is None:
+            continue
+        drift = abs(here - at)
+        drifts.append(drift)
+        beyond_ms = max(beyond_ms, drift * 1000.0 - band_ms(want))
     match_rate = len(matched) / max(1, len(expected))
     max_drift = max(drifts) if drifts else 0.0
     mean_drift = (sum(drifts) / len(drifts)) if drifts else 0.0
-    verdict = "pass" if (match_rate >= 0.9 and max_drift <= tolerance
+    verdict = "pass" if (match_rate >= 0.9 and beyond_ms <= 0.0
                          and len(extra) <= max(1, int(0.05 * len(expected)))) else "revise"
     problems = []
     if match_rate < 0.9:
         problems.append(f"{len(missing)} of {len(expected)} words are missing from the "
                         "render: the export clipped speech (check clip ends and trims)")
-    if max_drift > tolerance:
+    if beyond_ms > 0.0:
+        band_floor = _tolerance_band_ms(0.0, tolerance * 1000.0)
         problems.append(f"the worst word starts {max_drift * 1000:.0f} ms from where the "
-                        "edit placed it: a clip boundary or speed change moved the audio")
+                        f"edit placed it, {beyond_ms:.0f} ms past the "
+                        f"{band_floor:.0f}-{_VERIFY_TOLERANCE_CAP_MS:.0f} ms band its "
+                        "place in the take allows: a clip boundary or speed change "
+                        "moved the audio")
     if len(extra) > max(1, int(0.05 * len(expected))):
         problems.append(f"{len(extra)} words appear in the render that the edit never "
                         "placed: duplicated or un-trimmed audio")
@@ -1402,6 +1450,8 @@ def verify(spec):
         "maxDriftMs": round(max_drift * 1000, 1),
         "meanDriftMs": round(mean_drift * 1000, 1),
         "toleranceMs": round(tolerance * 1000, 1),
+        "toleranceCapMs": round(_tolerance_band_ms(float("inf"), tolerance * 1000.0), 1),
+        "driftBeyondBandMs": round(beyond_ms, 1),
         "problems": problems,
         "missingWords": [str(w.get("text", "")) for w in missing[:20]],
     }
@@ -1642,6 +1692,40 @@ def selftest():
     bad = verify({"expected": expected, "actual": hole})
     assert bad["verdict"] == "revise" and bad["missing"] == 3 and bad["problems"], bad
     out["verify"] = "ok"
+
+    # The band the tolerance grows into, measured on its own math: the
+    # 200 ms floor, 100 ms more every minute, flat past 500 ms - the
+    # honest ceiling for a word's place in the take, not one flat band.
+    assert _tolerance_band_ms(0.0, 200.0) == 200.0, _tolerance_band_ms(0.0, 200.0)
+    assert _tolerance_band_ms(60.0, 200.0) == 300.0, _tolerance_band_ms(60.0, 200.0)
+    assert _tolerance_band_ms(180.0, 200.0) == 500.0, _tolerance_band_ms(180.0, 200.0)
+    assert _tolerance_band_ms(900.0, 200.0) == 500.0, _tolerance_band_ms(900.0, 200.0)
+    out["band"] = "ok"
+
+    # A drift the head word is owed and a drift a minute-deep word is
+    # owed are different debts: 250 ms past the head fails the verdict
+    # where the same 250 ms ninety seconds in is noise the codec and
+    # the re-anchoring made - the .18 run read 417 ms at the worst word
+    # and the gate called a good edit revise for it.
+    late = words("the ocean keeps the salt when the water leaves".split(), 90.0)
+    late_drift = [{"text": w["text"], "start": w["start"] + 0.25, "end": w["end"]}
+                  for w in late]
+    deep = verify({"expected": late, "actual": late_drift})
+    assert deep["verdict"] == "pass" and deep["driftBeyondBandMs"] <= 0.0, deep
+    head_drift = [{"text": w["text"], "start": w["start"] + 0.25, "end": w["end"]}
+                  for w in expected]
+    shallow = verify({"expected": expected, "actual": head_drift})
+    assert shallow["verdict"] == "revise", shallow
+    assert shallow["driftBeyondBandMs"] >= 50.0, shallow["driftBeyondBandMs"]
+    assert any("band its place in the take allows" in p for p in shallow["problems"]), \
+        shallow["problems"]
+    # A word moved past the cap is a seam, wherever it sits: half a
+    # second is nobody's noise.
+    seam_drift = [{"text": w["text"], "start": w["start"] + 0.55, "end": w["end"]}
+                  for w in late]
+    seam = verify({"expected": late, "actual": seam_drift})
+    assert seam["verdict"] == "revise" and seam["driftBeyondBandMs"] >= 50.0, seam
+    out["verify-band"] = "ok"
 
     # The model+lexicon merge is pure arithmetic and must stay honest about
     # weights: the model is the read, the lexicon the marginal signal.

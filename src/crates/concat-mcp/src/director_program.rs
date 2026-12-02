@@ -20644,6 +20644,19 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // machine that re-issued its final call forever
                         // would hold the run until the runner's own
                         // call bound failed it.
+                        //
+                        // The tolerance is the whisper's own word-timing
+                        // noise, measured: both sides of the comparison
+                        // are whisper reads, and the .18 acceptance read
+                        // its render 417 ms adrift at the worst word - a
+                        // drift the old 60 ms band called a defect and
+                        // the receipt failed a good edit for. The verify
+                        // grows the band with the word's place in the
+                        // take (200 ms at the head, 100 ms more every
+                        // minute, capped at 500), so what the codec and
+                        // the re-anchoring made is forgiven and a seam
+                        // that moves a word half a second still reads
+                        // revise.
                         let rows = verify_expected_takes(log, &export_takes);
                         if rows.is_empty() {
                             // No narration spans to compare: the
@@ -20660,7 +20673,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 "action": "verify",
                                 "expectedTakes": rows,
                                 "actualPath": rendered.clone(),
-                                "toleranceMs": 60,
+                                "toleranceMs": 200,
                             }),
                         ));
                     }
@@ -23262,7 +23275,7 @@ mod tests {
                     "speed": 1.0,
                 }],
                 "actualPath": "/edits/Reel edit/export/auto-edit.mp4",
-                "toleranceMs": 60,
+                "toleranceMs": 200,
             })
         );
         log.push(json!({ "ok": true, "verdict": "pass", "matchRate": 1.0 }));

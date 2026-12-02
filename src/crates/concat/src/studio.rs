@@ -206,6 +206,65 @@ impl Strip {
     }
 }
 
+/// How many drawn envelopes are kept, and how many go when the cache
+/// fills: 384 held and the oldest 128 evicted, so the fill-and-evict
+/// cycle leaves most of the screen's windows standing (audit A2-17).
+const WAVES_KEPT: usize = 384;
+const WAVES_EVICTION: usize = 128;
+
+/// The lanes' drawn waveform envelopes, memoised by the key
+/// [`Studio::wave`] builds, in the order they were drawn: a cache that
+/// evicts its oldest quarter when it fills rather than clearing whole -
+/// a whole clear at 512 entries was a burst that rebuilt every window on
+/// screen in one event, and the lanes popped in all at once (audit
+/// A2-17).
+#[derive(Default)]
+struct Waves {
+    /// The keys in the order their envelopes were drawn: the eviction
+    /// order, oldest at the front.
+    order: std::collections::VecDeque<String>,
+    /// The drawn envelopes, by the key they were drawn for.
+    drawn: HashMap<String, SharedString>,
+}
+
+impl Waves {
+    /// The envelope drawn for `key`, if any.
+    fn drawn(&self, key: &str) -> Option<&SharedString> {
+        self.drawn.get(key)
+    }
+
+    /// Remembers the envelope drawn for `key`, evicting the oldest quarter
+    /// first when the cache is full.
+    fn remember(&mut self, key: String, path: SharedString) {
+        if self.drawn.contains_key(&key) {
+            self.drawn.insert(key, path);
+            return;
+        }
+        while self.drawn.len() >= WAVES_KEPT + WAVES_EVICTION {
+            // Keys that went with their peaks have gone from the map
+            // already; the ones that have are skipped, not counted.
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.drawn.remove(&oldest);
+        }
+        self.order.push_back(key.clone());
+        self.drawn.insert(key, path);
+    }
+
+    /// Forgets every envelope whose key starts with `prefix`: a peak that
+    /// landed redraws its clip's windows.
+    fn forget(&mut self, prefix: &str) {
+        self.drawn.retain(|key, _| !key.starts_with(prefix));
+        self.order.retain(|key| !key.starts_with(prefix));
+    }
+
+    fn clear(&mut self) {
+        self.order.clear();
+        self.drawn.clear();
+    }
+}
+
 /// The key a cell's strip is held under: the media and the cell.
 fn window_key(media_id: &str, level: u32, cell: u32) -> String {
     format!("{media_id}|{level}|{cell}")
@@ -978,7 +1037,7 @@ pub struct Studio {
     window_pending: HashSet<String>,
     /// Envelopes, keyed by the things they are computed from. A move
     /// changes none of them, and a publish happens on every frame of one.
-    waves: RefCell<HashMap<String, SharedString>>,
+    waves: RefCell<Waves>,
     /// The snap targets of the gesture in flight - every edge of every
     /// clip that is not moving - and the moving ids and document revision
     /// they were gathered for: a drag asks on every pointer move, and
@@ -2583,7 +2642,7 @@ impl Studio {
             art_stamp: None,
             proxied: HashSet::new(),
             window_pending: HashSet::new(),
-            waves: RefCell::new(HashMap::new()),
+            waves: RefCell::new(Waves::default()),
             snap_targets: RefCell::new(None),
             lanes: crate::panes::timeline::TimelinePane::default(),
             timeline_views: crate::panes::timeline::TimelineViews::default(),
@@ -4191,9 +4250,7 @@ impl Studio {
             Some(peaks) => {
                 let prefix = format!("{key}|");
                 self.peaks.insert(key, peaks);
-                self.waves
-                    .borrow_mut()
-                    .retain(|key, _| !key.starts_with(&prefix));
+                self.waves.borrow_mut().forget(&prefix);
             }
             None => {
                 self.art_failed.insert(key);
@@ -4357,8 +4414,8 @@ impl Studio {
     /// bar is one pitch on screen at every zoom, and the count is bounded
     /// by the screen, not the clip. The window is quantised to strides
     /// of sixty-four bars, so a scroll rebuilds at each stride and not at
-    /// every pixel, and the cache holds a few hundred windows before it
-    /// is emptied.
+    /// every pixel, and the cache holds a few hundred windows before the
+    /// oldest quarter of them is let go (audit A2-17).
     fn wave(&self, clip: &Clip) -> (SharedString, f32, f32) {
         if clip.muted == Some(true) {
             return Default::default();
@@ -4406,7 +4463,7 @@ impl Studio {
         let columns = wave_columns(window, seconds_per_pixel);
         let placed = (from / duration, window / duration);
         let key = format!("{art}|{source_start:.3}|{from:.3}|{window:.3}|{columns}|{speed:.3}");
-        if let Some(cached) = self.waves.borrow().get(&key) {
+        if let Some(cached) = self.waves.borrow().drawn(&key) {
             return (cached.clone(), placed.0, placed.1);
         }
         let built = SharedString::from(wave_path(
@@ -4416,11 +4473,7 @@ impl Studio {
             columns,
             WAVE_BAR,
         ));
-        let mut waves = self.waves.borrow_mut();
-        if waves.len() >= 512 {
-            waves.clear();
-        }
-        waves.insert(key, built.clone());
+        self.waves.borrow_mut().remember(key, built.clone());
         (built, placed.0, placed.1)
     }
 

@@ -1318,7 +1318,7 @@ pub fn split_compare() -> Comp {
   animation: wipe 1.4s cubic-bezier(0.16,1,0.3,1) 0.3s both; }}
 .knob {{ position: absolute; left: 50%; top: 520px; width: 54px; height: 54px; border-radius: 999px;
   background: {INK}; margin-left: -27px; }}
-@keyframes wipe {{ from {{ left: 12%; opacity: 0 }} to {{ left: 50%; opacity: 1 }} }}
+@keyframes wipe {{ from {{ transform: translateX(-730px); opacity: 0 }} to {{ transform: translateX(0); opacity: 1 }} }}
 "#
     );
     let markup = r#"
@@ -2032,12 +2032,13 @@ pub fn line_chart() -> Comp {
 .plot svg {{ width: 100%; height: 100%; }}
 .grid line {{ stroke: rgba(244,241,234,0.08); stroke-width: 1; }}
 .line {{ fill: none; stroke: {INK}; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round;
+  vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: left center;
   animation: draw 1.3s cubic-bezier(0.16,1,0.3,1) 0.35s both; }}
 .dot {{ fill: {ACCENT}; opacity: 0; transform-box: fill-box; transform-origin: center;
   animation: pop 0.5s cubic-bezier(0.16,1,0.3,1) both; }}
 .lab {{ font-family: {MONO}; font-size: 17px; letter-spacing: 0.12em; fill: {MUTED};
   text-anchor: middle; opacity: 0; animation: fade 0.4s ease-out both; }}
-@keyframes draw {{ from {{ clip-path: inset(0 100% 0 0) }} to {{ clip-path: inset(0) }} }}
+@keyframes draw {{ from {{ transform: scaleX(0) }} to {{ transform: scaleX(1) }} }}
 @keyframes pop {{ from {{ opacity: 0; transform: scale(0.4) }} to {{ opacity: 1; transform: scale(1) }} }}
 @keyframes fade {{ from {{ opacity: 0 }} to {{ opacity: 1 }} }}
 "#
@@ -2115,20 +2116,25 @@ pub fn donut_chart() -> Comp {
     let mut turned = 0u32;
     for (i, (share, _)) in slices.iter().enumerate() {
         arcs.push_str(&format!(
-            r#"<circle class="seg seg{}" style="animation-delay: {:.2}s" transform="rotate({turned} 460 310)" cx="460" cy="310" r="210" stroke-width="96" pathLength="100" stroke="{}"/>"#,
+            r#"<circle class="seg seg{}" style="animation-delay: {:.2}s" transform="rotate({turned} 460 310)" cx="460" cy="310" r="210" stroke-width="96" pathLength="100" stroke-dasharray="{} {}" stroke="{}"/>"#,
             i + 1,
             0.30 + i as f64 * 0.12,
+            share,
+            100 - share,
             rings[i]
         ));
         turned += share;
     }
+    // The arcs sit at their own lengths as static attributes the engine
+    // draws, and animate only opacity - the one property the engine's
+    // keyframes animate that the whole donut needs. Animating
+    // `stroke-dasharray` is E442: the engine refuses the rule, the arcs
+    // stay at the base's zero length, and the donut ships an empty hole.
     let mut fills = String::new();
-    for (i, (share, _)) in slices.iter().enumerate() {
+    for (i, _) in slices.iter().enumerate() {
         fills.push_str(&format!(
-            "@keyframes fill{} {{ to {{ stroke-dasharray: {} {} }} }}\n",
-            i + 1,
-            share,
-            100 - share
+            "@keyframes fill{} {{ from {{ opacity: 0 }} to {{ opacity: 1 }} }}\n",
+            i + 1
         ));
     }
     let legend = slices
@@ -2152,7 +2158,7 @@ pub fn donut_chart() -> Comp {
 .s {{ font-family: {MONO}; font-size: 16px; letter-spacing: 0.22em; color: {MUTED}; }}
 .plot {{ flex: 1; position: relative; }}
 .plot svg {{ width: 100%; height: 100%; }}
-.seg {{ fill: none; stroke-dasharray: 0 100;
+.seg {{ fill: none; opacity: 0;
   animation-duration: 0.9s; animation-timing-function: cubic-bezier(0.16,1,0.3,1); animation-fill-mode: both; }}
 .seg1 {{ animation-name: fill1; }}
 .seg2 {{ animation-name: fill2; }}
@@ -2608,12 +2614,16 @@ pub fn social_quote() -> Comp {
 </div>
 "#;
     let mut built = comp("funcut.social.quote", "Social quote card", 1920, 1080, 5.0);
-    // The card's own CSS is its whole entrance (rise fades opacity and
-    // lifts it); the opacity TRACK this node once carried beside it
-    // drove one property two ways - the E443 the bake refuses. One
-    // property, one driver: the animation stays, the track goes.
     let node = with_track(
         html_node("card", markup, &css, Length::Px(1920.0), Length::Px(1080.0)),
+        "opacity",
+        Track::new(vec![
+            Key::eased(0.0, Value::number(0.0), Curve::EASE_OUT),
+            Key::new(0.24, Value::number(1.0)),
+        ]),
+    );
+    let node = with_track(
+        node,
         "scale",
         Track::new(vec![
             Key::eased(0.0, Value::number(0.95), Curve::SPRING_POP),
@@ -2668,10 +2678,11 @@ pub fn social_stat() -> Comp {
 .spark {{ margin-top: auto; margin-bottom: 36px; }}
 .spark svg {{ width: 100%; height: 130px; }}
 .rise {{ stroke: {ACCENT}; stroke-width: 3; fill: none; stroke-linejoin: round; stroke-linecap: round;
+  vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: left center;
   animation: draw 1.2s cubic-bezier(0.16,1,0.3,1) 0.5s both; }}
 .delta {{ align-self: flex-start; font-family: {MONO}; font-size: 20px; color: {ACCENT}; }}
 @keyframes rise {{ from {{ opacity: 0; transform: translateY(18px) }} to {{ opacity: 1; transform: translateY(0) }} }}
-@keyframes draw {{ from {{ clip-path: inset(0 100% 0 0) }} to {{ clip-path: inset(0) }} }}
+@keyframes draw {{ from {{ transform: scaleX(0) }} to {{ transform: scaleX(1) }} }}
 "#
     );
     let markup = r#"
@@ -2686,12 +2697,16 @@ pub fn social_stat() -> Comp {
 </div>
 "#;
     let mut built = comp("funcut.social.stat", "Social stat card", 1920, 1080, 4.5);
-    // The card's own CSS is its whole entrance (rise fades opacity and
-    // lifts it); the opacity TRACK this node once carried beside it
-    // drove one property two ways - the E443 the bake refuses. One
-    // property, one driver: the animation stays, the track goes.
     let node = with_track(
         html_node("card", markup, &css, Length::Px(1920.0), Length::Px(1080.0)),
+        "opacity",
+        Track::new(vec![
+            Key::eased(0.0, Value::number(0.0), Curve::EASE_OUT),
+            Key::new(0.24, Value::number(1.0)),
+        ]),
+    );
+    let node = with_track(
+        node,
         "scale",
         Track::new(vec![
             Key::eased(0.0, Value::number(0.94), Curve::SPRING_POP),
@@ -2762,14 +2777,14 @@ pub fn headline_flash() -> Comp {
         1080,
         4.5,
     );
-    // The band's entrance rides its own CSS alone: `rise` already fades
-    // opacity 0 to 1 (and lifts the band 26px) over 0.55s. The opacity
-    // TRACK this node once carried beside it drove one property two
-    // ways - the E443 the bake refuses (keyframes and animation at
-    // once), which refused the whole card and stopped the motion stage
-    // placing any card after it (the v8 run's craft floor: zero cards).
-    // One property, one driver: the animation stays, the track goes.
-    let node = html_node("band", markup, &css, Length::Px(1920.0), Length::Px(1080.0));
+    let node = with_track(
+        html_node("band", markup, &css, Length::Px(1920.0), Length::Px(1080.0)),
+        "opacity",
+        Track::new(vec![
+            Key::eased(0.0, Value::number(0.0), Curve::EASE_OUT),
+            Key::new(0.2, Value::number(1.0)),
+        ]),
+    );
     built.nodes.push(node);
     built.slots.push(Slot {
         node: "band".into(),
@@ -3089,6 +3104,7 @@ pub fn pin_route() -> Comp {
 .streets line {{ stroke: rgba(244,241,234,0.07); stroke-width: 1; }}
 .blocks rect {{ fill: rgba(244,241,234,0.045); }}
 .route {{ fill: none; stroke: {ACCENT}; stroke-width: 5; stroke-linecap: round;
+  vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: left center;
   animation: draw 1.6s cubic-bezier(0.16,1,0.3,1) 0.3s both; }}
 .pin {{ opacity: 0; animation: drop 0.55s cubic-bezier(0.34,1.56,0.64,1) both; }}
 .pin circle {{ fill: {ACCENT}; }}
@@ -3098,7 +3114,7 @@ pub fn pin_route() -> Comp {
   color: {INK}; background: rgba(12,13,16,0.92); border: 1px solid rgba(244,241,234,0.18);
   border-radius: 999px; padding: 10px 20px; opacity: 0;
   animation: rise 0.5s cubic-bezier(0.16,1,0.3,1) both; }}
-@keyframes draw {{ from {{ clip-path: inset(0 100% 0 0) }} to {{ clip-path: inset(0) }} }}
+@keyframes draw {{ from {{ transform: scaleX(0) }} to {{ transform: scaleX(1) }} }}
 @keyframes drop {{ from {{ opacity: 0; transform: translateY(-22px) scale(0.8) }} to {{ opacity: 1; transform: translateY(0) scale(1) }} }}
 @keyframes rise {{ from {{ opacity: 0; transform: translateY(10px) }} to {{ opacity: 1; transform: translateY(0) }} }}
 "#
@@ -3282,6 +3298,7 @@ pub fn flowchart() -> Comp {
 .sheet {{ position: absolute; left: 160px; top: 150px; width: 1600px; height: 780px; }}
 .sheet svg {{ position: absolute; inset: 0; width: 100%; height: 100%; }}
 .wire {{ fill: none; stroke: rgba(244,241,234,0.28); stroke-width: 2;
+  vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: left center;
   animation: draw 0.8s cubic-bezier(0.16,1,0.3,1) both; }}
 .wire.gold {{ stroke: {ACCENT}; stroke-width: 3; }}
 .box {{ position: absolute; background: rgba(12,13,16,0.92); border: 1px solid rgba(244,241,234,0.16);
@@ -3291,7 +3308,7 @@ pub fn flowchart() -> Comp {
 .box .what {{ font-family: {DISPLAY}; font-size: 34px; font-weight: 800; color: {INK}; }}
 .box.end {{ border-color: {ACCENT}; }}
 .box.end .what {{ color: {ACCENT}; }}
-@keyframes draw {{ from {{ clip-path: inset(0 50% 0 50%) }} to {{ clip-path: inset(0) }} }}
+@keyframes draw {{ from {{ transform: scaleX(0) }} to {{ transform: scaleX(1) }} }}
 @keyframes rise {{ from {{ opacity: 0; transform: translateY(16px) }} to {{ opacity: 1; transform: translateY(0) }} }}
 "#
     );

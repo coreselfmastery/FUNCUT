@@ -338,6 +338,7 @@
   "forge.autoEditDone": "The auto edit shipped: {0}",
   "forge.autoEditDoneStage": "Done",
   "forge.autoEditEditableTimeline": "línea de tiempo editable",
+  "forge.autoEditEta": "Quedan ≈{0}, estimado",
   "forge.autoEditExportFolderFailed": "No se pudo crear la carpeta de exportación de AUTO EDIT {0}: {1}",
   "forge.autoEditFailed": "The auto edit failed: {0}",
   "forge.autoEditFailedStage": "Failed",

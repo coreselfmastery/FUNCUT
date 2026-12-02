@@ -339,6 +339,7 @@
   "forge.autoEditDone": "The auto edit shipped: {0}",
   "forge.autoEditDoneStage": "Done",
   "forge.autoEditEditableTimeline": "таймлайн, який можна редагувати",
+  "forge.autoEditEta": "Залишилося ≈{0}, оцінка",
   "forge.autoEditExportFolderFailed": "Не вдалося створити теку експорту AUTO EDIT {0}: {1}",
   "forge.autoEditFailed": "The auto edit failed: {0}",
   "forge.autoEditFailedStage": "Failed",

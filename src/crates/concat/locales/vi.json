@@ -339,6 +339,7 @@
   "forge.autoEditDone": "The auto edit shipped: {0}",
   "forge.autoEditDoneStage": "Done",
   "forge.autoEditEditableTimeline": "dòng thời gian có thể chỉnh sửa",
+  "forge.autoEditEta": "Còn ≈{0}, ước tính",
   "forge.autoEditExportFolderFailed": "Không tạo được thư mục xuất AUTO EDIT {0}: {1}",
   "forge.autoEditFailed": "The auto edit failed: {0}",
   "forge.autoEditFailedStage": "Failed",

@@ -338,6 +338,7 @@
   "forge.autoEditDone": "The auto edit shipped: {0}",
   "forge.autoEditDoneStage": "Done",
   "forge.autoEditEditableTimeline": "redaktə oluna bilən taymlayn",
+  "forge.autoEditEta": "təxminən {0} qalıb",
   "forge.autoEditExportFolderFailed": "AUTO EDIT ixrac qovluğu {0} yaradıla bilmədi: {1}",
   "forge.autoEditFailed": "The auto edit failed: {0}",
   "forge.autoEditFailedStage": "Failed",

@@ -339,6 +339,7 @@
   "forge.autoEditDone": "The auto edit shipped: {0}",
   "forge.autoEditDoneStage": "Done",
   "forge.autoEditEditableTimeline": "편집 가능한 타임라인",
+  "forge.autoEditEta": "≈{0} 남음, 추정",
   "forge.autoEditExportFolderFailed": "AUTO EDIT 내보내기 폴더 {0}을(를) 만들 수 없습니다: {1}",
   "forge.autoEditFailed": "The auto edit failed: {0}",
   "forge.autoEditFailedStage": "Failed",

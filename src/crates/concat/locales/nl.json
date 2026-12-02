@@ -339,6 +339,7 @@
   "forge.autoEditDone": "The auto edit shipped: {0}",
   "forge.autoEditDoneStage": "Done",
   "forge.autoEditEditableTimeline": "bewerkbare tijdlijn",
+  "forge.autoEditEta": "nog ≈{0}, geschat",
   "forge.autoEditExportFolderFailed": "De AUTO EDIT-exportmap {0} kon niet worden aangemaakt: {1}",
   "forge.autoEditFailed": "The auto edit failed: {0}",
   "forge.autoEditFailedStage": "Failed",

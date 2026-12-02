@@ -437,6 +437,33 @@ impl AutoEditPane {
             None => String::new(),
         }
     }
+
+    /// The projection as the row reads it, labelled the projection it
+    /// is: the stages the run has closed, averaged over the ones its
+    /// own count still has ahead. Plainly a projection, because no
+    /// per-stage history exists yet to project from - the run's own
+    /// namings are the only history there is. Empty while the run has
+    /// closed nothing, has nothing ahead, or has stopped: a number with
+    /// no history behind it, or no future before it, is a guess dressed
+    /// as a number.
+    pub fn eta_text(&self) -> String {
+        let Some(count) = self.count else {
+            return String::new();
+        };
+        if self.stopped.is_some() {
+            return String::new();
+        }
+        let closed: Vec<Duration> = self
+            .stages
+            .iter()
+            .filter_map(|entry| {
+                entry.ended.map(|ended| ended.duration_since(entry.began))
+            })
+            .collect();
+        stage_eta(&closed, count.total.saturating_sub(count.current))
+            .map(|eta| tf("forge.autoEditEta", &[&elapsed_text(eta)]))
+            .unwrap_or_default()
+    }
 }
 
 /// The voice-signal lab's standing on the page: the catalogue its
@@ -5130,6 +5157,21 @@ fn stage_line(label: &str, elapsed: Duration, done: bool) -> String {
     )
 }
 
+/// The projection a run's own history reads: the average of the stages
+/// it has closed, over the ones its own count has ahead. `None` while
+/// the run has closed nothing or has nothing ahead - the projection is
+/// the run's own history, and with neither there is nothing to read
+/// one from (A7-13).
+fn stage_eta(closed: &[Duration], ahead: usize) -> Option<Duration> {
+    if closed.is_empty() || ahead == 0 {
+        return None;
+    }
+    let seconds: f64 = closed.iter().map(|stage| stage.as_secs_f64()).sum();
+    Some(Duration::from_secs_f64(
+        seconds / closed.len() as f64 * ahead as f64,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::auto_edit_busy;
@@ -5139,6 +5181,7 @@ mod tests {
     use super::director_retry_available;
     use super::director_skill_listed;
     use super::other_run_refusal;
+    use super::stage_eta;
     use super::stage_line;
     use super::voiceover_copy_name;
     use super::{AutoEditSource, TakePaths};
@@ -5174,6 +5217,27 @@ mod tests {
         assert_eq!(
             stage_line("Gather", Duration::from_secs(8), false),
             "● Gather · 8s"
+        );
+    }
+
+    /// The projection needs a history to read and a future to spend it
+    /// on: neither alone is a number worth showing.
+    #[test]
+    fn a_projection_reads_only_a_history_and_a_future() {
+        assert_eq!(stage_eta(&[], 5), None, "nothing closed yet");
+        assert_eq!(stage_eta(&[Duration::from_secs(30)], 0), None, "nothing ahead");
+        // Three closed stages of 30, 60 and 30 seconds read as 40 each;
+        // two ahead project 80 more.
+        assert_eq!(
+            stage_eta(
+                &[
+                    Duration::from_secs(30),
+                    Duration::from_secs(60),
+                    Duration::from_secs(30)
+                ],
+                2
+            ),
+            Some(Duration::from_secs(80))
         );
     }
 

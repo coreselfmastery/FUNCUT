@@ -339,6 +339,7 @@
   "forge.autoEditDone": "The auto edit shipped: {0}",
   "forge.autoEditDoneStage": "Done",
   "forge.autoEditEditableTimeline": "редактируемый таймлайн",
+  "forge.autoEditEta": "Осталось ≈{0}, прогноз",
   "forge.autoEditExportFolderFailed": "Не удалось создать папку экспорта AUTO EDIT {0}: {1}",
   "forge.autoEditFailed": "The auto edit failed: {0}",
   "forge.autoEditFailedStage": "Failed",

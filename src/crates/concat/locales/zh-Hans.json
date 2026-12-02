@@ -339,6 +339,7 @@
   "forge.autoEditDone": "The auto edit shipped: {0}",
   "forge.autoEditDoneStage": "Done",
   "forge.autoEditEditableTimeline": "可编辑的时间线",
+  "forge.autoEditEta": "预计还剩 ≈{0}",
   "forge.autoEditExportFolderFailed": "无法创建 AUTO EDIT 导出文件夹 {0}：{1}",
   "forge.autoEditFailed": "The auto edit failed: {0}",
   "forge.autoEditFailedStage": "Failed",

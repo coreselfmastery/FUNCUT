@@ -339,6 +339,7 @@
   "forge.autoEditDone": "The auto edit shipped: {0}",
   "forge.autoEditDoneStage": "Done",
   "forge.autoEditEditableTimeline": "düzenlenebilir zaman çizelgesi",
+  "forge.autoEditEta": "≈{0} kaldı, tahmini",
   "forge.autoEditExportFolderFailed": "AUTO EDIT dışa aktarma klasörü {0} oluşturulamadı: {1}",
   "forge.autoEditFailed": "The auto edit failed: {0}",
   "forge.autoEditFailedStage": "Failed",

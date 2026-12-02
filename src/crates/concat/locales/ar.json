@@ -338,6 +338,7 @@
   "forge.autoEditDone": "The auto edit shipped: {0}",
   "forge.autoEditDoneStage": "Done",
   "forge.autoEditEditableTimeline": "مخطط زمني قابل للتحرير",
+  "forge.autoEditEta": "≈{0} متبقية، تقديريًا",
   "forge.autoEditExportFolderFailed": "تعذر إنشاء مجلد تصدير AUTO EDIT {0}: {1}",
   "forge.autoEditFailed": "The auto edit failed: {0}",
   "forge.autoEditFailedStage": "Failed",

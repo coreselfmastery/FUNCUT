@@ -339,6 +339,7 @@
   "forge.autoEditDone": "The auto edit shipped: {0}",
   "forge.autoEditDoneStage": "Done",
   "forge.autoEditEditableTimeline": "編集可能なタイムライン",
+  "forge.autoEditEta": "残り約{0}（見込み）",
   "forge.autoEditExportFolderFailed": "AUTO EDIT のエクスポートフォルダー {0} を作成できませんでした: {1}",
   "forge.autoEditFailed": "The auto edit failed: {0}",
   "forge.autoEditFailedStage": "Failed",

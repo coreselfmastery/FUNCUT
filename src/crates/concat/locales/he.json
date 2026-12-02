@@ -338,6 +338,7 @@
   "forge.autoEditDone": "The auto edit shipped: {0}",
   "forge.autoEditDoneStage": "Done",
   "forge.autoEditEditableTimeline": "ציר זמן שניתן לערוך",
+  "forge.autoEditEta": "נותרו ≈{0}, בהערכה",
   "forge.autoEditExportFolderFailed": "לא ניתן היה ליצור את תיקיית הייצוא של AUTO EDIT {0}: {1}",
   "forge.autoEditFailed": "The auto edit failed: {0}",
   "forge.autoEditFailedStage": "Failed",

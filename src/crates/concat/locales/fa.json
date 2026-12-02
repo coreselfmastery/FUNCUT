@@ -338,6 +338,7 @@
   "forge.autoEditDone": "The auto edit shipped: {0}",
   "forge.autoEditDoneStage": "Done",
   "forge.autoEditEditableTimeline": "خط زمانی قابل ویرایش",
+  "forge.autoEditEta": "≈{0} باقی مانده، تخمینی",
   "forge.autoEditExportFolderFailed": "پوشه خروجی AUTO EDIT {0} ساخته نشد: {1}",
   "forge.autoEditFailed": "The auto edit failed: {0}",
   "forge.autoEditFailedStage": "Failed",

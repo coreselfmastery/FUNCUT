@@ -339,6 +339,7 @@
   "forge.autoEditDone": "The auto edit shipped: {0}",
   "forge.autoEditDoneStage": "Done",
   "forge.autoEditEditableTimeline": "ไทม์ไลน์ที่แก้ไขได้",
+  "forge.autoEditEta": "เหลือ ≈{0} (คาดการณ์)",
   "forge.autoEditExportFolderFailed": "สร้างโฟลเดอร์ส่งออกของ AUTO EDIT {0} ไม่ได้: {1}",
   "forge.autoEditFailed": "The auto edit failed: {0}",
   "forge.autoEditFailedStage": "Failed",

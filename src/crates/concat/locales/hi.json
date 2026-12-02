@@ -338,6 +338,7 @@
   "forge.autoEditDone": "The auto edit shipped: {0}",
   "forge.autoEditDoneStage": "Done",
   "forge.autoEditEditableTimeline": "संपादन योग्य टाइमलाइन",
+  "forge.autoEditEta": "≈{0} शेष, अनुमानित",
   "forge.autoEditExportFolderFailed": "AUTO EDIT एक्सपोर्ट फ़ोल्डर {0} नहीं बनाया जा सका: {1}",
   "forge.autoEditFailed": "The auto edit failed: {0}",
   "forge.autoEditFailedStage": "Failed",

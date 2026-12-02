@@ -339,6 +339,7 @@
   "forge.autoEditDone": "The auto edit shipped: {0}",
   "forge.autoEditDoneStage": "Done",
   "forge.autoEditEditableTimeline": "linimasa yang dapat disunting",
+  "forge.autoEditEta": "≈{0} tersisa, perkiraan",
   "forge.autoEditExportFolderFailed": "Folder ekspor AUTO EDIT {0} tidak dapat dibuat: {1}",
   "forge.autoEditFailed": "The auto edit failed: {0}",
   "forge.autoEditFailedStage": "Failed",

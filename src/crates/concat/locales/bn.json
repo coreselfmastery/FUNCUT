@@ -338,6 +338,7 @@
   "forge.autoEditDone": "The auto edit shipped: {0}",
   "forge.autoEditDoneStage": "Done",
   "forge.autoEditEditableTimeline": "সম্পাদনাযোগ্য টাইমলাইন",
+  "forge.autoEditEta": "≈{0} বাকি, আনুমানিক",
   "forge.autoEditExportFolderFailed": "AUTO EDIT এক্সপোর্ট ফোল্ডার {0} তৈরি করা যায়নি: {1}",
   "forge.autoEditFailed": "The auto edit failed: {0}",
   "forge.autoEditFailedStage": "Failed",

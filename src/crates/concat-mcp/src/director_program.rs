@@ -22787,6 +22787,10 @@ mod tests {
                 // The preflight's critic's eye: the plain-warn second
                 // step of the setup, soft where its downloads are hard.
                 "preflight",
+                // The handoff's capability census rides the warn policy
+                // with its critic's eye: a machine whose doors are all
+                // unready is told, never stopped.
+                "handoff-voiceover",
                 "audio-repair",
                 "transcribe",
                 "survey",

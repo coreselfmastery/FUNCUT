@@ -82,6 +82,22 @@ pub const INDEX_SHA256: &str = "9d3e83f190bcab9906910fa98b901d74ec9944674a891797
 /// the same number; a disagreement is a re-download, not a guess.
 pub const INDEX_VERSION: i64 = 1;
 
+/// The semantic caption embeddings' file, when someone has built one:
+/// `openvid-embeddings.bin`, beside the index, built offline once by the
+/// sense script's `embedbuild` - one mobileclip-class unit vector per clip,
+/// the caption through the pair's text tower and a fetched clip's keyframe
+/// through the vision tower, keyed by the index's own clip ids. Not shipped,
+/// not downloaded: an operator (or a later agent's MCP door) builds it where
+/// the MobileCLIP2-S0 pair and its wheels are, and a machine without it
+/// searches exactly as it always did.
+pub const EMBEDDINGS_NAME: &str = "openvid-embeddings.bin";
+
+/// What an embeddings file opens with, and the layout this build reads. A
+/// file that opens with anything else is not argued with: the search keeps
+/// today's BM25-only path and says so in its notes.
+const EMBEDDINGS_MAGIC: [u8; 8] = *b"OVIDEMB1";
+const EMBEDDINGS_VERSION: u32 = 1;
+
 /// The dataset every byte range in the index points into. Clips are read
 /// with one ranged GET each: `…/data/train.lance/data/<file>`, `Range:
 /// bytes=<pos>-<pos+size-1>`. The Hub answers 206 from its CDN, so a clip
@@ -120,6 +136,13 @@ pub fn dir(dirs: &AppDirs) -> PathBuf {
 /// Where the index is kept.
 fn index_path(dirs: &AppDirs) -> PathBuf {
     dir(dirs).join("openvid-index.sqlite")
+}
+
+/// Where the caption embeddings are kept, when someone has built them:
+/// beside the index, so the two travel together - a new index is a new
+/// embeddings file, and a stale one names ids the new index does not carry.
+fn embeddings_path(dirs: &AppDirs) -> PathBuf {
+    dir(dirs).join(EMBEDDINGS_NAME)
 }
 
 /// Where a clip is kept once fetched: `clips/<id>.mp4`. The id is the
@@ -1531,6 +1554,129 @@ impl Bind {
     }
 }
 
+/// The caption embeddings, loaded once per process: the index's own clip
+/// ids beside one unit vector each, in the mobileclip2-s0 space the rerank
+/// pair already speaks. A query embedded by the same pair (`sense.py
+/// embed`) is a cosine away from every clip - and the 936,907 captions BM25
+/// never surfaces stop being invisible to CLIP.
+///
+/// The pool search is a linear scan, honestly: exact, cheap for a few
+/// thousand clips, and about half a second for the full 937k x 512 file in
+/// a release build, once per semantic search. The upgrade path - a real ANN
+/// index, an IVF or sqlite-vec over these same rows - swaps the scan, not
+/// the format, and needs no service and no new download.
+struct Embeddings {
+    /// The clip ids, ascending - the index's own, one per vector.
+    ids: Vec<i64>,
+    /// Every vector, flat: clip `at`'s is `[at * dimension .. (at + 1) *
+    /// dimension]`.
+    vectors: Vec<f32>,
+    /// How wide one vector is.
+    dimension: usize,
+}
+
+impl Embeddings {
+    /// The file's own layout, as `sense.py embedbuild` writes it: the magic,
+    /// a u32 version, a u32 dimension, a u32 count, then `count` rows of one
+    /// i64 clip id and `dimension` f32s, little-endian, the ids ascending.
+    /// Every number is checked against the bytes that carry it - a file
+    /// that lies is refused, not trusted.
+    fn load(path: &Path) -> Result<Embeddings, String> {
+        let bytes = std::fs::read(path)
+            .map_err(|error| format!("{} could not be read: {error}", path.display()))?;
+        let said = |what: &str| format!("{} is not an embeddings file: {what}", path.display());
+        if bytes.len() < 20 {
+            return Err(said("it is shorter than its own header"));
+        }
+        if bytes[..8] != EMBEDDINGS_MAGIC {
+            return Err(said("it opens with other bytes"));
+        }
+        let word = |at: usize| {
+            u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes in a row"))
+        };
+        if word(8) != EMBEDDINGS_VERSION {
+            return Err(said(&format!(
+                "it is version {}; this build reads {}",
+                word(8),
+                EMBEDDINGS_VERSION
+            )));
+        }
+        let dimension = word(12) as usize;
+        if dimension == 0 || dimension > 4096 {
+            return Err(said("its vectors claim a width nothing writes"));
+        }
+        let count = word(16) as usize;
+        let row = 8 + dimension * 4;
+        let Some(rows) = count.checked_mul(row) else {
+            return Err(said("its count overflows the file it claims to be"));
+        };
+        if bytes.len() - 20 != rows {
+            return Err(said("its count and its bytes disagree"));
+        }
+        let mut ids = Vec::with_capacity(count);
+        let mut vectors = Vec::with_capacity(count * dimension);
+        for at in 0..count {
+            let start = 20 + at * row;
+            ids.push(i64::from_le_bytes(
+                bytes[start..start + 8]
+                    .try_into()
+                    .expect("eight bytes in a row"),
+            ));
+            for value in (start + 8..start + row).step_by(4) {
+                vectors.push(f32::from_le_bytes(
+                    bytes[value..value + 4]
+                        .try_into()
+                        .expect("four bytes in a row"),
+                ));
+            }
+        }
+        Ok(Embeddings {
+            ids,
+            vectors,
+            dimension,
+        })
+    }
+
+    /// The `at_most` nearest clips to `query`, by cosine, nearest first. Both
+    /// sides are the pair's own unit vectors - the builder normalises what
+    /// it writes, and the query is normalised here - so the dot product is
+    /// the cosine, in f64 so a threshold at two decimals cannot feel the
+    /// f32 rounding. A zero query is no query: an honest empty pool, never
+    /// a division by zero. The id keeps ties deterministic.
+    fn scan(&self, query: &[f32], at_most: usize) -> Vec<(i64, f64)> {
+        if at_most == 0 || query.len() != self.dimension {
+            return Vec::new();
+        }
+        let scale = query
+            .iter()
+            .map(|value| f64::from(*value) * f64::from(*value))
+            .sum::<f64>()
+            .sqrt();
+        if scale <= f64::EPSILON {
+            return Vec::new();
+        }
+        let mut scored: Vec<(f64, i64)> = Vec::with_capacity(self.ids.len());
+        for (at, id) in self.ids.iter().enumerate() {
+            let vector = &self.vectors[at * self.dimension..(at + 1) * self.dimension];
+            let mut dot = 0.0_f64;
+            for (index, value) in vector.iter().enumerate() {
+                dot += f64::from(*value) * f64::from(query[index]);
+            }
+            scored.push((dot / scale, *id));
+        }
+        scored.sort_by(|(one, a), (two, b)| {
+            two.partial_cmp(one)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.cmp(b))
+        });
+        scored
+            .into_iter()
+            .take(at_most)
+            .map(|(score, id)| (id, score))
+            .collect()
+    }
+}
+
 /// The one library per process. Built the first time anything asks, from
 /// the app's own directories, because every asker - the pane, the API
 /// server in the window, an MCP server in this same process - means the
@@ -2288,5 +2434,109 @@ mod tests {
              (clips.source IN (?, ?, ?) AND dims.id IS NULL))"
         );
         assert_eq!(binds.len(), 3);
+    }
+
+    /// The file format `sense.py embedbuild` writes, read back whole: the
+    /// magic, the version, the dimension, the count, then one i64 id and
+    /// `dimension` f32s per row, little-endian. A wrong word anywhere in
+    /// the header is refused by name, never guessed around - a file that
+    /// lies is not a pool, it is a wrong answer wearing one's clothes.
+    #[test]
+    fn an_embeddings_file_that_lies_is_refused() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let folder = std::env::temp_dir().join(format!(
+            "concat-openvid-embeddings-{}-{stamp}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).expect("the scratch folder");
+        let mut file = b"OVIDEMB1".to_vec();
+        file.extend_from_slice(&EMBEDDINGS_VERSION.to_le_bytes());
+        file.extend_from_slice(&2u32.to_le_bytes());
+        file.extend_from_slice(&2u32.to_le_bytes());
+        for (id, vector) in [(7i64, [1.0f32, 0.0]), (9, [0.0, 1.0])] {
+            file.extend_from_slice(&id.to_le_bytes());
+            for value in vector {
+                file.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        let path = folder.join(EMBEDDINGS_NAME);
+        std::fs::write(&path, &file).expect("the file written");
+        let loaded = Embeddings::load(&path).expect("the file opens");
+        assert_eq!(loaded.ids, vec![7, 9]);
+        assert_eq!(loaded.dimension, 2);
+        assert_eq!(loaded.vectors, vec![1.0, 0.0, 0.0, 1.0]);
+
+        // The header's every lie, each refused in words: other opening
+        // bytes, another version, a width nothing writes, a count the
+        // bytes do not add up to, a file shorter than its own header.
+        let lies: [(&str, Vec<u8>); 5] = [
+            ("it opens with other bytes", {
+                let mut bytes = file.clone();
+                bytes[0] = b'X';
+                bytes
+            }),
+            ("this build reads", {
+                let mut bytes = file.clone();
+                bytes[8..12].copy_from_slice(&2u32.to_le_bytes());
+                bytes
+            }),
+            ("its vectors claim a width nothing writes", {
+                let mut bytes = file.clone();
+                bytes[12..16].copy_from_slice(&0u32.to_le_bytes());
+                bytes
+            }),
+            ("its count and its bytes disagree", {
+                let mut bytes = file.clone();
+                bytes[16..20].copy_from_slice(&3u32.to_le_bytes());
+                bytes
+            }),
+            ("it is shorter than its own header", file[..19].to_vec()),
+        ];
+        for (what, bytes) in lies {
+            std::fs::write(&path, &bytes).expect("the lie written");
+            let error = Embeddings::load(&path).unwrap_err();
+            assert!(error.contains("is not an embeddings file"), "{error}");
+            assert!(error.contains(what), "the refusal names the lie: {error}");
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The cosine ranking, on small fixture vectors: the nearest first, a
+    /// tie broken by id so the pool is deterministic, a longer query in
+    /// the same direction ranked the same, and a zero query or one of
+    /// another width no query at all - an honest empty pool, never a score
+    /// pretending to mean something. The fixture's numbers are all exact
+    /// in both float widths, so the ranking is compared as arithmetic, not
+    /// as tolerance.
+    #[test]
+    fn the_cosine_ranking_picks_the_nearest_first() {
+        // Two dimensions, five clips: one along the query, two at the same
+        // slant (the tie), one across, and one facing away.
+        let embeddings = Embeddings {
+            ids: vec![10, 11, 12, 13, 14],
+            vectors: vec![0.5, 0.5, -1.0, 0.0, 1.0, 0.0, 0.5, 0.5, 0.0, 1.0],
+            dimension: 2,
+        };
+        let query = [1.0f32, 0.0];
+        let near = embeddings.scan(&query, 50);
+        assert_eq!(
+            near,
+            vec![(12, 1.0), (10, 0.5), (13, 0.5), (14, 0.0), (11, -1.0)],
+            "nearest first, the tie by id"
+        );
+        // Only the nearest `at_most`, still in order.
+        assert_eq!(embeddings.scan(&query, 2), vec![(12, 1.0), (10, 0.5)]);
+        // A query twice as long points the same way: the cosine is a
+        // cosine, not a length.
+        assert_eq!(embeddings.scan(&[2.0, 0.0], 50), near);
+        // A zero query is no query, and neither is a wrong width.
+        assert!(embeddings.scan(&[0.0, 0.0], 50).is_empty());
+        assert!(embeddings.scan(&[1.0], 50).is_empty());
+        assert!(embeddings.scan(&[1.0, 2.0, 3.0], 50).is_empty());
+        // Nothing kept is nothing asked.
+        assert!(embeddings.scan(&query, 0).is_empty());
     }
 }

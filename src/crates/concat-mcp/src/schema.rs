@@ -603,8 +603,9 @@ mod tests {
         // ranker's whitelist (openvid_rank_for_slot's
         // exclude_sources and the likeness guard's own fields),
         // and the auto_edit surface's voice, no_export and
-        // revise doors - 284,851 measured on the merged tree;
-        // function, not prose.
+        // revise doors - 284,851 measured on the merged tree,
+        // the timeline reader's own line trimmed back to its
+        // function at 195 after: 284,745; function, not prose.
         assert!(total < 286_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
@@ -708,8 +709,16 @@ mod tests {
         // dial, the craft memory's journal read at plan time. The
         // reconciliation keeps every rung: the union's surface is the
         // ladder both lines climbed, function, not prose.
+        // 272,000 -> 274,000: the craft line's own words ride the
+        // same surface - the auto_edit door's voice (the TTS voice a
+        // script-voiced run speaks with) and its no_export switch (the
+        // iterating agent's own deliverable, the certified timeline
+        // without the render) - the two words a run that speaks its
+        // script and an agent that iterates on the cut must be able
+        // to spell; 273,048 measured after the timeline reader's
+        // trim rode the same surface down 106; function, not prose.
         assert!(
-            director < 272_000,
+            director < 274_000,
             "the director's default surface is {director} characters - too much for an agent to hold"
         );
     }

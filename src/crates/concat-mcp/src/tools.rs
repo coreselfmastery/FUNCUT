@@ -180,6 +180,8 @@ pub enum Action {
     /// model that is not part of the registry and must not be silently
     /// missing from a download that promised everything.
     ModelsDownload,
+    /// The auto-edit jobs this server has run, from the ledger it keeps.
+    JobsList,
 }
 
 /// How a reply is shown to the agent.
@@ -1021,6 +1023,15 @@ pub fn catalogue() -> Vec<Tool> {
             action: Action::ExportWait,
         },
         Tool {
+            name: "jobs_list",
+            title: "List the jobs",
+            description: "The auto-edit jobs this server has run, newest first: id, kind, state, age, path - which run is still going.",
+            read_only: true,
+            destructive: false,
+            idempotent: true,
+            action: Action::JobsList,
+        },
+        Tool {
             name: "watch_render",
             title: "Watch the cut",
             description: "Sample a render or the timeline into a contact sheet the agent can SEE, with loudness and craft notes.",
@@ -1575,6 +1586,11 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
         Action::TimelineRead => schemas.method("project.get"),
         Action::PlanValidate => plan_validate_schema(),
         Action::AutoEdit => Some(auto_edit_schema()),
+        Action::JobsList => Some(json!({
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false,
+        })),
         Action::AudioLevelsDb => audio_levels_schema(schemas),
         Action::ExportWait => {
             let mut schema = schemas.method("export.status")?;
@@ -2983,6 +2999,9 @@ fn run(
         }
         Action::PlanValidate => Ok(Outcome::json(validate_plan_tool(arguments)?)),
         Action::AutoEdit => unreachable!("auto_edit is handled before the dispatch match"),
+        // The ledger is the server's own state, not a request: nothing
+        // to call the backend with, nothing an argument names.
+        Action::JobsList => Ok(Outcome::json(json!({ "jobs": crate::auto_edit::jobs() }))),
         Action::ExportWait => export_wait(
             tool.name,
             arguments,
@@ -5750,6 +5769,7 @@ mod tests {
                 "analysis_wait",
                 json!({ "job": "j1", "timeoutSeconds": 30 }),
             ),
+            ("jobs_list", json!({})),
             (
                 "watch_render",
                 json!({ "project": "/tmp/Cut", "samples": 8 }),
@@ -5924,6 +5944,59 @@ mod tests {
     }
 
     #[test]
+    fn jobs_list_is_a_read_only_window_onto_the_servers_runs() {
+        // The one tool an agent has for "which of my runs is still
+        // going": it changes nothing, it takes no argument, and it sits
+        // on the director's default surface so every agent meets it.
+        struct Idle;
+
+        impl Backend for Idle {
+            fn call(&mut self, _request: Request) -> Result<Value, ApiError> {
+                Ok(json!({}))
+            }
+
+            fn describe(&self) -> Value {
+                json!({ "mode": "test" })
+            }
+        }
+
+        let toolbox = Toolbox::new();
+        let (tool, schema) = toolbox.find("jobs_list").expect("jobs_list is served");
+        assert!(tool.read_only, "asking about jobs changes nothing");
+        assert_eq!(schema["type"], "object");
+        assert!(
+            schema
+                .get("properties")
+                .and_then(Value::as_object)
+                .is_some_and(|properties| properties.is_empty())
+        );
+        assert!(
+            crate::protocol::DIRECTOR_ALLOWLIST.contains(&"jobs_list"),
+            "the director can see its own runs"
+        );
+        // And it answers through the toolbox the way the server calls it.
+        let cancelled = std::sync::atomic::AtomicBool::new(false);
+        let mut backend = Idle;
+        let outcome = toolbox
+            .call(
+                "jobs_list",
+                json!({}),
+                Context {
+                    backend: &mut backend,
+                    cancelled: &cancelled,
+                    progress: None,
+                },
+            )
+            .expect("jobs_list answers");
+        assert!(!outcome.is_error);
+        assert!(
+            outcome
+                .structured
+                .is_some_and(|value| value.get("jobs").is_some())
+        );
+    }
+
+    #[test]
     fn every_tool_has_a_schema_and_a_sample_and_names_are_unique() {
         let toolbox = Toolbox::new();
         let listed = toolbox.list();
@@ -5987,6 +6060,10 @@ mod tests {
                 // request: its schema is checked above, and its sample
                 // is not sent anywhere by this test.
                 Action::AutoEdit => continue,
+                // The ledger is the server's own state, read where it
+                // stands: the schema check above is the whole contract,
+                // and there is no request to build.
+                Action::JobsList => continue,
                 Action::ExportWait => {
                     let mut sample = sample.clone();
                     sample

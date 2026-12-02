@@ -171,6 +171,8 @@ pub(crate) const DIRECTOR_ALLOWLIST: &[&str] = &[
     "plan_validate",
     // The one-click edit, callable headlessly.
     "auto_edit",
+    // The one-click edit's own runs, listed: which one is still going.
+    "jobs_list",
     // Scrubbing the window the agent edits beside, when there is one.
     "timeline_seek",
     // Media in.

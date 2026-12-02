@@ -19,8 +19,9 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use concat_api::ApiError;
 use concat_director::{AutoEditEvent, AutoEditState, RunOutcome, Runner};
@@ -47,6 +48,94 @@ fn keep_recorded_takes(project: &Path, source: &AutoEditProgramSource) -> Result
         preserve_recorded_take(project, index, Path::new(&take.take))?;
     }
     Ok(())
+}
+
+/// How many auto-edit jobs the ledger remembers. The tail is what an
+/// agent reads; a run a page back is nobody's question.
+const JOB_LEDGER: usize = 32;
+
+/// One row in the server's own ledger of the auto-edit jobs it has run:
+/// from the moment the call starts - so an agent asking `jobs_list`
+/// while a run goes finds it running - to the terminal state the run
+/// answers with. The API's own job memory is per export and per
+/// analysis; the runs this server drives through the spine were the one
+/// kind no agent could enumerate. In-memory only, newest first, and
+/// bounded: the process's lifetime is the ledger's.
+struct AutoEditJob {
+    id: String,
+    path: String,
+    state: String,
+    started: Instant,
+}
+
+fn job_ledger() -> &'static std::sync::Mutex<Vec<AutoEditJob>> {
+    static LEDGER: OnceLock<std::sync::Mutex<Vec<AutoEditJob>>> = OnceLock::new();
+    LEDGER.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+/// Begin a job for `path`, answered as its id: `auto-edit-1`, then 2, 3,
+/// ... across the process's runs. A path that is not a name at all
+/// (missing, blank) begins nothing.
+fn begin_job(path: Option<String>) -> Option<String> {
+    let path = path.filter(|path| !path.trim().is_empty())?;
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id = format!("auto-edit-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let mut jobs = job_ledger()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    jobs.insert(
+        0,
+        AutoEditJob {
+            id: id.clone(),
+            path,
+            state: "running".to_owned(),
+            started: Instant::now(),
+        },
+    );
+    jobs.truncate(JOB_LEDGER);
+    Some(id)
+}
+
+/// Mark a job's terminal state - the label the run's own answer carries
+/// (`completed`, `completed-with-warnings`, `failed`, `cancelled`), or
+/// `failed` for a call that never got far enough to write one.
+fn finish_job(id: Option<&str>, outcome: &Result<Outcome, ApiError>) {
+    let Some(id) = id else { return };
+    let state = match outcome {
+        Ok(result) => result
+            .structured
+            .as_ref()
+            .and_then(|value| value.get("outcome"))
+            .and_then(Value::as_str)
+            .unwrap_or("completed"),
+        Err(_) => "failed",
+    }
+    .to_owned();
+    if let Ok(mut jobs) = job_ledger().lock()
+        && let Some(job) = jobs.iter_mut().find(|job| job.id == id)
+    {
+        job.state = state;
+    }
+}
+
+/// The ledger as `jobs_list` answers it, newest first: id, kind, state,
+/// age and the path the call was made on. Read-only - asking changes
+/// nothing.
+pub(crate) fn jobs() -> Vec<Value> {
+    let Ok(jobs) = job_ledger().lock() else {
+        return Vec::new();
+    };
+    jobs.iter()
+        .map(|job| {
+            json!({
+                "id": job.id,
+                "kind": "auto-edit",
+                "state": job.state,
+                "ageSeconds": job.started.elapsed().as_secs_f64(),
+                "path": job.path,
+            })
+        })
+        .collect()
 }
 
 /// Preserve the current bytes before the repair chain can write back to an
@@ -148,6 +237,28 @@ fn monetized_argument(arguments: &Value) -> bool {
 /// failed or was cancelled; a failed or cancelled run is marked as an
 /// error outcome so an agent does not mistake it for a finished edit.
 pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<Outcome, ApiError> {
+    // The ledger row first: a job that asks `jobs_list` while this run
+    // goes must find it running, and a headless agent has no window's
+    // jobs pane to read instead. A path that is not a name at all
+    // begins nothing - that call is a refusal before it starts, not a
+    // job.
+    let job = begin_job(
+        arguments
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    );
+    let outcome = run_spine(toolbox, arguments, context);
+    finish_job(job.as_deref(), &outcome);
+    outcome
+}
+
+/// The spine itself: the body [`run`] wraps with the job's ledger row.
+fn run_spine(
+    toolbox: &Toolbox,
+    arguments: Value,
+    context: Context<'_>,
+) -> Result<Outcome, ApiError> {
     let Context {
         backend,
         cancelled,
@@ -835,6 +946,78 @@ fn stage_lines(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The ledger is one shared table; the two tests that write it hold
+    /// this between them so neither evicts the other's row mid-assert.
+    static LEDGER_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn a_job_begins_running_and_ends_in_its_own_state() {
+        let _held = LEDGER_TESTS.lock().expect("the ledger's lock");
+        let job = begin_job(Some("/edits/Reel".to_owned())).expect("a job begins");
+        let row = jobs()
+            .into_iter()
+            .find(|row| row["id"] == json!(job))
+            .expect("the running row is listed");
+        assert_eq!(row["kind"], json!("auto-edit"));
+        assert_eq!(row["state"], json!("running"));
+        assert_eq!(row["path"], json!("/edits/Reel"));
+        assert!(row["ageSeconds"].as_f64().is_some_and(|age| age >= 0.0));
+        // The terminal state is the run's own label, whichever it was.
+        finish_job(
+            Some(&job),
+            &Ok(Outcome {
+                content: Vec::new(),
+                structured: Some(json!({ "outcome": "completed-with-warnings" })),
+                is_error: true,
+            }),
+        );
+        let row = jobs()
+            .into_iter()
+            .find(|row| row["id"] == json!(job))
+            .expect("the finished row is listed");
+        assert_eq!(row["state"], json!("completed-with-warnings"));
+        // A call that never answered is a failed job, not a running one.
+        let failed = begin_job(Some("/edits/Failed".to_owned())).expect("a job begins");
+        finish_job(Some(&failed), &Err(ApiError::failed("no project")));
+        let row = jobs()
+            .into_iter()
+            .find(|row| row["id"] == json!(failed))
+            .expect("the failed row is listed");
+        assert_eq!(row["state"], json!("failed"));
+    }
+
+    #[test]
+    fn a_call_without_a_path_begins_no_job() {
+        let _held = LEDGER_TESTS.lock().expect("the ledger's lock");
+        assert!(begin_job(None).is_none());
+        assert!(begin_job(Some("   ".to_owned())).is_none());
+    }
+
+    #[test]
+    fn the_ledger_stays_bounded_and_newest_first() {
+        let _held = LEDGER_TESTS.lock().expect("the ledger's lock");
+        for _ in 0..(JOB_LEDGER + 8) {
+            begin_job(Some("/edits/Many".to_owned()));
+        }
+        let rows = jobs();
+        assert!(
+            rows.len() <= JOB_LEDGER,
+            "the ledger remembered {} of {}+8",
+            rows.len(),
+            JOB_LEDGER
+        );
+        assert!(
+            rows[0]["path"] == json!("/edits/Many"),
+            "the newest row leads: {}",
+            rows[0]
+        );
+        assert!(
+            rows.windows(2)
+                .all(|pair| pair[0]["ageSeconds"] <= pair[1]["ageSeconds"]),
+            "rows answer newest first, youngest age first"
+        );
+    }
 
     #[test]
     fn a_client_that_hangs_up_is_carried_to_the_runner_and_lanes() {

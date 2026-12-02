@@ -591,7 +591,10 @@ mod tests {
         // the "vlm" word in the download's kind description - so the
         // one preflight call a cold machine makes names every family
         // it fetches.
-        assert!(total < 282_000, "{total}: {sizes:?}");
+        // 282,000 -> 283,000: `jobs_list` rides the catalogue - the
+        // agent's one call for "which of my runs is still going", a
+        // tool with no arguments at all; function, not prose.
+        assert!(total < 283_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
         }
@@ -692,8 +695,11 @@ mod tests {
         // may name. The words a director must spell to direct are
         // function, not prose; 269,075 measured with the teaching at
         // its terse form.
+        // 270,000 -> 271,000: `jobs_list` rides the surface - the
+        // director's own runs, listed - a tool with no arguments at
+        // all; function, not prose.
         assert!(
-            director < 270_000,
+            director < 271_000,
             "the director's default surface is {director} characters - too much for an agent to hold"
         );
     }

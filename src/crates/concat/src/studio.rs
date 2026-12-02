@@ -85,6 +85,11 @@ use crate::ui::*;
 /// beat. See [`Studio::scrubbing`].
 const SCRUB_LINGER: std::time::Duration = std::time::Duration::from_millis(250);
 
+/// How often a stream of zooms may rebuild the lanes: a pinch or a wheel
+/// that never pauses still sees the cut move at twenty frames a second,
+/// and once more when it settles (audit A2-18).
+const ZOOM_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// The monitor's output sizes, matching the picker's rows. 4:5 and 3:4
 /// are the upright frames an Instagram post is cut to: its feed and its
 /// grid. Typing 1080 x 1350 by hand was the only way to them.
@@ -1072,6 +1077,15 @@ pub struct Studio {
     pub hover: Option<f32>,
     /// Stops the burst of sound a hover with audio plays.
     hover_hush: slint::Timer,
+    /// Whether a zoom arrived since the lanes were last published: a
+    /// pinch or a wheel is a stream of pointer events, and the lanes'
+    /// rebuild - waves, tiles, every clip's row - is held to the debounce
+    /// below while it runs, with a flush when it settles (audit A2-18).
+    zoom_due: std::cell::Cell<bool>,
+    /// When the lanes were last published out of a zoom's stream.
+    zoom_lanes_at: std::cell::Cell<Option<std::time::Instant>>,
+    /// The flush that publishes the lanes a zoom's stream settled on.
+    zoom_flush: slint::Timer,
     /// One clip, held for Paste.
     pub clipboard: Vec<Held>,
     /// The monitor: its frame, and the requests for the next.
@@ -2657,6 +2671,9 @@ impl Studio {
             scrub_beat: slint::Timer::default(),
             hover: None,
             hover_hush: slint::Timer::default(),
+            zoom_due: std::cell::Cell::new(false),
+            zoom_lanes_at: std::cell::Cell::new(None),
+            zoom_flush: slint::Timer::default(),
             clipboard: Vec::new(),
             monitor: crate::panes::monitor::MonitorPane::default(),
             export: Default::default(),
@@ -10045,6 +10062,12 @@ impl Studio {
                 self.monitor = pane;
             }
             crate::panes::Msg::Timeline(msg) => {
+                // A zoom is a stream of pointer events: the lanes' rebuild
+                // is debounced while it runs - see `publish_lanes`, where
+                // the flag is read.
+                if matches!(msg, crate::panes::timeline::TimelineMsg::Zoomed { .. }) {
+                    self.zoom_due.set(true);
+                }
                 let mut pane = std::mem::take(&mut self.lanes);
                 pane.update(msg, self);
                 self.lanes = pane;
@@ -10464,6 +10487,31 @@ impl Studio {
     /// The timeline and the readouts that follow it: what runs on every
     /// event of a scrub, a drag, a trim or a knob.
     pub fn publish_lanes(&self, app: &App, models: &Models) {
+        // A zoom's stream rebuilds the lanes at most once a
+        // `ZOOM_DEBOUNCE` while it runs: each event changes the scale,
+        // and the waves, the tiles and every clip's row were rebuilt per
+        // event inside the pointer stream before (audit A2-18). Held, the
+        // lanes keep their last publish until the window closes - then
+        // the flush lands the state the stream settled on.
+        if self.zoom_due.get()
+            && let Some(at) = self.zoom_lanes_at.get()
+            && at.elapsed() < ZOOM_DEBOUNCE
+        {
+            self.zoom_flush.start(
+                slint::TimerMode::SingleShot,
+                ZOOM_DEBOUNCE.saturating_sub(at.elapsed()),
+                || {
+                    crate::host::Shell::with(|shell, app| {
+                        shell.studio.borrow().publish_lanes(&app, &shell.models);
+                    });
+                },
+            );
+            return;
+        }
+        if self.zoom_due.get() {
+            self.zoom_due.set(false);
+            self.zoom_lanes_at.set(Some(std::time::Instant::now()));
+        }
         let editor = app.global::<Editor>();
         let project = self.project();
         sync(

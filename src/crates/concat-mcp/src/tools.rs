@@ -3013,7 +3013,7 @@ fn cut_spans_padded(mut arguments: Value) -> Result<(Value, Option<Value>), ApiE
         let Some((from, to)) =
             pair.and_then(|pair| Some((read(pair.first())?, read(pair.get(1))?)))
         else {
-            return Err(ApiError::invalid(&format!(
+            return Err(ApiError::invalid(format!(
                 "`spans[{index}]` is a [from, to] pair of numbers"
             )));
         };
@@ -3032,7 +3032,7 @@ fn cut_spans_padded(mut arguments: Value) -> Result<(Value, Option<Value>), ApiE
         }
     }
     if !list.is_empty() && padded.is_empty() {
-        return Err(ApiError::invalid(&format!(
+        return Err(ApiError::invalid(format!(
             "paddingMs {padding_ms} keeps every span whole - nothing to cut"
         )));
     }
@@ -3148,7 +3148,7 @@ fn vlm_preflight() -> Value {
 }
 
 fn run(
-    _toolbox: &Toolbox,
+    toolbox: &Toolbox,
     tool: &Tool,
     arguments: Value,
     context: Context<'_>,

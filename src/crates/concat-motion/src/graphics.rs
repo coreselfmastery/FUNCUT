@@ -261,6 +261,14 @@ pub struct Chart {
     /// Hairlines behind the columns.
     #[serde(default = "yes")]
     pub show_grid: bool,
+    /// Letter the value axis: the number each hairline carries, in a
+    /// gutter the plot holds back at its left, in the chart's own number
+    /// format - the ticks a finance read needs, on the kinds that rule
+    /// their values vertically (columns, trends, pairs, candles). On
+    /// when the grid is, because a hairline nobody can read is the thing
+    /// the axis letters exist to fix.
+    #[serde(default = "yes")]
+    pub show_axis: bool,
     /// Seconds between one item's entrance and the next.
     #[serde(default = "default_stagger")]
     pub stagger: f64,
@@ -307,6 +315,7 @@ impl Default for Chart {
             plate: None,
             show_values: yes(),
             show_grid: yes(),
+            show_axis: yes(),
             stagger: default_stagger(),
             seconds: default_seconds(),
             curve: default_curve(),
@@ -468,6 +477,58 @@ fn entrance(start: f64, hold: f64, curve: &Curve) -> Track {
     }
     keys.push(Key::eased(start + hold, Value::number(1.0), curve.clone()));
     Track::new(keys)
+}
+
+/// The gutter a lettered axis holds back from a plot's left: wide enough
+/// for the widest number the chart's own format writes, never more than a
+/// fifth of the plot. `0.0` when the axis is not lettered, so a chart that
+/// keeps its grid unnamed keeps its whole box.
+fn axis_gutter(chart: &Chart, label_size: f64, plot_width: f64) -> f64 {
+    if !chart.show_axis {
+        return 0.0;
+    }
+    (label_size * 0.8 * 4.0).clamp(48.0, plot_width * 0.2)
+}
+
+/// One tick of the lettered axis: the number a hairline carries, in the
+/// gutter the plot held back at its left, at the hairline's own height, in
+/// the muted grey the category labels read in - the tick a finance read
+/// could not read a chart without (the audit's B-14: hairlines nobody
+/// could put a number on).
+fn axis_tick(
+    id: &str,
+    at: f64,
+    span: f64,
+    label_size: f64,
+    index: usize,
+    value: f64,
+    y: f64,
+    gutter_x: f64,
+    gutter_width: f64,
+    format: &NumberFormat,
+    nodes: &mut Vec<Node>,
+) {
+    if gutter_width <= 0.0 {
+        return;
+    }
+    let size = label_size * 0.8;
+    let mut letter = text(
+        &format!("{id}.tick.{index}"),
+        at,
+        &format.format(value),
+        size,
+        500,
+        Rgba::hex(MUTED),
+    );
+    letter.transform.position = Some(Point::new(gutter_x + gutter_width / 2.0, y - size * 0.55));
+    if let NodeKind::Text(boxed) = &mut letter.kind {
+        boxed.max_width = Some(gutter_width.max(24.0));
+    }
+    letter.tracks.insert(
+        "opacity".into(),
+        entrance(0.0, fraction_of(span, 0.35), &Curve::EASE_OUT),
+    );
+    nodes.push(letter);
 }
 
 /// Build a chart's nodes: every rectangle, ellipse and text it draws, laid
@@ -910,6 +971,14 @@ fn bar_chart(
     nodes: &mut Vec<Node>,
 ) {
     let label_row = label_size * 1.9;
+    // The lettered axis holds back a gutter at the plot's left; the columns
+    // take what is left.
+    let gutter = axis_gutter(chart, label_size, plot.width);
+    let plot = Area {
+        x: plot.x + gutter,
+        width: (plot.width - gutter).max(80.0),
+        ..plot
+    };
     let plot_height = (plot.height - label_row).max(40.0);
     let low = data.iter().map(|point| point.value).fold(0.0_f64, f64::min);
     let mut high = data.iter().map(|point| point.value).fold(0.0_f64, f64::max);
@@ -925,7 +994,8 @@ fn bar_chart(
 
     if chart.show_grid && high > 0.0 {
         for g in 1..=3 {
-            let y = baseline - (high * f64::from(g) / 4.0) / range * plot_height;
+            let tick = high * f64::from(g) / 4.0;
+            let y = baseline - tick / range * plot_height;
             if y < plot.y {
                 continue;
             }
@@ -947,6 +1017,19 @@ fn bar_chart(
                 entrance(0.0, fraction_of(span, 0.35), &Curve::EASE_OUT),
             );
             nodes.push(line);
+            axis_tick(
+                id,
+                at,
+                span,
+                label_size,
+                g,
+                tick,
+                y,
+                plot.x - gutter,
+                gutter,
+                &chart.format,
+                nodes,
+            );
         }
     }
 
@@ -969,6 +1052,21 @@ fn bar_chart(
         entrance(0.0, fraction_of(span, 0.35), &Curve::EASE_OUT),
     );
     nodes.push(axis);
+    // The baseline is a tick too: zero, at the rule every column grows
+    // from.
+    axis_tick(
+        id,
+        at,
+        span,
+        label_size,
+        0,
+        0.0,
+        baseline,
+        plot.x - gutter,
+        gutter,
+        &chart.format,
+        nodes,
+    );
 
     for (i, point) in data.iter().enumerate() {
         let start = stagger * (i + 1) as f64;
@@ -1064,6 +1162,14 @@ fn line_chart(
     nodes: &mut Vec<Node>,
 ) {
     let label_row = label_size * 1.9;
+    // The lettered axis holds back a gutter at the plot's left; the trend
+    // takes what is left.
+    let gutter = axis_gutter(chart, label_size, plot.width);
+    let plot = Area {
+        x: plot.x + gutter,
+        width: (plot.width - gutter).max(80.0),
+        ..plot
+    };
     let plot_height = (plot.height - label_row).max(40.0);
     let mut low = data
         .iter()
@@ -1105,6 +1211,21 @@ fn line_chart(
                 entrance(0.0, fraction_of(span, 0.35), &Curve::EASE_OUT),
             );
             nodes.push(line);
+            // The hairline's own number: the value that sits there,
+            // counted down from the headroom the axis carried.
+            axis_tick(
+                id,
+                at,
+                span,
+                label_size,
+                g,
+                high - (high - low) * f64::from(g) / 4.0,
+                y,
+                plot.x - gutter,
+                gutter,
+                &chart.format,
+                nodes,
+            );
         }
     }
 
@@ -1683,6 +1804,14 @@ fn compare_chart(
         ..plot
     };
     let label_row = label_size * 1.9;
+    // The lettered axis holds back a gutter at the plot's left; the pairs
+    // take what is left.
+    let gutter = axis_gutter(chart, label_size, plot.width);
+    let plot = Area {
+        x: plot.x + gutter,
+        width: (plot.width - gutter).max(80.0),
+        ..plot
+    };
     let plot_height = (plot.height - label_row).max(40.0);
     // One range for both sides, so a pair reads as a pair: the taller of
     // the two is the taller on screen by the data's own proportion.
@@ -1704,7 +1833,8 @@ fn compare_chart(
 
     if chart.show_grid && high > 0.0 {
         for g in 1..=3 {
-            let y = baseline - (high * f64::from(g) / 4.0) / range * plot_height;
+            let tick = high * f64::from(g) / 4.0;
+            let y = baseline - tick / range * plot_height;
             if y < plot.y {
                 continue;
             }
@@ -1726,6 +1856,19 @@ fn compare_chart(
                 entrance(0.0, fraction_of(span, 0.35), &Curve::EASE_OUT),
             );
             nodes.push(line);
+            axis_tick(
+                id,
+                at,
+                span,
+                label_size,
+                g,
+                tick,
+                y,
+                plot.x - gutter,
+                gutter,
+                &chart.format,
+                nodes,
+            );
         }
     }
 
@@ -1747,6 +1890,21 @@ fn compare_chart(
         entrance(0.0, fraction_of(span, 0.35), &Curve::EASE_OUT),
     );
     nodes.push(axis);
+    // The baseline is a tick too: zero, at the rule every pair grows
+    // from.
+    axis_tick(
+        id,
+        at,
+        span,
+        label_size,
+        0,
+        0.0,
+        baseline,
+        plot.x - gutter,
+        gutter,
+        &chart.format,
+        nodes,
+    );
 
     // The legend, one side at each end of the plot: a dot in its series'
     // colour and its name beside it.
@@ -2050,6 +2208,14 @@ fn candlestick_chart(
         ..plot
     };
     let label_row = label_size * 1.9;
+    // The lettered axis holds back a gutter at the plot's left; the
+    // candles take what is left.
+    let gutter = axis_gutter(chart, label_size, plot.width);
+    let plot = Area {
+        x: plot.x + gutter,
+        width: (plot.width - gutter).max(80.0),
+        ..plot
+    };
     let plot_height = (plot.height - label_row).max(40.0);
     // The candles' own range: the lowest low to the highest high, the
     // range the readings span and no other.
@@ -2070,6 +2236,7 @@ fn candlestick_chart(
 
     if chart.show_grid {
         for g in 1..=3 {
+            let tick = low + range * f64::from(g) / 4.0;
             let mut line = node(
                 &format!("{id}.grid.{g}"),
                 at,
@@ -2082,15 +2249,25 @@ fn candlestick_chart(
                     radius: 0.0,
                 },
             );
-            line.transform.position = Some(Point::new(
-                plot.x + plot.width / 2.0,
-                y(low + range * f64::from(g) / 4.0),
-            ));
+            line.transform.position = Some(Point::new(plot.x + plot.width / 2.0, y(tick)));
             line.tracks.insert(
                 "opacity".into(),
                 entrance(0.0, fraction_of(span, 0.35), &Curve::EASE_OUT),
             );
             nodes.push(line);
+            axis_tick(
+                id,
+                at,
+                span,
+                label_size,
+                g,
+                tick,
+                y(tick),
+                plot.x - gutter,
+                gutter,
+                &chart.format,
+                nodes,
+            );
         }
     }
 
@@ -2112,6 +2289,20 @@ fn candlestick_chart(
         entrance(0.0, fraction_of(span, 0.35), &Curve::EASE_OUT),
     );
     nodes.push(axis);
+    // The bottom rule is a tick too: the lowest low the readings span.
+    axis_tick(
+        id,
+        at,
+        span,
+        label_size,
+        0,
+        low,
+        bottom,
+        plot.x - gutter,
+        gutter,
+        &chart.format,
+        nodes,
+    );
 
     // The legend, one side at each end of the plot, exactly as the
     // compare letters its own: a dot in the direction's colour and its
@@ -2905,6 +3096,94 @@ mod tests {
             (heights[2].1 / heights[1].1 - 118.0 / 74.0).abs() < 0.01,
             "{heights:?}"
         );
+    }
+
+    /// The axis is lettered: every hairline carries its number in the
+    /// gutter the plot held back, and the baseline carries zero - the
+    /// numbers a finance read could not read the hairlines without (the
+    /// audit's B-14: three hairlines and no number on any of them).
+    #[test]
+    fn the_axis_letters_its_hairlines() {
+        let chart = Chart {
+            data: data(),
+            ..Chart::default()
+        };
+        let nodes = chart_nodes("g", &chart, area(), 0.0, 6.0).expect("builds");
+        let ticks: Vec<(String, f64, f64)> = nodes
+            .iter()
+            .filter(|node| node.id.starts_with("g.tick."))
+            .map(|node| match &node.kind {
+                NodeKind::Text(text) => (
+                    text.text.clone(),
+                    node.transform.position.expect("the tick is placed").x,
+                    node.transform.position.expect("the tick is placed").y,
+                ),
+                other => panic!("a tick is text, not {other:?}"),
+            })
+            .collect();
+        // 132's own quarters, and zero at the rule every column grows from.
+        assert_eq!(ticks.len(), 4, "{ticks:?}");
+        assert_eq!(ticks[0].0, "0");
+        assert_eq!(ticks[1].0, "33");
+        assert_eq!(ticks[2].0, "66");
+        assert_eq!(ticks[3].0, "99");
+        // Each tick sits at its own hairline's height, counting up.
+        assert!(ticks[0].1 > ticks[1].1 && ticks[1].1 > ticks[2].1 && ticks[2].1 > ticks[3].1);
+        // And in the gutter the plot held back: left of every column.
+        let a_bar = nodes
+            .iter()
+            .find(|node| node.id == "g.bar.0")
+            .expect("a column");
+        let bar_x = a_bar.transform.position.expect("placed").x;
+        assert!(
+            ticks.iter().all(|(_, x, _)| *x < bar_x),
+            "{ticks:?} against the column at {bar_x}"
+        );
+        // A chart that keeps its axis unnamed keeps its whole box: no
+        // ticks, and no gutter held back.
+        let plain = Chart {
+            data: data(),
+            show_axis: false,
+            ..Chart::default()
+        };
+        let plain = chart_nodes("g", &plain, area(), 0.0, 6.0).expect("builds");
+        assert!(!plain.iter().any(|node| node.id.contains("tick")));
+        let plain_bar = plain
+            .iter()
+            .find(|node| node.id == "g.bar.0")
+            .expect("a column");
+        assert!(
+            plain_bar.transform.position.expect("placed").x > bar_x,
+            "the unnamed axis gave the columns the gutter back"
+        );
+    }
+
+    /// A trend letters the headroom its axis carried: the hairlines count
+    /// down from the top of the range's own 8-percent head, in the gutter
+    /// the plot held back.
+    #[test]
+    fn a_trend_letters_the_headroom_it_carries() {
+        let chart = Chart {
+            kind: ChartKind::Line,
+            data: data(),
+            ..Chart::default()
+        };
+        let nodes = chart_nodes("g", &chart, area(), 0.0, 6.0).expect("builds");
+        let ticks: Vec<String> = nodes
+            .iter()
+            .filter(|node| node.id.starts_with("g.tick."))
+            .map(|node| match &node.kind {
+                NodeKind::Text(text) => text.text.clone(),
+                other => panic!("a tick is text, not {other:?}"),
+            })
+            .collect();
+        // The range is 74..132 with 8% head on both sides: 69.36..136.64,
+        // so the hairlines carry 119.82, 103 and 86.18 - the data's own
+        // neighbourhood, lettered.
+        assert_eq!(ticks.len(), 3, "{ticks:?}");
+        assert_eq!(ticks[0], "120");
+        assert_eq!(ticks[1], "103");
+        assert_eq!(ticks[2], "86");
     }
 
     /// A loss is a column below the rule, grown downward from it, with its

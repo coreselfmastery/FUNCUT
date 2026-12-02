@@ -10532,6 +10532,21 @@ impl Studio {
         );
 
         let timeline = self.timeline();
+        // Rows by track, built once per publish: `row_of` walks the tracks
+        // for every clip otherwise, and a publish runs on every frame of a
+        // drag (audit A2-23).
+        let rows: HashMap<&str, i32> = timeline
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(index, track)| {
+                (
+                    track.id.as_str(),
+                    timeline.tracks.len() as i32 - 1 - index as i32,
+                )
+            })
+            .collect();
+        let row_of = |track_id: &str| rows.get(track_id).copied().unwrap_or(0);
         let mut top = 0.0;
         sync(
             &models.tracks,
@@ -10582,7 +10597,7 @@ impl Studio {
                         id: clip.id.as_str().into(),
                         name: clip.name.as_str().into(),
                         kind: kind_of(clip),
-                        row: self.row_of(&clip.track_id),
+                        row: row_of(&clip.track_id),
                         start: clip.start as f32,
                         duration: clip.duration as f32,
                         selected: self.selection.iter().any(|id| id == &clip.id),
@@ -10626,7 +10641,7 @@ impl Studio {
                     && clip.start <= playhead
                     && playhead < clip.start + clip.duration
             })
-            .max_by_key(|clip| -self.row_of(&clip.track_id));
+            .max_by_key(|clip| -row_of(&clip.track_id));
         // A picture from the bin on the monitor is shown whatever is under
         // the timeline's playhead: in a new project there is nothing, and
         // its frame was decoded and then hidden (#464).

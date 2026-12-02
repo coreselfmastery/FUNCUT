@@ -993,47 +993,91 @@ fn bed_query_chain(log: &[Value], takes: &[TakePaths]) -> Vec<Option<String>> {
 }
 
 /// The bed that fits the cut, from the page the shelf answered with:
-/// among the tracks long enough to cover the runtime, the shortest one
-/// (least waste); when none covers, the longest (most coverage). A track
-/// whose duration the census could not measure is never guessed at -
-/// `None`, and the caller keeps the shelf's own first answer.
-fn best_bed(tracks: &[Value], runtime: f64) -> Option<Value> {
-    bed_order(tracks, runtime).into_iter().next()
+/// among the tracks long enough to cover the runtime, the project's own
+/// pick; when none covers, the longest (most coverage). A track whose
+/// duration the census could not measure is never guessed at - `None`,
+/// and the caller keeps the shelf's own first answer.
+fn best_bed(tracks: &[Value], runtime: f64, seed: u64) -> Option<Value> {
+    bed_order(tracks, runtime, seed).into_iter().next()
 }
 
 /// The shelf's candidates in the order a run should hear them: the ones
-/// that cover the cut first, shortest of those first (the least waste),
-/// then the longest of the rest (the most cover). A track whose duration
-/// the census could not measure goes last - never guessed at. The first
-/// entry is the bed [`best_bed`] always chose; the rest are the swaps a
-/// listen that refuses the first bed has standing by.
-fn bed_order(tracks: &[Value], runtime: f64) -> Vec<Value> {
-    let mut measured: Vec<(f64, &Value)> = tracks
-        .iter()
-        .filter_map(|track| {
-            let seconds = track["seconds"].as_f64()?;
-            (seconds.is_finite() && seconds > 0.0).then_some((seconds, track))
-        })
-        .collect();
-    if measured.is_empty() {
-        return Vec::new();
-    }
-    measured.sort_by(|left, right| {
-        let covers = |entry: &(f64, &Value)| entry.0 >= runtime;
-        // Covers beat non-covers; among covers the shortest wins, among
-        // the rest the longest does - the same choice best_bed made,
-        // written as one ordering.
-        match (covers(left), covers(right)) {
-            (true, false) => std::cmp::Ordering::Less,
-            (false, true) => std::cmp::Ordering::Greater,
-            (true, true) => left.0.total_cmp(&right.0),
-            (false, false) => right.0.total_cmp(&left.0),
+/// that cover the cut first, in the project's own order, then the longest
+/// of the rest (the most cover). Every cover is equally fit - the trim
+/// sizes whichever one ships to the cut the timeline actually plays - so
+/// which one this project hears first is its own seed's choice, not the
+/// page's alphabetical accident: two videos of the same mood, shopped
+/// with the same words on the same shelf, used to ship the same bed every
+/// time, because the duration fit ranked them all into it (A8-8). The
+/// seed is the whole of the randomness: the same project hears the same
+/// order in every run and on every machine, and a different project
+/// hears a different one. The ones that cover nothing keep the honest
+/// order - longest first, the most cover - with the seed breaking their
+/// ties. A track whose duration the census could not measure is never
+/// guessed at. The first entry is the bed [`best_bed`] chooses; the rest
+/// are the swaps a listen that refuses the first bed has standing by.
+fn bed_order(tracks: &[Value], runtime: f64, seed: u64) -> Vec<Value> {
+    let mut covers: Vec<&Value> = Vec::new();
+    let mut short: Vec<(f64, &Value)> = Vec::new();
+    for track in tracks {
+        // A track whose duration the census could not measure is never
+        // guessed at.
+        let Some(seconds) = track["seconds"].as_f64() else {
+            continue;
+        };
+        if !seconds.is_finite() || seconds <= 0.0 {
+            continue;
         }
-    });
-    measured
+        if seconds >= runtime {
+            covers.push(track);
+        } else {
+            short.push((seconds, track));
+        }
+    }
+    // The covers in the seed's own order; the short ones shuffled too,
+    // before their stable sort by length makes the seed their tiebreak.
+    bed_shuffle(&mut covers, seed);
+    bed_shuffle(&mut short, seed);
+    short.sort_by(|left, right| right.0.total_cmp(&left.0));
+    covers
         .into_iter()
-        .map(|(_, track)| (*track).clone())
+        .chain(short.into_iter().map(|(_, track)| track))
+        .cloned()
         .collect()
+}
+
+/// The seed's own order over a page: a Fisher-Yates walk driven by an
+/// xorshift the seed wholly owns - the same shuffle the Lo-Fi shelf's
+/// surprise sort gives a card deck (concat-host's `bgm`). Deterministic
+/// in the seed alone: no clock, no machine, so the same seed answers the
+/// same order on every machine, in every run, forever.
+fn bed_shuffle<T>(rows: &mut [T], seed: u64) {
+    let mut seed = if seed == 0 {
+        0x9e37_79b9_7f4a_7c15
+    } else {
+        seed
+    };
+    for at in (1..rows.len()).rev() {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let other = (seed % (at as u64 + 1)) as usize;
+        rows.swap(at, other);
+    }
+}
+
+/// The project's own seed, the whole of the bed's randomness: FNV-1a
+/// over the project's own path - fixed basis, fixed prime, no machine
+/// and no clock - so the same project hears the same bed order in every
+/// run and on every machine, while two projects of the same mood hear
+/// two different orders and do not ship the same bed by accident.
+fn project_seed(project: &str) -> u64 {
+    let mut seed = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in project.bytes() {
+        seed ^= u64::from(byte);
+        seed = seed.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    seed
 }
 
 /// The shelf hits a slot will actually be looked at through: the ones
@@ -13319,6 +13363,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     let plan_source = takes.clone();
     let plan_settings = source.clone();
     let plan_project = project.clone();
+    // The project's own seed, for the bed the plan shops: the same seed
+    // the music stage orders its own candidates by, so the bed the plan
+    // lands - which is the bed the run ships - is this project's own
+    // pick among the covers, not the page's alphabetical accident.
+    let plan_seed = project_seed(&plan_project);
     steps.push(
         DerivedStep::react(
             Stage::Plan,
@@ -13547,7 +13596,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             lofi_asked = false;
                         }
                         let runtime = narration_runtime(log);
-                        let chosen = best_bed(&tracks, runtime)
+                        let chosen = best_bed(&tracks, runtime, plan_seed)
                             .or_else(|| tracks.first().cloned())
                             .and_then(|track| track["id"].as_str().map(str::to_owned));
                         match chosen {
@@ -16970,6 +17019,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     // as monetized, and the music model's bed was a door no run could
     // open however it was licensed.
     let music_settings = source.clone();
+    // The project's own seed, the whole of the bed's randomness: the
+    // candidates that cover the cut are ordered by it, so the same
+    // project hears the same bed in every run and on every machine,
+    // while two projects of the same mood hear two different beds.
+    let music_seed = project_seed(&music_project);
     steps.push(
         DerivedStep::react(
             Stage::Music,
@@ -17662,11 +17716,15 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // A bgm_search reply: the bed is the track that
                         // actually fits the cut, not the shelf's first
                         // answer. A track shorter than the runtime leaves
-                        // the ending silent; among the ones that cover,
-                        // the shortest wastes the least; when none
-                        // covers, the longest covers the most. A track
-                        // whose duration the census could not measure is
-                        // not guessed at.
+                        // the ending silent, so the ones that cover come
+                        // first - and among them, the project's own seed
+                        // picks, because every cover is equally fit once
+                        // the trim sizes it to the cut, and two videos of
+                        // the same mood must not ship the same bed merely
+                        // because one shelf answered them in the same
+                        // order (A8-8). When none covers, the longest
+                        // covers the most. A track whose duration the
+                        // census could not measure is not guessed at.
                         let runtime = latest_view(log)
                             .and_then(|view| {
                                 view["timeline"]["clips"].as_array().map(|clips| {
@@ -17737,12 +17795,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         }
                         bed_runtime = Some(runtime);
                         // The candidates in the order a listen should
-                        // hear them: the duration-fit first, then the
-                        // swaps a refused bed has standing by. The
-                        // shelf's own first answer is the floor the
-                        // ordering is built on when no duration was
-                        // measured at all.
-                        let ordered = bed_order(&tracks, runtime);
+                        // hear them: the project's own order among the
+                        // ones that cover, then the swaps a refused bed
+                        // has standing by. The shelf's own first answer
+                        // is the floor the ordering is built on when no
+                        // duration was measured at all.
+                        let ordered = bed_order(&tracks, runtime, music_seed);
                         bed_candidates = ordered
                             .iter()
                             .filter_map(|track| track["id"].as_str().map(str::to_owned))
@@ -26330,7 +26388,9 @@ mod tests {
             "media": [{ "id": "m1", "path": take }],
         })];
         // The generator is absent; the shelf serves two candidates, both
-        // long enough: the shorter covers with the least waste.
+        // long enough to cover the cut, and this project's own seed hears
+        // freepd-one first (the two swap places again under the seed of
+        // a different project - that is the whole point).
         let _ = (music.next)(&log)
             .expect("the bed is asked for")
             .expect("the derive owed a call");
@@ -26351,8 +26411,8 @@ mod tests {
             .expect("the derive owed a call");
         log.push(json!({
             "tracks": [
-                { "id": "freepd-one", "seconds": 3.0 },
                 { "id": "freepd-two", "seconds": 4.0 },
+                { "id": "freepd-one", "seconds": 3.0 },
             ]
         }));
         let import = (music.next)(&log)
@@ -26662,6 +26722,86 @@ mod tests {
             .expect("the derive owed a call");
         assert_eq!(import.tool, "bgm_import");
         assert_eq!(import.arguments["ids"], json!(["freepd-licence"]));
+    }
+
+    /// The bed's order is the project's own: the same seed hears the
+    /// same order every time, and different seeds hear different beds
+    /// among the equally-fit covers - the samey bed the duration fit
+    /// always ranked first (A8-8: every video of the same mood shipped
+    /// the same track) is now each project's own pick. The duration fit
+    /// still rules underneath: a cover never ranks behind a short one,
+    /// the short ones keep the longest first, and a track nobody
+    /// measured is never guessed at.
+    #[test]
+    fn the_beds_order_is_the_projects_own_seed_over_the_duration_fit() {
+        let covers = |seed| {
+            bed_order(
+                &[
+                    json!({ "id": "cover-early", "seconds": 6.0 }),
+                    json!({ "id": "cover-mid", "seconds": 7.0 }),
+                    json!({ "id": "cover-late", "seconds": 8.0 }),
+                ],
+                5.0,
+                seed,
+            )
+            .into_iter()
+            .filter_map(|track| track["id"].as_str().map(str::to_owned))
+            .collect::<Vec<String>>()
+        };
+        // The same seed, the same order, on every machine, forever.
+        assert_eq!(covers(1), covers(1));
+        // Different seeds, different beds among the equally-fit covers:
+        // neither is the page's own first answer, which was the same bed
+        // every video shipped.
+        assert_ne!(covers(1), covers(3));
+        assert_eq!(covers(1).first().map(String::as_str), Some("cover-late"));
+        assert_eq!(covers(3).first().map(String::as_str), Some("cover-mid"));
+        // The duration fit still rules under every seed: a cover never
+        // ranks behind a short one, and the short ones keep the longest
+        // first - the honest order when nothing covers.
+        for seed in 0..=16 {
+            let ordered = bed_order(
+                &[
+                    json!({ "id": "short-a", "seconds": 2.0 }),
+                    json!({ "id": "cover-a", "seconds": 6.0 }),
+                    json!({ "id": "short-b", "seconds": 3.5 }),
+                    json!({ "id": "cover-b", "seconds": 7.0 }),
+                    json!({ "id": "unmeasured" }),
+                    json!({ "id": "impossible", "seconds": 0.0 }),
+                ],
+                5.0,
+                seed,
+            );
+            let ids: Vec<&str> = ordered
+                .iter()
+                .filter_map(|track| track["id"].as_str())
+                .collect();
+            assert_eq!(ids.len(), 4, "the unmeasured are never guessed at");
+            assert!(
+                ids.starts_with(&["cover-a", "cover-b"])
+                    || ids.starts_with(&["cover-b", "cover-a"]),
+                "the ones that cover come first, whatever the seed: {ids:?}"
+            );
+            assert_eq!(
+                &ids[2..],
+                &["short-b", "short-a"],
+                "the ones that cover nothing keep the longest first"
+            );
+        }
+    }
+
+    /// The project's seed is its own path: the same project hears the
+    /// same bed order on every machine and in every run, and a different
+    /// project hears a different one - the determinism that makes the
+    /// seed a choice rather than a roll of the clock.
+    #[test]
+    fn the_projects_seed_is_its_own_path() {
+        assert_eq!(project_seed("/edits/Reel"), project_seed("/edits/Reel"));
+        assert_ne!(
+            project_seed("/edits/Reel"),
+            project_seed("/edits/Reel-2026-12-02"),
+            "a different project is a different bed, not the same one again"
+        );
     }
 
     /// The music stage reads only its own replies: the captions stage

@@ -469,7 +469,14 @@ def encode_frames(frames_dir, out, fps, crf=18, codec="h264", start_number=1):
 
 
 def build_audio(timeline, stage_dir, out, duration):
-    """The timeline's audio beds as one aac track, geneva's clip semantics."""
+    """The timeline's audio beds as one aac track, geneva's clip semantics.
+
+    Every clip is placed at its own ``start`` (adelay), trimmed to its own
+    ``duration`` (atrim), faded in and out over its own span - never the
+    whole timeline's - and gained before the mix. A bed clip whose asset
+    is missing or unreadable stops the render: a reel that ships silent
+    is a reel that lies about what it carries.
+    """
     beds = timeline.get("audio") or []
     if not beds:
         return None
@@ -478,23 +485,43 @@ def build_audio(timeline, stage_dir, out, duration):
     mix_inputs = []
     for bi, bed in enumerate(beds):
         for ci, clip in enumerate(bed.get("clips", [])):
+            where = "audio[%d].clips[%d]" % (bi, ci)
             asset = (timeline.get("assets") or {}).get(clip.get("asset"))
             if not asset:
-                continue
+                die("the audio clip's asset %r is not declared" % clip.get("asset"),
+                    code="E207", path=where + ".asset")
             src = Path(stage_dir) / asset.get("src", "")
             if not src.is_file():
+                die("the audio asset file is missing: %s" % src, code="E207", path=str(src))
+            # The clip's own span on the timeline: where it starts and how
+            # long it plays. A clip without a duration plays till the
+            # timeline ends; one that would start past the end is a
+            # degenerate clip the mix skips with a note.
+            clip_start = max(0.0, parse_secs(clip.get("start")))
+            if clip.get("duration") is not None:
+                clip_len = max(0.0, parse_secs(clip.get("duration")))
+            else:
+                clip_len = max(0.0, duration - clip_start)
+            if duration > 0:
+                clip_len = min(clip_len, max(0.0, duration - clip_start))
+            if clip_len <= 0:
+                log("audio clip %s starts at or past the timeline end; skipped" % where)
                 continue
             inputs += ["-i", str(src)]
-            chain = []
+            chain = ["atrim=duration=%g" % clip_len]
             gain = clip.get("gain_db")
             if gain:
                 chain.append("volume=%fdB" % float(gain))
-            fade_in = parse_secs(clip.get("fade_in"))
-            fade_out = parse_secs(clip.get("fade_out"))
-            if fade_in:
+            # Fades live inside the clip's own span, capped at a third of
+            # it, the way the reel farm's own bed rules cap them.
+            fade_in = min(parse_secs(clip.get("fade_in")), clip_len / 3.0)
+            fade_out = min(parse_secs(clip.get("fade_out")), clip_len / 3.0)
+            if fade_in > 0:
                 chain.append("afade=t=in:st=0:d=%g" % fade_in)
-            if fade_out:
-                chain.append("afade=t=out:st=%g:d=%g" % (max(0.0, duration - fade_out), fade_out))
+            if fade_out > 0:
+                chain.append("afade=t=out:st=%g:d=%g" % (max(0.0, clip_len - fade_out), fade_out))
+            if clip_start > 0:
+                chain.append("adelay=%d:all=1" % int(round(clip_start * 1000)))
             label = "[b%dc%d]" % (bi, ci)
             filters.append("[%d:a]%s%s" % (len(inputs) // 2 - 1, (",".join(chain) if chain else "anull"), label))
             mix_inputs.append(label)
@@ -505,14 +532,19 @@ def build_audio(timeline, stage_dir, out, duration):
         final = "[mx]"
     else:
         final = mix_inputs[0]
-    filters.append("%saresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[out]" % final)
+    # The bed always runs the timeline's whole span: amix ends at its
+    # longest input, and a bed shorter than the picture would cut the
+    # joined reel short at its own end through mux -shortest.
+    tail = "aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
+    if duration > 0:
+        tail += ",apad=whole_dur=%g" % duration
+    filters.append("%s%s[out]" % (final, tail))
     cmd = [ff, "-y"] + inputs + [
         "-filter_complex", ";".join(filters), "-map", "[out]",
         "-t", "%g" % duration, "-c:a", "aac", "-b:a", "192k", str(out)]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
-        log("audio build failed:", (proc.stderr or "")[-400:])
-        return None
+        die("the audio bed build failed: " + (proc.stderr or "")[-400:], code="E504")
     return out
 
 
@@ -953,6 +985,43 @@ def validate_timeline(timeline, stage_dir, probe=False):
             if src.get("kind") == "composition" and src.get("composition") not in (timeline.get("compositions") or {}):
                 err("E207", "the composition %r is not in the timeline" % src.get("composition"),
                     "layers[%d].source.composition" % i)
+
+    # The audio beds carry their own clip semantics - start, duration,
+    # gain, fades - and every one of them is checked here so a reel that
+    # cannot sound right fails at validate, not four minutes into a
+    # render.
+    out_duration = parse_secs((out or {}).get("duration"))
+    for ai, bed in enumerate(timeline.get("audio") or []):
+        for ci, clip in enumerate(bed.get("clips", [])):
+            where = "audio[%d].clips[%d]" % (ai, ci)
+            asset = (timeline.get("assets") or {}).get(clip.get("asset"))
+            if not asset:
+                err("E207", "the audio clip's asset %r is not declared" % clip.get("asset"),
+                    where + ".asset")
+                continue
+            if asset.get("kind") not in ("audio", "video", None):
+                err("E101", "the asset kind %r cannot play as sound" % asset.get("kind"),
+                    where + ".asset")
+            start = parse_secs(clip.get("start"))
+            if start < 0:
+                err("E302", "an audio clip cannot start before the timeline", where + ".start")
+            if clip.get("duration") is not None:
+                clip_len = parse_secs(clip.get("duration"))
+                if clip_len <= 0:
+                    err("E302", "an audio clip's duration must be positive", where + ".duration")
+                elif out_duration > 0 and start + clip_len > out_duration + 0.001:
+                    err("W405", "the audio clip runs past the timeline's end and is cut",
+                        where + ".duration")
+            for fade in ("fade_in", "fade_out"):
+                if clip.get(fade) is not None and parse_secs(clip.get(fade)) < 0:
+                    err("E302", "a fade cannot be negative", where + "." + fade)
+            gain = clip.get("gain_db")
+            if gain is not None:
+                try:
+                    if not -60.0 <= float(gain) <= 12.0:
+                        err("E302", "gain_db sits outside -60..12 dB", where + ".gain_db")
+                except (TypeError, ValueError):
+                    err("E101", "gain_db must be a number", where + ".gain_db")
 
     if probe:
         for asset_id, asset in (timeline.get("assets") or {}).items():

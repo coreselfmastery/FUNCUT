@@ -469,10 +469,39 @@
     return 'auto';
   }
 
+  // Per-script font fallback: the requested family first, then exactly
+  // the script fonts the text needs - Kana, Hangul, Han, Arabic, Hebrew,
+  // Devanagari, Bengali, Thai - then the Latin base, the CJK catch-all
+  // and the generic. Chromium walks the list per glyph, so a family that
+  // lacks the glyph costs nothing and a stage without the download falls
+  // to the machine's own fonts, never tofu.
+  var SCRIPT_FAMILIES = [
+    { re: /[\u3040-\u30ff]/, family: "'Noto Sans JP'" },
+    { re: /[\uac00-\ud7af\u1100-\u11ff]/, family: "'Noto Sans KR'" },
+    { re: /[\u2e80-\u2eff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/, family: "'Noto Sans SC'" },
+    { re: /[\u0600-\u06ff\u0750-\u077f]/, family: "'Noto Sans Arabic'" },
+    { re: /[\u0590-\u05ff]/, family: "'Noto Sans Hebrew'" },
+    { re: /[\u0900-\u097f]/, family: "'Noto Sans Devanagari'" },
+    { re: /[\u0980-\u09ff]/, family: "'Noto Sans Bengali'" },
+    { re: /[\u0e00-\u0e7f]/, family: "'Noto Sans Thai'" }
+  ];
+  function fontStack(requested, text) {
+    var stack = [];
+    if (requested) stack.push("'" + requested + "'");
+    for (var i = 0; i < SCRIPT_FAMILIES.length; i++) {
+      if (SCRIPT_FAMILIES[i].re.test(text || '')) stack.push(SCRIPT_FAMILIES[i].family);
+    }
+    stack.push("'Inter'", "'Noto Sans SC'", "'Noto Sans'", 'sans-serif');
+    return stack.join(', ');
+  }
+
   function buildText(src) {
     var box = el('div', 'gc-text');
     var s = box.style;
-    s.fontFamily = src.font ? ("'" + src.font + "', 'Inter', 'Noto Sans SC', sans-serif") : "'Inter','Noto Sans SC',sans-serif";
+    var textForFonts = Array.isArray(src.words) && src.words.length
+      ? src.words.map(function (w) { return w[0]; }).join(' ')
+      : (src.text || '');
+    s.fontFamily = fontStack(src.font, textForFonts);
     s.fontSize = px(src.size || 48);
     s.fontWeight = String(src.weight || 400);
     if (src.italic) s.fontStyle = 'italic';
@@ -481,7 +510,10 @@
     s.textAlign = src.align || 'center';
     if (src.max_width) { s.maxWidth = px(src.max_width); s.width = px(src.max_width); }
     if (src.padding) { s.padding = px(src.padding); }
-    if (src.background && !/#([0-9a-fA-F]{2})00$/.test(src.background)) { s.background = src.background; }
+    // A background the author wrote as fully transparent (alpha 00 on a
+    // 6+2 or 3+1 digit hex) is the author saying "no plate"; honour it
+    // instead of painting an invisible box the compositor still shades.
+    if (src.background && !/#[0-9a-fA-F]{6}00$/.test(src.background) && !/#[0-9a-fA-F]{3}0$/.test(src.background)) { s.background = src.background; }
     if (src.radius) s.borderRadius = px(src.radius);
     if (src.fill) {
       s.backgroundImage = src.fill;

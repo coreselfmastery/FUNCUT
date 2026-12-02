@@ -62,4 +62,20 @@ fetch_font JetBrainsMono.ttf "$BASE/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf" |
 fetch_font ArchivoBlack.ttf "$BASE/archivoblack/ArchivoBlack-Regular.ttf" || true
 fetch_font SpaceGrotesk.ttf "$BASE/spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf" || true
 
+# Script fonts, so every language renders - CJK, Arabic, Hebrew, the
+# Indic shelves, Thai - and not tofu. File names carry spaces on
+# purpose: the staged @font-face family is the file stem, and the
+# runtime's fallback chains spell the families exactly these ways.
+# Each is best-effort; a language that cannot download renders with
+# the system's own fonts, never a refused render.
+fetch_font "Noto Sans SC.ttf" "$BASE/notosanssc/NotoSansSC%5Bwght%5D.ttf" || true
+fetch_font "Noto Sans JP.ttf" "$BASE/notosansjp/NotoSansJP%5Bwght%5D.ttf" || true
+fetch_font "Noto Sans KR.ttf" "$BASE/notosanskr/NotoSansKR%5Bwght%5D.ttf" || true
+fetch_font "Noto Sans Arabic.ttf" "$BASE/notosansarabic/NotoSansArabic%5Bwdth%2Cwght%5D.ttf" || true
+fetch_font "Noto Sans Hebrew.ttf" "$BASE/notosanshebrew/NotoSansHebrew%5Bwdth%2Cwght%5D.ttf" || true
+fetch_font "Noto Sans Devanagari.ttf" "$BASE/notosansdevanagari/NotoSansDevanagari%5Bwdth%2Cwght%5D.ttf" || true
+fetch_font "Noto Sans Bengali.ttf" "$BASE/notosansbengali/NotoSansBengali%5Bwdth%2Cwght%5D.ttf" || true
+fetch_font "Noto Sans Thai.ttf" "$BASE/notosansthai/NotoSansThai%5Bwdth%2Cwght%5D.ttf" || true
+fetch_font "Noto Sans.ttf" "$BASE/notosans/NotoSans%5Bwdth%2Cwght%5D.ttf" || true
+
 echo "done. verify with: $HERE/geneva-chromium --version"

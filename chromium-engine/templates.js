@@ -56,7 +56,14 @@
   function seg(t, a, b) { return clamp((t - a) / Math.max(1e-9, b - a), 0, 1); }
 
   function themeFont(theme) {
-    return "'" + (theme.font || 'Inter') + "', 'Noto Sans SC', sans-serif";
+    // The universal chain: the theme's own face, then every script shelf
+    // the engine stages (per-glyph fallback walks the list and skips any
+    // family without the glyph), then the Latin bases. A scene in Arabic,
+    // Hindi, Bengali, Thai, Japanese, Korean or Chinese renders from the
+    // same staged fonts on every machine.
+    return "'" + (theme.font || 'Inter') + "', 'Noto Sans JP', 'Noto Sans KR', 'Noto Sans SC', " +
+      "'Noto Sans Arabic', 'Noto Sans Hebrew', 'Noto Sans Devanagari', 'Noto Sans Bengali', " +
+      "'Noto Sans Thai', 'Inter', 'Noto Sans', sans-serif";
   }
   function themeColors(theme) {
     return (theme && theme.colors && theme.colors.length) ? theme.colors : ['#6ee7ff', '#a78bfa', '#f472b6'];
@@ -518,13 +525,17 @@
       var p = ctx.params;
       var colors = themeColors(ctx.theme);
       var accent = (ctx.theme && ctx.theme.accent) || colors[0];
+      var clean = p.style === 'clean';
       var wrap = el('div', {
         position: 'absolute', left: px(ctx.W * 0.1), right: px(ctx.W * 0.1),
         bottom: px(ctx.H * 0.14), 'text-align': 'center', 'font-family': themeFont(ctx.theme),
-        'font-weight': '900', 'font-size': px(ctx.H * 0.062), 'line-height': '1.35',
-        color: '#ffffff', 'text-transform': 'uppercase',
-        'text-shadow': '0 4px 24px rgba(0,0,0,0.55)', '-webkit-text-stroke': '0.5px rgba(0,0,0,0.25)',
+        'font-weight': clean ? '700' : '900', 'font-size': px(ctx.H * (clean ? 0.054 : 0.062)), 'line-height': '1.35',
+        color: '#ffffff', 'text-transform': clean ? 'none' : 'uppercase',
+        'text-shadow': clean ? '0 2px 14px rgba(0,0,0,0.5)' : '0 4px 24px rgba(0,0,0,0.55)',
       }, ctx.root);
+      if (!clean) {
+        wrap.style.webkitTextStroke = '0.5px rgba(0,0,0,0.25)';
+      }
       var words = (p.words && p.words.length) ? p.words : [['CAPTIONS', 0, ctx.duration]];
       var spans = words.map(function (w, i) {
         var s = el('span', { display: 'inline-block', margin: '0 0.24em' }, wrap);
@@ -533,14 +544,43 @@
         s.__e = w[2] !== undefined ? w[2] : (words[i + 1] ? words[i + 1][1] : ctx.duration);
         return s;
       });
+      // max_lines, honoured by real line detection: spans that share an
+      // offsetTop share a rendered line (the fonts are settled before the
+      // first frame, so the layout is deterministic). The visible window
+      // is the current line plus the lines before it, up to max_lines -
+      // the way broadcast karaoke captions roll.
+      var maxLines = Math.max(1, p.max_lines || 1);
+      var lineOf = null;
+      function measureLines() {
+        lineOf = spans.map(function (s) { return s.offsetTop; });
+      }
       ctx.api.onFrame(function (t) {
+        if (!lineOf) measureLines();
+        // The distinct rendered lines, top to bottom, and the line the
+        // playhead is on: the visible window is that line plus the
+        // maxLines-1 lines above it, the way broadcast karaoke rolls.
+        var tops = [];
+        for (var i2 = 0; i2 < lineOf.length; i2++) {
+          if (tops.indexOf(lineOf[i2]) < 0) tops.push(lineOf[i2]);
+        }
+        tops.sort(function (a, b) { return a - b; });
+        var current = 0;
         for (var i = 0; i < spans.length; i++) {
-          var s = spans[i];
+          if (t >= spans[i].__s - 0.02) current = lineOf[i];
+        }
+        var at = tops.indexOf(current);
+        if (at < 0) at = 0;
+        var from = Math.max(0, at - (maxLines - 1));
+        var visible = {};
+        for (var v = from; v <= at; v++) visible[tops[v]] = true;
+        for (var k = 0; k < spans.length; k++) {
+          var s = spans[k];
           var on = t >= s.__s - 0.02 && t < s.__e;
           var enter = E.outBack(seg(t, s.__s, s.__s + 0.24));
           s.style.transform = on ? 'scale(' + lerp(0.4, 1, enter) + ' translateY(' + lerp(14, 0, enter) + 'px)' : 'scale(0.86)';
           s.style.opacity = on ? '1' : '0.22';
           s.style.color = on ? accent : '#ffffff';
+          s.style.visibility = visible[lineOf[k]] ? 'visible' : 'hidden';
         }
       });
     },
@@ -819,8 +859,8 @@
         var hit = Math.exp(-Math.pow((u - 0.25) * 6, 2));
         flash.style.opacity = String(0.75 * hit);
         var scale = 1 + 0.10 * (p.power || 1) * Math.sin(clamp(u * 1.4, 0, 1) * Math.PI);
-        var stage = window.__GC && window.__GC.stage;
-        // scale only this overlay's parent stack via stage transform pulse
+        // scale this overlay's own stack - the punch is a pulse of the
+        // layer itself, composited over whatever runs beneath it
         ctx.root.style.transform = 'scale(' + scale + ')';
         ctx.root.style.transformOrigin = '50% 50%';
       });

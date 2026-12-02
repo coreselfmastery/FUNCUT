@@ -109,6 +109,100 @@ pub(super) fn apply(
             })
         }
 
+        Command::GroupClips { clip_ids } => {
+            let timeline = project.active_mut();
+            // Only clips that exist, each once: the group is a set.
+            let mut members: Vec<&str> = Vec::new();
+            for id in &clip_ids {
+                if timeline.clip(id).is_some() && !members.contains(&id.as_str()) {
+                    members.push(id.as_str());
+                }
+            }
+            // A group, or nothing: a clip cannot travel with itself.
+            if members.len() < 2 {
+                return Ok(Outcome::default());
+            }
+            // The next number the timeline's own groups have not used, so a
+            // group saved with a document can never be minted over on a
+            // fresh one.
+            let group = timeline
+                .clips
+                .iter()
+                .filter_map(|clip| clip.group)
+                .max()
+                .unwrap_or(0)
+                + 1;
+            // The groups being left, before any clip is moved: a member
+            // leaving one may take it below two, and a group left holding
+            // one clip is no group.
+            let left: Vec<u32> = members
+                .iter()
+                .filter_map(|id| timeline.clip(id).and_then(|clip| clip.group))
+                .filter(|old| *old != group)
+                .collect();
+            let mut applied = false;
+            for id in members {
+                // Joining a new group leaves the old one whole, minus this
+                // clip: the others keep what they still share.
+                if let Some(clip) = timeline.clip_mut(id) {
+                    applied |= assign(&mut clip.group, Some(group));
+                }
+            }
+            for old in left {
+                let alone = timeline
+                    .clips
+                    .iter()
+                    .filter(|clip| clip.group == Some(old))
+                    .count()
+                    == 1;
+                if alone {
+                    for clip in timeline.clips_where(|clip| clip.group == Some(old)) {
+                        clip.group = None;
+                    }
+                }
+            }
+            Ok(Outcome {
+                created_id: None,
+                applied,
+            })
+        }
+
+        Command::UngroupClips { clip_ids } => {
+            let timeline = project.active_mut();
+            // The groups being left, before any clip is touched: the rest of
+            // each has to be counted as it stood.
+            let groups: Vec<u32> = clip_ids
+                .iter()
+                .filter_map(|id| timeline.clip(id).and_then(|clip| clip.group))
+                .collect();
+            let mut applied = false;
+            for id in &clip_ids {
+                if let Some(clip) = timeline.clip_mut(id) {
+                    applied |= clip.group.take().is_some();
+                }
+            }
+            // A group left holding one clip is no group: with the named
+            // clips gone from it, the last one standing is cleared too.
+            for group in groups {
+                let alone = timeline
+                    .clips
+                    .iter()
+                    .filter(|clip| clip.group == Some(group))
+                    .count()
+                    == 1;
+                if alone {
+                    for clip in timeline.clips_where(|clip| clip.group == Some(group)) {
+                        clip.group = None;
+                        applied = true;
+                    }
+                }
+            }
+            Ok(Outcome {
+                created_id: None,
+                applied,
+            })
+        }
+
         _ => unreachable!("commands::apply routes only this module's commands here"),
     }
 }

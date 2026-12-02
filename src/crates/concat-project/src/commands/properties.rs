@@ -399,6 +399,10 @@ pub(super) fn apply(
             matched.speed = clip.speed;
             matched.speed_curve = clip.speed_curve.clone();
             matched.detached_from = clip.detached_from.clone();
+            // Whom a clip travels with is its own, not a look to match: the
+            // link and the group stay the target's.
+            matched.link = clip.link.clone();
+            matched.group = clip.group;
             matched.transition_in = clip.transition_in.clone();
             // A title's words and a shape's figure are what it is, and only
             // a clip of the same kind can wear them.

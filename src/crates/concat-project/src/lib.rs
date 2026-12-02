@@ -3512,6 +3512,130 @@ mod tests {
         );
     }
 
+    // ── groups: a selection that moves as one shape (Phase 6; audit Deep
+    // Dive 4, sketch 6) ──
+
+    #[test]
+    fn a_group_is_selected_together_and_moves_as_one_shape() {
+        let (mut editor, media_id, first) = fixture();
+        let tracks = editor.project().active().tracks.clone();
+        let a = lane(&mut editor, &media_id, &tracks[1].id, &[0.0])[0].clone();
+        let b = lane(&mut editor, &media_id, &tracks[2].id, &[5.0])[0].clone();
+        // Fewer than two clips that exist is no group.
+        assert!(
+            !editor
+                .apply(Command::GroupClips {
+                    clip_ids: vec![a.clone()],
+                })
+                .expect("tolerated")
+                .applied
+        );
+        editor
+            .apply(Command::GroupClips {
+                clip_ids: vec![a.clone(), b.clone()],
+            })
+            .expect("groups");
+        let timeline = editor.project().active();
+        let group = timeline.clip(&a).expect("there").group.expect("grouped");
+        assert_eq!(timeline.clip(&b).expect("there").group, Some(group));
+        // Pressing one of them selects the group, and nothing else: the
+        // clip below is no member of it.
+        assert_eq!(timeline.companions(&a), vec![b.clone()]);
+        assert_eq!(timeline.companions(&first), Vec::<String>::new());
+        assert_eq!(
+            timeline.expanded_selection(&[a.clone()]),
+            vec![a.clone(), b.clone()],
+            "in timeline order, each once"
+        );
+        drop(timeline);
+        // A wall on `b`'s lane, then the group dragged onto it: the pair
+        // lands together, keeping its five seconds of shape, rather than
+        // one clip moving and the other staying behind.
+        let wall = lane(&mut editor, &media_id, &tracks[2].id, &[20.0])[0].clone();
+        editor
+            .apply(Command::MoveClips {
+                moves: vec![
+                    ClipMove {
+                        clip_id: a.clone(),
+                        start: 20.0,
+                        track_id: tracks[1].id.clone(),
+                    },
+                    ClipMove {
+                        clip_id: b.clone(),
+                        start: 25.0,
+                        track_id: tracks[2].id.clone(),
+                    },
+                ],
+            })
+            .expect("moves");
+        assert_eq!((start_of(&editor, &a), start_of(&editor, &b)), (25.0, 30.0));
+        assert_eq!(
+            start_of(&editor, &wall),
+            20.0,
+            "the group went past the wall whole, not over it"
+        );
+    }
+
+    #[test]
+    fn ungrouping_takes_the_group_apart_and_the_group_is_saved() {
+        let (mut editor, media_id, first) = fixture();
+        let tracks = editor.project().active().tracks.clone();
+        let a = lane(&mut editor, &media_id, &tracks[1].id, &[0.0])[0].clone();
+        let b = lane(&mut editor, &media_id, &tracks[2].id, &[0.0])[0].clone();
+        editor
+            .apply(Command::GroupClips {
+                clip_ids: vec![a.clone(), b.clone()],
+            })
+            .expect("groups");
+        let timeline = editor.project().active();
+        assert_eq!(timeline.clip(&a).expect("there").group, Some(1));
+        assert_eq!(timeline.clip(&b).expect("there").group, Some(1));
+        // A group is saved with the document, and nothing writes one where
+        // there is none.
+        let document = editor.to_document(&settings()).expect("serialises");
+        let restored = Editor::from_document(&document).expect("loads");
+        assert_eq!(
+            restored.project().active().clips,
+            editor.project().active().clips
+        );
+        assert!(
+            document["timelines"][0]["clips"][0].get("group").is_none(),
+            "the clip that never joined one writes no group"
+        );
+        drop(timeline);
+        // The next group mints past the one the document brought back, and
+        // a member leaving one takes it below two.
+        editor
+            .apply(Command::GroupClips {
+                clip_ids: vec![first.clone(), a.clone()],
+            })
+            .expect("groups again");
+        let timeline = editor.project().active();
+        assert_eq!(
+            timeline.clip(&a).expect("there").group,
+            Some(2),
+            "the next number, past the document's own"
+        );
+        assert_eq!(
+            timeline.clip(&b).expect("there").group,
+            None,
+            "the old group, left below two, is no group"
+        );
+        // Ungrouping takes the rest apart too, as one undoable edit.
+        drop(timeline);
+        editor
+            .apply(Command::UngroupClips {
+                clip_ids: vec![first.clone()],
+            })
+            .expect("ungroups");
+        let timeline = editor.project().active();
+        assert!(timeline.clip(&first).expect("there").group.is_none());
+        assert!(
+            timeline.clip(&a).expect("there").group.is_none(),
+            "a group left holding one clip is no group"
+        );
+    }
+
     #[test]
     fn a_gesture_is_one_undo_step() {
         let (mut editor, _, clip_id) = fixture();

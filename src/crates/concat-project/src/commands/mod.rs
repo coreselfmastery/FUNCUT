@@ -906,6 +906,24 @@ pub enum Command {
         /// The clips to unlink.
         clip_ids: Vec<String>,
     },
+    /// Groups the named clips so they travel as one: a press on any of them
+    /// selects the group (the window grows its selection through it, see
+    /// [`Timeline::expanded_selection`]) and a drag moves the group as one
+    /// shape ([`Command::MoveClips`]). Mints the next group number the
+    /// timeline's own groups have not used. Fewer than two clips that
+    /// exist is a no-op; a clip joining a new group leaves its old one
+    /// whole (Phase 6; audit Deep Dive 4, sketch 6).
+    GroupClips {
+        /// The clips to group. Unknown ids are skipped.
+        clip_ids: Vec<String>,
+    },
+    /// Takes the named clips out of their group. The rest keep what they
+    /// still share; a group left holding one clip is no group, and is
+    /// cleared too. Unknown ids are a no-op.
+    UngroupClips {
+        /// The clips to take out of their group.
+        clip_ids: Vec<String>,
+    },
     /// Adds a lane, minting a "t" id: on top of the stack, or with
     /// `bottom` under every other lane. Absent is the top, which is what
     /// the command did before it could do anything else.
@@ -1506,9 +1524,10 @@ pub fn apply(
         command @ (Command::DetachAudio { .. } | Command::ReattachAudio { .. }) => {
             audio::apply(project, mint, command)
         }
-        command @ (Command::LinkClips { .. } | Command::UnlinkClips { .. }) => {
-            companions::apply(project, mint, command)
-        }
+        command @ (Command::LinkClips { .. }
+        | Command::UnlinkClips { .. }
+        | Command::GroupClips { .. }
+        | Command::UngroupClips { .. }) => companions::apply(project, mint, command),
         command @ (Command::AddTrack { .. }
         | Command::RemoveTrack { .. }
         | Command::SetTrackFlag { .. }) => tracks::apply(project, mint, command),

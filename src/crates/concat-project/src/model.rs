@@ -11,7 +11,7 @@
 //!
 //! Serde names are camelCase: that is the document's spelling.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -2050,6 +2050,16 @@ pub struct Clip {
     /// sketch 5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// The selection group this clip belongs to: a number minted by
+    /// [`Command::GroupClips`] and shared by every clip that was selected
+    /// with it. A group moves as one - the window's selection grows to the
+    /// group before it drags - and keeps its shape
+    /// ([`Timeline::resolve_moves`]); the number is the group's only
+    /// identity, and a clip that is in no group has none. A clip joining
+    /// another group leaves this one whole (Phase 6; audit Deep Dive 4,
+    /// sketch 6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<u32>,
     /// The transition on the cut into this clip, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "wire::maybe")]
@@ -2220,6 +2230,7 @@ impl Clip {
             muted: None,
             detached_from: None,
             link: None,
+            group: None,
             transition_in: None,
             enhanced: None,
             text: None,
@@ -3264,6 +3275,61 @@ impl Timeline {
     /// [`VideoSettings::round_to_frame`].
     pub fn round_to_frame(&self, seconds: f64) -> f64 {
         self.video.round_to_frame(seconds)
+    }
+
+    /// The clips that travel with this one: the rest of its group, and the
+    /// other side of its A/V link - what a press on the clip selects with
+    /// it, so a group drags as a group and a linked pair moves as a pair
+    /// (Phase 6; audit Deep Dive 4, sketches 5-6). In timeline order,
+    /// without the clip itself; empty for a clip in no group and no pair.
+    pub fn companions(&self, clip_id: &str) -> Vec<String> {
+        let Some(clip) = self.clip(clip_id) else {
+            return Vec::new();
+        };
+        let group = clip.group;
+        let link = clip.link.as_deref();
+        self.clips
+            .iter()
+            .filter(|other| {
+                other.id != clip_id
+                    && (group.is_some_and(|group| other.group == Some(group))
+                        || link.is_some_and(|link| other.link.as_deref() == Some(link)))
+            })
+            .map(|other| other.id.clone())
+            .collect()
+    }
+
+    /// A selection grown to everything that travels with any of it: each
+    /// clip the selection names, or shares a group or a link with one it
+    /// names, in timeline order, each once. This is what pressing a clip
+    /// selects (Phase 6; audit Deep Dive 4, sketches 5-6) - a group moves
+    /// as one shape, and the linked sound goes with its picture.
+    pub fn expanded_selection(&self, selected: &[String]) -> Vec<String> {
+        let picked: HashSet<&str> = selected.iter().map(String::as_str).collect();
+        let groups: HashSet<u32> = self
+            .clips
+            .iter()
+            .filter(|clip| picked.contains(clip.id.as_str()))
+            .filter_map(|clip| clip.group)
+            .collect();
+        let links: HashSet<&str> = self
+            .clips
+            .iter()
+            .filter(|clip| picked.contains(clip.id.as_str()))
+            .filter_map(|clip| clip.link.as_deref())
+            .collect();
+        self.clips
+            .iter()
+            .filter(|clip| {
+                picked.contains(clip.id.as_str())
+                    || clip.group.is_some_and(|group| groups.contains(&group))
+                    || clip
+                        .link
+                        .as_deref()
+                        .is_some_and(|link| links.contains(link))
+            })
+            .map(|clip| clip.id.clone())
+            .collect()
     }
 
     /// The nearest marker strictly beyond `at` - forward or back - so a jump

@@ -1206,6 +1206,13 @@ pub struct Studio {
     /// The families and the query the search's matches were last
     /// published from, hashed.
     font_search_published: std::cell::Cell<Option<u64>>,
+    /// What the Keyframes panel's rows were last set from: the selected
+    /// clip, the document's revision, the playhead's frame and the words'
+    /// language. A row holds a model of its keys and cannot be compared
+    /// for a diff, so what the rows are built from is compared instead,
+    /// and a publish that changes none of it leaves the panel's model -
+    /// and the whole-model `set_vec` that replaces it - alone (A2-4).
+    key_editor_published: std::cell::Cell<Option<(Option<String>, u64, i64, Option<String>)>>,
 
     /// The languages Settings › General offers, in its order; see `i18n`.
     pub languages: Vec<i18n::Language>,
@@ -2647,6 +2654,7 @@ impl Studio {
             fonts_published: std::cell::Cell::new(None),
             font_query: String::new(),
             font_search_published: std::cell::Cell::new(None),
+            key_editor_published: std::cell::Cell::new(None),
             languages,
             brush: 0,
             brush_size: 0.06,
@@ -10494,8 +10502,24 @@ impl Studio {
         // in the inspector reads it, and none of them is threaded to.
         let keys = app.global::<Keyframes>();
         // The Keyframes panel: set whole, since a row holds a model of its
-        // keys and cannot be compared for a diff.
-        models.key_editor_rows.set_vec(self.key_editor_rows());
+        // keys and cannot be compared for a diff - but only when what the
+        // rows are made from changed: the selection, the document, the
+        // playhead's frame inside the clip, or the language the labels
+        // spell. A scrub that lands within the frame it is in, and the
+        // pointer events a drag fires between frames, rebuilt the whole
+        // panel - every mark model, every curve string - for nothing
+        // (A2-4).
+        let frame = (f64::from(self.playhead) * f64::from(self.frame_rate())).round() as i64;
+        let stamp = (
+            self.sole_selection(),
+            self.revision,
+            frame,
+            self.prefs.locale.clone(),
+        );
+        if self.key_editor_published.get() != stamp {
+            self.key_editor_published.set(stamp);
+            models.key_editor_rows.set_vec(self.key_editor_rows());
+        }
         app.global::<KeyEditor>().set_at(
             self.sole_selection()
                 .and_then(|id| self.clip(&id))

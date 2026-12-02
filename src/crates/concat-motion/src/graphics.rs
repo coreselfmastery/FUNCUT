@@ -1159,7 +1159,7 @@ fn bar_chart(
 
     if chart.show_grid && high > 0.0 {
         for g in 1..=3 {
-            let tick = high * f64::from(g) / 4.0;
+            let tick = high * g as f64 / 4.0;
             let y = baseline - tick / range * plot_height;
             if y < plot.y {
                 continue;
@@ -1420,7 +1420,7 @@ fn bar_race(
     // scale the race runs on, in the chart's own number format.
     if chart.show_grid {
         for g in 1..=3 {
-            let tick = max * f64::from(g) / 4.0;
+            let tick = max * g as f64 / 4.0;
             let x = bar_x0 + tick / max * bar_span;
             let mut line = node(
                 &format!("{id}.grid.{g}"),
@@ -1794,7 +1794,7 @@ fn line_chart(
 
     if chart.show_grid {
         for g in 1..=3 {
-            let y = plot.y + plot_height * f64::from(g) / 4.0;
+            let y = plot.y + plot_height * g as f64 / 4.0;
             let mut line = node(
                 &format!("{id}.grid.{g}"),
                 at,
@@ -1821,7 +1821,7 @@ fn line_chart(
                 span,
                 label_size,
                 g,
-                high - (high - low) * f64::from(g) / 4.0,
+                high - (high - low) * g as f64 / 4.0,
                 y,
                 plot.x - gutter,
                 gutter,
@@ -2228,7 +2228,7 @@ fn dot_chart(
 
     if chart.show_grid {
         for g in 1..=3 {
-            let x = axis.x + axis.width * f64::from(g) / 4.0;
+            let x = axis.x + axis.width * g as f64 / 4.0;
             let mut line = node(
                 &format!("{id}.grid.{g}"),
                 at,
@@ -2435,7 +2435,7 @@ fn compare_chart(
 
     if chart.show_grid && high > 0.0 {
         for g in 1..=3 {
-            let tick = high * f64::from(g) / 4.0;
+            let tick = high * g as f64 / 4.0;
             let y = baseline - tick / range * plot_height;
             if y < plot.y {
                 continue;
@@ -2838,7 +2838,7 @@ fn candlestick_chart(
 
     if chart.show_grid {
         for g in 1..=3 {
-            let tick = low + range * f64::from(g) / 4.0;
+            let tick = low + range * g as f64 / 4.0;
             let mut line = node(
                 &format!("{id}.grid.{g}"),
                 at,
@@ -3111,8 +3111,7 @@ fn timeline_chart(
                     radius: 0.0,
                 },
             );
-            line.transform.position =
-                Some(Point::new(x(first + spread * f64::from(g) / 4.0), axis_y));
+            line.transform.position = Some(Point::new(x(first + spread * g as f64 / 4.0), axis_y));
             line.tracks.insert(
                 "opacity".into(),
                 entrance(0.0, fraction_of(span, 0.35), &Curve::EASE_OUT),

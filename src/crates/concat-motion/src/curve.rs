@@ -236,7 +236,7 @@ impl Curve {
         let ring = |t: f64| 2.0_f64.powf(-10.0 * t) * ((10.0 * t - 0.75) * TAU_THIRDS).sin() + 1.0;
         let mut stops = Vec::with_capacity(STOPS + 1);
         for step in 0..=STOPS {
-            let t = f64::from(step) / STOPS as f64;
+            let t = step as f64 / STOPS as f64;
             let value = if step == 0 {
                 0.0
             } else if step == STOPS {

@@ -42,7 +42,8 @@
 //! # }
 //! ```
 
-use crate::comp::{Comp, Length, Node, NodeKind, Value};
+use crate::comp::{Comp, Length, Node, NodeKind};
+use crate::track::Value;
 
 /// A comp re-anchored onto a `width` x `height` frame: the same comp, its
 /// authored frame's pixels re-scaled to the new one. A comp already

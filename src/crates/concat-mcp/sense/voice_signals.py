@@ -2496,6 +2496,11 @@ def extract(spec):
     lra = None
     true_peak = None
     if audio and need_pauses:
+        # The defaults are the AUTO EDIT spine's own one silence rule
+        # (SILENCE_THRESHOLD_DB / SILENCE_MIN_MS): the spine passes both
+        # fields explicitly on every call so the survey's silence map,
+        # this pause map and the Rust VAD's block never disagree about
+        # what a silence is. A caller that names neither keeps these.
         threshold_db = abs(float(spec.get("thresholdDb") or 35.0))
         min_silence = max(0.05, float(spec.get("minSilenceMs") or 350) / 1000.0)
         try:

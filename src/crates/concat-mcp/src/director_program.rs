@@ -11943,6 +11943,17 @@ fn look_with_brand(brand: &Option<Value>, decided: &'static str) -> String {
 /// loud instead of papered over with a stretched frame.
 const COVERAGE_REACH: f64 = 2.0;
 
+/// The one silence rule every ear the spine spends measures under: the
+/// survey's silence map, the voice profile's pause map and the Rust
+/// VAD's own block all read the same threshold and the same minimum,
+/// passed explicitly on every call. The values are the profile's own
+/// defaults (`voice_signals.py`'s 35 dB / 350 ms), so a span the survey
+/// calls silence is a span the profile calls a pause - never the
+/// disagreement two different rules would breed when one ear was
+/// tuned to 500 ms and the others were not (A3-14).
+const SILENCE_THRESHOLD_DB: i64 = 35;
+const SILENCE_MIN_MS: i64 = 350;
+
 /// One picture clip as the coverage repair reads it: where it sits on the
 /// timeline, and how much of the file it plays is left to stretch into.
 struct CoveragePicture {
@@ -13097,6 +13108,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     let take = spoken.get(next)?;
                     next += 1;
                     let mut arguments = json!({ "audio": take.take });
+                    // The one silence rule: the profile's pause map
+                    // measures under the same threshold and the same
+                    // minimum the survey's silence map just did, so the
+                    // two maps of the same take agree about what a
+                    // silence is (A3-14).
+                    arguments["thresholdDb"] = json!(SILENCE_THRESHOLD_DB);
+                    arguments["minSilenceMs"] = json!(SILENCE_MIN_MS);
                     let worded = worded_lines(log, &take.take);
                     let lines = if worded.is_empty() {
                         spoken_lines(log, &take.take)
@@ -13149,8 +13167,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 "analyze_silence",
                                 json!({
                                     "path": take.take,
-                                    "thresholdDb": 35,
-                                    "minSilenceMs": 500,
+                                    "thresholdDb": SILENCE_THRESHOLD_DB,
+                                    "minSilenceMs": SILENCE_MIN_MS,
                                 }),
                             ));
                             // A talking-head's carried video is surveyed

@@ -149,6 +149,11 @@ pub struct ModelState {
     pub active: bool,
     /// Megabytes fetched so far while a download runs.
     pub fetched: Option<f32>,
+    /// When this row's download was first seen moving, and how much it
+    /// had fetched then: the rate, and from it the ETA, is measured
+    /// between that tick and the latest one. `None` until a download
+    /// starts, and back to `None` when one ends.
+    pub started: Option<(std::time::Instant, f32)>,
     pub unpacking: bool,
     /// Why the last download failed, when it failed for a reason the row
     /// can say and offer a way round.
@@ -156,6 +161,26 @@ pub struct ModelState {
 }
 
 impl ModelState {
+    /// The download's rough remaining time: the bytes left over the rate
+    /// the bytes so far imply, in the words the export sheet's own estimate
+    /// uses. Empty until there is a rate to read - nothing downloaded, the
+    /// first second of a download, or a total nobody has said - and empty
+    /// while the row is unpacking, which has no rate at all.
+    fn eta(&self) -> String {
+        let Some((at, then)) = self.started else {
+            return String::new();
+        };
+        let Some(fetched) = self.fetched else {
+            return String::new();
+        };
+        let elapsed = at.elapsed().as_secs_f32();
+        let rate = (fetched - then) / elapsed;
+        if self.unpacking || self.megabytes <= 0.0 || elapsed < 1.0 || rate <= 0.0 {
+            return String::new();
+        }
+        crate::format::eta((self.megabytes - fetched) / rate)
+    }
+
     /// The model as one row of the sheet's list.
     fn row(&self) -> ModelData {
         let total = self.megabytes;
@@ -176,14 +201,18 @@ impl ModelState {
             },
             transferred: if self.unpacking {
                 t("settings.unpacking").into()
-            } else {
+            } else if self.megabytes > 0.0 {
                 tf(
                     "settings.mbOfMb",
                     &[&format!("{fetched:.0}"), &format!("{total:.0}")],
                 )
                 .into()
+            } else {
+                // No total: the server never said, so the count so far is
+                // the only number the row has.
+                tf("settings.mbSoFar", &[&format!("{fetched:.0}")]).into()
             },
-            eta: SharedString::new(),
+            eta: self.eta().into(),
             problem: self
                 .failure
                 .as_ref()
@@ -619,6 +648,12 @@ impl SettingsPane {
                 if let Some(model) = self.model_mut(&id) {
                     model.fetched = Some(fetched);
                     model.unpacking = unpacking;
+                    // The first tick of a download starts the clock the ETA
+                    // is read from; a fresh `None` (a download just started)
+                    // starts it over.
+                    if model.started.is_none() {
+                        model.started = Some((std::time::Instant::now(), fetched));
+                    }
                     if let Some(total) = total {
                         model.megabytes = total;
                     }
@@ -633,6 +668,7 @@ impl SettingsPane {
                 });
                 if let Some(model) = self.model_mut(&id) {
                     model.fetched = None;
+                    model.started = None;
                     model.unpacking = false;
                     model.failure = failure.clone();
                 }
@@ -983,15 +1019,20 @@ impl SettingsPane {
     /// keeps its progress across the rebuild.
     fn refresh(&mut self, studio: &mut Studio) {
         let dirs = &studio.host.dirs;
-        let downloading: HashMap<String, (Option<f32>, bool)> = self
-            .transcribers
-            .iter()
-            .chain(self.voices.iter())
-            .chain(self.sounds.iter())
-            .chain(self.visuals.iter())
-            .filter(|model| model.fetched.is_some())
-            .map(|model| (model.id.clone(), (model.fetched, model.unpacking)))
-            .collect();
+        let downloading: HashMap<String, (Option<f32>, Option<(std::time::Instant, f32)>, bool)> =
+            self.transcribers
+                .iter()
+                .chain(self.voices.iter())
+                .chain(self.sounds.iter())
+                .chain(self.visuals.iter())
+                .filter(|model| model.fetched.is_some())
+                .map(|model| {
+                    (
+                        model.id.clone(),
+                        (model.fetched, model.started, model.unpacking),
+                    )
+                })
+                .collect();
         let failed: HashMap<String, concat_host::models::Failure> = self
             .transcribers
             .iter()
@@ -1007,8 +1048,10 @@ impl SettingsPane {
                 .models
                 .iter()
                 .map(|model| {
-                    let (fetched, unpacking) =
-                        downloading.get(&model.id).copied().unwrap_or((None, false));
+                    let (fetched, started, unpacking) = downloading
+                        .get(&model.id)
+                        .copied()
+                        .unwrap_or((None, None, false));
                     ModelState {
                         id: model.id.clone(),
                         name: model.label.clone(),
@@ -1024,6 +1067,7 @@ impl SettingsPane {
                         installed: model.downloaded,
                         active: chosen_transcriber.as_deref() == Some(model.id.as_str()),
                         fetched,
+                        started,
                         unpacking,
                         failure: failed.get(&model.id).cloned(),
                     }
@@ -1036,8 +1080,10 @@ impl SettingsPane {
                 .models
                 .iter()
                 .map(|model| {
-                    let (fetched, unpacking) =
-                        downloading.get(&model.id).copied().unwrap_or((None, false));
+                    let (fetched, started, unpacking) = downloading
+                        .get(&model.id)
+                        .copied()
+                        .unwrap_or((None, None, false));
                     ModelState {
                         id: model.id.clone(),
                         name: model.label.clone(),
@@ -1047,6 +1093,7 @@ impl SettingsPane {
                         installed: model.downloaded,
                         active: chosen_voice.as_deref() == Some(model.id.as_str()),
                         fetched,
+                        started,
                         unpacking,
                         failure: failed.get(&model.id).cloned(),
                     }
@@ -1064,7 +1111,8 @@ impl SettingsPane {
             let total = concat_host::soundmodel::set_bytes(set);
             let missing = concat_host::soundmodel::set_missing_bytes(&dirs.data, set);
             let ready = concat_host::soundmodel::set_ready(&dirs.data, set);
-            let (fetched, unpacking) = downloading.get(id).copied().unwrap_or((None, false));
+            let (fetched, started, unpacking) =
+                downloading.get(id).copied().unwrap_or((None, None, false));
             ModelState {
                 id: id.to_owned(),
                 name: name.to_owned(),
@@ -1074,6 +1122,7 @@ impl SettingsPane {
                 installed: ready,
                 active: ready,
                 fetched,
+                started,
                 unpacking,
                 failure: failed.get(id).cloned(),
             }
@@ -1104,10 +1153,10 @@ impl SettingsPane {
         // first edit. Same row-per-set shape, same folder, same reason.
         let total = concat_host::visualmodel::bytes();
         let missing = concat_host::visualmodel::missing_bytes(&dirs.data);
-        let (fetched, unpacking) = downloading
+        let (fetched, started, unpacking) = downloading
             .get(PICTURE_MODELS_ID)
             .copied()
-            .unwrap_or((None, false));
+            .unwrap_or((None, None, false));
         self.visuals = vec![ModelState {
             id: PICTURE_MODELS_ID.to_owned(),
             name: "Picture models".to_owned(),
@@ -1117,6 +1166,7 @@ impl SettingsPane {
             installed: concat_host::visualmodel::ready(&dirs.data),
             active: concat_host::visualmodel::ready(&dirs.data),
             fetched,
+            started,
             unpacking,
             failure: failed.get(PICTURE_MODELS_ID).cloned(),
         }];
@@ -1170,6 +1220,7 @@ impl SettingsPane {
                 return;
             }
             model.fetched = Some(0.0);
+            model.started = None;
             model.failure = None;
             let row = id.to_owned();
             let data = studio.host.dirs.data.clone();
@@ -1204,6 +1255,7 @@ impl SettingsPane {
                 return;
             }
             model.fetched = Some(0.0);
+            model.started = None;
             model.failure = None;
             let id = id.to_owned();
             let data = studio.host.dirs.data.clone();
@@ -1237,6 +1289,7 @@ impl SettingsPane {
             return;
         }
         model.fetched = Some(0.0);
+        model.started = None;
         model.failure = None;
         let id = id.to_owned();
         let dirs = studio.host.dirs.clone();

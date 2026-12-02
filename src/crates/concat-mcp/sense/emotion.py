@@ -1209,10 +1209,30 @@ def _candidate_text(candidate):
     return " ".join(str(p) for p in parts if p)
 
 
+def _semantic_verdict(candidate):
+    """The CLIP pair's own answer for this candidate's frames, when the
+    run already scored them against the slot's words: a finite number,
+    or None when the rerank never measured this one. A bool is not a
+    verdict, and an unmeasured candidate keeps the lexical veto."""
+    value = candidate.get("semantic")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    if value != value or value in (float("inf"), -float("inf")):
+        return None
+    return value
+
+
 def gate(spec):
     """Per candidate: three checks (emotion, act, brand). 0-1 fails passes,
     2+ fails rejects the candidate; when every candidate is rejected the
-    recommendation is to DROP THE BEAT - never pad it with a bad match."""
+    recommendation is to DROP THE BEAT - never pad it with a bad match.
+    The lexical pair is the preference, never the whole veto: a candidate
+    whose frames the CLIP rerank already scored against the slot's words
+    (a `semantic` number - the spine sends the rank_frames cosine per
+    candidate) is not rejected for the caption's register - the pixels
+    answered the query, which is the first rung of the rescue ladder -
+    while an unmeasured candidate keeps both checks."""
     segment = spec.get("segment") or {}
     emotion = str(segment.get("emotion", "neutral")).lower()
     act = str(segment.get("act", "setup")).lower()
@@ -1247,18 +1267,29 @@ def gate(spec):
             return {"ok": False, "error": f"candidates[{position}] must be an object"}
         blob = _candidate_text(candidate).lower()
         tokens = set(blob.split())
+        semantic = _semantic_verdict(candidate)
         failed = []
         matched = []
         emotion_hits = tokens & emotion_register
         if emotion_hits:
             matched.append({"check": "emotion", "via": sorted(emotion_hits)[:5]})
-        else:
-            failed.append("emotion: the caption/keywords carry none of this beat's "
-                          f"{emotion} visual register")
         act_hits = tokens & act_register
         if act_hits:
             matched.append({"check": "act", "via": sorted(act_hits)[:5]})
-        else:
+        if semantic is not None and not (emotion_hits or act_hits):
+            # The first rescue rung: both lexical checks missed on a
+            # candidate whose frames the CLIP pair already measured
+            # against this slot's words (the spine's rank_frames cosine
+            # travelled with the candidate). The caption may be written
+            # in a register none of the vocabulary knows while the pixels
+            # answer the query exactly; the semantic verdict stands in
+            # for the pair as one match, so the lexical double-hit still
+            # outranks it and the preference the register sets survives.
+            matched.append({"check": "semantic", "via": [f"rerank {semantic:.2f}"]})
+        if not emotion_hits and semantic is None:
+            failed.append("emotion: the caption/keywords carry none of this beat's "
+                          f"{emotion} visual register")
+        if not act_hits and semantic is None:
             failed.append(f"act: no {act} shot semantics "
                           f"({', '.join(ACT_PROFILE[act]['shot'])})")
         taboo_hits = [t for t in taboos if t and t in blob]
@@ -1266,14 +1297,19 @@ def gate(spec):
             failed.append(f"brand: taboo {taboo_hits} in the candidate")
         else:
             matched.append({"check": "brand"})
-        verdicts.append({
+        verdict = {
             "index": candidate.get("index", position),
             "id": candidate.get("id"),
             "failed": len(failed),
             "failedChecks": failed,
             "matched": matched,
             "verdict": "pass" if len(failed) <= 1 else "reject",
-        })
+        }
+        if semantic is not None:
+            # The receipt's own evidence: the number the relaxation stood
+            # on, named beside the checks it stood in for.
+            verdict["semantic"] = semantic
+        verdicts.append(verdict)
     passing = [v for v in verdicts if v["verdict"] == "pass"]
     passing.sort(key=lambda v: -len(v["matched"]))
     return {
@@ -1284,11 +1320,16 @@ def gate(spec):
         "recommendation": (
             f"use candidate {passing[0]['index']} (ranked by matches)"
             if passing else
-            "every candidate failed 2+ checks: DROP THE BEAT - cut the segment, "
-            "tighten around it, never pad with a bad match"
+            "every candidate failed 2+ checks unmeasured: DROP THE BEAT - the spine's "
+            "rescue ladder (visual best, planner re-query, register re-query, card) "
+            "covers the span; never pad with a bad match"
         ),
-        "note": "the gate is lexical (caption/keywords); confirm the passing "
-                "candidate's pixels with stock_contact_sheet before placing it",
+        "note": "the gate is lexical (caption/keywords); a candidate carrying a "
+                "finite `semantic` (the CLIP rerank's cosine for its frames "
+                "against the slot's words) passes on the semantic verdict when "
+                "both lexical checks miss, with the lexical match kept as the "
+                "preference; confirm the passing candidate's pixels with "
+                "stock_contact_sheet before placing it",
     }
 
 
@@ -1574,6 +1615,50 @@ def selftest():
         ],
     })
     assert "DROP THE BEAT" in hopeless["recommendation"], hopeless["recommendation"]
+
+    # The gate's first rescue rung: a candidate whose frames the CLIP
+    # pair already scored against the slot's words (a `semantic`
+    # number) is not rejected for a lexical miss - the caption may be
+    # written in a register the vocabulary does not know while the
+    # pixels answer the query exactly. An unmeasured candidate keeps
+    # both checks, and the relaxation never touches a taboo.
+    rescued = gate({
+        "segment": {"emotion": "joy", "act": "reveal"},
+        "candidates": [
+            {"index": 0, "caption": "dark foggy corridor", "semantic": 0.31},
+            {"index": 1, "caption": "dark foggy corridor"},
+            {"index": 2, "caption": "grimy sludge texture", "semantic": "not a number"},
+        ],
+    })
+    assert rescued["ok"], rescued
+    by_index = {v["index"]: v for v in rescued["candidates"]}
+    assert by_index[0]["verdict"] == "pass", by_index[0]
+    assert by_index[0]["semantic"] == 0.31, by_index[0]
+    assert by_index[1]["verdict"] == "reject", by_index[1]
+    assert by_index[2]["verdict"] == "reject", by_index[2]
+    assert rescued["order"] == [0], rescued
+    # The lexical pair stays the preference: a candidate that matches the
+    # words AND carries the verdict outranks one the rerank alone
+    # rescued, whatever their semantic scores say.
+    preferring = gate({
+        "segment": {"emotion": "joy", "act": "reveal"},
+        "candidates": [
+            {"index": 0, "caption": "dark foggy corridor", "semantic": 0.31},
+            {"index": 1, "caption": "sunlit celebration hero sunrise",
+             "semantic": 0.05},
+        ],
+    })
+    assert preferring["order"] and preferring["order"][0] == 1, preferring["order"]
+    # A taboo is the author's word, not the register's: the semantic
+    # verdict never rescues past it.
+    tabooed = gate({
+        "segment": {"emotion": "joy", "act": "reveal"},
+        "brand": brand,
+        "candidates": [
+            {"index": 0, "caption": "lens flare over the answer", "semantic": 0.4},
+        ],
+    })
+    assert tabooed["candidates"][0]["failedChecks"], tabooed["candidates"][0]
     out["gate"] = "ok"
 
     # The gate must answer for neutral - the label every defaulted slot

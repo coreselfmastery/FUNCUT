@@ -607,10 +607,13 @@ impl ForgePane {
                         self.auto.fraction = fraction;
                     }
                 }
-                // The handed-over run has no ticker of its own: its clock
-                // is the harness's own output, which arrives as long as
-                // the agent is speaking - and a multi-minute Director
-                // run used to read 0s from start to finish.
+                // The run's clock is the tick's to keep, whichever kind of
+                // run is going: the same second eye posts AutoEditTick
+                // for a handed-over Director run as for the spine's own
+                // runner, so an agent that goes quiet for minutes
+                // thinking does not stop the clock (A7-14). This reread
+                // is only the keep-warm between ticks - the line that
+                // lands never shows a stale second.
                 if self.auto.running
                     && let Some(started) = self.auto.started
                 {

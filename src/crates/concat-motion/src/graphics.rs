@@ -21,6 +21,13 @@
 //! `docs/MOTION.md`, and a path-drawing engine can replace the tricks
 //! without touching the operation's shape.
 //!
+//! The one exception is the bar race: its rows re-rank through the comp's
+//! own track animation model - a `size` track a bar's width rides, and a
+//! group `position` track the rank swaps cross on - which the sidecar's
+//! flattened timeline cannot fold. A race comp routes to the native
+//! engine by the same rule every other track-driven feature does, said
+//! there and never dropped silently.
+//!
 //! Determinism is the house contract: no randomness anywhere, every
 //! number's pixels computed from the data alone, so the same chart is the
 //! same frames on every machine.
@@ -42,6 +49,11 @@ pub const MAX_POINTS: usize = 48;
 
 /// The most slices a donut carries. Shares past a dozen read as noise.
 pub const MAX_SLICES: usize = 12;
+
+/// The most moments a bar race plays. Past this a race is a flicker, not
+/// a story - and every moment is a key on every row's tracks, so the cap
+/// is the bake's as much as the read's.
+pub const MAX_RACE_FRAMES: usize = 240;
 
 /// The default palette: the library's own gold line, a light gold, a
 /// copper, the paper ink and the muted grey - one hand with the presets,
@@ -178,6 +190,23 @@ pub struct Datum {
     pub low: Option<f64>,
 }
 
+/// One moment of a bar race: the standings re-measured at `at`, the same
+/// runners as the chart's own `data` with each one's value then. The
+/// label is the runner's identity - the node family it keeps all race
+/// long while its tracks carry the rank it holds - and the value is the
+/// width its bar rides toward.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct RaceFrame {
+    /// Seconds after the chart enters, strictly increasing from one
+    /// moment to the next. The standings hold from this moment until the
+    /// next, and the last holds to the end of the comp.
+    pub at: f64,
+    /// The standings at that moment: the same labels as the chart's
+    /// `data`, each with its value then.
+    pub data: Vec<Datum>,
+}
+
 /// The kinds of chart the operation draws.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -185,6 +214,13 @@ pub enum ChartKind {
     /// Columns from a baseline, negatives below it.
     #[default]
     Bar,
+    /// The ranked rows that trade places: each runner a bar whose width
+    /// is its value and whose height on the board is its rank, both
+    /// keyed over the chart's own timeline so rows overtake one another
+    /// as the data moves - the race the static preset only posed for
+    /// (the audit's B-13). The standings start from the chart's `data`
+    /// and are re-measured at each moment [`Chart::frames`] carries.
+    BarRace,
     /// The trend itself, drawn on segment by segment.
     Line,
     /// The trend and the ground under it, rising as a field of columns.
@@ -233,6 +269,12 @@ pub struct Chart {
     pub subtitle: Option<String>,
     /// The data, in order.
     pub data: Vec<Datum>,
+    /// The bar race's timeline: the standings re-measured at moments
+    /// after the chart enters, read by a bar race only - any other kind
+    /// refuses them by name. The chart's own `data` is the starting
+    /// lineup; the last moment holds to the end of the comp.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frames: Vec<RaceFrame>,
     /// How the numbers read.
     #[serde(default)]
     pub format: NumberFormat,
@@ -309,6 +351,7 @@ impl Default for Chart {
             title: None,
             subtitle: None,
             data: Vec::new(),
+            frames: Vec::new(),
             format: NumberFormat::default(),
             palette: Vec::new(),
             series: Vec::new(),
@@ -669,6 +712,10 @@ pub fn chart_nodes(
             id, chart, &data, &color_of, plot, at, span, stagger, hold, label_size, value_size,
             &mut nodes,
         ),
+        ChartKind::BarRace => bar_race(
+            id, chart, &data, &color_of, plot, at, span, stagger, hold, label_size, value_size,
+            &mut nodes,
+        )?,
         ChartKind::Line | ChartKind::Area => line_chart(
             id, chart, &data, &color_of, plot, at, span, stagger, hold, label_size, value_size,
             &mut nodes,
@@ -915,6 +962,124 @@ fn check_data(chart: &Chart) -> Result<Vec<Datum>, MotionError> {
             }
         }
     }
+    // The race's timeline: the standings the chart's own `data` starts
+    // from, re-measured at moments after it. The frames are a bar race's
+    // alone, and a bar race without them is the still image with extra
+    // steps the audit's B-13 named - static ranks, staggered entrances,
+    // nothing racing.
+    if matches!(chart.kind, ChartKind::BarRace) {
+        if chart.data.len() < 2 {
+            return Err(fail(
+                "a race needs at least two rows to rank".into(),
+                "a chart of one row has no places to swap; a single number is a counter",
+            ));
+        }
+        if chart.frames.is_empty() {
+            return Err(fail(
+                "a bar race with no later moments is a still image with extra steps".into(),
+                "frames carries the standings over time - at least one moment \
+                 past the start the rows race through",
+            ));
+        }
+        if chart.frames.len() > MAX_RACE_FRAMES {
+            return Err(fail(
+                format!(
+                    "{} moments is more than a race can play",
+                    chart.frames.len()
+                ),
+                format!("keep it to {MAX_RACE_FRAMES}; past that a race is a flicker, not a story"),
+            ));
+        }
+        let mut names: Vec<&str> = chart
+            .data
+            .iter()
+            .map(|point| point.label.as_str())
+            .collect();
+        names.sort_unstable();
+        if names.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(fail(
+                "two rows of the race are named the same".into(),
+                "a label is a runner's identity - the node family it keeps all \
+                 race long - so every name is one runner",
+            ));
+        }
+        let mut last = 0.0_f64;
+        for (i, frame) in chart.frames.iter().enumerate() {
+            if !frame.at.is_finite() || frame.at <= last {
+                return Err(fail(
+                    format!("moment {i} does not come after the one before it"),
+                    "the at of each frame is seconds after the chart enters, \
+                     strictly increasing",
+                ));
+            }
+            last = frame.at;
+            let mut field: Vec<&str> = frame
+                .data
+                .iter()
+                .map(|point| point.label.as_str())
+                .collect();
+            field.sort_unstable();
+            if field != names {
+                return Err(fail(
+                    format!("moment {i} runs a different field than the race started with"),
+                    "a runner cannot join or leave mid-race; every frame carries \
+                     the same labels as data",
+                ));
+            }
+            for (j, point) in frame.data.iter().enumerate() {
+                if !point.value.is_finite() {
+                    return Err(fail(
+                        format!(
+                            "moment {i} row {j} ({:?}) is not a finite number",
+                            point.label
+                        ),
+                        "a race communicates data; nan and infinity are not data",
+                    ));
+                }
+                if point.value < 0.0 {
+                    return Err(fail(
+                        format!(
+                            "moment {i} row {j} ({:?}) carries a value below zero",
+                            point.label
+                        ),
+                        "a race ranks magnitudes; use a bar chart for gains and \
+                         losses side by side",
+                    ));
+                }
+                // A frame carries values and values only: the identity a
+                // runner carries all race long - its colour, its number of
+                // numbers - is the first reading's, and a frame that
+                // changed it would change horses mid-race without saying
+                // so.
+                if point.b.is_some()
+                    || point.open.is_some()
+                    || point.high.is_some()
+                    || point.low.is_some()
+                {
+                    return Err(fail(
+                        format!(
+                            "moment {i} row {j} ({:?}) carries a field a race does not read",
+                            point.label
+                        ),
+                        "a frame carries a value a runner; the colour and the \
+                         extra numbers are the first reading's",
+                    ));
+                }
+                if point.color.is_some() {
+                    return Err(fail(
+                        format!("moment {i} row {j} ({:?}) names a colour", point.label),
+                        "a runner keeps the colour its first reading carries; a \
+                         frame that recoloured it would change horses mid-race",
+                    ));
+                }
+            }
+        }
+    } else if !chart.frames.is_empty() {
+        return Err(fail(
+            format!("a {:?} chart does not read a timeline", chart.kind),
+            "frames are a bar race's; the other kinds draw the data they are given",
+        ));
+    }
     // Series names belong to the kinds that letter two sides.
     if !chart.series.is_empty() {
         if !matches!(chart.kind, ChartKind::Compare | ChartKind::Candlestick) {
@@ -1135,6 +1300,443 @@ fn bar_chart(
             .insert("opacity".into(), entrance(start, hold, &Curve::EASE_OUT));
         nodes.push(label);
     }
+}
+
+/// The bar race: the chart the audit's B-13 found missing - ranked rows
+/// that trade places over the data's own timeline, instead of static
+/// standings with staggered entrances.
+///
+/// Each runner is one row family that keeps its nodes all race long while
+/// its tracks carry the race: a group whose `position` track holds the
+/// rank it holds (a row swap is crossed position keys on the settle
+/// curve), a bar whose `size` track is its value (width measured against
+/// the field's own maximum, held fixed so the widths stay comparable
+/// across the whole race), a name lettered left and a value riding the
+/// bar's own end. The value scale is the field's maximum over every
+/// moment, so a bar's width always means the same thing; the grid and
+/// its numbers letter that fixed scale under the board.
+///
+/// Nothing here is a render-time effect: the race is data model only -
+/// keys computed from the standings at build time - so both the bake and
+/// the preview replay the same race from the document alone.
+///
+/// # Errors
+///
+/// A moment past the comp's own end never plays, and is refused rather
+/// than quietly cut.
+#[allow(clippy::too_many_arguments)]
+fn bar_race(
+    id: &str,
+    chart: &Chart,
+    data: &[Datum],
+    color_of: &dyn Fn(usize) -> String,
+    plot: Area,
+    at: f64,
+    span: f64,
+    stagger: f64,
+    hold: f64,
+    label_size: f64,
+    value_size: f64,
+    nodes: &mut Vec<Node>,
+) -> Result<(), MotionError> {
+    // The standings of every moment, ranked: value descending, ties by
+    // name, so the same numbers run the same race on every machine. The
+    // index in a moment's list *is* its rank.
+    let ranked = |standings: Vec<(String, f64)>| -> Vec<(String, f64)> {
+        let mut ranked = standings;
+        ranked.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        ranked
+    };
+    let mut moments: Vec<(f64, Vec<(String, f64)>)> = Vec::with_capacity(chart.frames.len() + 1);
+    moments.push((
+        0.0,
+        ranked(
+            data.iter()
+                .map(|point| (point.label.clone(), point.value))
+                .collect(),
+        ),
+    ));
+    for (i, frame) in chart.frames.iter().enumerate() {
+        if frame.at > span {
+            return Err(fail(
+                format!(
+                    "moment {i} lands at {:.1}s, past the {:.1}s this chart runs in",
+                    frame.at, span
+                ),
+                "a moment after the chart ends never plays; bring it inside, \
+                 or give the comp length",
+            ));
+        }
+        moments.push((
+            fraction_of(span, frame.at),
+            ranked(
+                frame
+                    .data
+                    .iter()
+                    .map(|point| (point.label.clone(), point.value))
+                    .collect(),
+            ),
+        ));
+    }
+    // The value scale: the field's own maximum over every moment, held
+    // fixed - a scale that grew with the leader would shrink every other
+    // bar under it, and the race would be the axis's, not the runners'.
+    let mut max = 0.0_f64;
+    for (_, standings) in &moments {
+        for (_, value) in standings {
+            max = max.max(*value);
+        }
+    }
+    if max <= 0.0 {
+        max = 1.0;
+    }
+
+    // The board: names lettered left of the rule every bar grows from,
+    // the rows between, and the axis's numbers lettered under the plot.
+    let tick_size = label_size * 0.8;
+    let axis_row = label_size * 1.9;
+    let name_gutter = (label_size * 4.0).clamp(72.0, plot.width * 0.28);
+    let value_room = if chart.show_values {
+        (value_size * 2.8).clamp(48.0, plot.width * 0.16)
+    } else {
+        0.0
+    };
+    let bar_x0 = plot.x + name_gutter;
+    let bar_span = (plot.width - name_gutter - value_room).max(80.0);
+    let board_height = (plot.height - axis_row).max(40.0);
+    let rows = data.len();
+    let row_height = board_height / rows as f64;
+    let bar_h = (row_height * 0.56).clamp(6.0, 54.0);
+    let gap = (label_size * 0.6).max(4.0);
+    let bottom = plot.y + board_height;
+    let y_of = |rank: usize| plot.y + row_height * (rank as f64 + 0.5);
+    let width_of = |value: f64| (value / max * bar_span).max(1.0);
+
+    // The hairlines behind the bars, lettered under the board: the fixed
+    // scale the race runs on, in the chart's own number format.
+    if chart.show_grid {
+        for g in 1..=3 {
+            let tick = max * f64::from(g) / 4.0;
+            let x = bar_x0 + tick / max * bar_span;
+            let mut line = node(
+                &format!("{id}.grid.{g}"),
+                at,
+                NodeKind::Rect {
+                    width: Length::px(1.0),
+                    height: Length::px(board_height),
+                    fill: Some(Paint::Solid {
+                        color: hairline(0.16),
+                    }),
+                    radius: 0.0,
+                },
+            );
+            line.transform.position = Some(Point::new(x, plot.y + board_height / 2.0));
+            line.tracks.insert(
+                "opacity".into(),
+                entrance(0.0, fraction_of(span, 0.35), &Curve::EASE_OUT),
+            );
+            nodes.push(line);
+            if chart.show_axis {
+                race_tick(
+                    id,
+                    at,
+                    span,
+                    tick_size,
+                    g,
+                    tick,
+                    x,
+                    bottom,
+                    &chart.format,
+                    nodes,
+                );
+            }
+        }
+    }
+    // The rule every bar grows from, and zero under it - the one tick the
+    // hairlines do not carry.
+    let mut axis = node(
+        &format!("{id}.axis"),
+        at,
+        NodeKind::Rect {
+            width: Length::px(2.0),
+            height: Length::px(board_height),
+            fill: Some(Paint::Solid {
+                color: hairline(0.5),
+            }),
+            radius: 0.0,
+        },
+    );
+    axis.transform.position = Some(Point::new(bar_x0, plot.y + board_height / 2.0));
+    axis.tracks.insert(
+        "opacity".into(),
+        entrance(0.0, fraction_of(span, 0.35), &Curve::EASE_OUT),
+    );
+    nodes.push(axis);
+    if chart.show_axis {
+        race_tick(
+            id,
+            at,
+            span,
+            tick_size,
+            0,
+            0.0,
+            bar_x0,
+            bottom,
+            &chart.format,
+            nodes,
+        );
+    }
+
+    // The first moment the race runs to: the entrance of any runner ends
+    // before it, or that runner arrives with the race instead.
+    let first_moment = moments[1].0;
+
+    for (i, point) in data.iter().enumerate() {
+        let label = &point.label;
+        // The runner's rank at every moment, its board height: the index
+        // its name holds in the moment's ranked standings.
+        let rank_at = |moment: &[(String, f64)]| -> usize {
+            moment
+                .iter()
+                .position(|(name, _)| name == label)
+                .unwrap_or(0)
+        };
+        let start = stagger * (rank_at(&moments[0].1) + 1) as f64;
+        // The entrance gives way to the first moment: a runner whose
+        // entrance would still be growing when the race starts arrives
+        // with the race instead - the data's own timeline outranks the
+        // choreography, and a key that landed on a moment's own key would
+        // shadow it.
+        let raw_entrance = start + hold;
+        let entrance_end = if raw_entrance < first_moment {
+            raw_entrance
+        } else {
+            0.0
+        };
+        let w0 = width_of(point.value);
+
+        // The row family: bar, name and value hang off the group, and the
+        // group's `position` track is the rank the runner holds - a row
+        // swap is crossed position keys, the re-rank the audit asked for.
+        // The value child is named only when it is drawn: the children a
+        // group lists must all be on the comp.
+        let mut children = vec![format!("{id}.bar.{i}"), format!("{id}.label.{i}")];
+        if chart.show_values {
+            children.push(format!("{id}.value.{i}"));
+        }
+        let mut group = node(&format!("{id}.row.{i}"), at, NodeKind::Group { children });
+        let mut position_keys = Vec::with_capacity(moments.len());
+        for (index, (fraction, standings)) in moments.iter().enumerate() {
+            let value = Value::Point {
+                x: 0.0,
+                y: y_of(rank_at(standings)),
+            };
+            position_keys.push(match index {
+                0 => Key::new(*fraction, value),
+                // The re-rank rides the settle curve whatever the
+                // entrance's own curve is: a rank swap that popped would
+                // read as a bounce, not a race.
+                _ => Key::eased(*fraction, value, Curve::EMPHASIS),
+            });
+        }
+        group
+            .tracks
+            .insert("position".into(), Track::new(position_keys));
+        nodes.push(group);
+
+        // The bar: anchored on the rule's left, its width keyed to its
+        // value at every moment - grown from nothing on the chart's own
+        // entrance curve, then racing on the settle.
+        let mut bar = node(
+            &format!("{id}.bar.{i}"),
+            at,
+            NodeKind::Rect {
+                width: Length::px(w0),
+                height: Length::px(bar_h),
+                fill: Some(Paint::Solid {
+                    color: Rgba::hex(&color_of(i)),
+                }),
+                radius: (bar_h * 0.24).min(6.0),
+            },
+        );
+        bar.transform.anchor = Some(Point::new(0.0, 0.5));
+        bar.transform.position = Some(Point::new(bar_x0, 0.0));
+        let mut size_keys = Vec::with_capacity(moments.len() + 1);
+        if entrance_end > 1e-6 {
+            size_keys.push(Key::new(
+                0.0,
+                Value::Size {
+                    width: 0.0,
+                    height: bar_h,
+                },
+            ));
+            size_keys.push(Key::eased(
+                entrance_end,
+                Value::Size {
+                    width: w0,
+                    height: bar_h,
+                },
+                chart.curve.clone(),
+            ));
+        }
+        for (index, (fraction, standings)) in moments.iter().enumerate() {
+            if index == 0 {
+                continue;
+            }
+            size_keys.push(Key::eased(
+                *fraction,
+                Value::Size {
+                    width: width_of(
+                        standings
+                            .iter()
+                            .find(|(name, _)| name == label)
+                            .map(|(_, value)| *value)
+                            .unwrap_or(0.0),
+                    ),
+                    height: bar_h,
+                },
+                Curve::EMPHASIS,
+            ));
+        }
+        if size_keys.len() == 1 {
+            size_keys.insert(
+                0,
+                Key::new(
+                    0.0,
+                    Value::Size {
+                        width: w0,
+                        height: bar_h,
+                    },
+                ),
+            );
+        }
+        bar.tracks.insert("size".into(), Track::new(size_keys));
+        nodes.push(bar);
+
+        // The name, lettered left of the rule and right-aligned to it.
+        let mut name = text(
+            &format!("{id}.label.{i}"),
+            at,
+            label,
+            label_size,
+            600,
+            Rgba::hex(INK),
+        );
+        name.transform.position = Some(Point::new(bar_x0 - gap, 0.0));
+        if let NodeKind::Text(boxed) = &mut name.kind {
+            boxed.align = TextAlign::Right;
+            boxed.max_width = Some((name_gutter - gap).max(24.0));
+        }
+        name.tracks
+            .insert("opacity".into(), entrance(start, hold, &Curve::EASE_OUT));
+        nodes.push(name);
+
+        // The value, riding the bar's own end: its x keyed to the width
+        // the bar holds at every moment, so the number runs with its bar.
+        if chart.show_values {
+            let mut value = text(
+                &format!("{id}.value.{i}"),
+                at,
+                &chart.format.format(point.value),
+                value_size,
+                700,
+                Rgba::hex(INK),
+            );
+            let mut ride_keys = Vec::with_capacity(moments.len() + 1);
+            let value_at = |moment: &[(String, f64)]| -> f64 {
+                moment
+                    .iter()
+                    .find(|(name, _)| name == label)
+                    .map(|(_, value)| *value)
+                    .unwrap_or(0.0)
+            };
+            if entrance_end > 1e-6 {
+                ride_keys.push(Key::new(
+                    0.0,
+                    Value::Point {
+                        x: bar_x0 + gap,
+                        y: 0.0,
+                    },
+                ));
+                ride_keys.push(Key::eased(
+                    entrance_end,
+                    Value::Point {
+                        x: bar_x0 + w0 + gap,
+                        y: 0.0,
+                    },
+                    chart.curve.clone(),
+                ));
+            } else {
+                ride_keys.push(Key::new(
+                    0.0,
+                    Value::Point {
+                        x: bar_x0 + w0 + gap,
+                        y: 0.0,
+                    },
+                ));
+            }
+            for (index, (fraction, standings)) in moments.iter().enumerate() {
+                if index == 0 {
+                    continue;
+                }
+                ride_keys.push(Key::eased(
+                    *fraction,
+                    Value::Point {
+                        x: bar_x0 + width_of(value_at(standings)) + gap,
+                        y: 0.0,
+                    },
+                    Curve::EMPHASIS,
+                ));
+            }
+            value
+                .tracks
+                .insert("position".into(), Track::new(ride_keys));
+            if let NodeKind::Text(boxed) = &mut value.kind {
+                boxed.align = TextAlign::Left;
+            }
+            value
+                .tracks
+                .insert("opacity".into(), entrance(start, hold, &Curve::EASE_OUT));
+            nodes.push(value);
+        }
+    }
+    Ok(())
+}
+
+/// One tick of the race's lettered axis: the number a hairline carries,
+/// centered under it along the board's own bottom edge, in the muted grey
+/// every tick letters in - the horizontal mirror of the column chart's
+/// gutter numbers, on the axis a race actually reads along.
+fn race_tick(
+    id: &str,
+    at: f64,
+    span: f64,
+    size: f64,
+    index: usize,
+    value: f64,
+    x: f64,
+    bottom: f64,
+    format: &NumberFormat,
+    nodes: &mut Vec<Node>,
+) {
+    let mut letter = text(
+        &format!("{id}.tick.{index}"),
+        at,
+        &format.format(value),
+        size,
+        500,
+        Rgba::hex(MUTED),
+    );
+    letter.transform.position = Some(Point::new(x, bottom + size));
+    letter.tracks.insert(
+        "opacity".into(),
+        entrance(0.0, fraction_of(span, 0.35), &Curve::EASE_OUT),
+    );
+    nodes.push(letter);
 }
 
 /// The widest one column may be, so four points do not become four walls.
@@ -4200,5 +4802,362 @@ mod tests {
             ..Counter::default()
         };
         assert!(counter_nodes("c", &late, 0.0, 0.0, 6.0, 6.0).is_err());
+    }
+
+    /// Three runners and the moments they trade places in: the field the
+    /// race starts from, the moment Alpha overtakes everyone, and the
+    /// moment the race settles.
+    fn race_chart() -> Chart {
+        let runner = |label: &str, value: f64| Datum {
+            label: label.into(),
+            value,
+            b: None,
+            color: None,
+            open: None,
+            high: None,
+            low: None,
+        };
+        Chart {
+            kind: ChartKind::BarRace,
+            title: Some("The race".into()),
+            data: vec![
+                runner("Alpha", 50.0),
+                runner("Beta", 80.0),
+                runner("Gamma", 60.0),
+            ],
+            frames: vec![
+                RaceFrame {
+                    at: 2.0,
+                    data: vec![
+                        runner("Alpha", 100.0),
+                        runner("Beta", 70.0),
+                        runner("Gamma", 40.0),
+                    ],
+                },
+                RaceFrame {
+                    at: 4.0,
+                    data: vec![
+                        runner("Alpha", 130.0),
+                        runner("Beta", 90.0),
+                        runner("Gamma", 45.0),
+                    ],
+                },
+            ],
+            ..Chart::default()
+        }
+    }
+
+    /// A race actually races: the rows trade places on crossed position
+    /// keys, the bars' widths ride their values on size keys, and the
+    /// whole board validates - the audit's B-13, where the old "race"
+    /// was static ranks with staggered entrances.
+    #[test]
+    fn a_bar_race_actually_races() {
+        let chart = race_chart();
+        let nodes = chart_nodes("g", &chart, area(), 0.0, 6.0).expect("the race builds");
+        let mut built = comp();
+        built.nodes.extend(nodes.clone());
+        let problems = built.validate();
+        assert!(problems.is_empty(), "{problems:?}");
+
+        // Alpha starts last (50 behind Beta's 80 and Gamma's 60) and
+        // takes the lead at the first moment: its row group's position
+        // track keys march up the board - crossed position keys, the
+        // re-rank choreography the audit asked for.
+        let alpha = built
+            .node("g.row.0")
+            .expect("Alpha keeps its row family all race long");
+        let position = alpha.tracks.get("position").expect("the rank track");
+        let ys: Vec<f64> = position
+            .keys
+            .iter()
+            .map(|key| match &key.value {
+                Value::Point { y, .. } => *y,
+                _ => panic!("a rank track holds points"),
+            })
+            .collect();
+        assert_eq!(ys.len(), 3, "a key a moment: {ys:?}");
+        assert!(ys[0] > ys[1], "Alpha climbs when it overtakes: {ys:?}");
+        assert_eq!(ys[1], ys[2], "and holds the lead to the settle");
+
+        // Beta pays the mirror: the leader steps down.
+        let beta = built.node("g.row.1").expect("Beta's row family");
+        let beta_ys: Vec<f64> = beta
+            .tracks
+            .get("position")
+            .expect("the rank track")
+            .keys
+            .iter()
+            .map(|key| match &key.value {
+                Value::Point { y, .. } => *y,
+                _ => panic!("a rank track holds points"),
+            })
+            .collect();
+        assert!(beta_ys[0] < beta_ys[1], "Beta steps down: {beta_ys:?}");
+        // The rows cross: Alpha's arrival at the top is exactly Beta's
+        // starting height - the swap, not a reshuffle of nodes.
+        assert_eq!(ys[1], beta_ys[0]);
+
+        // The value rides a size track: Alpha's bar grows from its
+        // starting width to its final one, keyed at the moments.
+        let bar = built.node("g.bar.0").expect("Alpha's bar");
+        let sizes = bar.tracks.get("size").expect("the value track");
+        let widths: Vec<f64> = sizes
+            .keys
+            .iter()
+            .map(|key| match &key.value {
+                Value::Size { width, .. } => *width,
+                _ => panic!("a size track holds sizes"),
+            })
+            .collect();
+        // The entrance grows from nothing, then the two moments carry
+        // 100 and 130 - both wider than the starting 50.
+        assert!(
+            widths.iter().any(|width| *width < widths[widths.len() - 1]),
+            "the entrance starts the bar at nothing: {widths:?}"
+        );
+        let last = widths[widths.len() - 1];
+        let first_moment = widths[widths.len() - 2];
+        assert!(
+            first_moment < last,
+            "the bar rides its value's moments: {widths:?}"
+        );
+        // The rect's own static width is the starting standings' - the
+        // fallback a renderer without the size track would draw, and the
+        // width the race's first reading names.
+        let rect = match &bar.kind {
+            NodeKind::Rect { width, .. } => match width {
+                Length::Px(px) => *px,
+                _ => panic!("a bar's width is pixels"),
+            },
+            _ => panic!("a bar is a rectangle"),
+        };
+        let starting = widths[1];
+        assert!(
+            (rect - starting).abs() < 1e-9,
+            "the rect starts at the starting width: {rect} against {starting}"
+        );
+
+        // The value rides the bar's end: its position track marches right
+        // as the bar grows.
+        let value = built.node("g.value.0").expect("Alpha's value");
+        let xs: Vec<f64> = value
+            .tracks
+            .get("position")
+            .expect("the ride track")
+            .keys
+            .iter()
+            .map(|key| match &key.value {
+                Value::Point { x, .. } => *x,
+                _ => panic!("a ride track holds points"),
+            })
+            .collect();
+        assert!(
+            xs.windows(2).all(|pair| pair[0] <= pair[1]),
+            "the value runs with its bar: {xs:?}"
+        );
+
+        // The axis letters the fixed scale: zero under the rule every
+        // bar grows from, and the hairlines' own quarters under the
+        // board.
+        let zero = built.node("g.tick.0").expect("the zero tick");
+        let tick = match &zero.kind {
+            NodeKind::Text(text) => text.text.clone(),
+            other => panic!("a tick is text, not {other:?}"),
+        };
+        assert_eq!(tick, "0");
+
+        // The same race twice is the same nodes: the standings, not a
+        // clock, run it.
+        let again = chart_nodes("g", &chart, area(), 0.0, 6.0).expect("builds");
+        assert_eq!(nodes, again);
+    }
+
+    /// A race comp is the native engine's: the tracks it rides - an
+    /// animated size, an animated parent transform - are the comp's own
+    /// animation model, which the sidecar's flattened timeline cannot
+    /// fold, so the routing says so instead of drawing half a race.
+    #[test]
+    fn a_race_comp_routes_to_the_native_engine() {
+        let chart = race_chart();
+        let nodes = chart_nodes("g", &chart, area(), 0.0, 6.0).expect("builds");
+        let mut built = comp();
+        built.nodes.extend(nodes);
+        let inexpressible = built.geneva_inexpressible();
+        assert!(
+            inexpressible.contains(&"an animated size"),
+            "the race's size tracks are named: {inexpressible:?}"
+        );
+        assert!(
+            inexpressible.contains(&"an inherited parent transform"),
+            "the rank tracks are named: {inexpressible:?}"
+        );
+    }
+
+    /// A race refuses what it cannot run: no moments to run through, one
+    /// row with nothing to overtake, a field that changes under it, a
+    /// moment out of order, a moment past the end, a value below zero, a
+    /// frame that recolours a runner, duplicate names - and a timeline on
+    /// the kinds that do not read one.
+    #[test]
+    fn a_bar_race_refuses_what_it_cannot_run() {
+        let runner = |label: &str, value: f64| Datum {
+            label: label.into(),
+            value,
+            b: None,
+            color: None,
+            open: None,
+            high: None,
+            low: None,
+        };
+        // No moments: the still image with extra steps the audit named.
+        let still = Chart {
+            kind: ChartKind::BarRace,
+            data: vec![runner("a", 1.0), runner("b", 2.0)],
+            ..Chart::default()
+        };
+        assert!(chart_nodes("g", &still, area(), 0.0, 6.0).is_err());
+
+        // One row: a chart of one row has no places to swap.
+        let one = Chart {
+            kind: ChartKind::BarRace,
+            data: vec![runner("a", 1.0)],
+            frames: vec![RaceFrame {
+                at: 1.0,
+                data: vec![runner("a", 2.0)],
+            }],
+            ..Chart::default()
+        };
+        assert!(chart_nodes("g", &one, area(), 0.0, 6.0).is_err());
+
+        // A different field: a runner cannot join or leave mid-race.
+        let changing_field = Chart {
+            kind: ChartKind::BarRace,
+            data: vec![runner("a", 1.0), runner("b", 2.0)],
+            frames: vec![RaceFrame {
+                at: 1.0,
+                data: vec![runner("a", 2.0), runner("c", 3.0)],
+            }],
+            ..Chart::default()
+        };
+        assert!(chart_nodes("g", &changing_field, area(), 0.0, 6.0).is_err());
+
+        // A moment that does not come after the one before it.
+        let unordered = Chart {
+            kind: ChartKind::BarRace,
+            data: vec![runner("a", 1.0), runner("b", 2.0)],
+            frames: vec![
+                RaceFrame {
+                    at: 3.0,
+                    data: vec![runner("a", 2.0), runner("b", 1.0)],
+                },
+                RaceFrame {
+                    at: 2.0,
+                    data: vec![runner("a", 3.0), runner("b", 1.0)],
+                },
+            ],
+            ..Chart::default()
+        };
+        assert!(chart_nodes("g", &unordered, area(), 0.0, 6.0).is_err());
+
+        // A moment past the comp's own end never plays.
+        let past_end = Chart {
+            kind: ChartKind::BarRace,
+            data: vec![runner("a", 1.0), runner("b", 2.0)],
+            frames: vec![RaceFrame {
+                at: 7.0,
+                data: vec![runner("a", 2.0), runner("b", 1.0)],
+            }],
+            ..Chart::default()
+        };
+        assert!(chart_nodes("g", &past_end, area(), 0.0, 6.0).is_err());
+
+        // A value below zero: a race ranks magnitudes.
+        let below_zero = Chart {
+            kind: ChartKind::BarRace,
+            data: vec![runner("a", 1.0), runner("b", 2.0)],
+            frames: vec![RaceFrame {
+                at: 1.0,
+                data: vec![runner("a", -2.0), runner("b", 1.0)],
+            }],
+            ..Chart::default()
+        };
+        assert!(chart_nodes("g", &below_zero, area(), 0.0, 6.0).is_err());
+
+        // A frame that recolours a runner mid-race.
+        let recolored = Chart {
+            kind: ChartKind::BarRace,
+            data: vec![runner("a", 1.0), runner("b", 2.0)],
+            frames: vec![RaceFrame {
+                at: 1.0,
+                data: vec![
+                    Datum {
+                        label: "a".into(),
+                        value: 2.0,
+                        b: None,
+                        color: Some("#ff0000".into()),
+                        open: None,
+                        high: None,
+                        low: None,
+                    },
+                    runner("b", 1.0),
+                ],
+            }],
+            ..Chart::default()
+        };
+        assert!(chart_nodes("g", &recolored, area(), 0.0, 6.0).is_err());
+
+        // Two rows named the same: a label is a runner's identity.
+        let twins = Chart {
+            kind: ChartKind::BarRace,
+            data: vec![runner("a", 1.0), runner("a", 2.0)],
+            frames: vec![RaceFrame {
+                at: 1.0,
+                data: vec![runner("a", 2.0), runner("a", 1.0)],
+            }],
+            ..Chart::default()
+        };
+        assert!(chart_nodes("g", &twins, area(), 0.0, 6.0).is_err());
+
+        // A timeline on the kind that does not read one.
+        let bar_with_frames = Chart {
+            kind: ChartKind::Bar,
+            data: vec![runner("a", 1.0), runner("b", 2.0)],
+            frames: vec![RaceFrame {
+                at: 1.0,
+                data: vec![runner("a", 2.0), runner("b", 1.0)],
+            }],
+            ..Chart::default()
+        };
+        assert!(chart_nodes("g", &bar_with_frames, area(), 0.0, 6.0).is_err());
+    }
+
+    /// The race's own JSON round-trips: the starting lineup in `data`,
+    /// the moments in `frames`, the same race back - so a document a
+    /// storyboard wrote and a comp this builder made cache together.
+    #[test]
+    fn a_race_reads_the_json_a_document_writes() {
+        let chart: Chart = serde_json::from_str(
+            r#"{
+                "kind": "bar-race",
+                "title": "Subscribers, millions",
+                "data": [
+                    {"label": "A", "value": 1.2},
+                    {"label": "B", "value": 2.4}
+                ],
+                "frames": [
+                    {"at": 3, "data": [
+                        {"label": "A", "value": 3.1},
+                        {"label": "B", "value": 2.2}
+                    ]}
+                ]
+            }"#,
+        )
+        .expect("the race parses");
+        assert_eq!(chart.kind, ChartKind::BarRace);
+        assert_eq!(chart.frames.len(), 1);
+        assert_eq!(chart.frames[0].at, 3.0);
+        let nodes = chart_nodes("g", &chart, area(), 0.0, 6.0).expect("builds");
+        assert!(nodes.iter().any(|node| node.id == "g.row.0"));
     }
 }

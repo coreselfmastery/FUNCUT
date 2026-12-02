@@ -929,14 +929,27 @@ impl Server {
                     .get("protocolVersion")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                // The version asked for when it is one of the handshake
-                // era's this server speaks; the newest of them otherwise,
-                // which the client may then decline.
-                let version = LEGACY
-                    .iter()
-                    .find(|known| **known == asked)
-                    .copied()
-                    .unwrap_or(LEGACY[0]);
+                // The version asked for when it is one this server speaks
+                // - legacy or modern, whatever era it names. A version it
+                // does not speak is refused by name, with the ones it
+                // does in the answer, rather than silently negotiated
+                // down to the legacy era the client never asked for: a
+                // modern client that tries the handshake first must not
+                // land in an era whose replies carry none of the modern
+                // additions. A client that named no version at all
+                // gets the handshake era's newest, as it always did.
+                let version = if asked.is_empty() {
+                    LEGACY[0]
+                } else if supported().contains(&asked) {
+                    asked
+                } else {
+                    return Some(failure(
+                        id.clone(),
+                        code::UNSUPPORTED_VERSION,
+                        "Unsupported protocol version",
+                        Some(json!({ "supported": supported(), "requested": asked })),
+                    ));
+                };
                 Some(success(
                     id,
                     json!({
@@ -1139,6 +1152,53 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(line).expect("each line is JSON"))
             .collect()
+    }
+
+    #[test]
+    fn initialize_answers_the_version_asked_and_refuses_one_it_does_not_speak() {
+        // The handshake must not downgrade: a client that opens with the
+        // modern version is answered with it, not negotiated down to the
+        // legacy era whose replies carry none of the modern additions;
+        // a legacy version is answered with itself, as it always was;
+        // and a version this server does not speak is refused by name
+        // with the ones it does, not silently answered with another.
+        let initialize = |version: &str| {
+            format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\
+                 \"params\":{{\"protocolVersion\":\"{version}\"}}}}\n"
+            )
+        };
+        let modern = serve_bytes(initialize(MODERN).as_bytes());
+        assert_eq!(
+            modern[0]["result"]["protocolVersion"],
+            json!(MODERN),
+            "a modern handshake is answered with the modern version"
+        );
+        let legacy = serve_bytes(initialize("2025-06-18").as_bytes());
+        assert_eq!(
+            legacy[0]["result"]["protocolVersion"],
+            json!("2025-06-18"),
+            "a legacy handshake is answered with the version asked"
+        );
+        let silent = serve_bytes(
+            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n",
+        );
+        assert_eq!(
+            silent[0]["result"]["protocolVersion"],
+            json!(LEGACY[0]),
+            "a client that named no version gets the handshake era's newest"
+        );
+        let refused = serve_bytes(initialize("2099-01-01").as_bytes());
+        assert_eq!(refused[0]["error"]["code"], code::UNSUPPORTED_VERSION);
+        assert_eq!(
+            refused[0]["error"]["data"]["requested"],
+            json!("2099-01-01")
+        );
+        assert_eq!(
+            refused[0]["error"]["data"]["supported"],
+            json!(supported()),
+            "the refusal names the versions this server speaks"
+        );
     }
 
     #[test]

@@ -1298,6 +1298,10 @@ pub struct Studio {
     /// The families and the query the search's matches were last
     /// published from, hashed.
     font_search_published: std::cell::Cell<Option<u64>>,
+    /// The speed curve the ramp's path was last laid down from: the
+    /// string is built and the property written only when the curve moved,
+    /// whatever the publish was for (audit A2-19).
+    ramp_published: RefCell<Vec<model::SpeedPoint>>,
 
     /// The languages Settings › General offers, in its order; see `i18n`.
     pub languages: Vec<i18n::Language>,
@@ -2745,6 +2749,7 @@ impl Studio {
             fonts_published: std::cell::Cell::new(None),
             font_query: String::new(),
             font_search_published: std::cell::Cell::new(None),
+            ramp_published: RefCell::new(Vec::new()),
             languages,
             brush: 0,
             brush_size: 0.06,
@@ -11040,7 +11045,13 @@ impl Studio {
         );
         ramp.set_curved(curve.is_some());
         ramp.set_smooth(curve.is_none_or(concat_project::speed::is_smooth));
-        ramp.set_path(speed_ramp::path(points).into());
+        // The line only moves when the curve does: the path is a string
+        // built from the points, and every publish built and wrote it
+        // afresh, whatever the publish was for (audit A2-19).
+        if self.ramp_published.borrow().as_slice() != points {
+            ramp.set_path(speed_ramp::path(points).into());
+            *self.ramp_published.borrow_mut() = points.to_vec();
+        }
         ramp.set_preset(curve.map_or(-1, speed_ramp::preset_index));
         ramp.set_at(self.key_point().map_or(-1.0, |(_, at)| at as f32));
         ramp.set_fastest(speed_ramp::extreme(points, true).map_or(-1.0, |speed| speed as f32));

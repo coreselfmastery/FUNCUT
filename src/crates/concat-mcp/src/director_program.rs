@@ -14334,13 +14334,18 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // research licence's own library. The slot's
                             // query is the rich description the ranking
                             // CLIP-passes against - the same words the
-                            // licensed shelf would be shopped with.
+                            // licensed shelf would be shopped with. The
+                            // likeness shelf stays shut: `celebv` is
+                            // people's faces, and a faceless edit has no
+                            // likeness release to spend, so the page never
+                            // offers one to begin with.
                             phase = GatherPhase::ReadOpenVid;
                             return Some(call(
                                 "openvid_rank_for_slot",
                                 json!({
                                     "description": slots[shopping].query.clone(),
                                     "queries": [slots[shopping].query.clone()],
+                                    "exclude_sources": ["celebv"],
                                 }),
                             ));
                         }
@@ -15158,6 +15163,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // bin takes the file itself, and the licensed
                             // shelf takes its provider's own record.
                             if candidate.provider == "openvid" {
+                                // The run's own word, said here rather than
+                                // left to a default: this door is only
+                                // reached on a run the caller explicitly
+                                // planned non-monetized, and the import
+                                // tool's own default is the refusal - a
+                                // research spend must be named, never
+                                // assumed.
                                 return Some(call(
                                     "openvid_import",
                                     json!({
@@ -15166,6 +15178,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                             .id
                                             .parse::<i64>()
                                             .unwrap_or_default()],
+                                        "monetized": false,
                                     }),
                                 ));
                             }

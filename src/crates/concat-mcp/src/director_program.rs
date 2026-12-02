@@ -994,11 +994,13 @@ fn bed_query_chain(log: &[Value], takes: &[TakePaths]) -> Vec<Option<String>> {
 
 /// The bed that fits the cut, from the page the shelf answered with:
 /// among the tracks long enough to cover the runtime, the project's own
-/// pick; when none covers, the longest (most coverage). A track whose
-/// duration the census could not measure is never guessed at - `None`,
-/// and the caller keeps the shelf's own first answer.
-fn best_bed(tracks: &[Value], runtime: f64, seed: u64) -> Option<Value> {
-    bed_order(tracks, runtime, seed).into_iter().next()
+/// pick; when none covers, the longest (most coverage). The beds the
+/// project's journal says the channel already wore sink behind the
+/// fresh ones of the same fit. A track whose duration the census could
+/// not measure is never guessed at - `None`, and the caller keeps the
+/// shelf's own first answer.
+fn best_bed(tracks: &[Value], runtime: f64, seed: u64, worn: &[String]) -> Option<Value> {
+    bed_order(tracks, runtime, seed, worn).into_iter().next()
 }
 
 /// The shelf's candidates in the order a run should hear them: the ones
@@ -1011,12 +1013,20 @@ fn best_bed(tracks: &[Value], runtime: f64, seed: u64) -> Option<Value> {
 /// time, because the duration fit ranked them all into it (A8-8). The
 /// seed is the whole of the randomness: the same project hears the same
 /// order in every run and on every machine, and a different project
-/// hears a different one. The ones that cover nothing keep the honest
-/// order - longest first, the most cover - with the seed breaking their
-/// ties. A track whose duration the census could not measure is never
-/// guessed at. The first entry is the bed [`best_bed`] chooses; the rest
-/// are the swaps a listen that refuses the first bed has standing by.
-fn bed_order(tracks: &[Value], runtime: f64, seed: u64) -> Vec<Value> {
+/// hears a different one. And the beds the channel's journal says were
+/// already worn sink behind the fresh ones of the same fit - the seed is
+/// the project's own every run, so without the journal a re-edit hears
+/// the same order, and the same bed, the last run shipped (A8-20). The
+/// duration fit still rules over the journal in both directions: a
+/// worn cover still beats a fresh one that leaves the ending silent,
+/// and a shelf with nothing unworn still answers, with its best used
+/// bed - a worn bed beats no bed. The ones that cover nothing keep the
+/// honest order - longest first, the most cover, the worn sinking
+/// behind equal cover - with the seed breaking their ties. A track whose
+/// duration the census could not measure is never guessed at. The first
+/// entry is the bed [`best_bed`] chooses; the rest are the swaps a
+/// listen that refuses the first bed has standing by.
+fn bed_order(tracks: &[Value], runtime: f64, seed: u64, worn: &[String]) -> Vec<Value> {
     let mut covers: Vec<&Value> = Vec::new();
     let mut short: Vec<(f64, &Value)> = Vec::new();
     for track in tracks {
@@ -1038,9 +1048,29 @@ fn bed_order(tracks: &[Value], runtime: f64, seed: u64) -> Vec<Value> {
     // before their stable sort by length makes the seed their tiebreak.
     bed_shuffle(&mut covers, seed);
     bed_shuffle(&mut short, seed);
-    short.sort_by(|left, right| right.0.total_cmp(&left.0));
-    covers
+    // The journal's own say, taken after the shuffle so the seed still
+    // owns the order inside the fresh and the worn: every cover is
+    // equally fit, so a worn one sinks behind the fresh ones whole.
+    let worn_cover = |track: &&Value| {
+        track["id"]
+            .as_str()
+            .is_some_and(|id| worn.iter().any(|spent| spent == id))
+    };
+    let (fresh, spent) = covers
         .into_iter()
+        .partition::<Vec<_>, _>(|track| !worn_cover(track));
+    // Longest first among the short ones - the fit still rules over the
+    // journal here - and the worn sink behind equal cover, the seed
+    // under everything, because the stable sort keeps its shuffle.
+    short.sort_by(|left, right| {
+        right
+            .0
+            .total_cmp(&left.0)
+            .then_with(|| worn_cover(&right.1).cmp(&worn_cover(&left.1)))
+    });
+    fresh
+        .into_iter()
+        .chain(spent)
         .chain(short.into_iter().map(|(_, track)| track))
         .cloned()
         .collect()
@@ -1078,6 +1108,88 @@ fn project_seed(project: &str) -> u64 {
         seed = seed.wrapping_mul(0x0000_0100_0000_01b3);
     }
     seed
+}
+
+/// The channel's bed journal, kept in the project's own folder the way
+/// the craft journal is: the beds the runs before this one already
+/// wore, read before a run shops so they sink behind the fresh ones
+/// (A8-20). Per project, never a global path - the project folder is
+/// where the brief, the craft journal and the run's own receipts all
+/// live, and a copy of the project carries the journal with it.
+const BED_HISTORY_FILE: &str = "bed-history.json";
+
+/// How many worn beds the journal remembers: the last fifty, so a shelf
+/// the channel shopped for weeks still has fresh beds standing in front
+/// of the worn, while the record stays a page a person can read.
+const BED_HISTORY_MOST: usize = 50;
+
+/// The beds the journal says the channel already wore - the memory the
+/// seed needs across runs. The seed is the project's own every run, so
+/// the same project hears the same bed order every time: without this
+/// journal a re-edit ships the bed the last run shipped, which is the
+/// same sameness the seed was spent to break (A8-20). A record that
+/// cannot be read, or cannot be parsed, is an empty one - the run
+/// still shops, because a bed must not die for the journal beside it.
+fn worn_beds(project: &str) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(std::path::Path::new(project).join(BED_HISTORY_FILE))
+    else {
+        return Vec::new();
+    };
+    serde_json::from_str::<Vec<Value>>(&text)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|entry| entry["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// One bed laid on the lane, journaled: the id the next run hears last
+/// of its fit, the name the shelf's own page said, and the moment it
+/// was laid. A bed worn again moves to the journal's end instead of
+/// filling it with the same id twice, and the journal keeps only the
+/// last [`BED_HISTORY_MOST`] beds. The write is best effort: a journal
+/// that cannot be written costs the run nothing, because the bed the
+/// run ships must not die for the journal beside it.
+fn wear_bed(project: &str, id: &str, name: Option<&str>) {
+    if id.trim().is_empty() {
+        return;
+    }
+    let path = std::path::Path::new(project).join(BED_HISTORY_FILE);
+    let mut journal: Vec<Value> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok())
+        .unwrap_or_default();
+    journal.retain(|entry| entry["id"].as_str() != Some(id));
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs())
+        .unwrap_or(0);
+    let mut entry = json!({ "id": id, "at": at });
+    if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
+        entry["name"] = json!(name);
+    }
+    journal.push(entry);
+    if journal.len() > BED_HISTORY_MOST {
+        journal.drain(..journal.len() - BED_HISTORY_MOST);
+    }
+    let Ok(text) = serde_json::to_string_pretty(&journal) else {
+        return;
+    };
+    let _ = std::fs::write(&path, text);
+}
+
+/// The name the shelf's own page said, for the journal's second line:
+/// read from the search replies the run already drew, so the bed's
+/// journal entry says what the card said. Not load-bearing - a bed
+/// whose page never named it is journaled by its id alone.
+fn bed_name(log: &[Value], id: &str) -> Option<String> {
+    log.iter()
+        .filter(|reply| reply.get("tracks").is_some())
+        .flat_map(|reply| reply["tracks"].as_array().into_iter().flatten())
+        .find(|track| track["id"].as_str() == Some(id))
+        .and_then(|track| track["title"].as_str())
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .map(str::to_owned)
 }
 
 /// The shelf hits a slot will actually be looked at through: the ones
@@ -13517,6 +13629,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             }
                             if let Some(id) = bed_chosen.take() {
                                 phase = 11;
+                                // The bed the run ships, journaled the
+                                // moment it is laid on the lane: the id
+                                // the next run of this same project hears
+                                // last of its fit (A8-20).
+                                wear_bed(&plan_project, &id, bed_name(log, &id).as_deref());
                                 return Some(call(
                                     "bgm_import",
                                     json!({
@@ -13596,7 +13713,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             lofi_asked = false;
                         }
                         let runtime = narration_runtime(log);
-                        let chosen = best_bed(&tracks, runtime, plan_seed)
+                        // The channel's own bed journal, read before the
+                        // choice: the beds the runs before this one wore
+                        // sink behind the fresh ones, so a re-edit - the
+                        // same project, the same seed - does not ship the
+                        // bed the last run shipped (A8-20).
+                        let worn = worn_beds(&plan_project);
+                        let chosen = best_bed(&tracks, runtime, plan_seed, &worn)
                             .or_else(|| tracks.first().cloned())
                             .and_then(|track| track["id"].as_str().map(str::to_owned));
                         match chosen {
@@ -13620,6 +13743,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     ));
                                 }
                                 phase = 11;
+                                // The bed the run ships, journaled the
+                                // moment it is laid on the lane (A8-20).
+                                wear_bed(&plan_project, &id, bed_name(log, &id).as_deref());
                                 return Some(call(
                                     "bgm_import",
                                     json!({
@@ -17799,8 +17925,15 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // ones that cover, then the swaps a refused bed
                         // has standing by. The shelf's own first answer
                         // is the floor the ordering is built on when no
-                        // duration was measured at all.
-                        let ordered = bed_order(&tracks, runtime, music_seed);
+                        // duration was measured at all. The channel's
+                        // own bed journal is read here, before the order
+                        // is fixed: the beds the runs before this one
+                        // wore sink behind the fresh ones, so a re-edit
+                        // - the same project, the same seed - hears a
+                        // different bed than the last run shipped
+                        // (A8-20).
+                        let ordered =
+                            bed_order(&tracks, runtime, music_seed, &worn_beds(&music_project));
                         bed_candidates = ordered
                             .iter()
                             .filter_map(|track| track["id"].as_str().map(str::to_owned))
@@ -17820,6 +17953,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         let id = bed_candidates.first().cloned();
                         let track = bed_track.clone();
                         return id.map(|id| {
+                            // The bed laid on the lane, journaled the
+                            // moment it is laid - the id the next run of
+                            // this same project hears last of its fit
+                            // (A8-20).
+                            wear_bed(&music_project, &id, bed_name(log, &id).as_deref());
                             call(
                                 "bgm_import",
                                 json!({
@@ -17911,6 +18049,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     // imports now. Checked before the timeline branch
                     // because the remove's own reply is a view.
                     if let Some(next) = pending_import.take() {
+                        // The swap's own bed is journaled too: it stood on
+                        // the lane long enough to be measured, and the
+                        // next run should hear it last of its fit.
+                        wear_bed(&music_project, &next, bed_name(log, &next).as_deref());
                         return Some(call(
                             "bgm_import",
                             json!({
@@ -26734,6 +26876,7 @@ mod tests {
     /// measured is never guessed at.
     #[test]
     fn the_beds_order_is_the_projects_own_seed_over_the_duration_fit() {
+        let none = Vec::new();
         let covers = |seed| {
             bed_order(
                 &[
@@ -26743,6 +26886,7 @@ mod tests {
                 ],
                 5.0,
                 seed,
+                &none,
             )
             .into_iter()
             .filter_map(|track| track["id"].as_str().map(str::to_owned))
@@ -26771,6 +26915,7 @@ mod tests {
                 ],
                 5.0,
                 seed,
+                &none,
             );
             let ids: Vec<&str> = ordered
                 .iter()
@@ -26802,6 +26947,343 @@ mod tests {
             project_seed("/edits/Reel-2026-12-02"),
             "a different project is a different bed, not the same one again"
         );
+    }
+
+    /// The journal is the seed's memory across runs: the seed is the
+    /// project's own every run, so a re-edit would hear the same order
+    /// - and the same bed - forever without it. A bed the journal names
+    /// sinks behind a fresh one of the same fit, the fit still rules
+    /// over the journal in both directions - a worn cover beats a fresh
+    /// bed that leaves the ending silent, and the longest of the short
+    /// ones stays first even when worn - and a shelf with nothing
+    /// unworn still answers, with its best used bed: a worn bed beats
+    /// no bed (A8-20).
+    #[test]
+    fn a_worn_bed_sinks_behind_a_fresh_one_but_the_fit_still_rules() {
+        let ids = |ordered: Vec<Value>| {
+            ordered
+                .iter()
+                .filter_map(|track| track["id"].as_str().map(str::to_owned))
+                .collect::<Vec<String>>()
+        };
+        let shelf = || {
+            [
+                json!({ "id": "worn-cover", "seconds": 6.0 }),
+                json!({ "id": "fresh-cover", "seconds": 7.0 }),
+                json!({ "id": "worn-short", "seconds": 3.5 }),
+                json!({ "id": "fresh-short", "seconds": 2.0 }),
+            ]
+        };
+        // A worn cover still beats a fresh short one: the ending stays
+        // scored, and the journal only reorders the equally fit.
+        let worn = vec!["worn-cover".to_owned()];
+        assert_eq!(
+            ids(bed_order(&shelf(), 5.0, 7, &worn)),
+            ["fresh-cover", "worn-cover", "worn-short", "fresh-short"],
+            "the worn cover sinks behind the fresh cover, and the longest\n             of the short ones stays first"
+        );
+        // Equal cover, fresh before worn: the seed owns the order inside
+        // each of the two, and the journal owns which of the two is
+        // heard first.
+        let worn = vec!["worn-cover".to_owned(), "fresh-cover".to_owned()];
+        let all_worn = ids(bed_order(&shelf(), 5.0, 7, &worn));
+        assert_eq!(all_worn.len(), 4, "a used bed beats no bed");
+        assert!(
+            all_worn[0] == "worn-cover" || all_worn[0] == "fresh-cover",
+            "a shelf with nothing unworn still answers with its best used bed: {all_worn:?}"
+        );
+        // Equal-length short ones: the fresh one first, the seed under
+        // everything else.
+        let worn = vec!["worn-equal".to_owned()];
+        assert_eq!(
+            ids(bed_order(
+                &[
+                    json!({ "id": "worn-equal", "seconds": 3.5 }),
+                    json!({ "id": "fresh-equal", "seconds": 3.5 }),
+                ],
+                5.0,
+                7,
+                &worn,
+            )),
+            ["fresh-equal", "worn-equal"],
+            "the worn sinks behind equal cover among the short ones too"
+        );
+    }
+
+    /// The journal remembers the last fifty beds and no id twice: a
+    /// channel that wore sixty ships a journal of the last fifty, a bed
+    /// worn again moves to the end instead of doubling up, and the
+    /// entry keeps the name the shelf's own page said.
+    #[test]
+    fn the_journal_keeps_the_last_fifty_beds_and_none_twice() {
+        let folder = tempfile::tempdir().expect("a scratch folder");
+        let project = folder.path().join("Reel");
+        std::fs::create_dir_all(&project).expect("the project folder");
+        let project = project.to_str().unwrap().to_owned();
+        let journal = || {
+            serde_json::from_str::<Vec<Value>>(
+                &std::fs::read_to_string(std::path::Path::new(&project).join(BED_HISTORY_FILE))
+                    .expect("the journal is written"),
+            )
+            .expect("the journal is a list")
+        };
+        for number in 0..60 {
+            wear_bed(
+                &project,
+                &format!("bed-{number:02}"),
+                Some(&format!("Track {number}")),
+            );
+        }
+        let worn = journal();
+        assert_eq!(worn.len(), BED_HISTORY_MOST, "the cap is the last fifty");
+        assert_eq!(worn.first().unwrap()["id"], json!("bed-10"));
+        assert_eq!(worn.last().unwrap()["id"], json!("bed-59"));
+        assert_eq!(
+            worn.last().unwrap()["name"],
+            json!("Track 59"),
+            "the entry keeps the page's own name"
+        );
+        // A bed worn again moves to the end, never doubled up.
+        wear_bed(&project, "bed-10", None);
+        let worn = journal();
+        assert_eq!(worn.len(), BED_HISTORY_MOST);
+        assert_eq!(worn.last().unwrap()["id"], json!("bed-10"));
+        assert_eq!(worn.first().unwrap()["id"], json!("bed-11"));
+    }
+
+    /// A journal that cannot be read, or cannot be parsed, is a fresh
+    /// one: the run still shops, because a bed must not die for the
+    /// journal beside it - and a wear over a corrupt journal starts
+    /// one.
+    #[test]
+    fn a_journal_that_cannot_be_read_is_a_fresh_one() {
+        let folder = tempfile::tempdir().expect("a scratch folder");
+        let project = folder.path().join("Reel");
+        std::fs::create_dir_all(&project).expect("the project folder");
+        let project = project.to_str().unwrap().to_owned();
+        assert!(worn_beds(&project).is_empty(), "no journal yet");
+        std::fs::write(
+            std::path::Path::new(&project).join(BED_HISTORY_FILE),
+            "{not json",
+        )
+        .expect("corrupt it");
+        assert!(worn_beds(&project).is_empty(), "a corrupt journal is fresh");
+        // A wear over the corrupt journal starts a fresh one.
+        wear_bed(&project, "the-bed", None);
+        assert_eq!(worn_beds(&project), vec!["the-bed".to_owned()]);
+    }
+
+    /// Two consecutive runs of the same project do not ship the same
+    /// bed: the seed is the project's own every run, so the journal is
+    /// the only memory a re-edit has - the first run wears its bed into
+    /// `bed-history.json`, and the second run hears the fresh one first
+    /// (A8-20). The record lives in the project's own folder, where a
+    /// copy of the project carries it on.
+    #[test]
+    fn consecutive_runs_of_one_project_do_not_repeat_the_same_bed() {
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        let folder = tempfile::tempdir().expect("a scratch folder");
+        let project = folder.path().join("Reel");
+        std::fs::create_dir_all(&project).expect("the project folder");
+        let source = AutoEditProgramSource {
+            project: project.to_str().unwrap().to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: "/edits/Reel/voiceover/enhanced-000-a.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        // The shelf the run hears every time: two covers, both long
+        // enough, both equally fit - without the journal the seed would
+        // answer the same one in every run.
+        let shelf = json!({
+            "tracks": [
+                { "id": "first-cover", "title": "First Cover", "seconds": 12.0 },
+                { "id": "second-cover", "title": "Second Cover", "seconds": 11.0 },
+            ]
+        });
+        let mut worn_by_run: Vec<String> = Vec::new();
+        for _ in 0..2 {
+            let mut program = auto_edit_program(&source);
+            let ProgramStep::Derived(music) = program
+                .steps
+                .iter_mut()
+                .find(|step| step.stage().label() == "music")
+                .expect("the program has a music stage")
+            else {
+                panic!("the music stage is derived");
+            };
+            let mut log = vec![json!({
+                "project": { "name": "Reel" },
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "c1", "media": "m1", "start": 0.0, "duration": 10.0,
+                      "sourceStart": 0.0, "speed": 1.0 }
+                ]},
+                "media": [{ "id": "m1", "path": take }],
+            })];
+            // The shelf's state, the search, the page.
+            let status = (music.next)(&log)
+                .expect("the shelf's state is asked for")
+                .expect("the derive owed a call");
+            assert_eq!(status.tool, "bgm_status");
+            log.push(json!({ "freepd": "ready", "lofi": "missing" }));
+            let search = (music.next)(&log)
+                .expect("the shelf is shopped")
+                .expect("the derive owed a call");
+            assert_eq!(search.tool, "bgm_search");
+            log.push(shelf.clone());
+            let import = (music.next)(&log)
+                .expect("the bed is imported")
+                .expect("the derive owed a call");
+            assert_eq!(import.tool, "bgm_import");
+            let worn = import.arguments["ids"][0]
+                .as_str()
+                .expect("the bed's id")
+                .to_owned();
+            assert!(
+                worn == "first-cover" || worn == "second-cover",
+                "the bed comes from the shelf's page"
+            );
+            if let Some(before) = worn_by_run.last() {
+                assert_ne!(
+                    &worn, before,
+                    "the second run must not repeat the first run's bed"
+                );
+            }
+            worn_by_run.push(worn);
+        }
+        // Both beds are in the journal, each named by its page's card.
+        let journal = worn_beds(&source.project);
+        assert_eq!(journal.len(), 2, "each run wore its bed");
+        assert!(journal.contains(&"first-cover".to_owned()));
+        assert!(journal.contains(&"second-cover".to_owned()));
+        let entries: Vec<Value> = serde_json::from_str(
+            &std::fs::read_to_string(std::path::Path::new(&source.project).join(BED_HISTORY_FILE))
+                .expect("the journal is written"),
+        )
+        .expect("the journal is a list");
+        let names: Vec<&str> = entries
+            .iter()
+            .filter_map(|entry| entry["name"].as_str())
+            .collect();
+        assert_eq!(names.len(), 2, "each entry keeps the page's own name");
+        assert!(names.contains(&"First Cover"));
+        assert!(names.contains(&"Second Cover"));
+    }
+
+    /// The plan's own bed shopping reads the journal too - the plan's bed
+    /// is the bed the run ships, so it is the one a re-edit must not
+    /// repeat: a cover the journal already names sinks behind the fresh
+    /// one, across the lane mint the choice waits out, and the bed the
+    /// plan lays is journaled in turn (A8-20).
+    #[test]
+    fn the_plans_bed_shopping_reads_the_journal_too() {
+        use concat_director::ProgramStep;
+
+        let take = "/t/a.wav";
+        let folder = tempfile::tempdir().expect("a scratch folder");
+        let project = folder.path().join("Reel");
+        std::fs::create_dir_all(&project).expect("the project folder");
+        // The channel already wore the first cover: the page offers both,
+        // the journal says which one is fresh.
+        std::fs::write(
+            project.join(BED_HISTORY_FILE),
+            serde_json::to_string_pretty(&json!([
+                { "id": "worn-cover", "name": "First Cover", "at": 1 }
+            ]))
+            .unwrap(),
+        )
+        .expect("the journal");
+        let source = AutoEditProgramSource {
+            project: project.to_str().unwrap().to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(plan) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "plan")
+            .expect("the program has a plan stage")
+        else {
+            panic!("the plan stage is derived");
+        };
+        let view = json!({
+            "settings": { "width": 1080, "height": 1920 },
+            "timeline": { "clips": [
+                { "id": "voice", "kind": "audio", "media": "m1", "start": 0.0,
+                  "duration": 10.0, "sourceStart": 0.0, "speed": 1.0 },
+            ]},
+            "media": [{ "id": "m1", "path": take }],
+        });
+        let transcript = json!({
+            "segments": [
+                { "start": 0.0, "end": 4.0, "text": "we found the wreck below the harbour wall" },
+                { "start": 6.0, "end": 9.0, "text": "and it was not empty" },
+            ],
+        });
+        let mut log = vec![
+            view,
+            json!({ "path": take, "output": transcript.to_string() }),
+        ];
+        // The shelf's state, the search, the two-cover page.
+        let status = (plan.next)(&log)
+            .expect("the bed question is asked")
+            .expect("the derive owed a call");
+        assert_eq!(status.tool, "bgm_status");
+        log.push(json!({ "freepd": "ready" }));
+        let search = (plan.next)(&log)
+            .expect("the shelf is shopped")
+            .expect("the derive owed a call");
+        assert_eq!(search.tool, "bgm_search");
+        log.push(json!({
+            "tracks": [
+                { "id": "worn-cover", "title": "First Cover", "seconds": 12.0 },
+                { "id": "fresh-cover", "title": "Second Cover", "seconds": 11.0 },
+            ],
+        }));
+        // The lane the fresh bed rides is minted first, and the choice
+        // waits it out: the wear happens when the import is issued, not
+        // when the choice is made.
+        let minted = (plan.next)(&log)
+            .expect("the bed's lane is minted")
+            .expect("the derive owed a call");
+        assert_eq!(minted.tool, "edit_apply");
+        assert_eq!(minted.arguments["command"]["op"], json!("addTrack"));
+        log.push(json!({ "createdId": "t-bed" }));
+        let import = (plan.next)(&log)
+            .expect("the bed is imported")
+            .expect("the derive owed a call");
+        assert_eq!(import.tool, "bgm_import");
+        assert_eq!(
+            import.arguments["ids"],
+            json!(["fresh-cover"]),
+            "the worn cover sinks behind the fresh one"
+        );
+        // The fresh bed is journaled beside the worn one it replaced at
+        // the head of the order - the next run wears a different one.
+        let journal = worn_beds(&source.project);
+        assert_eq!(journal.len(), 2);
+        assert_eq!(journal.last().map(String::as_str), Some("fresh-cover"));
     }
 
     /// The music stage reads only its own replies: the captions stage

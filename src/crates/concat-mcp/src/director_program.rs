@@ -11612,6 +11612,85 @@ fn preflight_eye(log: &[Value]) -> Option<ToolCall> {
     })
 }
 
+/// The handoff's own census, answered as the warning a seeing run never
+/// sees: the capability ask the step before this one makes - `sense_visual
+/// {action: "models"}`, before anything else is read - is the one moment
+/// the run learns what this machine can see, and a reply whose every door
+/// is unready is the gather's own future, already known: no door is asked
+/// for any chosen clip (not even the classical readings, which ride the
+/// same pass), a plainer sheet of fewer candidates and fewer frames stands
+/// in, and - when the wheels a ready door needs are the wheels the
+/// MobileCLIP pair runs on - no semantic rerank either. Before this, that
+/// machine simply got a blander edit nobody could account for; the refusal
+/// is what the warn policy records, so the census's answer becomes the
+/// mid-run warning the receipt shows, named at the one point the run asked
+/// the question. `Ok(None)` - never a refusal - for a machine with a ready
+/// door, for a census whose table is empty (a broken reply, not a bare
+/// machine), and for a log the census never answered: the warning is keyed
+/// to the same reply the gather reads (`ready_visual_doors`), so the run is
+/// warned exactly when it will run degraded and never otherwise. The
+/// rerank is named only when the missing wheels are its wheels too - the
+/// pair is its own shelf, and a files-only absence is not the census's to
+/// claim; a pair that answered and broke stays the gather's own loud
+/// refusal, the sticky flag that stops every later slot from asking again.
+fn census_door_warning(log: &[Value]) -> Result<Option<ToolCall>, ToolError> {
+    let Some(census) = log
+        .iter()
+        .rev()
+        .find(|reply| reply.get("action") == Some(&json!("models")))
+    else {
+        // A log the census never answered is a program that never asked,
+        // and no warning is invented for an unasked question.
+        return Ok(None);
+    };
+    // The table the census listed, and its readiness row by row - the
+    // same word the gather spends (`ready_visual_doors`), so the warning
+    // and the degradation can never disagree.
+    let Some(rows) = census.get("models").and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    if rows.is_empty() || ready_visual_doors(log) > 0 {
+        return Ok(None);
+    }
+    // The census's own account of why no door opened, for the tail the
+    // warning carries: the wheels a ready door needs, when they are what
+    // is missing - and the download, when they are not, because a reply
+    // can report checkpoints on disk and no door ready, and that
+    // difference is the difference between a download the run owes and a
+    // wheel only the operator can install.
+    let wheels: Vec<&str> = ["numpy", "onnxruntime"]
+        .into_iter()
+        .filter(|wheel| census.get(*wheel).and_then(Value::as_bool) == Some(false))
+        .collect();
+    let (skipped, detail) = if wheels.is_empty() {
+        (
+            "the gather will not spend visual doors",
+            format!(
+                "no checkpoint on the {}-door shelf is downloaded",
+                census
+                    .get("catalogue")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(rows.len() as u64)
+            ),
+        )
+    } else {
+        (
+            "the gather will not rerank or spend visual doors",
+            format!(
+                "{} not installed, and every door and the rerank pair run on them",
+                wheels.join(" and ")
+            ),
+        )
+    };
+    Err(ToolError {
+        message: format!("no vision models ready: {skipped} - {detail}"),
+        // A machine's capability is not a state a retry can change.
+        retryable: Some(false),
+        retry_after: None,
+        code: None,
+    })
+}
+
 /// The project's brand guide, when its brief carries one: the channel's
 /// non-negotiables, in the shape `emotion {action:"template"}` documents.
 /// Only the fields the spine spends are read through the accessors below;
@@ -12138,6 +12217,22 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     }
     handoff.push(call("timeline_read", json!({ "path": project.clone() })));
     steps.push(StageStep::run(Stage::HandoffVoiceover, handoff).into());
+    // 2a. The census's own word, the handoff's own second step: the
+    //     capability ask above is the one moment the run learns what this
+    //     machine can see, and a machine whose every visual door is unready
+    //     is a run that will gather plainer and blinder than a seeing one -
+    //     refused here, under the warn policy, so the run records what it
+    //     will skip at the one point it asked the question, instead of
+    //     surfacing only as a blander edit nobody can account for. A
+    //     machine with a ready door never hears a word of it.
+    steps.push(
+        DerivedStep::try_react(
+            Stage::HandoffVoiceover,
+            Box::new(move |log| census_door_warning(log)),
+        )
+        .warn()
+        .into(),
+    );
     // 2b. The script's voice: a run that was handed a script and no take
     //     speaks the words here, one wav per section, and places them on
     //     the voiceover lane - the button's own answer to "here is what it
@@ -14130,7 +14225,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // Whether the rerank pair answered: one refusal - the
                 // models absent, the sidecar broken - stops every later
                 // slot from paying the ask again. The sheet's own order
-                // stands in for the semantic one from that point on.
+                // stands in for the semantic one from that point on. The
+                // capability's own absence - the wheels every door and
+                // the pair run on - is named at the handoff's census
+                // step before it is ever spent here; a pair that
+                // answered and broke is this flag's own quiet business.
                 let mut rerank_absent = false;
                 // The sheet-ranked candidates awaiting the emotion gate's
                 // word - the choice is spent only after the register
@@ -14211,7 +14310,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // The doors the machine reported ready, read once from
                 // the handoff's capability reply: they decide how many
                 // candidates a slot is worth looking at and how many
-                // frames of each the sheet measures.
+                // frames of each the sheet measures. A reply that named
+                // none ready is the degradation the handoff's census
+                // step already warned the run about - here it is only
+                // spent, never named again.
                 let mut doors: Option<usize> = None;
                 move |log| loop {
                     let doors = *doors.get_or_insert_with(|| ready_visual_doors(log).min(6));
@@ -22074,6 +22176,145 @@ mod tests {
         assert_eq!(
             calls[2].arguments["video"],
             json!({ "width": 1080, "height": 1080, "rateNum": 30, "rateDen": 1 })
+        );
+    }
+
+    /// A census that answered with no ready visual door is the run's own
+    /// future, known at the one moment the run asked - and nobody was
+    /// told: the gather below simply ran plainer and blinder. The
+    /// handoff's own second step now refuses under the warn policy, so
+    /// the census's answer becomes the mid-run warning the receipt shows,
+    /// naming what the run will skip and why, from the census's own
+    /// words. A machine with a ready door never hears a word of it, and a
+    /// log the census never answered stays as quiet as the question that
+    /// was never asked.
+    #[test]
+    fn a_census_with_no_doors_names_what_the_run_will_skip() {
+        use concat_director::{ErrorPolicy, ProgramStep};
+
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel edit".to_owned(),
+            takes: vec![TakePaths {
+                take: "/edits/Reel/voice/a.wav".to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel edit/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let handoff_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::HandoffVoiceover)
+            .expect("the handoff is in the program");
+        let census_at = program
+            .steps
+            .iter()
+            .position(|step| match step {
+                ProgramStep::Derived(step) => step.stage == Stage::HandoffVoiceover,
+                _ => false,
+            })
+            .expect("the census's own step follows the handoff's");
+        assert!(
+            census_at > handoff_at,
+            "the census's step reads the reply the handoff's own calls drew"
+        );
+        let ProgramStep::Derived(census) = &mut program.steps[census_at] else {
+            panic!("the census's step is derived");
+        };
+        assert_eq!(
+            census.policy,
+            ErrorPolicy::Warn,
+            "the refusal is the warning the run ships, never a run-stopper over a machine's own limits"
+        );
+
+        // A bare machine: the wheels every door needs are the wheels the
+        // rerank pair runs on, so both halves are named together.
+        let bare = json!({
+            "action": "models", "ok": true, "catalogue": 30,
+            "numpy": false, "onnxruntime": false,
+            "models": [
+                { "id": "transnetv2", "present": false, "ready": false },
+                { "id": "dover-mobile", "present": true, "ready": false },
+            ],
+        });
+        let refused = (census.next)(std::slice::from_ref(&bare))
+            .expect_err("a bare machine's census refuses the handoff's second step");
+        assert!(
+            refused.message.contains("no vision models ready"),
+            "the refusal names the machine's own state: {}",
+            refused.message
+        );
+        assert!(
+            refused
+                .message
+                .contains("the gather will not rerank or spend visual doors"),
+            "the refusal names what the run will skip: {}",
+            refused.message
+        );
+        assert!(
+            refused
+                .message
+                .contains("numpy and onnxruntime not installed"),
+            "the refusal carries the census's own cause: {}",
+            refused.message
+        );
+        assert_eq!(
+            refused.retryable,
+            Some(false),
+            "a machine's capability is not a state a retry can change"
+        );
+
+        // Files missing and wheels present: the doors are skipped, but the
+        // rerank is its own shelf and the census cannot see it, so the
+        // refusal does not claim it.
+        let undownloaded = json!({
+            "action": "models", "ok": true, "catalogue": 30,
+            "numpy": true, "onnxruntime": true,
+            "models": [
+                { "id": "transnetv2", "present": false, "ready": false },
+            ],
+        });
+        let refused = (census.next)(std::slice::from_ref(&undownloaded))
+            .expect_err("a downloaded-nothing machine's census refuses too");
+        assert!(
+            refused
+                .message
+                .contains("the gather will not spend visual doors"),
+            "the refusal names the doors the run will not spend: {}",
+            refused.message
+        );
+        assert!(
+            !refused.message.contains("rerank"),
+            "the pair is its own shelf, not the census's to claim: {}",
+            refused.message
+        );
+
+        // A seeing machine is never warned, and a log the census never
+        // answered is never warned either.
+        let seeing = json!({
+            "action": "models", "ok": true, "catalogue": 30,
+            "numpy": true, "onnxruntime": true,
+            "models": [
+                { "id": "transnetv2", "present": true, "ready": true },
+            ],
+        });
+        assert_eq!(
+            (census.next)(std::slice::from_ref(&seeing)),
+            Ok(None),
+            "a machine with a ready door never hears a word of it"
+        );
+        assert_eq!(
+            (census.next)(&[json!({ "timeline": { "clips": [] }, "media": [] })]),
+            Ok(None),
+            "a log the census never answered is never warned"
         );
     }
 

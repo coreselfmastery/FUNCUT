@@ -345,6 +345,48 @@ fn a_treatment_treats_the_stack_beneath_its_track_only() {
     );
 }
 
+/// An enlarged placement samples its picture by Catmull-Rom bicubic, not
+/// the one bilinear pass that smears it (A5-4): a hard edge magnified
+/// four times over keeps a step sharp enough no bilinear ramp manages,
+/// while the flat runs either side of it stay exact.
+#[test]
+fn an_enlarged_placement_samples_by_catmull_rom() {
+    let Some(mut gpu) = gpu() else { return };
+    // A hard edge through the middle: black left, white right.
+    let mut source = Frame::transparent(64, 48);
+    for y in 0..48u32 {
+        for x in 0..64u32 {
+            let level = u8::from(x >= 32) * 255;
+            source.set_pixel(x, y, [level, level, level, 255]);
+        }
+    }
+    // The whole source at four times its size, centred: the edge falls
+    // between output columns 29 and 30.
+    let mut enlarged = layer(source);
+    enlarged.transform = Transform {
+        scale: 4.0,
+        ..Transform::default()
+    };
+    let out = gpu.render(&plan(64, 48, vec![enlarged]));
+    let row = |x: u32| out.pixel(x, 24).expect("inside");
+    // The flat runs are exact: Catmull-Rom, all taps the same colour, and
+    // the undershoot past the edge clipped to nothing.
+    for x in 0..=27u32 {
+        assert_eq!(row(x), [0, 0, 0, 255], "black at {x}");
+    }
+    for x in 34..64u32 {
+        assert_eq!(row(x), [255, 255, 255, 255], "white at {x}");
+    }
+    // The step stays a step: some neighbouring columns differ by more than
+    // half the range, which the bilinear ramp a quarter of the width of
+    // each source texel cannot reach.
+    let step = (28..34u32)
+        .map(|x| (i32::from(row(x)[0]) - i32::from(row(x + 1)[0])).abs())
+        .max()
+        .expect("the band");
+    assert!(step >= 128, "the sharpest step in the band was {step}");
+}
+
 /// The parity suite: one plan per thing a frame is made of besides its
 /// effects, drawn by both compositors, alike by SSIM.
 #[test]

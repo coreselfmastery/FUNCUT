@@ -17,7 +17,17 @@
 //!   An OpenGL ES device that cannot draw into half floats draws in eight
 //!   bits with the sRGB curve instead (`WORK_FALLBACK`).
 //! - Layer quads are sampled bilinearly with clamp-to-edge, as the tests'
-//!   CPU oracle (`crate::reference`) does.
+//!   CPU oracle (`crate::reference`) does - until the placement enlarges
+//!   the picture two times over its texture or more, when the fragment
+//!   samples it by a Catmull-Rom bicubic instead (A5-4): four taps an
+//!   axis, the sharp resampling a push-in or an enlarged picture needs
+//!   where one bilinear pass smears it. The oracle stays bilinear; the
+//!   parity suite holds it below the threshold, and the enlarged path is
+//!   held by its own test. The minification half of A5-4 - mipmaps, so a
+//!   much larger source than its drawn size does not alias - was the
+//!   larger change (every pooled texture would grow a mip chain and every
+//!   render-target view pin its base level), and is left to the decode-side
+//!   resampling instead.
 //!
 //! Construction is fallible: [`WgpuCompositor::new`] takes the machine's GPU,
 //! or its software adapter where it has none (WARP on Windows, lavapipe on
@@ -43,6 +53,13 @@ use crate::plan::{FramePlan, Geometry, PlannedLayer, PlannedTreatment, Shading};
 /// Bytes per row must be a multiple of this for a texture-to-buffer copy.
 const ROW_ALIGN: usize = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
 
+/// How far a placement must enlarge a picture over its texture before the
+/// fragment sampler gives up on one bilinear pass and reads it by a
+/// Catmull-Rom bicubic instead (A5-4): two times over, where a single
+/// bilinear pass's smearing is plain to the eye on a push-in or an
+/// oversized picture, and the parity suite's placements stay under it.
+const BICUBIC_BEYOND: f32 = 2.0;
+
 /// One vertex of a layer quad: clip-space position, the texel it samples,
 /// and everything that weighs the pixel riding along - the opacity, the
 /// fades folded into a scale and an offset of the colour, the wipes as
@@ -64,6 +81,10 @@ struct Vertex {
     shape_a: [f32; 4],
     shape_b: [f32; 4],
     shape_c: [f32; 4],
+    /// One when the placement enlarges the picture two times over its
+    /// texture or more, when the fragment samples it by Catmull-Rom
+    /// bicubic instead of bilinearly (A5-4). Zero otherwise.
+    enlarged: f32,
 }
 
 /// Vertex data as raw bytes. `Vertex` is `repr(C)` and all `f32`, so its byte
@@ -180,6 +201,7 @@ struct VsIn {
     @location(7) shape_a: vec4<f32>,
     @location(8) shape_b: vec4<f32>,
     @location(9) shape_c: vec4<f32>,
+    @location(10) enlarged: f32,
 }
 
 struct VsOut {
@@ -193,6 +215,7 @@ struct VsOut {
     @location(6) @interpolate(flat) shape_a: vec4<f32>,
     @location(7) @interpolate(flat) shape_b: vec4<f32>,
     @location(8) @interpolate(flat) shape_c: vec4<f32>,
+    @location(9) enlarged: f32,
 }
 
 @vertex
@@ -208,6 +231,7 @@ fn vs_main(in: VsIn) -> VsOut {
     out.shape_a = in.shape_a;
     out.shape_b = in.shape_b;
     out.shape_c = in.shape_c;
+    out.enlarged = in.enlarged;
     return out;
 }
 
@@ -223,7 +247,7 @@ fn vs_main(in: VsIn) -> VsOut {
 // The layer's straight colour and its alpha at this fragment, before any
 // blend: the same lines the CPU reference computes.
 fn shade(in: VsOut) -> vec4<f32> {
-    let colour = textureSample(layer_texture, layer_sampler, in.uv);
+    let colour = sample_layer(in.uv, in.enlarged);
     let mask = textureSample(mask_texture, mask_sampler, in.pic);
     // The wipes: a pixel past the moving edge is not drawn at all.
     let kept = select(0.0, 1.0, in.pic.x < in.edges.x && in.pic.x >= in.edges.y);
@@ -241,6 +265,44 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Premultiplied output; the pipeline blends ONE / ONE_MINUS_SRC_ALPHA,
     // which together is the same source-over the CPU path computes.
     return vec4<f32>(s.rgb * s.a, s.a);
+}
+
+// The layer's colour sampled the way its drawn size asks for (A5-4):
+// bilinearly while the placement draws it near its texture's own size,
+// and by a Catmull-Rom bicubic - four taps an axis - once it is enlarged
+// two times over or more, the push-ins and the oversized pictures one
+// bilinear pass smears. The branch is per fragment, so every fetch names
+// its level; level nought is the only level a layer texture has.
+fn sample_layer(uv: vec2<f32>, enlarged: f32) -> vec4<f32> {
+    if (enlarged > 0.5) {
+        let size = vec2<f32>(textureDimensions(layer_texture));
+        // Texel coordinates: the sample at `uv`, texel centres at nought.
+        let texel = uv * size - vec2<f32>(0.5);
+        let base = floor(texel);
+        let f = texel - base;
+        var colour = vec4<f32>(0.0);
+        for (var j: i32 = -1; j <= 2; j = j + 1) {
+            let wy = catmull_rom_weight(f.y - f32(j));
+            for (var i: i32 = -1; i <= 2; i = i + 1) {
+                let wx = catmull_rom_weight(f.x - f32(i));
+                let at = (base + vec2<f32>(f32(i), f32(j)) + vec2<f32>(0.5)) / size;
+                colour = colour
+                    + textureSampleLevel(layer_texture, layer_sampler, at, 0.0) * (wx * wy);
+            }
+        }
+        return colour;
+    }
+    return textureSampleLevel(layer_texture, layer_sampler, uv, 0.0);
+}
+
+// The Catmull-Rom kernel on `t`, a tap's distance in texels: one at nought,
+// nought at one and two, negative just inside each - the cubic that passes
+// through its four taps and keeps an edge sharp where it is enlarged.
+fn catmull_rom_weight(t: f32) -> f32 {
+    let a = abs(t);
+    let inner = 1.5 * a * a * a - 2.5 * a * a + 1.0;
+    let outer = -0.5 * a * a * a + 2.5 * a * a - 4.0 * a + 2.0;
+    return select(inner, outer, a >= 1.0);
 }
 
 fn ground_at(position: vec4<f32>) -> vec3<f32> {
@@ -1093,7 +1155,7 @@ impl WgpuCompositor {
             attributes: &wgpu::vertex_attr_array![
                 0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32,
                 4 => Float32x3, 5 => Float32x2, 6 => Float32x2,
-                7 => Float32x4, 8 => Float32x4, 9 => Float32x4
+                7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Float32
             ],
         };
 
@@ -1612,6 +1674,16 @@ impl WgpuCompositor {
             mask,
             ground,
         });
+        // How far the quad enlarges its texture (A5-4): the picture is
+        // drawn `fitted` by the transform's scale, and sampled out of
+        // `size` - the fitted size once prepared, the source as it came
+        // when it never had to be. Two times over or more on an axis, the
+        // fragment samples it by Catmull-Rom bicubic instead of the one
+        // bilinear pass that softens an enlarged picture.
+        let enlarged = u8::from(
+            geometry.fitted.0 as f32 * uvs.scale.0 >= BICUBIC_BEYOND * size.0 as f32
+                || geometry.fitted.1 as f32 * uvs.scale.1 >= BICUBIC_BEYOND * size.1 as f32,
+        ) as f32;
         vertices.extend_from_slice(&Self::quad(
             &geometry,
             &uvs,
@@ -1621,6 +1693,7 @@ impl WgpuCompositor {
             layer.shape_uniform(&geometry),
             plan.width,
             plan.height,
+            enlarged,
         ));
     }
 
@@ -1670,6 +1743,10 @@ impl WgpuCompositor {
                 shape_a: MaskUniform::NONE.a,
                 shape_b: MaskUniform::NONE.b,
                 shape_c: MaskUniform::NONE.c,
+                // The fit's own resample stays bilinear (A5-4): the
+                // placement's enlargement is what the bicubic is for, and
+                // the CPU oracle's `prepare` spells the fit the same way.
+                enlarged: 0.0,
             }
         };
         let vertices = [
@@ -1713,6 +1790,7 @@ impl WgpuCompositor {
             shape_a: MaskUniform::NONE.a,
             shape_b: MaskUniform::NONE.b,
             shape_c: MaskUniform::NONE.c,
+            enlarged: 0.0,
         };
         vertices.extend_from_slice(&[
             corner(-1.0, 1.0, 0.0, 0.0),
@@ -3392,6 +3470,7 @@ impl WgpuCompositor {
         shape: MaskUniform,
         out_width: u32,
         out_height: u32,
+        enlarged: f32,
     ) -> [Vertex; 6] {
         let (fitted_w, fitted_h) = (geometry.fitted.0 as f32, geometry.fitted.1 as f32);
         let (centre_x, centre_y) = geometry.centre;
@@ -3420,6 +3499,7 @@ impl WgpuCompositor {
                 shape_a: shape.a,
                 shape_b: shape.b,
                 shape_c: shape.c,
+                enlarged,
             }
         };
 

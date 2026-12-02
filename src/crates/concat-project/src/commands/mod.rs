@@ -651,7 +651,10 @@ pub enum Command {
     /// the timeline or changing its length: the shot's first frame becomes
     /// the source second named, so an entrance can land on the movement a
     /// visual read found rather than on the clip's own zero. Clamped to the
-    /// media the clip actually plays; a still has no source to move.
+    /// media the clip actually plays, counted at its own speed - the source
+    /// the clip consumes, not its timeline span alone, so a slow clip
+    /// cannot run off the end of the file and a fast one is not refused a
+    /// tail the file has; a still has no source to move.
     SetClipSource {
         /// The clip to re-point.
         clip_id: String,

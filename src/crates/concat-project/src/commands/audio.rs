@@ -119,7 +119,7 @@ pub(super) fn apply(
             if timeline.clip(&video_id).is_none() {
                 return Ok(Outcome::default());
             }
-            let sounds: Vec<Clip> = timeline
+            let mut sounds: Vec<Clip> = timeline
                 .clips
                 .iter()
                 .filter(|other| other.detached_from.as_deref() == Some(video_id.as_str()))
@@ -132,9 +132,24 @@ pub(super) fn apply(
             // timeline against it.
             let doomed: HashSet<String> = sounds.iter().map(|sound| sound.id.clone()).collect();
             timeline.clips.retain(|other| !doomed.contains(&other.id));
+            // Every stream's chain goes back with its sound, in stream
+            // order rather than the timeline's: the detach handed each
+            // sound a copy of the video's own chain to edit on its lane,
+            // and a copy that is still another's is the same chain, kept
+            // once, while one a sound made its own is appended after it.
+            // Handing back only the first sound's chain dropped what the
+            // others carried (audit Deep Dive 4, A4-3).
+            sounds.sort_by_key(|sound| sound.audio_stream);
+            let mut kept: Vec<&[AppliedFilter]> = Vec::new();
+            for sound in &sounds {
+                let chain = sound.filters.as_slice();
+                if kept.iter().all(|taken| *taken != chain) {
+                    kept.push(chain);
+                }
+            }
             let video = timeline.clip_mut(&video_id).expect("checked above");
             video.muted = None;
-            video.filters = sounds[0].filters.clone();
+            video.filters = kept.concat();
             // Reaching here means at least one sound clip was deleted.
             Ok(Outcome {
                 created_id: None,

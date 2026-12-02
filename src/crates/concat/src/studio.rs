@@ -3496,6 +3496,13 @@ impl Studio {
             std::time::Duration::from_millis(8),
             move || {
                 crate::host::Shell::with(|shell, app| {
+                    // The take's end is the one tick that changes more
+                    // than the playhead - the button comes back up and
+                    // the readouts settle - so it alone pays the lanes'
+                    // full publish; every frame before it moves the
+                    // playhead and nothing else, and publishes it alone
+                    // (A2-3).
+                    let mut ended = false;
                     {
                         let mut studio = shell.studio.borrow_mut();
                         let end = studio.duration();
@@ -3528,11 +3535,16 @@ impl Studio {
                         }
                         if position >= end {
                             studio.pause();
+                            ended = true;
                         } else {
                             studio.request_preview();
                         }
                     }
-                    shell.studio.borrow().publish_lanes(&app, &shell.models);
+                    if ended {
+                        shell.studio.borrow().publish_lanes(&app, &shell.models);
+                    } else {
+                        shell.studio.borrow().publish_playhead(&app);
+                    }
                 });
             },
         );
@@ -10287,6 +10299,21 @@ impl Studio {
     pub fn publish_frame(&self, app: &App) {
         app.global::<Editor>()
             .set_preview_frame(self.monitor.image.clone());
+    }
+
+    /// The playhead and the view that holds it in sight: what the
+    /// transport's tick moves per frame while a take runs. The lanes
+    /// position everything from these two scalars - the playhead's line,
+    /// the ruler, the readouts, the view that pages to keep up - so a
+    /// frame of playback publishes them and nothing else, and the lanes'
+    /// models stay as the take found them until it ends or the document
+    /// changes. Rebuilding them per frame - every clip row, every wave
+    /// key, the keyframe panel, thirty times a second - was the playback
+    /// judder on the machines with no GPU to spare (A2-3).
+    pub fn publish_playhead(&self, app: &App) {
+        let editor = app.global::<Editor>();
+        editor.set_playhead(self.playhead);
+        editor.set_scroll_left(self.lanes.scroll_left);
     }
 
     /// The timeline and the readouts that follow it: what runs on every

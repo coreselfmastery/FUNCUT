@@ -53,10 +53,12 @@ or run Forge from inside this repository — the repo's own `.forge/mcp.toml`
 already declares the server (and a 1200 s call timeout, because the deep
 tools - transcription, the sense families, motion reels - are budgeted up
 to 1200 s server-side), with the per-tool allowlist already active in the
-server's `env`: the director's 109-tool surface, every tool but the eight
-an agent must never call by surprise - `project_close` and `export_cancel`
-among them, plus the diagnostics and farm doors the director has no use
-for:
+server's `env`: the director's 110-tool surface, every tool but the seven
+an agent must never call by surprise - `project_close` among them, plus
+the diagnostics and farm doors the director has no use for. `export_cancel`
+is on the surface: an agent that starts a bad export must be able to stop it
+by name rather than wait the render out (read-only harnesses are still
+refused it, as they are refused every tool that changes something).
 
 ```toml
 # .forge/mcp.toml (this repo)
@@ -69,7 +71,7 @@ type = "stdio"
 command = "concat"
 args = ["--mcp", "auto"]   # window when open, headless otherwise
 [servers.transport.env]
-CONCAT_MCP_ALLOW = "analysis_wait,…,watch_render"   # 109 of the 117 tools
+CONCAT_MCP_ALLOW = "analysis_wait,…,watch_render"   # 110 of the 117 tools
 ```
 
 Check it: `forge mcp` should list `funcut` as connected, with the tool count.
@@ -216,7 +218,7 @@ once.
 | The harness wired to this editor | **Connect** on the Forge page |
 | The `funcut-director` skill installed | **Install** on the Forge page |
 | A model key saved | one of the eight LLM provider keys on the Forge page |
-| The editor's MCP surface serves the run's tools | `CONCAT_MCP_ALLOW` (the default 109-tool director surface already does) |
+| The editor's MCP surface serves the run's tools | `CONCAT_MCP_ALLOW` (the default 110-tool director surface already does) |
 
 If one is missing the button **says which**, and the run falls back to the
 deterministic spine - the same twenty-two-stage program a handed-over run's

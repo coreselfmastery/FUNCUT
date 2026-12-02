@@ -282,6 +282,10 @@ pub(crate) const DIRECTOR_ALLOWLIST: &[&str] = &[
     "export_start",
     "export_status",
     "export_wait",
+    // Stopping a bad export is part of starting one: an agent that
+    // starts a render it cannot wait out must be able to cancel it by
+    // name rather than burn the session's one export slot on it.
+    "export_cancel",
 ];
 
 /// The tools an AUTO EDIT cannot finish without, and therefore the ones a
@@ -1391,10 +1395,12 @@ mod tests {
             );
         }
 
-        // The two the list leaves off are refused as if they were not
-        // there, and so is a specialist tool the director's default
-        // does not name; a tool it names is served.
-        for tool in ["project_close", "export_cancel", "motion_farm_cloud"] {
+        // A tool the list leaves off is refused as if it were not there
+        // - project_close - and so is a specialist tool the director's
+        // default does not name; a tool it names is served, and
+        // export_cancel is now one of them: the agent that starts a bad
+        // export must be able to stop it.
+        for tool in ["project_close", "motion_farm_cloud"] {
             let replies = serve_safety(call(tool, json!({})).as_bytes(), serving.clone());
             assert_eq!(replies.len(), 1, "{tool}: {replies:?}");
             assert!(refused(&replies[0]), "{tool}: {replies:?}");

@@ -184,7 +184,7 @@ Full manual: [`docs/MOTION.md`](docs/MOTION.md).
 
 ### 117 MCP tools
 
-`concat --mcp` serves **117 tools** over stdio, with both protocol eras and schemas generated from the API’s own types. **109** are served to a director by default; the whole catalogue is behind `CONCAT_MCP_ALLOW=all`.
+`concat --mcp` serves **117 tools** over stdio, with both protocol eras and schemas generated from the API’s own types. **110** are served to a director by default; the whole catalogue is behind `CONCAT_MCP_ALLOW=all`.
 
 | Area | Tools |
 |---|---:|

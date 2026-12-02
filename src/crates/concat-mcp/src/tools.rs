@@ -8181,9 +8181,11 @@ mod tests {
     /// comment's advice but the env the server starts with - an
     /// assignment in the `[servers.transport.env]` table - and it must
     /// name only tools the catalogue carries, leaving out exactly the
-    /// eight the director never calls by surprise (the farm pair, the
-    /// composition reads, geneva_explain, and the two a harness must
-    /// never call: project_close and export_cancel).
+    /// seven the director never calls by surprise (the farm pair, the
+    /// composition reads, geneva_explain, and project_close, which
+    /// drops the session's whole project). `export_cancel` is served:
+    /// an agent that starts a bad export must be able to stop it rather
+    /// than wait the render out.
     /// `motion_probe` is NOT among them: it is the only tool that proves
     /// the export is a readable file, so the preferred path must be able
     /// to call it before it calls the run done.
@@ -8221,7 +8223,7 @@ mod tests {
                 "the active list names {name}, which catalogue() does not carry"
             );
         }
-        // Exactly the eight the policy names are left off - no more, so a
+        // Exactly the seven the policy names are left off - no more, so a
         // specialist tool cannot sneak onto the default surface, and no
         // fewer, so the director's documented loop never meets a
         // refusal it did not earn. `track_subject` is served: a subject
@@ -8237,7 +8239,6 @@ mod tests {
         assert_eq!(
             left_off,
             [
-                "export_cancel",
                 "geneva_explain",
                 "motion_farm_cloud",
                 "motion_farm_progress",
@@ -8246,7 +8247,7 @@ mod tests {
                 "scene_analysis",
                 "scene_timeline",
             ],
-            "the active allowlist leaves out exactly the eight the policy names"
+            "the active allowlist leaves out exactly the seven the policy names"
         );
         assert_eq!(
             allow.len() + left_off.len(),

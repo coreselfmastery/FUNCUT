@@ -5,7 +5,7 @@ One chain, four layers. Everything in this integration serves it:
 ```
 Forge (the harness: reasoning, Model Mesh routing, /workflow parallelism, hooks)
   └─ reads the funcut-director skill (the director's brain: .claude/skills/)
-       └─ calls the **117 tools** over stdio (109 on the director's default surface)
+       └─ calls the **117 tools** over stdio (110 on the director's default surface)
             └─ `concat --mcp window|headless|auto` → the Concat API → the engine
 ```
 

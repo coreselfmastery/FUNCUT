@@ -14030,14 +14030,29 @@ mod tests {
     #[test]
     fn key_editor_publish_stamp_compares_non_copy_values() {
         let published = std::cell::Cell::new(None);
-        let first = (Some("clip".to_owned()), 7_u64, 30_i64, Some("en".to_owned()));
+        let first = (
+            Some("clip".to_owned()),
+            7_u64,
+            30_i64,
+            Some("en".to_owned()),
+        );
         assert!(publish_stamp_changed(&published, first.clone()));
         assert!(!publish_stamp_changed(&published, first));
 
-        let next_frame = (Some("clip".to_owned()), 7_u64, 31_i64, Some("en".to_owned()));
+        let next_frame = (
+            Some("clip".to_owned()),
+            7_u64,
+            31_i64,
+            Some("en".to_owned()),
+        );
         assert!(publish_stamp_changed(&published, next_frame));
 
-        let next_locale = (Some("clip".to_owned()), 7_u64, 31_i64, Some("bn".to_owned()));
+        let next_locale = (
+            Some("clip".to_owned()),
+            7_u64,
+            31_i64,
+            Some("bn".to_owned()),
+        );
         assert!(publish_stamp_changed(&published, next_locale));
     }
 

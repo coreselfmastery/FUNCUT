@@ -1393,12 +1393,43 @@ pub struct Outcome {
     pub is_error: bool,
 }
 
+/// How much of a reply's text half is shown before the structured half
+/// takes over: a page of JSON, past which the biggest replies - the
+/// whole project `project_get` hands back, a full `voice_signals`
+/// profile, an eight-search `openvid_search_batch` - stop travelling
+/// twice on the wire. Under it the text half is what it always was,
+/// whole (A9-14).
+const TEXT_SHOWN: usize = 64 * 1024;
+
+/// How many top-level fields a cut text half names before it says how
+/// many more there are: the summary is bounded the way the reply it
+/// stands in for is not, and a reply of ten thousand keys names them
+/// thirty-two at a time.
+const FIELDS_NAMED: usize = 32;
+
 impl Outcome {
     pub(crate) fn json(value: Value) -> Outcome {
-        let text = serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
+        // The structured half carries the whole reply wherever there is
+        // one - an object serialises into it - so the text half is its
+        // page: the same JSON under [`TEXT_SHOWN`], a short summary
+        // naming what the full reply is and where it lives over it. A
+        // reply with no object to be structuredContent - rare; the
+        // callers wrap their arrays - has no second half to carry it,
+        // and its text stays whole (A9-14).
+        let is_object = value.is_object();
+        let text = if is_object {
+            let whole = serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
+            if whole.len() > TEXT_SHOWN {
+                text_summary(&value, whole.len())
+            } else {
+                whole
+            }
+        } else {
+            serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string())
+        };
         Outcome {
             content: vec![json!({ "type": "text", "text": text })],
-            structured: value.is_object().then_some(value),
+            structured: is_object.then_some(value),
             is_error: false,
         }
     }
@@ -1416,6 +1447,43 @@ impl Outcome {
             is_error: true,
         }
     }
+}
+
+/// The text half of a reply too big to be one: what the reply is, how
+/// big, and where the whole of it lives - the structured half this same
+/// message carries - with the top-level fields named and each list's
+/// rows counted, so a client that reads only text knows what it missed
+/// and a client that reads structure never notices the page was cut. The
+/// sense layer's own image replies set the precedent the other way
+/// round: the megabyte of PNG rides the image block alone, and every
+/// measurement travels structured - this is the same mercy for the text
+/// half (A9-14).
+fn text_summary(value: &Value, whole: usize) -> String {
+    let mut fields: Vec<String> = value
+        .as_object()
+        .map(|fields| {
+            fields
+                .iter()
+                .map(|(name, field)| match field.as_array() {
+                    Some(rows) => format!("{name} ({} rows)", rows.len()),
+                    None => name.to_owned(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let named = fields.len();
+    if named > FIELDS_NAMED {
+        fields.truncate(FIELDS_NAMED);
+        fields.push(format!("and {} more", named - FIELDS_NAMED));
+    }
+    let fields = fields.join(", ");
+    format!(
+        "This reply is {whole} bytes of JSON and travels whole as this message's \
+         structuredContent; the text half stops at {TEXT_SHOWN} bytes so the biggest \
+         replies are not sent twice on the wire. Top-level fields: {fields}. A \
+         text-only client should ask a smaller view - timeline_read rather than \
+         project_get - or read structuredContent."
+    )
 }
 
 /// What a call may use besides its arguments.
@@ -7360,6 +7428,88 @@ mod tests {
         assert!(
             error.message.contains("nothing to cut"),
             "the refusal names the arithmetic: {error:?}"
+        );
+    }
+
+    /// A small reply is what it always was: the same JSON in the text
+    /// block and in structuredContent, twice on the wire, because nobody
+    /// asked for half of it (A9-14).
+    #[test]
+    fn a_small_reply_travels_twice_as_it_always_did() {
+        let reply = json!({ "job": "j1", "state": "running", "percent": 40 });
+        let outcome = Outcome::json(reply.clone());
+        let text = outcome.content[0]["text"].as_str().expect("the text half");
+        assert!(
+            text.contains("\"state\": \"running\""),
+            "the small reply's text half is the whole JSON: {text}"
+        );
+        assert_eq!(outcome.structured, Some(reply));
+    }
+
+    /// A large reply travels once: the structured half carries it whole,
+    /// and the text half is a page that names what the reply is, how
+    /// big it is, and where the whole of it lives - the biggest replies
+    /// (the whole project project_get hands back, a full voice_signals
+    /// profile, an eight-search batch) are no longer sent twice on the
+    /// wire, and a client that reads only text knows what it missed
+    /// (A9-14).
+    #[test]
+    fn a_large_reply_travels_once_with_a_page_in_place_of_the_text() {
+        let rows: Vec<Value> = (0..1000)
+            .map(|index| {
+                json!({
+                    "id": format!("c{index}"), "kind": "video", "track": "t1",
+                    "start": index as f64, "duration": 1.5, "end": index as f64 + 1.5,
+                })
+            })
+            .collect();
+        let reply = json!({ "project": { "name": "P" }, "clips": rows });
+        let outcome = Outcome::json(reply);
+        assert!(!outcome.is_error);
+        let text = outcome.content[0]["text"].as_str().expect("the page");
+        assert!(
+            text.contains("clips (1000 rows)"),
+            "the rows are counted, not carried: {text}"
+        );
+        assert!(
+            text.contains("structuredContent"),
+            "the page says where the whole reply lives: {text}"
+        );
+        assert!(
+            text.contains("bytes of JSON"),
+            "the page says how big the whole reply is: {text}"
+        );
+        assert!(
+            !text.contains("c777"),
+            "a row from deep in the list does not travel in the text half"
+        );
+        assert!(text.len() < 1024, "the page itself stays a page: {text}");
+        let whole = outcome.structured.expect("the structured half carries it");
+        assert_eq!(
+            whole["clips"].as_array().map(Vec::len),
+            Some(1000),
+            "every row travels structured"
+        );
+    }
+
+    /// The page is bounded the way the reply it stands in for is not:
+    /// the fields past the cap are counted, not named, so a reply of a
+    /// thousand keys gets a page, not a list (A9-14).
+    #[test]
+    fn the_page_names_the_fields_and_says_how_many_more() {
+        let rows: Vec<Value> = (0..1500)
+            .map(|index| json!({ "row": index, "words": "a caption sentence of an honest length" }))
+            .collect();
+        let mut reply = json!({ "rows": rows });
+        for extra in 0..40 {
+            reply[format!("z_field{extra:02}")] = json!(extra);
+        }
+        let outcome = Outcome::json(reply);
+        let text = outcome.content[0]["text"].as_str().expect("the page");
+        assert!(text.contains("rows (1500 rows)"), "{text}");
+        assert!(
+            text.contains("and 9 more"),
+            "the fields past the cap are counted, not named: {text}"
         );
     }
 

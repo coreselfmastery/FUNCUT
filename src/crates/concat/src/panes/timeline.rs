@@ -88,6 +88,16 @@ pub enum TimelineMsg {
     ZoomOut,
     /// The lanes are this wide on screen now, in logical pixels.
     Resized(f32),
+    /// The I key: the in point lands at the playhead's place, naming the
+    /// first frame of the range the transport loops and the export
+    /// takes. The playhead's time comes with the message, because the
+    /// pane does not follow it - the studio does.
+    InPointMarked(f32),
+    /// The O key: the out point lands at the playhead's place, on the
+    /// same terms as the in point.
+    OutPointMarked(f32),
+    /// The in and out points come off: the range is the whole cut again.
+    InOutCleared,
     /// A project opened: the view starts at the beginning, nothing locked.
     Reset,
 }
@@ -115,6 +125,15 @@ pub struct TimelinePane {
     /// seek, every zoom and every resize. Off, the view is its own: it pages
     /// after the playhead and scrolls where it is put, as on a desk.
     pub centred: bool,
+    /// The cut's in point, as the I key sets it: the first frame of the
+    /// range the transport loops and the export takes, named with the
+    /// out point. View marks, not document marks - they live with the
+    /// pane, so each timeline keeps its own (the pane is swapped whole
+    /// with the tab, see [`TimelineViews::switch`]) and they are never
+    /// written to the document. None until marked.
+    pub in_point: Option<f32>,
+    /// The range's last frame, on the same terms as `in_point`.
+    pub out_point: Option<f32>,
 }
 
 impl Default for TimelinePane {
@@ -129,6 +148,8 @@ impl Default for TimelinePane {
             width: 0.0,
             track_scroll: 0.0,
             centred: false,
+            in_point: None,
+            out_point: None,
         }
     }
 }
@@ -273,6 +294,9 @@ impl TimelinePane {
                 self.width = width.max(0.0);
                 self.recentre(studio.playhead);
             }
+            TimelineMsg::InPointMarked(at) => self.mark_in(at),
+            TimelineMsg::OutPointMarked(at) => self.mark_out(at),
+            TimelineMsg::InOutCleared => self.clear_in_out(),
             TimelineMsg::Reset => {
                 self.scroll_left = 0.0;
                 self.lane_view.clear();
@@ -340,6 +364,35 @@ impl TimelinePane {
         }
         let screen = self.width * self.seconds_per_pixel;
         Some((self.scroll_left - screen, self.scroll_left + 2.0 * screen))
+    }
+
+    /// The in point lands at `at` - the playhead, as the I key sends it.
+    /// Re-marking moves it; the out point is not touched.
+    pub fn mark_in(&mut self, at: f32) {
+        self.in_point = Some(at.max(0.0));
+    }
+
+    /// The out point lands at `at` - the playhead, as the O key sends it -
+    /// on the same terms as [`TimelinePane::mark_in`].
+    pub fn mark_out(&mut self, at: f32) {
+        self.out_point = Some(at.max(0.0));
+    }
+
+    /// The range the in and out points name, when both are set and name a
+    /// span: `(from, to)`, the loop the transport plays and the span the
+    /// export takes. None while either point is unset, or when the points
+    /// as set name nothing - an out at or before the in: the marks are
+    /// kept as made, and the range reads from them when they make one
+    /// again.
+    pub fn in_out_range(&self) -> Option<(f32, f32)> {
+        let (from, to) = (self.in_point?, self.out_point?);
+        (to > from).then_some((from, to))
+    }
+
+    /// Both points come off: the range is the whole cut again.
+    pub fn clear_in_out(&mut self) {
+        self.in_point = None;
+        self.out_point = None;
     }
 
     /// Whether a clip at `start` for `duration` seconds falls in a span;
@@ -473,6 +526,57 @@ mod tests {
         // A negative duration is no duration, not a clip that reaches back.
         assert!(!TimelinePane::shows(span, 40.0, -100.0));
         assert!(TimelinePane::shows(None, 1e9, 0.0), "no span, everything");
+    }
+
+    #[test]
+    fn in_and_out_points_travel_with_their_timeline() {
+        let mut views = TimelineViews::default();
+        let mut current = pane(900.0, 12.0, 0.08);
+        let mut playhead = 12.5;
+        let mut selection = vec!["clip-a".to_owned()];
+        // The I and O keys mark a range on the timeline being edited.
+        current.mark_in(3.0);
+        current.mark_out(9.0);
+        assert_eq!(current.in_out_range(), Some((3.0, 9.0)));
+        views.switch(
+            "timeline-a",
+            "timeline-b",
+            &mut current,
+            &mut playhead,
+            &mut selection,
+        );
+        // A timeline never marked has no range.
+        assert_eq!(current.in_point, None);
+        assert_eq!(current.out_point, None);
+        assert_eq!(current.in_out_range(), None);
+        // The marks come back with the tab they were made on, whatever
+        // the one in between did with its own.
+        current.mark_in(0.0);
+        current.mark_out(2.0);
+        views.switch(
+            "timeline-b",
+            "timeline-a",
+            &mut current,
+            &mut playhead,
+            &mut selection,
+        );
+        assert_eq!(current.in_out_range(), Some((3.0, 9.0)));
+        // Re-marking moves a point, and the range follows.
+        current.mark_out(5.0);
+        assert_eq!(current.in_out_range(), Some((3.0, 5.0)));
+        // An out at or before the in names nothing: the marks stay, and
+        // the range reads as none until they make one again.
+        current.mark_in(7.0);
+        assert_eq!(current.in_point, Some(7.0));
+        assert_eq!(current.out_point, Some(5.0));
+        assert_eq!(current.in_out_range(), None);
+        // Both points off is the whole cut again.
+        current.clear_in_out();
+        assert_eq!((current.in_point, current.out_point), (None, None));
+        assert_eq!(current.in_out_range(), None);
+        // A mark never lands before the start of the cut.
+        current.mark_in(-4.0);
+        assert_eq!(current.in_point, Some(0.0));
     }
 
     #[test]

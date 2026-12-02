@@ -2730,6 +2730,23 @@ def extract(spec):
             degradations.append(
                 "voice-signals binary absent: prosody/forensics/speakers/NER "
                 "missing - " + cause[:160])
+        else:
+            # The speaker ear answered but could not cluster: a take too
+            # short or too unvoiced to diarize carries `available: false`
+            # with the reason, and every consumer of the shares read that
+            # as "one voice" - captions un-split, the bed unducked - in
+            # silence (A3-12). The degradation names the fallback so the
+            # runner's warning list says what the reading did not: a
+            # multi-speaker take taken for a monologue.
+            speaker = rust.get("speaker") or {}
+            if speaker.get("available") is False:
+                reason = " ".join(str(
+                    speaker.get("reason") or "the take could not be clustered"
+                ).split())
+                degradations.append(
+                    "speaker diarization unavailable: " + reason[:160]
+                    + " - the take is read as one voice: captions stay "
+                    "un-split and the bed stays unducked")
         if wx_words is None:
             degradations.append("whisperx words absent: word timings estimated")
         if not sources.get("loudness"):

@@ -16185,6 +16185,28 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         600
                                     },
                                     "content": group.text,
+                                    // The caption quality floor: the words
+                                    // are readable on any footage the edit
+                                    // can show. A line is bounded (86 % of
+                                    // a portrait frame, 72 % of a wide one,
+                                    // the lower third's own band) so a
+                                    // compound word or a long URL wraps
+                                    // instead of running off the frame; a
+                                    // hairline black stroke rims every
+                                    // glyph so white words survive a
+                                    // blown sky; the plate - a 40 % black
+                                    // box with the model's own air and
+                                    // rounding - sits under the whole
+                                    // block, so a busy shot reads behind
+                                    // the words instead of through them.
+                                    // The shadow stays on beside them:
+                                    // the floor is layered, not chosen
+                                    // between.
+                                    "maxWidth": if portrait { 0.86 } else { 0.72 },
+                                    "strokeWidth": 0.003,
+                                    "strokeColor": "#000000",
+                                    "shadow": true,
+                                    "background": "#00000066",
                                 },
                                 "offsetY": offset_y,
                             }));
@@ -27524,6 +27546,99 @@ mod tests {
             (captions.next)(log.as_slice()),
             Ok(None),
             "the captions are issued once"
+        );
+    }
+
+    /// The caption quality floor: every title the batch places carries
+    /// a bounded line, a hairline stroke and a plate, so the words read
+    /// on any footage the edit can show. A wide frame bounds its lines
+    /// at the lower third's own band, a portrait one at 86 % of the
+    /// frame; the stroke, the shadow and the plate layer under the same
+    /// words whatever the footage behind them does.
+    #[test]
+    fn the_captions_carry_the_quality_floor() {
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: "/edits/Reel/voiceover/take-000-a.wav".to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let transcript = json!({
+            "segments": [{
+                "start": 0.5, "end": 1.5, "text": "hello there",
+                "words": [
+                    { "text": "hello", "start": 0.5, "end": 0.9 },
+                    { "text": "there", "start": 0.95, "end": 1.5 },
+                ],
+            }],
+        });
+        // The floor the words carry on the frame the view names: the
+        // same walk over a portrait view and a wide one, so the band is
+        // pinned both ways.
+        let floor_for = |portrait: bool| {
+            let mut program = auto_edit_program(&source);
+            let ProgramStep::Derived(captions) = program
+                .steps
+                .iter_mut()
+                .find(|step| step.stage().label() == "captions")
+                .expect("the program has a captions stage")
+            else {
+                panic!("the captions stage is derived");
+            };
+            let mut view = json!({
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "c1", "media": "m1", "start": 0.0, "duration": 4.0,
+                      "sourceStart": 0.0, "speed": 1.0 }
+                ]},
+                "media": [{ "id": "m1",
+                            "path": "/edits/Reel/voiceover/take-000-a.wav" }],
+            });
+            if portrait {
+                view["project"] = json!({ "width": 1080, "height": 1920 });
+            }
+            let mut log = vec![
+                view,
+                json!({
+                    "path": "/edits/Reel/voiceover/take-000-a.wav",
+                    "output": transcript.to_string(),
+                }),
+            ];
+            let first = captions_edit_after_readings(captions, &mut log);
+            let style = &first.arguments["command"]["commands"][0]["style"];
+            (
+                style["maxWidth"].as_f64().expect("a line width"),
+                style["strokeWidth"].as_f64().expect("a stroke"),
+                style["strokeColor"].clone(),
+                style["shadow"].clone(),
+                style["background"].clone(),
+            )
+        };
+        // The wide frame: the lower third's own band.
+        let (wide_width, stroke, stroke_colour, shadow, plate) = floor_for(false);
+        assert_eq!(wide_width, 0.72, "a wide frame bounds its lines at 72 %");
+        assert_eq!(stroke, 0.003, "a hairline stroke rims every glyph");
+        assert_eq!(stroke_colour, json!("#000000"));
+        assert_eq!(shadow, json!(true), "the shadow stays on beside the floor");
+        assert_eq!(
+            plate,
+            json!("#00000066"),
+            "a 40 % black plate sits under the words"
+        );
+        // The portrait frame: the reel's own band, the platform's width.
+        let (tall_width, ..) = floor_for(true);
+        assert_eq!(
+            tall_width, 0.86,
+            "a portrait frame bounds its lines at 86 %"
         );
     }
 

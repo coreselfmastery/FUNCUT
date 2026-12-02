@@ -14339,10 +14339,18 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // never cut back to back even when their frames' dHashes
                 // differed.
                 let mut placed_vectors: Vec<Vec<f64>> = Vec::new();
-                // Whether the rerank pair answered: one refusal - the
-                // models absent, the sidecar broken - stops every later
-                // slot from paying the ask again. The sheet's own order
-                // stands in for the semantic one from that point on.
+                // How many slots in a row the rerank pair has refused to
+                // answer: one miss - a transient decode failure, a single
+                // broken file - is that slot's own warning (the sheet's own
+                // order stands in, the run shops on), and only three
+                // consecutive unanswered slots say the pair itself is
+                // absent (the models missing, the sidecar broken) and stop
+                // every later slot from paying the ask again (A8-19).
+                let mut rerank_misses: u32 = 0;
+                // Whether the rerank pair has been judged absent: three
+                // consecutive slots with no CLIP answer. From that point
+                // on the sheet's own order stands in for the semantic one
+                // for the rest of the run.
                 let mut rerank_absent = false;
                 // The sheet-ranked candidates awaiting the emotion gate's
                 // word - the choice is spent only after the register
@@ -14984,6 +14992,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             let answered =
                                 reply.is_some_and(|reply| reply.get("ok").and_then(Value::as_bool) == Some(true));
                             if answered {
+                                // The pair answered: whatever misses came
+                                // before were transient, and the streak of
+                                // unanswered slots starts over from zero.
+                                rerank_misses = 0;
                                 let scores = reply
                                     .and_then(|reply| reply.get("scores"))
                                     .and_then(Value::as_object);
@@ -15017,10 +15029,21 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     })
                                     .collect();
                             } else {
-                                // The pair is absent or broken: the honest
-                                // answer is no semantic order at all, and
-                                // no later slot pays the ask again.
-                                rerank_absent = true;
+                                // The pair missed this slot's ask: the miss
+                                // is this slot's own - the sheet's own order
+                                // stands in, the run shops on - and the
+                                // streak of unanswered slots grows by one.
+                                // Three in a row - the shape of an absent
+                                // pair, not a transient bad file - is the
+                                // run's verdict that the pair is absent, and
+                                // only then do the later slots stop paying
+                                // the ask (A8-19). An answered slot resets
+                                // the streak: a pair that answers on the
+                                // next slot was never absent.
+                                rerank_misses += 1;
+                                if rerank_misses >= 3 {
+                                    rerank_absent = true;
+                                }
                                 semantic = vec![None; pending_gate.len()];
                                 look_vectors = vec![None; pending_gate.len()];
                             }
@@ -30787,6 +30810,250 @@ mod tests {
         assert_eq!(
             second.arguments["id"], "99002211",
             "a near-duplicate of a placed clip never takes the next slot"
+        );
+    }
+
+    /// A missed CLIP ask is the slot's own miss, not the run's verdict:
+    /// one refusal - a transient decode failure, a single broken file -
+    /// leaves the pair asked again on the next slot, and only THREE
+    /// consecutive unanswered slots latch the pair absent for the rest
+    /// of the run (A8-19) - while a slot that answers on the heels of
+    /// the misses resets the streak, so the run keeps asking.
+    #[test]
+    fn a_missed_rerank_is_per_slot_until_three_in_a_row() {
+        use concat_director::ProgramStep;
+
+        let take = "/takes/a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: "/takes/a-enhanced.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let search_hits = |ids: [&str; 2]| {
+            json!({
+                "provider": "pexels",
+                "license": "Pexels License",
+                "hits": [
+                    {
+                        "id": ids[0], "provider": "pexels",
+                        "url": format!("https://videos.pexels.com/files/{}.mp4", ids[0]),
+                        "license": "Pexels License",
+                        "caption": "aerial city skyline at dusk",
+                        "width": 1920.0, "height": 1080.0, "seconds": 10.0
+                    },
+                    {
+                        "id": ids[1], "provider": "pexels",
+                        "url": format!("https://videos.pexels.com/files/{}.mp4", ids[1]),
+                        "license": "Pexels License",
+                        "caption": "drone over neon skyscrapers at night",
+                        "width": 1920.0, "height": 1080.0, "seconds": 8.0
+                    },
+                ],
+            })
+        };
+        let fetch_reply = |id: &str| {
+            json!({
+                "id": id, "provider": "pexels",
+                "path": format!("/cache/stock/pexels/{id}.mp4"), "bytes": 8_000_000,
+            })
+        };
+        let sheet_reply = |ids: [&str; 2]| {
+            json!({
+                "pngPath": "/cache/sense/sheet-1.png",
+                "tiles": ids.iter().enumerate().map(|(index, id)| json!({
+                    "index": index,
+                    "localPath": format!("/cache/stock/pexels/{id}.mp4"),
+                    "luma": 128.0, "contrast": 40.0, "detail": 4.0,
+                    "blackFraction": 0.0, "blownFraction": 0.0, "barRatio": 0.0,
+                    "saturation": 0.4, "warmth": 0.2,
+                    "hash": format!("hash-{id}"),
+                    "cropHint": { "x": 0.0, "y": 0.0 },
+                    "reframeHint": { "clipTransform": { "offsetX": 0.0, "offsetY": 0.0 } },
+                })).collect::<Vec<_>>(),
+            })
+        };
+        let visual_reply = |ids: [&str; 2]| {
+            json!({
+                "clips": ids.iter().map(|id| json!({
+                    "path": format!("/cache/stock/pexels/{id}.mp4"),
+                    "ok": true,
+                    "motion": { "mean": 0.03, "peak": 0.09, "peakAt": 1.2, "still": false },
+                    "camera": { "kind": "pan", "cameraMoving": true,
+                                "subjectMoving": false, "travel": "left" },
+                    "shotScale": { "scale": "wide" },
+                    "quality": { "verdict": "pass" },
+                    "saliency": { "focus": "center" },
+                    "scene": { "cuts": 0 },
+                    "visualScore": 74.0,
+                })).collect::<Vec<_>>(),
+            })
+        };
+        // One slot's shopping trip, scripted: search, both fetches, the
+        // sheet, the picture's read - then the call the pair's state
+        // owes: the rerank ask while it stands, the emotion gate once the
+        // pair is latched absent. The answer to give the rerank is the
+        // caller's own; the gate always passes both candidates.
+        let drive = |log: &mut Vec<Value>,
+                     gather: &mut concat_director::DerivedStep,
+                     ids: [&str; 2],
+                     rerank: Value|
+         -> &'static str {
+            let _ = (gather.next)(log)
+                .expect("the slot is searched")
+                .expect("the derive owed a call");
+            log.push(search_hits(ids));
+            let _ = (gather.next)(log)
+                .expect("the first hit is fetched")
+                .expect("the derive owed a call");
+            log.push(fetch_reply(ids[0]));
+            let _ = (gather.next)(log)
+                .expect("the second hit is fetched")
+                .expect("the derive owed a call");
+            log.push(fetch_reply(ids[1]));
+            let _ = (gather.next)(log)
+                .expect("both are looked at")
+                .expect("the derive owed a call");
+            log.push(sheet_reply(ids));
+            let _ = (gather.next)(log)
+                .expect("both pictures are measured")
+                .expect("the derive owed a call");
+            log.push(visual_reply(ids));
+            let next = (gather.next)(log)
+                .expect("the derive owed a call after the visual read")
+                .expect("a call");
+            if next.tool == "sense_visual" && next.arguments["action"] == "rank_frames" {
+                log.push(rerank);
+                let gate = (gather.next)(log)
+                    .expect("the gate is asked")
+                    .expect("the derive owed a call");
+                assert_eq!(gate.tool, "emotion", "the gate follows the rerank ask");
+                "rerank"
+            } else {
+                assert_eq!(
+                    next.tool, "emotion",
+                    "the gate stands in for the absent pair"
+                );
+                "gate"
+            }
+        };
+
+        // A twelve-second take tiles into four shots: the streak this
+        // test walks needs every one of them.
+        let view = json!({
+            "timeline": { "clips": [{
+                "id": "voice", "media": "voice-media",
+                "start": 0.0, "duration": 12.0, "sourceStart": 0.0, "speed": 1.0
+            }]},
+            "media": [{ "id": "voice-media", "path": take }],
+        });
+        let transcript = json!({
+            "segments": [
+                { "start": 0.0, "end": 2.0, "text": "the city skyline at dusk tonight" },
+                { "start": 4.0, "end": 6.0, "text": "crowds crossing the bridge at night" },
+                { "start": 8.0, "end": 10.0, "text": "the harbour lights from the water" },
+                { "start": 11.0, "end": 12.0, "text": "one last look" },
+            ],
+        });
+        let miss = json!({ "ok": false, "error": "the decode failed on one file" });
+        let answer = json!({
+            "ok": true, "order": [0, 1],
+            "scores": { "0": 0.18, "1": 0.41 },
+            "vectors": { "0": [1.0, 0.0], "1": [0.0, 1.0] },
+            "scored": 2,
+        });
+
+        // Two misses, then an answer, then a miss: the streak the answer
+        // reset never reached three, so the fourth slot's pair is still
+        // asked - a single miss on the heels of an answer is per-slot.
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(gather) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "gather")
+            .expect("the program has a gather stage")
+        else {
+            panic!("the gather stage is derived");
+        };
+        let mut log = vec![
+            view.clone(),
+            json!({ "path": take, "output": transcript.to_string() }),
+        ];
+        assert_eq!(
+            drive(&mut log, gather, ["110011", "88110022"], miss.clone()),
+            "rerank",
+            "the first miss is only the slot's own"
+        );
+        log.push(json!({ "ok": true, "order": [0, 1] }));
+        assert_eq!(
+            drive(&mut log, gather, ["77220033", "99002211"], miss.clone()),
+            "rerank",
+            "the second miss in a row still leaves the pair asked"
+        );
+        log.push(json!({ "ok": true, "order": [0, 1] }));
+        assert_eq!(
+            drive(&mut log, gather, ["55004466", "33002288"], answer),
+            "rerank",
+            "the answered slot resets the streak"
+        );
+        log.push(json!({ "ok": true, "order": [0, 1] }));
+        assert_eq!(
+            drive(&mut log, gather, ["12001200", "34003400"], miss),
+            "rerank",
+            "a miss after an answer is a fresh streak of one, and the pair stays asked"
+        );
+        log.push(json!({ "ok": true, "order": [0, 1] }));
+
+        // Three misses in a row - the shape of an absent pair, not a
+        // transient bad file - and the fourth slot never pays the ask:
+        // the gate stands in for the semantic order the rest of the run.
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(gather) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "gather")
+            .expect("the program has a second gather stage")
+        else {
+            panic!("the gather stage is derived");
+        };
+        let mut log = vec![
+            view,
+            json!({ "path": take, "output": transcript.to_string() }),
+        ];
+        assert_eq!(
+            drive(&mut log, gather, ["110011", "88110022"], miss.clone()),
+            "rerank"
+        );
+        log.push(json!({ "ok": true, "order": [0, 1] }));
+        assert_eq!(
+            drive(&mut log, gather, ["77220033", "99002211"], miss.clone()),
+            "rerank"
+        );
+        log.push(json!({ "ok": true, "order": [0, 1] }));
+        assert_eq!(
+            drive(&mut log, gather, ["55004466", "33002288"], miss),
+            "rerank"
+        );
+        log.push(json!({ "ok": true, "order": [0, 1] }));
+        assert_eq!(
+            drive(
+                &mut log,
+                gather,
+                ["12001200", "34003400"],
+                json!({ "ok": true })
+            ),
+            "gate",
+            "three unanswered slots in a row latch the pair absent for the run"
         );
     }
 

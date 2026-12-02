@@ -1856,7 +1856,14 @@ pub fn voice_signals(arguments: Value, backend: &mut dyn Backend) -> Result<Outc
         // take: neither owes the extract's per-line headroom.
         60
     };
-    let result = run("voice", &spec, Duration::from_secs(budget.min(480)))?;
+    // The budget: a floor of 120 s for the pass itself, plus 8 s of
+    // headroom per line the reading carries - and no ceiling. The old
+    // 480 s cap spent the VoiceSignals stage's Fail policy on a long,
+    // line-heavy take whose honest read simply needed more than the cap
+    // (A3-11): the timeout refused the call, the runner retried it, and
+    // the run died for a budget, not a fault. A 60-line take now owes
+    // the 600 s its lines actually cost.
+    let result = run("voice", &spec, Duration::from_secs(budget))?;
     Ok(Outcome::json(result))
 }
 

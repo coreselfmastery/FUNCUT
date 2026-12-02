@@ -4204,6 +4204,113 @@ mod tests {
         );
     }
 
+    /// Undo steps back through what changed the picture, not through what
+    /// the person was looking at: a switch of tabs is never a step, and a
+    /// step recorded while another tab was showing does not take the
+    /// person back to it. The showing tab stays showing while the
+    /// restored project still holds it, so the view the window keeps for
+    /// it - zoom, locks, playhead - never lands over another timeline's
+    /// picture (audit Deep Dive 4, Bug 5 / A4-5).
+    #[test]
+    fn undo_keeps_the_showing_timeline_showing() {
+        let (mut editor, _, clip_id) = fixture();
+        let first = editor.project().timelines[0].id.clone();
+        let _second = editor
+            .apply(Command::AddTimeline)
+            .expect("adds")
+            .created_id
+            .expect("id");
+        // An edit on the second timeline, made while it is showing.
+        editor
+            .apply(Command::AddTextClip {
+                track_id: None,
+                above: true,
+                start: 0.0,
+                style: None,
+                duration: Some(2.0),
+                offset_y: None,
+            })
+            .expect("adds to the second");
+        // Back to the first, and an edit there: the step the undo takes
+        // back next holds the second as the showing tab, recorded before
+        // the switch the history never saw.
+        editor
+            .apply(Command::SelectTimeline {
+                timeline_id: first.clone(),
+            })
+            .expect("switches");
+        editor
+            .apply(Command::SplitClips {
+                clip_ids: vec![clip_id],
+                time: 5.0,
+            })
+            .expect("splits on the first");
+        assert!(editor.undo(), "the split");
+        assert!(editor.undo(), "the step recorded on the second timeline");
+        assert_eq!(
+            editor.project().active_timeline_id,
+            first,
+            "the person is still looking at the first: undo does not switch tabs"
+        );
+        assert_eq!(
+            editor.project().timelines[1].clips.len(),
+            1,
+            "the edit on the second timeline still came back"
+        );
+        assert!(editor.redo());
+        assert_eq!(
+            editor.project().active_timeline_id,
+            first,
+            "redo does not switch tabs either"
+        );
+    }
+
+    /// A timeline the undone step took away is not one the tab can keep
+    /// showing: undoing the making of a timeline follows the tab back to
+    /// the one that was showing before it, and bringing the timeline back
+    /// does not jump the tab to it.
+    #[test]
+    fn undo_of_a_made_timeline_takes_the_tab_back_with_it() {
+        let mut editor = Editor::new();
+        let first = editor.project().timelines[0].id.clone();
+        let second = editor
+            .apply(Command::AddTimeline)
+            .expect("adds")
+            .created_id
+            .expect("id");
+        let third = editor
+            .apply(Command::AddTimeline)
+            .expect("adds")
+            .created_id
+            .expect("id");
+        assert_eq!(editor.project().active_timeline_id, third);
+        editor
+            .apply(Command::SelectTimeline {
+                timeline_id: second.clone(),
+            })
+            .expect("switches to the second");
+        assert!(editor.undo());
+        assert_eq!(
+            editor.project().active_timeline_id,
+            second,
+            "the second still exists: it stays showing"
+        );
+        assert!(editor.undo());
+        assert_eq!(
+            editor.project().active_timeline_id,
+            first,
+            "the second went with the step: the tab follows back"
+        );
+        assert_eq!(editor.project().timelines.len(), 1);
+        assert!(editor.redo());
+        assert_eq!(editor.project().timelines.len(), 2, "the second is back");
+        assert_eq!(
+            editor.project().active_timeline_id,
+            first,
+            "the timeline returns; the tab does not jump to it"
+        );
+    }
+
     #[test]
     fn a_failed_command_records_no_history() {
         let (mut editor, _, _) = fixture();

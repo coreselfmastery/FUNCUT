@@ -18,7 +18,9 @@
 //! - **View state is not an edit.** Which timeline tab is showing, and the
 //!   order of the tabs, is saved with the document but never recorded in
 //!   history: undo steps back through what changed the picture, not
-//!   through what the person was looking at.
+//!   through what the person was looking at - a step that restores the
+//!   project keeps the tab that is showing, wherever the step was recorded
+//!   from, as long as the restored project still holds it.
 
 use crate::model::AppliedFilter;
 use std::collections::VecDeque;
@@ -386,30 +388,58 @@ impl Editor {
         }
     }
 
-    /// Steps back one edit. Returns whether anything changed.
+    /// Steps back one edit. Returns whether anything changed. The tab
+    /// that is showing is view state, not the edit: it stays showing when
+    /// the restored project still holds it (see `Editor::keep_showing`).
     pub fn undo(&mut self) -> bool {
         match self.undo.pop_back() {
             Some(previous) => {
-                self.redo
-                    .push(std::mem::replace(&mut self.project, previous.before));
+                let showing = self.project.active_timeline_id.clone();
+                let undone = std::mem::replace(&mut self.project, previous.before);
+                self.redo.push(undone);
+                self.keep_showing(showing);
                 true
             }
             None => false,
         }
     }
 
-    /// Steps forward again. Returns whether anything changed.
+    /// Steps forward again. Returns whether anything changed. The tab
+    /// that is showing stays showing here too, as in [`Editor::undo`].
     pub fn redo(&mut self) -> bool {
         match self.redo.pop() {
             Some(next) => {
-                let before = std::mem::replace(&mut self.project, next);
+                let showing = self.project.active_timeline_id.clone();
+                let redone = std::mem::replace(&mut self.project, next);
                 self.undo.push_back(Snapshot {
-                    before,
+                    before: redone,
                     gesture: None,
                 });
+                self.keep_showing(showing);
                 true
             }
             None => false,
+        }
+    }
+
+    /// Undo and redo swap the whole project back in, and with it the tab
+    /// that was showing when the step was recorded - but which timeline
+    /// is showing is view state, and view state is never an edit (see
+    /// [`Command::is_view_state`]): the step is not taken through what the
+    /// person was looking at. The live tab stays showing when the restored
+    /// project still holds it, so the per-timeline view the window keeps
+    /// - zoom, locks, playhead - never ends up over another timeline's
+    /// picture; it only follows the step back when the step took the
+    /// timeline it names away, as undoing a timeline's own making does
+    /// (audit Deep Dive 4, Bug 5 / A4-5).
+    fn keep_showing(&mut self, showing: String) {
+        if self
+            .project
+            .timelines
+            .iter()
+            .any(|timeline| timeline.id == showing)
+        {
+            self.project.active_timeline_id = showing;
         }
     }
 

@@ -3155,7 +3155,34 @@ fn project_file_write(arguments: Value, backend: &mut dyn Backend) -> Result<Out
     // The confinement: the same check the sense layer's own writes ride,
     // with the project's folder as the base, so the file has to land
     // inside the open project and inside the session's roots.
-    let target = crate::sense::write_target(backend, Some(std::path::Path::new(project)), file)?;
+    // The session-root check above is necessary but not sufficient:
+    // another project may live under the same root. Resolve the opened
+    // project once, then refuse every symlink in the relative path so an
+    // allowlisted name cannot write into that sibling project.
+    let project_root = std::path::Path::new(project)
+        .canonicalize()
+        .map_err(|e| ApiError::failed(format!("could not resolve project {project}: {e}")))?;
+    let mut checked = project_root.clone();
+    for component in std::path::Path::new(file).components() {
+        let std::path::Component::Normal(name) = component else {
+            return Err(invalid("the file path must stay inside the open project"));
+        };
+        checked.push(name);
+        match std::fs::symlink_metadata(&checked) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(invalid("the file path may not traverse a symlink"));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(error) => {
+                return Err(ApiError::failed(format!(
+                    "could not inspect {}: {error}",
+                    checked.display()
+                )));
+            }
+        }
+    }
+    let target = project_root.join(file);
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| ApiError::failed(format!("could not create {}: {e}", parent.display())))?;
@@ -6172,6 +6199,41 @@ mod tests {
     /// ancestor resolve in `write_target` sees through it, exactly the
     /// way the API's own writes are refused - and nothing lands outside.
     #[cfg(unix)]
+    /// A sibling project can be inside the same session root: the
+    /// session-root guard alone would accept this symlink, but a project
+    /// file write must stay inside the one project the agent opened.
+    #[cfg(unix)]
+    #[test]
+    fn project_file_write_refuses_a_symlink_into_a_sibling_project() {
+        let dir = tempfile::tempdir().expect("a scratch root");
+        let project = dir.path().join("Cut");
+        let sibling = dir.path().join("Other");
+        std::fs::create_dir_all(&project).expect("the project folder");
+        std::fs::create_dir_all(&sibling).expect("the sibling project");
+        std::os::unix::fs::symlink(&sibling, project.join("director"))
+            .expect("the sibling link");
+        let mut backend = Confined {
+            roots: vec![dir.path().canonicalize().expect("the session root")],
+        };
+        let refused = project_file_write(
+            json!({
+                "path": project.display().to_string(),
+                "file": "director/notes.md",
+                "content": "x",
+            }),
+            &mut backend,
+        )
+        .expect_err("a sibling project is not the open project");
+        assert!(
+            refused.to_string().contains("symlink"),
+            "{refused}"
+        );
+        assert!(
+            !sibling.join("notes.md").exists(),
+            "no write landed in the sibling project"
+        );
+    }
+
     #[test]
     fn project_file_write_refuses_the_symlink_out_of_the_session() {
         let dir = tempfile::tempdir().expect("a scratch folder");

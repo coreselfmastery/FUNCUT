@@ -669,7 +669,11 @@ pub fn catalogue() -> Vec<Tool> {
         command(
             "clip_cut_spans",
             "Cut spans out of a clip",
-            "Cut spans out of a clip across its lane - the dead-air remover.",
+            "Cut spans out of a clip across its lane - the dead-air remover. \
+             `paddingMs` keeps that much dead air at each end of every span - the \
+             breath rule analyze_silence reports but never applies - and the reply's \
+             `cut` names the spans actually removed, the numbers to retime later \
+             transcript segments by.",
             "removeSpans",
         ),
         command(
@@ -1588,6 +1592,30 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
         } => openvid_search_schema(schemas),
         Action::Method { method, .. } => schemas.method(method),
         Action::ModelsDownload => models_download_schema(schemas),
+        // The dead-air remover's own option beside removeSpans' fields:
+        // the padding rule is this layer's, applied here, never
+        // forwarded - `removeSpans` does not know it (A9-10).
+        Action::Command { op } if tool.name == "clip_cut_spans" => {
+            let mut schema = schemas.command(op)?;
+            if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+                properties.insert(
+                    "paddingMs".to_owned(),
+                    json!({
+                        "type": "integer",
+                        "minimum": 0,
+                        "default": 0,
+                        "description": "The padding rule the skill made the LLM do by hand: \
+                                        keep this many milliseconds of dead air at each end of \
+                                        every span, so the breath at a sentence end survives \
+                                        the cut (analyze_silence's own recommendation is 80). \
+                                        Each span shrinks by it on both sides before anything \
+                                        is cut, a span it erases whole is kept uncut, and the \
+                                        reply's `cut` names the spans actually removed.",
+                    }),
+                );
+            }
+            Some(schema)
+        }
         Action::Command { op } => schemas.command(op),
         Action::Version => schemas.method("version"),
         Action::TimelineRead => schemas.method("project.get"),
@@ -2862,6 +2890,99 @@ fn edit(op: &str, mut arguments: Value) -> Result<Request, ApiError> {
     request("edit.apply", json!({ "path": path, "command": arguments }))
 }
 
+/// `clip_cut_spans`'s own half of the padding rule: `analyze_silence`
+/// reports its spans with a `paddingMs` it keeps rather than applies -
+/// the breath-preserving margin the skill made the LLM subtract by hand,
+/// span by span, the most error-prone arithmetic in the loop (A9-10).
+/// With it, the engine owns the subtraction: every span shrinks by the
+/// padding on both sides before anything is cut, so the breath at each
+/// end survives; a span the padding erases whole is kept uncut rather
+/// than cut to nothing; and what was actually cut is answered back - the
+/// padded spans, the total removed, the padding - so a later transcript
+/// is retimed on the numbers the engine used, never the caller's own
+/// subtraction. Without it the call is what it always was, untouched.
+///
+/// The field is this layer's, not `removeSpans`': it is taken out of
+/// the arguments before the request is built, the way `timeline_read`
+/// takes out `detail`, and the API never sees a field it does not know.
+fn cut_spans_padded(mut arguments: Value) -> Result<(Value, Option<Value>), ApiError> {
+    let Some(fields) = arguments.as_object_mut() else {
+        return Err(ApiError::invalid("the arguments are an object"));
+    };
+    let padding_ms = match fields.remove("paddingMs") {
+        None | Some(Value::Null) => None,
+        Some(value) => match value.as_u64() {
+            Some(padding) => Some(padding),
+            None => return Err(ApiError::invalid("`paddingMs` is whole milliseconds")),
+        },
+    };
+    let Some(padding_ms) = padding_ms else {
+        return Ok((arguments, None));
+    };
+    let pad = padding_ms as f64 / 1000.0;
+    // Clip times round to four places, the summary's own precision: the
+    // spans a measurement reports carry three, and a millisecond
+    // padding keeps that, without f64's trailing dust landing in a
+    // document.
+    let round = |value: f64| (value * 10_000.0).round() / 10_000.0;
+    let spans = fields
+        .remove("spans")
+        .ok_or_else(|| ApiError::invalid("invalid arguments: missing field `spans`"))?;
+    let Some(list) = spans.as_array() else {
+        return Err(ApiError::invalid("`spans` is a list of [from, to] pairs"));
+    };
+    let mut padded = Vec::with_capacity(list.len());
+    let mut removed: Vec<Value> = Vec::with_capacity(list.len());
+    let mut removed_seconds = 0.0_f64;
+    let mut kept_whole = 0_usize;
+    for (index, span) in list.iter().enumerate() {
+        let pair = span.as_array().filter(|pair| pair.len() == 2);
+        let read = |value: Option<&Value>| {
+            value
+                .and_then(Value::as_f64)
+                .filter(|value| value.is_finite())
+        };
+        let Some((from, to)) =
+            pair.and_then(|pair| Some((read(pair.first())?, read(pair.get(1))?)))
+        else {
+            return Err(ApiError::invalid(&format!(
+                "`spans[{index}]` is a [from, to] pair of numbers"
+            )));
+        };
+        // The rule: the padding is kept, not cut, at each end. A head
+        // that pads before the clip's own zero floors there, the
+        // document's own grid.
+        let (from, to) = ((from + pad).max(0.0), to - pad);
+        if to > from {
+            removed.push(json!([round(from), round(to)]));
+            removed_seconds += to - from;
+            padded.push(json!([round(from), round(to)]));
+        } else {
+            // The padding ate the span whole: nothing is cut, and the
+            // breath the rule exists to save is saved.
+            kept_whole += 1;
+        }
+    }
+    if !list.is_empty() && padded.is_empty() {
+        return Err(ApiError::invalid(&format!(
+            "paddingMs {padding_ms} keeps every span whole - nothing to cut"
+        )));
+    }
+    let fields = arguments
+        .as_object_mut()
+        .expect("the arguments were an object");
+    fields.insert("spans".to_owned(), Value::Array(padded));
+    let mut cut = json!({
+        "paddingMs": padding_ms,
+        "removed": removed,
+        "removedSeconds": round(removed_seconds),
+    });
+    if kept_whole > 0 {
+        cut["keptWhole"] = json!(kept_whole);
+    }
+    Ok((arguments, Some(cut)))
+}
+
 /// `models_download`'s arguments as the API's request: one model when an
 /// id names it, or the whole registry when the kind is "all". The API's
 /// own request requires the id, so the whole-registry spelling - which
@@ -3007,6 +3128,19 @@ fn run(
                 }
                 whole => whole,
             }))
+        }
+        // The dead-air remover's own option: the padding rule is applied
+        // here, by the engine, never by the LLM's hand - the spans the
+        // caller asked for are the spans the reply names back, and the
+        // API sees only the padded ones (A9-10).
+        Action::Command { op } if tool.name == "clip_cut_spans" => {
+            let (arguments, cut) = cut_spans_padded(arguments)?;
+            let result = backend.call(edit(op, arguments)?)?;
+            let mut shown = summary::view(&result);
+            if let Some(cut) = cut {
+                shown["cut"] = cut;
+            }
+            Ok(Outcome::json(shown))
         }
         Action::Command { op } => {
             let result = backend.call(edit(op, arguments)?)?;
@@ -5688,7 +5822,7 @@ mod tests {
             ),
             (
                 "clip_cut_spans",
-                json!({ "path": "/tmp/Cut", "clipId": "c1", "spans": [[1.0, 2.0], [4.0, 5.5]], "ripple": true }),
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "spans": [[1.0, 2.0], [4.0, 5.5]], "ripple": true, "paddingMs": 80 }),
             ),
             (
                 "timeline_background",
@@ -6084,6 +6218,14 @@ mod tests {
             check(schema, &sample, schema, name).unwrap_or_else(|why| panic!("{why}"));
             let built = match tool.action {
                 Action::Method { method, .. } => request(method, sample.clone()),
+                // The sample carries this layer's own option; the request
+                // the tool builds takes it out first and pads the spans,
+                // the way the run arm does.
+                Action::Command { op } if name == "clip_cut_spans" => {
+                    let (sample, _) =
+                        cut_spans_padded(sample.clone()).expect("the sample's spans pad");
+                    edit(op, sample)
+                }
                 Action::Command { op } => edit(op, sample.clone()),
                 Action::Version => request("version", sample.clone()),
                 Action::TimelineRead => request("project.get", sample.clone()),
@@ -7078,6 +7220,147 @@ mod tests {
         let text = outcome.content[0]["text"].as_str().expect("says why");
         assert!(text.contains("style2"), "names the key: {text}");
         assert!(backend.0.is_empty(), "nothing reached the backend");
+    }
+
+    /// `clip_cut_spans {paddingMs}`: the breath rule the engine now owns
+    /// - each span shrinks by the padding on both sides before anything
+    /// is cut, the API sees only the padded spans (never the option),
+    /// and the reply's `cut` names the spans that were actually removed
+    /// and the total, the numbers to retime later transcript segments
+    /// by instead of the caller's own subtraction (A9-10).
+    #[test]
+    fn clip_cut_spans_pads_the_spans_and_names_what_it_actually_cut() {
+        let toolbox = Toolbox::new();
+        let view = json!({
+            "project": {
+                "media": [{ "id": "m1", "name": "take.wav", "kind": "audio", "path": "/a.wav" }],
+                "activeTimelineId": "tl1",
+                "timelines": [
+                    { "id": "tl1", "name": "One",
+                      "tracks": [{ "id": "t1", "visible": true, "muted": false }],
+                      "clips": [
+                        { "id": "c1", "kind": "audio", "trackId": "t1", "start": 0.0,
+                          "duration": 10.0, "mediaId": "m1" }
+                      ] }
+                ]
+            },
+            "canUndo": true, "canRedo": false,
+            "settings": { "name": "P", "width": 1080, "height": 1920, "rateNum": 30, "rateDen": 1 }
+        });
+        let mut backend = Answers(std::cell::RefCell::new(Vec::new()), [view].into());
+        let cancelled = AtomicBool::new(false);
+        let outcome = toolbox
+            .call(
+                "clip_cut_spans",
+                json!({ "path": "/tmp/Cut", "clipId": "c1",
+                        "spans": [[1.0, 2.0], [4.0, 5.5]], "ripple": true, "paddingMs": 80 }),
+                Context {
+                    backend: &mut backend,
+                    cancelled: &cancelled,
+                    progress: None,
+                },
+            )
+            .expect("the tool exists");
+        assert!(!outcome.is_error, "{:?}", outcome.content);
+        let said = outcome.structured.expect("structured");
+        // The reply names the spans it actually cut: the padded ones,
+        // never the caller's own unpadded ask.
+        assert_eq!(
+            said["cut"]["removed"],
+            json!([[1.08, 1.92], [4.08, 5.42]]),
+            "the padded result, not the ask: {said}"
+        );
+        assert_eq!(said["cut"]["paddingMs"], json!(80));
+        assert_eq!(said["cut"]["removedSeconds"], json!(2.18), "{said}");
+        assert!(said["cut"].get("keptWhole").is_none(), "{said}");
+        // The request that reached the API: the padded spans, and no
+        // option the command does not know.
+        let calls = backend.0.borrow();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["method"], "edit.apply");
+        assert_eq!(calls[0]["command"]["op"], "removeSpans");
+        assert_eq!(
+            calls[0]["command"]["spans"],
+            json!([[1.08, 1.92], [4.08, 5.42]]),
+            "the API sees the padded spans"
+        );
+        assert!(
+            calls[0]["command"].get("paddingMs").is_none(),
+            "the option is this layer's, never forwarded"
+        );
+    }
+
+    /// Without the padding the call is what it always was: the spans go
+    /// through untouched, and the reply grows nothing unasked - the
+    /// default stays the default, the way `timeline_read`'s detail does.
+    #[test]
+    fn clip_cut_spans_without_padding_is_the_call_it_always_was() {
+        let toolbox = Toolbox::new();
+        let view = json!({
+            "project": { "media": [], "activeTimelineId": "tl1",
+                         "timelines": [{ "id": "tl1", "name": "One", "tracks": [], "clips": [] }] },
+            "canUndo": true, "canRedo": false,
+            "settings": { "name": "P", "width": 1080, "height": 1920, "rateNum": 30, "rateDen": 1 }
+        });
+        let mut backend = Answers(std::cell::RefCell::new(Vec::new()), [view].into());
+        let cancelled = AtomicBool::new(false);
+        let outcome = toolbox
+            .call(
+                "clip_cut_spans",
+                json!({ "path": "/tmp/Cut", "clipId": "c1",
+                        "spans": [[1.0, 2.0]], "ripple": true }),
+                Context {
+                    backend: &mut backend,
+                    cancelled: &cancelled,
+                    progress: None,
+                },
+            )
+            .expect("the tool exists");
+        assert!(!outcome.is_error, "{:?}", outcome.content);
+        let said = outcome.structured.expect("structured");
+        assert!(said.get("cut").is_none(), "nothing grows unasked: {said}");
+        let calls = backend.0.borrow();
+        assert_eq!(calls[0]["command"]["spans"], json!([[1.0, 2.0]]));
+    }
+
+    /// A span the padding erases whole is kept uncut and said so: the
+    /// breath the rule exists to save is saved, the rest still cut, and a
+    /// padding that leaves nothing to cut is refused outright - an honest
+    /// no rather than an empty edit that records an undo step for
+    /// nothing (A9-10).
+    #[test]
+    fn a_span_the_padding_erases_whole_is_kept_uncut_and_said() {
+        let (arguments, cut) = cut_spans_padded(json!({
+            "path": "/tmp/Cut", "clipId": "c1",
+            "spans": [[1.0, 2.0], [4.0, 4.1]], "ripple": true, "paddingMs": 80
+        }))
+        .expect("the mixed case cuts what survives");
+        // The 100 ms span the padding erases whole is not sent at all.
+        assert_eq!(
+            arguments["spans"],
+            json!([[1.08, 1.92]]),
+            "only the span that survives the padding is cut"
+        );
+        let cut = cut.expect("the reply names the cut");
+        assert_eq!(cut["removed"], json!([[1.08, 1.92]]));
+        assert_eq!(
+            cut["keptWhole"],
+            json!(1),
+            "the erasure is said, not silent"
+        );
+        assert_eq!(cut["removedSeconds"], json!(0.84));
+
+        // A padding that keeps every span whole refuses rather than
+        // cutting nothing as an edit.
+        let error = cut_spans_padded(json!({
+            "path": "/tmp/Cut", "clipId": "c1",
+            "spans": [[1.0, 1.1]], "ripple": true, "paddingMs": 80
+        }))
+        .expect_err("nothing survives the padding");
+        assert!(
+            error.message.contains("nothing to cut"),
+            "the refusal names the arithmetic: {error:?}"
+        );
     }
 
     /// The whole-registry download: the id-less spelling a cold machine's

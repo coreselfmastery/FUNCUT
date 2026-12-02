@@ -370,6 +370,26 @@ pub(super) fn apply(
             delta,
             ripple,
         } => {
+            // The file's own end, as a tail trim's ceiling: the last frame
+            // on the timeline is the last frame the file has (A4-7), so a
+            // trim past it is refused the way a neighbour refuses one -
+            // clamped, not silently frozen on the last frame. A file that
+            // reports no duration and a still's endless source are no
+            // facts to ceiling with; the mean rate is the arithmetic the
+            // whole model already uses under a curve.
+            let media_end = match edge {
+                TrimEdge::End => project.active().clip(&clip_id).and_then(|clip| {
+                    project
+                        .media_by_id(&clip.media_id)
+                        .filter(|media| media.kind != MediaKind::Image)
+                        .and_then(|media| media.duration)
+                        .map(|length| {
+                            clip.start
+                                + (length - clip.source_start).max(0.0) / clip.speed.max(MIN_SPEED)
+                        })
+                }),
+                TrimEdge::Start => None,
+            };
             let timeline = project.active_mut();
             let main = timeline.background_lane().map(str::to_owned);
             let Some(clip) = timeline.clip_mut(&clip_id) else {
@@ -396,6 +416,9 @@ pub(super) fn apply(
             // move, `behind` where "later" begins.
             let (applied, by, behind) = match edge {
                 TrimEdge::End => {
+                    // The media's own end ceilings the lane's too, whichever
+                    // is nearer.
+                    let ceiling = media_end.map_or(ceiling, |end| ceiling.min(end));
                     let duration = (clip.duration + delta)
                         .min(ceiling - clip.start)
                         .max(MIN_CLIP_DURATION);
@@ -1714,5 +1737,90 @@ mod motion_clip_tests {
             },
         );
         assert_eq!(refused, Err(CommandError::InvalidMotion));
+    }
+
+    /// A tail trim stops at the media's own end: the last frame on the
+    /// timeline is the last frame the file has, so trimming 30 s of
+    /// "media" off a 10 s file is clamped at the 10 s it holds rather than
+    /// accepted as a silent freeze-frame tail (A4-7). A still's source is
+    /// endless, so its tail stays free to hold as long as asked.
+    #[test]
+    fn a_tail_trim_stops_at_the_medias_own_end() {
+        let mut project = Project::new();
+        let mut mint = IdMint::default();
+        project.media.push(MediaItem {
+            id: "m1".into(),
+            name: "Ten seconds".into(),
+            duration: Some(10.0),
+            kind: MediaKind::Video,
+            ..Default::default()
+        });
+        let track = project.active().tracks[0].id.clone();
+        let mut clip = Clip::blank("c1", track, ClipKind::Video, "Ten seconds", 0.0, 5.0);
+        clip.media_id = "m1".into();
+        project.active_mut().clips.push(Arc::new(clip));
+
+        let outcome = apply(
+            &mut project,
+            &mut mint,
+            Command::TrimClip {
+                clip_id: "c1".into(),
+                edge: TrimEdge::End,
+                delta: 30.0,
+                ripple: false,
+            },
+        )
+        .expect("trims");
+        assert!(outcome.applied);
+        assert_eq!(
+            project.active().clip("c1").expect("there").duration,
+            10.0,
+            "the file's own end, not 35 s of frozen tail"
+        );
+
+        // The magnetic lane moves behind a trim, but the file's own end
+        // still ceilings the edge itself.
+        let outcome = apply(
+            &mut project,
+            &mut mint,
+            Command::TrimClip {
+                clip_id: "c1".into(),
+                edge: TrimEdge::End,
+                delta: -4.0,
+                ripple: true,
+            },
+        )
+        .expect("trims");
+        assert!(outcome.applied);
+        let duration = project.active().clip("c1").expect("there").duration;
+        assert!((duration - 6.0).abs() < 1e-9, "{duration}");
+
+        project.media.push(MediaItem {
+            id: "m2".into(),
+            name: "A picture".into(),
+            duration: Some(5.0),
+            kind: MediaKind::Image,
+            ..Default::default()
+        });
+        let track = project.active().tracks[1].id.clone();
+        let mut still = Clip::blank("c2", track, ClipKind::Image, "A picture", 0.0, 3.0);
+        still.media_id = "m2".into();
+        project.active_mut().clips.push(Arc::new(still));
+        apply(
+            &mut project,
+            &mut mint,
+            Command::TrimClip {
+                clip_id: "c2".into(),
+                edge: TrimEdge::End,
+                delta: 8.0,
+                ripple: false,
+            },
+        )
+        .expect("trims");
+        assert_eq!(
+            project.active().clip("c2").expect("there").duration,
+            11.0,
+            "a still holds as long as it is asked to"
+        );
     }
 }

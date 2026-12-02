@@ -5686,6 +5686,17 @@ impl Studio {
                     }
                 } else {
                     let wanted = self.snapped(start + duration + seconds, threshold, &id);
+                    // The file's own end ceilings the echo as it will the
+                    // command (A4-7): the last frame shown is the last
+                    // frame the file has. A still's source is endless, and
+                    // a file that reports no duration is no fact.
+                    let media_end = self
+                        .clip(&id)
+                        .and_then(|clip| self.project().media_by_id(&clip.media_id))
+                        .filter(|media| media.kind != model::MediaKind::Image)
+                        .and_then(|media| media.duration)
+                        .map(|length| start + (length as f32 - source_start) / speed.max(0.01));
+                    let ceiling = media_end.map_or(ceiling, |end| ceiling.min(end));
                     let at = wanted.min(ceiling).max(start + MIN_DURATION);
                     if let Some(clip) = self.echo_clip_mut(&id) {
                         clip.duration = f64::from(at - start);

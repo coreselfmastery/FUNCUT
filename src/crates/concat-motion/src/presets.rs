@@ -2609,16 +2609,12 @@ pub fn social_quote() -> Comp {
 </div>
 "#;
     let mut built = comp("funcut.social.quote", "Social quote card", 1920, 1080, 5.0);
+    // The card's own CSS is its whole entrance (rise fades opacity and
+    // lifts it); the opacity TRACK this node once carried beside it
+    // drove one property two ways - the E443 the bake refuses. One
+    // property, one driver: the animation stays, the track goes.
     let node = with_track(
         html_node("card", markup, &css, Length::Px(1920.0), Length::Px(1080.0)),
-        "opacity",
-        Track::new(vec![
-            Key::eased(0.0, Value::number(0.0), Curve::EASE_OUT),
-            Key::new(0.24, Value::number(1.0)),
-        ]),
-    );
-    let node = with_track(
-        node,
         "scale",
         Track::new(vec![
             Key::eased(0.0, Value::number(0.95), Curve::SPRING_POP),
@@ -2691,16 +2687,12 @@ pub fn social_stat() -> Comp {
 </div>
 "#;
     let mut built = comp("funcut.social.stat", "Social stat card", 1920, 1080, 4.5);
+    // The card's own CSS is its whole entrance (rise fades opacity and
+    // lifts it); the opacity TRACK this node once carried beside it
+    // drove one property two ways - the E443 the bake refuses. One
+    // property, one driver: the animation stays, the track goes.
     let node = with_track(
         html_node("card", markup, &css, Length::Px(1920.0), Length::Px(1080.0)),
-        "opacity",
-        Track::new(vec![
-            Key::eased(0.0, Value::number(0.0), Curve::EASE_OUT),
-            Key::new(0.24, Value::number(1.0)),
-        ]),
-    );
-    let node = with_track(
-        node,
         "scale",
         Track::new(vec![
             Key::eased(0.0, Value::number(0.94), Curve::SPRING_POP),
@@ -2771,14 +2763,14 @@ pub fn headline_flash() -> Comp {
         1080,
         4.5,
     );
-    let node = with_track(
-        html_node("band", markup, &css, Length::Px(1920.0), Length::Px(1080.0)),
-        "opacity",
-        Track::new(vec![
-            Key::eased(0.0, Value::number(0.0), Curve::EASE_OUT),
-            Key::new(0.2, Value::number(1.0)),
-        ]),
-    );
+    // The band's entrance rides its own CSS alone: `rise` already fades
+    // opacity 0 to 1 (and lifts the band 26px) over 0.55s. The opacity
+    // TRACK this node once carried beside it drove one property two
+    // ways - the E443 the bake refuses (keyframes and animation at
+    // once), which refused the whole card and stopped the motion stage
+    // placing any card after it (the v8 run's craft floor: zero cards).
+    // One property, one driver: the animation stays, the track goes.
+    let node = html_node("band", markup, &css, Length::Px(1920.0), Length::Px(1080.0));
     built.nodes.push(node);
     built.slots.push(Slot {
         node: "band".into(),

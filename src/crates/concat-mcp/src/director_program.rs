@@ -6586,6 +6586,22 @@ fn entrance_targets(log: &[Value], takes: &[TakePaths]) -> Vec<(String, f64, f64
                     .any(|key| key == &json!("scale") || key == &json!("offsetY"))
             })
         })
+        .filter(|clip| {
+            // The kinetic captions reel animates its own opacity: the
+            // comp's CSS fades every word in on its own clock, and an
+            // entrance key on top of it drives one property two ways -
+            // the E443 the bake refuses (keyframes and animation at
+            // once, at the reel's first clip). The reel's own word
+            // fades ARE its entrance; the keyframe fade the entrance
+            // would add is already playing. The media test is the one
+            // `captions_on_screen` holds, spent where it protects.
+            match clip["media"].as_str() {
+                Some(id) => !media
+                    .iter()
+                    .any(|(mid, path)| mid == id && path.contains("/motion/captions-")),
+                None => true,
+            }
+        })
         .filter_map(|clip| {
             let id = clip["id"].as_str()?.to_owned();
             let duration = clip["duration"].as_f64().unwrap_or(0.0);
@@ -23668,8 +23684,12 @@ mod tests {
             .expect("the take is read")
             .expect("the derive owed a call");
         assert_eq!(read.tool, "transcribe");
-        let _ = (words.next)(&log).expect("the first wait").expect("the derive owed a call");
-        let _ = (words.next)(&log).expect("the second wait").expect("the derive owed a call");
+        let _ = (words.next)(&log)
+            .expect("the first wait")
+            .expect("the derive owed a call");
+        let _ = (words.next)(&log)
+            .expect("the second wait")
+            .expect("the derive owed a call");
         // No score follows: two timed words cannot carry the verdict, so
         // the spine never asks for it - the lane ends here, honestly.
         assert_eq!(

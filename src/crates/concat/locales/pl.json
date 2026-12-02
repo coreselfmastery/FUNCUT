@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "Każda klatka jest klatką kluczową, plik kilka razy większy",
   "settings.proxyScrub": "Używaj plików zastępczych podczas przeciągania",
   "settings.proxyScrubHint": "Włączone, przeciąganie głowicy odtwarzania czyta także małe kopie, więc obraz podąża za wskaźnikiem; klatka oryginału wraca, gdy przeciąganie się zatrzyma.",
+  "settings.restartsBadge": "zadziała od następnego uruchomienia",
   "settings.rose": "Róża",
   "settings.runsLocally": "Działa lokalnie",
   "settings.scale": "Scale",

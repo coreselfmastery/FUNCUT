@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "Hər kadr açar kadrdır, fayl bir neçə dəfə böyükdür",
   "settings.proxyScrub": "Sürüşdürərkən proksilərdən istifadə et",
   "settings.proxyScrubHint": "Açıq olduqda oxu başını sürüşdürmək kiçik nüsxələri də oxuyur, şəkil göstəricini izləyir; sürüşmə dayananda əsl kadr qayıdır.",
+  "settings.restartsBadge": "növbəti başlanğıda tətbiq olunur",
   "settings.rose": "Qızılgül",
   "settings.runsLocally": "Lokal işləyir",
   "settings.scale": "Miqyas",

@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "Cada fotograma es un fotograma clave, varias veces el archivo",
   "settings.proxyScrub": "Usar proxys al fregar",
   "settings.proxyScrubHint": "Activado, arrastrar la cabeza de reproducción también lee las copias pequeñas, así la imagen sigue al puntero; el fotograma original vuelve al soltarlo.",
+  "settings.restartsBadge": "se aplica al reiniciar",
   "settings.rose": "Rosa",
   "settings.runsLocally": "Se ejecuta localmente",
   "settings.scale": "Scale",

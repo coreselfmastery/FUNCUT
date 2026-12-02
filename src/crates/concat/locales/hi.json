@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "हर फ़्रेम कीफ़्रेम है, फ़ाइल से कई गुना बड़ा",
   "settings.proxyScrub": "स्क्रब करते समय प्रॉक्सी उपयोग करें",
   "settings.proxyScrubHint": "चालू होने पर प्लेहेड खींचने पर छोटी कॉपियाँ भी पढ़ी जाती हैं, इसलिए तस्वीर कर्सर का पीछा करती है; खींचना रुकने पर असली फ़्रेम लौट आता है।",
+  "settings.restartsBadge": "अगली बार चालू होने पर लागू",
   "settings.rose": "गुलाब",
   "settings.runsLocally": "लोकल रूप से चलता है",
   "settings.scale": "Scale",

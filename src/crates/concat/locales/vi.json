@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "Mỗi khung đều là khung chính, tệp lớn gấp vài lần",
   "settings.proxyScrub": "Dùng bản proxy khi tua nhanh",
   "settings.proxyScrubHint": "Khi bật, kéo đầu phát cũng đọc các bản sao nhỏ nên hình ảnh bám theo con trỏ; khung gốc quay lại khi ngừng kéo.",
+  "settings.restartsBadge": "có hiệu lực ở lần khởi động sau",
   "settings.rose": "Hồng phấn",
   "settings.runsLocally": "Chạy cục bộ",
   "settings.scale": "Scale",

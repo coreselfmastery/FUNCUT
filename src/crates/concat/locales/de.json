@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "Jedes Bild ein Keyframe, ein Mehrfaches an Dateigröße",
   "settings.proxyScrub": "Beim Scrubben Vertretungen verwenden",
   "settings.proxyScrubHint": "Ein liest das Ziehen des Abspielkopfs die kleinen Kopien mit, sodass das Bild dem Zeiger folgt; nach dem Loslassen kehrt der Rahmen des Originals zurück.",
+  "settings.restartsBadge": "gilt ab dem nächsten Start",
   "settings.rose": "Rosé",
   "settings.runsLocally": "Läuft lokal",
   "settings.scale": "Scale",

@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "Elk frame een keyframe, meerdere keren de bestandsgrootte",
   "settings.proxyScrub": "Proxy's gebruiken tijdens het schrobben",
   "settings.proxyScrubHint": "Aan leest het slepen van de speelkop ook de kleine kopieën, zodat het beeld de aanwijzer volgt; het frame van het origineel komt terug wanneer het slepen stopt.",
+  "settings.restartsBadge": "geldigt bij de volgende start",
   "settings.rose": "Roos",
   "settings.runsLocally": "Draait lokaal",
   "settings.scale": "Scale",

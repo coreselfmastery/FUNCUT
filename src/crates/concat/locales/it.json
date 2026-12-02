@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "Ogni fotogramma è un keyframe, svarcate volte il file",
   "settings.proxyScrub": "Usa i proxy durante lo scrubbing",
   "settings.proxyScrubHint": "Attivo, trascinare la testina di riproduzione legge anche le copie piccole, così l'immagine segue il puntatore; il fotogramma dell'originale torna quando il trascinamento si ferma.",
+  "settings.restartsBadge": "vale dal prossimo avvio",
   "settings.rose": "Rosa",
   "settings.runsLocally": "Funziona in locale",
   "settings.scale": "Scale",

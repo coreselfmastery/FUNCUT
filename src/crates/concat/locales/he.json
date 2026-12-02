@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "כל פריים הוא פריים מפתח, כמה פעמים מגודל הקובץ",
   "settings.proxyScrub": "להשתמש בפרוקסי בזמן גרירה",
   "settings.proxyScrubHint": "במצב פעיל, גרירת ראש הנגן קוראת גם את העותקים הקטנים, כך שהתמונה עוקבת אחר הסמן; הפריים המקורי חוזר כשהגרירה נעצרת.",
+  "settings.restartsBadge": "ייכנס לתוקף בהפעלה הבאה",
   "settings.rose": "ורד",
   "settings.runsLocally": "רץ מקומית",
   "settings.scale": "Scale",

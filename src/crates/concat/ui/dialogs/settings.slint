@@ -92,6 +92,9 @@ export struct SettingsData {
     gpu: bool,
     /// there is a software rasteriser to draw on instead: Windows, Linux
     gpu-switchable: bool,
+    /// the GPU switch differs from how this window is drawing, so what it
+    /// says is read on the next launch: the badge on the row
+    gpu-restarts: bool,
     /// the magnetic timeline: deleting and trimming close the gap
     magnetic: bool,
     /// where model downloads look first: automatic, Concat's mirror,
@@ -1062,6 +1065,10 @@ export component SettingsDialog inherits Modal {
                 if root.data.gpu-switchable: DialogSection {
                     title: I18n.t("settings.gpu");
                     hint: I18n.t("settings.gpuHint");
+                    // Read when Concat starts, not the moment the switch
+                    // moves - the badge says so for as long as the two
+                    // disagree, which is until the next launch.
+                    badge: root.data.gpu-restarts ? I18n.t("settings.restartsBadge") : "";
                     switchable: true;
                     on: root.data.gpu;
                     open: false;

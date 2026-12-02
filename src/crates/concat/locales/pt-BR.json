@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "Cada quadro é um keyframe, várias vezes o tamanho do arquivo",
   "settings.proxyScrub": "Usar proxies ao esfregar",
   "settings.proxyScrubHint": "Ligado, arrastar o cursor de reprodução também lê as cópias menores, então a imagem segue o ponteiro; o quadro do original volta quando o arrasto para.",
+  "settings.restartsBadge": "vale no próximo início",
   "settings.rose": "Rosa",
   "settings.runsLocally": "Executa localmente",
   "settings.scale": "Escala",

@@ -503,6 +503,10 @@ export component DialogSection inherits VerticalLayout {
     in property <[string]> choice-details;
     in property <int> choice;
     callback chose(index: int);
+    /// A small pill beside the title, for a fact the row is true only
+    /// with: "restarts on next launch" beside the GPU switch. Empty
+    /// hides it, the way an empty `hint` hides its mark.
+    in property <string> badge;
 
     if !root.first && root.ruled: Rectangle {
         height: 1px;
@@ -571,6 +575,27 @@ export component DialogSection inherits VerticalLayout {
                 Tip {
                     text: root.hint;
                     active: mark.has-hover;
+                }
+            }
+
+            // The same quiet pill a model row's "In use" is, in the
+            // muted voice: a fact the switch carries, not a state of
+            // its own.
+            if root.badge != "": Rectangle {
+                width: pill.width + 12px;
+                height: 15px;
+                border-radius: 7.5px;
+                border-width: 1px;
+                border-color: Theme.line;
+                background: Theme.field;
+
+                pill := Text {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    text: root.badge;
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-xs;
+                    font-weight: Theme.weight-display;
                 }
             }
 

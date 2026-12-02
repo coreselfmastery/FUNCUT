@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "每一影格都是關鍵影格，檔案體積大數倍",
   "settings.proxyScrub": "拖動播放頭時使用代理",
   "settings.proxyScrubHint": "開啟後，拖動播放頭時也會讀取較小的代理副本，畫面緊跟游標；拖動停止後恢復顯示原始影格。",
+  "settings.restartsBadge": "重新啟動後生效",
   "settings.rose": "玫瑰",
   "settings.runsLocally": "在本機執行",
   "settings.scale": "Scale",

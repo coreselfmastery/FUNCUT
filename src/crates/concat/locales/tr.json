@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "Her kare bir anahtar kare, dosya birkaç kat büyük",
   "settings.proxyScrub": "Sarıp gezerken vekil dosyaları kullan",
   "settings.proxyScrubHint": "Açıkken oynatma kafasını sürüklemek küçük kopyaları da okur, görüntü işaretçiyi izler; sürükleme durunca özgün kare geri döner.",
+  "settings.restartsBadge": "sonraki açılışta geçerli",
   "settings.rose": "Gül",
   "settings.runsLocally": "Yerel çalışır",
   "settings.scale": "Scale",

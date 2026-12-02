@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "Setiap bingkai adalah bingkai kunci, beberapa kali ukuran berkas",
   "settings.proxyScrub": "Gunakan proksi saat menggosok",
   "settings.proxyScrubHint": "Saat aktif, menyeret kepala pemutaran juga membaca salinan kecil, sehingga gambar mengikuti penunjuk; bingkai asli kembali saat seretan berhenti.",
+  "settings.restartsBadge": "berlaku saat dijalankan ulang",
   "settings.rose": "Mawar",
   "settings.runsLocally": "Berjalan secara lokal",
   "settings.scale": "Skala",

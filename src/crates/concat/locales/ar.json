@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "كل إطار إطارًا مفتاحيًا، والحجم أضعاف الملف",
   "settings.proxyScrub": "استخدام النسخ المصغّرة أثناء التمرير",
   "settings.proxyScrubHint": "عند التشغيل، يقرأ سحب رأس التشغيل النسخ المصغّرة أيضاً، فيتبع الصورة المؤشر؛ ويعود الإطار الأصلي عند توقف السحب.",
+  "settings.restartsBadge": "يُطبَّق عند التشغيل التالي",
   "settings.rose": "وردي",
   "settings.runsLocally": "يعمل محليًا",
   "settings.scale": "Scale",

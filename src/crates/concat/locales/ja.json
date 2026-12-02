@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "全フレームがキーフレームで、ファイルサイズは数倍になります",
   "settings.proxyScrub": "スクラブ中にプロキシを使用",
   "settings.proxyScrubHint": "オンにすると、再生ヘッドのドラッグ中も小さなコピーを読み込むため、画像がポインターに追従します。ドラッグを止めると元のフレームに戻ります。",
+  "settings.restartsBadge": "次回起動時に適用",
   "settings.rose": "ローズ",
   "settings.runsLocally": "ローカルで動作",
   "settings.scale": "Scale",

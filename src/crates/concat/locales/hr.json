@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "Svaki kadar je ključni kadar, nekoliko puta veće datoteke",
   "settings.proxyScrub": "Koristi zamjenske kopije tijekom listanja",
   "settings.proxyScrubHint": "Uključeno, povlačenje glave za reprodukciju čita i zamjenske kopije pa slika prati pokazivač; izvorni kadar se vraća kad se povlačenje zaustavi.",
+  "settings.restartsBadge": "vrijedi od sljedećeg pokretanja",
   "settings.rose": "Ruža",
   "settings.runsLocally": "Radi lokalno",
   "settings.scale": "Scale",

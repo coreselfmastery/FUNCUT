@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "모든 프레임이 키프레임이며 파일 크기는 몇 배 커짐",
   "settings.proxyScrub": "스크럽 중 프록시 사용",
   "settings.proxyScrubHint": "켜면 재생 헤드를 끌 때 작은 사본도 함께 읽어 화면이 포인터를 따라가고, 끌기를 멈추면 원본 프레임으로 돌아갑니다.",
+  "settings.restartsBadge": "다음 실행부터 적용",
   "settings.rose": "로즈",
   "settings.runsLocally": "로컬에서 실행",
   "settings.scale": "Scale",

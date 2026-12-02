@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "每一帧都是关键帧，文件体积大数倍",
   "settings.proxyScrub": "拖动播放头时使用代理",
   "settings.proxyScrubHint": "开启后，拖动播放头时也会读取较小的代理副本，画面紧跟指针；拖动停止后恢复显示原始帧。",
+  "settings.restartsBadge": "重启后生效",
   "settings.rose": "玫瑰",
   "settings.runsLocally": "在本地运行",
   "settings.scale": "缩放",

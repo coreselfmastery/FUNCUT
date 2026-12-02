@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "ہر فریم کی فریم ہے، فائل کئی گنا بڑی",
   "settings.proxyScrub": "اسکرب کے دوران پراکسی استعمال کریں",
   "settings.proxyScrubHint": "آن ہونے پر پلے ہیڈ گھسیٹنے سے چھوٹی کاپیاں بھی پڑھی جاتی ہیں، تصویر کرسر کے پیچھے چلتی ہے؛ گھسیٹنا رکنے پر اصل فریم واپس آتا ہے۔",
+  "settings.restartsBadge": "اگلی بار چلنے پر لاگو ہوگا",
   "settings.rose": "گلاب",
   "settings.runsLocally": "مقامی طور پر چلتا ہے",
   "settings.scale": "اسکیل",

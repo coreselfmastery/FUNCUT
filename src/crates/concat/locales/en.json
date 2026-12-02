@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "Every frame a keyframe, several times the file",
   "settings.proxyScrub": "Use proxies while scrubbing",
   "settings.proxyScrubHint": "On, dragging the playhead reads the smaller copies too, so the picture follows the pointer; the original's frame returns when the drag stops.",
+  "settings.restartsBadge": "applies on next launch",
   "settings.rose": "Rose",
   "settings.runsLocally": "Runs locally",
   "settings.scale": "Scale",

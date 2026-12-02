@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "هر فریم یک فریم کلیدی است، چند برابر حجم فایل",
   "settings.proxyScrub": "استفاده از پروکسی هنگام جاروب کردن",
   "settings.proxyScrubHint": "روشن، کشیدن سرپخوان نسخه‌های کوچک‌تر را هم می‌خواند و تصویر نشانگر را دنبال می‌کند؛ با ایست کشیدن، فریم اصلی برمی‌گردد.",
+  "settings.restartsBadge": "در اجرای بعدی اعمال می‌شود",
   "settings.rose": "گلی",
   "settings.runsLocally": "به‌صورت محلی اجرا می‌شود",
   "settings.scale": "Scale",

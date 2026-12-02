@@ -1570,6 +1570,13 @@ impl SettingsPane {
             proxy_codec: studio.prefs.proxy_codec().index() as i32,
             gpu: !studio.prefs.draws_in_software(),
             gpu_switchable: cfg!(any(windows, target_os = "linux")),
+            // The switch has moved from how this window is drawing - the
+            // environment variable the start set, against the preference it
+            // reads - so what it says is read on the next launch, and the
+            // badge on the row says so.
+            gpu_restarts: studio.prefs.draws_in_software()
+                != (std::env::var_os("CONCAT_GPU").as_deref()
+                    == Some(std::ffi::OsStr::new("software"))),
             magnetic: studio.prefs.magnetic(),
             download_source: self.download_source as i32,
             download_base: self.download_base.as_str().into(),

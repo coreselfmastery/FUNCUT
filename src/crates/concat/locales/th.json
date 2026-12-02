@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "ทุกเฟรมเป็นคีย์เฟรม ไฟล์ใหญ่ขึ้นหลายเท่า",
   "settings.proxyScrub": "ใช้พรอกซีขณะสกรับ",
   "settings.proxyScrubHint": "เมื่อเปิด การลากหัวเล่นจะอ่านสำเนาย่อด้วย ภาพจึงตามเคอร์เซอร์ และเฟรมต้นฉบับจะกลับมาเมื่อหยุดลาก",
+  "settings.restartsBadge": "มีผลเมื่อเปิดครั้งหน้า",
   "settings.rose": "กุหลาบ",
   "settings.runsLocally": "ทำงานในเครื่อง",
   "settings.scale": "Scale",

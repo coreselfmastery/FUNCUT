@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "প্রতিটি ফ্রেম কীফ্রেম, ফাইলের কয়েকগুণ বড়",
   "settings.proxyScrub": "স্ক্রাব করার সময় প্রক্সি ব্যবহার করুন",
   "settings.proxyScrubHint": "চালু থাকলে প্লেহেড ড্রাগ করলে ছোট কপিগুলোও পড়ে, তাই ছবি কার্সরকে অনুসরণ করে; ড্রাগ থামলে আসল ফ্রেম ফিরে আসে।",
+  "settings.restartsBadge": "পরের চালু হলে কার্যকর হবে",
   "settings.rose": "রোজ",
   "settings.runsLocally": "স্থানীয়ভাবে চলে",
   "settings.scale": "Scale",

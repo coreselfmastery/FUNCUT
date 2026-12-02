@@ -765,6 +765,7 @@
   "settings.proxyCodecMjpegDetail": "Chaque image est une image clé, plusieurs fois la taille du fichier",
   "settings.proxyScrub": "Utiliser les proxys pendant le frottement",
   "settings.proxyScrubHint": "Activé, le déplacement de la tête de lecture lit aussi les petites copies, l'image suit donc le pointeur ; l'image d'origine revient quand le déplacement s'arrête.",
+  "settings.restartsBadge": "appliqué au prochain démarrage",
   "settings.rose": "Rose",
   "settings.runsLocally": "S'exécute localement",
   "settings.scale": "Scale",

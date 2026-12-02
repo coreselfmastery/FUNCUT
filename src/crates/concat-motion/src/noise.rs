@@ -41,8 +41,11 @@ pub struct Noise {
 }
 
 /// SplitMix64: the fastest way to turn a seed into a well-spread stream of
-/// u64s, which is what a Fisher-Yates shuffle wants.
-fn splitmix(state: &mut u64) -> u64 {
+/// u64s, which is what a Fisher-Yates shuffle wants. The house shuffle's
+/// engine - the noise field's permutation table walks it here, and the
+/// typography order's shuffle-in walks the same one, so one seed is the
+/// same shuffle everywhere it is spent.
+pub(crate) fn splitmix(state: &mut u64) -> u64 {
     *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
     let mut z = *state;
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);

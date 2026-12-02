@@ -3350,6 +3350,168 @@ mod tests {
         drop(later);
     }
 
+    // ── the A/V link: a video and its detached sound, one cut in two places
+    // (Phase 6; audit Deep Dive 4, sketch 5) ──
+
+    #[test]
+    fn a_linked_pair_trims_as_one_until_it_is_unlinked() {
+        let (mut editor, _media_id, video_id) = fixture();
+        let sound_id = editor
+            .apply(Command::DetachAudio {
+                clip_id: video_id.clone(),
+            })
+            .expect("detaches")
+            .created_id
+            .expect("the sound's id");
+        // The detach is a clean separation (#265): the link is the joining
+        // the person cutting asks for afterwards, not a side effect.
+        let timeline = editor.project().active();
+        assert!(
+            timeline.clip(&sound_id).expect("there").link.is_none(),
+            "the detach links nothing"
+        );
+        drop(timeline);
+        // Fewer than two clips is not a pair.
+        assert!(
+            !editor
+                .apply(Command::LinkClips {
+                    clip_ids: vec![video_id.clone()],
+                })
+                .expect("tolerated")
+                .applied
+        );
+        let link = editor
+            .apply(Command::LinkClips {
+                clip_ids: vec![video_id.clone(), sound_id.clone()],
+            })
+            .expect("links")
+            .created_id
+            .expect("the link's id");
+        let timeline = editor.project().active();
+        assert_eq!(
+            timeline.clip(&video_id).expect("there").link.as_deref(),
+            Some(link.as_str())
+        );
+        assert_eq!(
+            timeline.clip(&sound_id).expect("there").link.as_deref(),
+            Some(link.as_str())
+        );
+        drop(timeline);
+        // A trim of one side reaches the pair, by the same edge and the
+        // same amount on each side's own lane - and it is one edit: one
+        // undo step puts both back.
+        editor
+            .apply(trim(&video_id, TrimEdge::End, -3.0, false))
+            .expect("trims");
+        let timeline = editor.project().active();
+        assert_eq!(
+            timeline.clip(&video_id).expect("there").duration,
+            7.0,
+            "the video"
+        );
+        assert_eq!(
+            timeline.clip(&sound_id).expect("there").duration,
+            7.0,
+            "and its linked sound"
+        );
+        drop(timeline);
+        editor.undo();
+        let timeline = editor.project().active();
+        assert_eq!(
+            timeline.clip(&sound_id).expect("there").duration,
+            10.0,
+            "one step, both back"
+        );
+        drop(timeline);
+        // Unlinked, the same trim touches only the one - and the sound,
+        // left as a pair of one, is no longer linked at all.
+        editor
+            .apply(Command::UnlinkClips {
+                clip_ids: vec![video_id.clone()],
+            })
+            .expect("unlinks");
+        let timeline = editor.project().active();
+        assert!(timeline.clip(&video_id).expect("there").link.is_none());
+        assert!(
+            timeline.clip(&sound_id).expect("there").link.is_none(),
+            "a link left holding one clip is no link"
+        );
+        drop(timeline);
+        editor
+            .apply(trim(&video_id, TrimEdge::End, -3.0, false))
+            .expect("trims");
+        let timeline = editor.project().active();
+        assert_eq!(timeline.clip(&video_id).expect("there").duration, 7.0);
+        assert_eq!(
+            timeline.clip(&sound_id).expect("there").duration,
+            10.0,
+            "on its own now"
+        );
+    }
+
+    #[test]
+    fn relinking_takes_the_clip_from_its_old_pair_and_the_link_is_saved() {
+        let (mut editor, media_id, a) = fixture();
+        let tracks = editor.project().active().tracks.clone();
+        let b = lane(&mut editor, &media_id, &tracks[1].id, &[0.0])[0].clone();
+        let c = lane(&mut editor, &media_id, &tracks[2].id, &[0.0])[0].clone();
+        editor
+            .apply(Command::LinkClips {
+                clip_ids: vec![a.clone(), b.clone()],
+            })
+            .expect("links");
+        editor
+            .apply(Command::LinkClips {
+                clip_ids: vec![a.clone(), c.clone()],
+            })
+            .expect("links again");
+        let timeline = editor.project().active();
+        assert_eq!(
+            timeline.clip(&b).expect("there").link,
+            None,
+            "the old pair, left below two, is no pair"
+        );
+        let link = timeline
+            .clip(&a)
+            .expect("there")
+            .link
+            .clone()
+            .expect("linked");
+        assert_eq!(
+            timeline.clip(&c).expect("there").link.as_deref(),
+            Some(link.as_str())
+        );
+        drop(timeline);
+        // A head trim reaches the pair: same edge, same delta, the source
+        // it consumes with it.
+        editor
+            .apply(trim(&a, TrimEdge::Start, 2.0, false))
+            .expect("trims");
+        let timeline = editor.project().active();
+        for id in [&a, &c] {
+            let clip = timeline.clip(id).expect("there");
+            assert_eq!(
+                (clip.start, clip.duration, clip.source_start),
+                (2.0, 8.0, 2.0),
+                "{}",
+                id
+            );
+        }
+        drop(timeline);
+        // The link travels with the document, and nothing writes it where
+        // there is none.
+        let document = editor.to_document(&settings()).expect("serialises");
+        let restored = Editor::from_document(&document).expect("loads");
+        assert_eq!(
+            restored.project().active().clips,
+            editor.project().active().clips
+        );
+        assert!(
+            document["timelines"][0]["clips"][1].get("link").is_none(),
+            "the unlinked clip writes no link"
+        );
+    }
+
     #[test]
     fn a_gesture_is_one_undo_step() {
         let (mut editor, _, clip_id) = fixture();
@@ -7053,6 +7215,43 @@ mod tests {
             "both back at once"
         );
         assert!(close(span(&editor, &above[0]), (2.0, 10.0, 0.0)));
+    }
+
+    /// A linked A/V pair is one cut in two places: the trim of the first
+    /// reaches the second through the link, and a selection naming both is
+    /// not trimmed twice.
+    #[test]
+    fn a_delete_across_a_linked_pair_trims_the_pair_once() {
+        let (mut editor, _media_id, video_id) = fixture();
+        let sound_id = editor
+            .apply(Command::DetachAudio {
+                clip_id: video_id.clone(),
+            })
+            .expect("detaches")
+            .created_id
+            .expect("the sound");
+        editor
+            .apply(Command::LinkClips {
+                clip_ids: vec![video_id.clone(), sound_id.clone()],
+            })
+            .expect("links");
+        let command = cut(
+            &editor,
+            &[video_id.clone(), sound_id.clone()],
+            4.0,
+            PlayheadSide::Left,
+            false,
+        );
+        assert!(
+            matches!(&command, Command::TrimClip { clip_id, .. } if clip_id == &video_id),
+            "one trim, reaching through the link"
+        );
+        editor.apply(command).expect("cuts");
+        assert!(close(span(&editor, &video_id), (4.0, 6.0, 4.0)));
+        assert!(
+            close(span(&editor, &sound_id), (4.0, 6.0, 4.0)),
+            "the pair, trimmed once"
+        );
     }
 
     /// A playhead outside the clip, or on its very edge, has nothing to

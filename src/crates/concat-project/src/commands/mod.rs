@@ -22,6 +22,7 @@ use crate::model::{
 mod audio;
 mod clips;
 pub use clips::{PlayheadSide, consolidation_clips, delete_to_playhead, why_not_merge};
+mod companions;
 mod media;
 mod properties;
 mod timelines;
@@ -884,6 +885,27 @@ pub enum Command {
         /// The video clip - or its detached sound.
         clip_id: String,
     },
+    /// Links clips so they travel as one: a video and the sound detached
+    /// out of it, back together after [#265] made the detach a clean
+    /// separation. A linked pair moves as one ([`Command::MoveClips`], by
+    /// the window's selection) and trims as one - a trim of one side trims
+    /// the pair, on each side's own lane, until [`Command::UnlinkClips`]
+    /// takes them apart. Fewer than two clips that exist is a no-op.
+    /// Mints an "l" id the pair shares. J/L-cut vocabulary (Phase 6; audit
+    /// Deep Dive 4, sketch 5).
+    ///
+    /// [#265]: https://github.com/jub0t/Concat/pull/265
+    LinkClips {
+        /// The clips to link. Unknown ids are skipped.
+        clip_ids: Vec<String>,
+    },
+    /// Takes the link off clips. Unlinking some of a pair leaves the rest
+    /// linked while any two remain; a link left holding one clip is no
+    /// link, and is cleared too. Unknown ids are a no-op.
+    UnlinkClips {
+        /// The clips to unlink.
+        clip_ids: Vec<String>,
+    },
     /// Adds a lane, minting a "t" id: on top of the stack, or with
     /// `bottom` under every other lane. Absent is the top, which is what
     /// the command did before it could do anything else.
@@ -1483,6 +1505,9 @@ pub fn apply(
         | Command::FrameClip { .. }) => properties::apply(project, mint, command),
         command @ (Command::DetachAudio { .. } | Command::ReattachAudio { .. }) => {
             audio::apply(project, mint, command)
+        }
+        command @ (Command::LinkClips { .. } | Command::UnlinkClips { .. }) => {
+            companions::apply(project, mint, command)
         }
         command @ (Command::AddTrack { .. }
         | Command::RemoveTrack { .. }

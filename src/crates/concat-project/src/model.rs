@@ -2041,6 +2041,15 @@ pub struct Clip {
     /// On a detached audio clip: the video clip the sound came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detached_from: Option<String>,
+    /// The pair this clip travels with, as one of two clips sharing a minted
+    /// id: a video and the sound detached out of it, linked back together
+    /// so a drag moves both and a trim of one trims the pair - J/L-cut
+    /// vocabulary - until [`Command::UnlinkClips`] takes them apart. The
+    /// detach itself leaves them separate (#265); the link is the joining
+    /// the person cutting asks for afterwards (Phase 6; audit Deep Dive 4,
+    /// sketch 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
     /// The transition on the cut into this clip, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "wire::maybe")]
@@ -2210,6 +2219,7 @@ impl Clip {
             audio_stream: None,
             muted: None,
             detached_from: None,
+            link: None,
             transition_in: None,
             enhanced: None,
             text: None,

@@ -375,113 +375,28 @@ pub(super) fn apply(
             ripple,
         } => {
             let timeline = project.active_mut();
-            let main = timeline.background_lane().map(str::to_owned);
-            let Some(clip) = timeline.clip_mut(&clip_id) else {
-                return Ok(Outcome::default());
-            };
-            let track_id = clip.track_id.clone();
-            let anchor = clip.start;
-            let old_end = clip.start + clip.duration;
-            // A plain trim stops at the neighbours; a magnetic one moves
-            // them instead, so it has the lane's whole length.
-            let (floor, ceiling) = if ripple {
-                (0.0, f64::INFINITY)
-            } else {
-                let (before, after) = timeline
-                    .room_around(&clip_id)
-                    .unwrap_or((0.0, f64::INFINITY));
-                (before, after)
-            };
-            let Some(clip) = timeline.clip_mut(&clip_id) else {
-                return Ok(Outcome::default());
-            };
-            // What the trim did, and what the lane behind it does about
-            // it when it is magnetic: `by` is how far the later clips
-            // move, `behind` where "later" begins.
-            let (applied, by, behind) = match edge {
-                TrimEdge::End => {
-                    let duration = (clip.duration + delta)
-                        .min(ceiling - clip.start)
-                        .max(MIN_CLIP_DURATION);
-                    let old = clip.duration;
-                    let applied = assign(&mut clip.duration, duration);
-                    if applied {
-                        clip.rewindow_keys(old, 0.0, duration);
-                        crate::speed::rewindow_clip(clip, old, 0.0, duration);
-                    }
-                    (applied, duration - old, old_end - JOIN_EPSILON)
-                }
-                TrimEdge::Start => {
-                    // Dragging the head moves the in-point too, so the pixels
-                    // under the remaining part of the clip do not slide. The
-                    // head cannot reach before the source begins.
-                    // Under a curve the head extends at the speed it starts at.
-                    let lead = clip
-                        .speed_curve
-                        .as_deref()
-                        .and_then(crate::speed::curve_of)
-                        .map_or(clip.speed, |curve| curve.speed_at(0.0));
-                    let shift = delta
-                        .min(clip.duration - MIN_CLIP_DURATION)
-                        .max(-clip.source_start / lead);
-                    // A magnetic head trim never moves the clip, so the
-                    // timeline's own start is no limit to it; a plain one
-                    // stops at zero.
-                    let start = if ripple {
-                        clip.start + shift
-                    } else {
-                        (clip.start + shift).max(floor)
-                    };
-                    let moved = start - clip.start;
-                    let duration = clip.duration - moved;
-                    let old = clip.duration;
-                    // The source the head took with it: a constant rate's
-                    // share, or under a curve the curve's own. Worked on a
-                    // copy, so a trim that changes nothing changes nothing.
-                    let mut retimed = Clip::clone(clip);
-                    let consumed = crate::speed::rewindow_clip(&mut retimed, old, moved, old)
-                        .unwrap_or(moved * clip.speed);
-                    let source_start = (clip.source_start + consumed).max(0.0);
-                    // Bitwise so no assignment is short-circuited away.
-                    let applied = assign(&mut clip.start, start)
-                        | assign(&mut clip.duration, duration)
-                        | assign(&mut clip.source_start, source_start);
-                    if applied {
-                        clip.rewindow_keys(old, moved, old);
-                        clip.speed = retimed.speed;
-                        clip.speed_curve = retimed.speed_curve;
-                    }
-                    if ripple {
-                        // The in-point moved; the clip stays put, and the
-                        // lane behind it closes by what came off the head.
-                        clip.start = anchor;
-                    }
-                    (applied, -moved, anchor + JOIN_EPSILON)
-                }
-            };
-            if ripple && applied && by != 0.0 {
-                for other in timeline.clips_where(|other| {
-                    other.id != clip_id && other.track_id == track_id && other.start >= behind
-                }) {
-                    other.start = (other.start + by).max(0.0);
-                }
-                // In the lane's old time the edit is at the tail's old end
-                // or the clip's start, whichever edge moved: what came off
-                // went from there, what was restored went in there.
-                let at = match edge {
-                    TrimEdge::End => old_end,
-                    TrimEdge::Start => anchor,
-                };
-                let ripple = if by < 0.0 {
-                    let from = match edge {
-                        TrimEdge::End => old_end + by,
-                        TrimEdge::Start => anchor,
-                    };
-                    Ripple::Removed(vec![(from, from - by)])
-                } else {
-                    Ripple::Inserted { at, length: by }
-                };
-                follow_main(timeline, main.as_deref(), &track_id, ripple);
+            // The other side of the A/V link, when the clip is one of a
+            // linked pair (Phase 6; audit Deep Dive 4, sketch 5): the trim
+            // reaches it too, by the same edge and the same amount, as a
+            // plain trim on its own lane - the pair is one cut in two
+            // places until it is unlinked.
+            let pair: Vec<String> = timeline
+                .clip(&clip_id)
+                .and_then(|clip| clip.link.clone())
+                .map(|link| {
+                    timeline
+                        .clips
+                        .iter()
+                        .filter(|other| {
+                            other.link.as_deref() == Some(link.as_str()) && other.id != clip_id
+                        })
+                        .map(|other| other.id.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut applied = trim_one(timeline, &clip_id, edge, delta, ripple);
+            for other in pair {
+                applied |= trim_one(timeline, &other, edge, delta, false);
             }
             Ok(Outcome {
                 created_id: None,
@@ -1033,6 +948,128 @@ pub(super) fn apply(
     }
 }
 
+/// One clip, one edge, one trim - the body of [`Command::TrimClip`], which
+/// calls it for the clip it names and again, as a plain trim on its own
+/// lane, for each other clip its A/V link pairs it with (Phase 6; audit
+/// Deep Dive 4, sketch 5). Returns whether anything changed.
+fn trim_one(
+    timeline: &mut Timeline,
+    clip_id: &str,
+    edge: TrimEdge,
+    delta: f64,
+    ripple: bool,
+) -> bool {
+    let main = timeline.background_lane().map(str::to_owned);
+    let Some(clip) = timeline.clip_mut(clip_id) else {
+        return false;
+    };
+    let track_id = clip.track_id.clone();
+    let anchor = clip.start;
+    let old_end = clip.start + clip.duration;
+    // A plain trim stops at the neighbours; a magnetic one moves
+    // them instead, so it has the lane's whole length.
+    let (floor, ceiling) = if ripple {
+        (0.0, f64::INFINITY)
+    } else {
+        let (before, after) = timeline
+            .room_around(clip_id)
+            .unwrap_or((0.0, f64::INFINITY));
+        (before, after)
+    };
+    let Some(clip) = timeline.clip_mut(clip_id) else {
+        return false;
+    };
+    // What the trim did, and what the lane behind it does about
+    // it when it is magnetic: `by` is how far the later clips
+    // move, `behind` where "later" begins.
+    let (applied, by, behind) = match edge {
+        TrimEdge::End => {
+            let duration = (clip.duration + delta)
+                .min(ceiling - clip.start)
+                .max(MIN_CLIP_DURATION);
+            let old = clip.duration;
+            let applied = assign(&mut clip.duration, duration);
+            if applied {
+                clip.rewindow_keys(old, 0.0, duration);
+                crate::speed::rewindow_clip(clip, old, 0.0, duration);
+            }
+            (applied, duration - old, old_end - JOIN_EPSILON)
+        }
+        TrimEdge::Start => {
+            // Dragging the head moves the in-point too, so the pixels
+            // under the remaining part of the clip do not slide. The
+            // head cannot reach before the source begins.
+            // Under a curve the head extends at the speed it starts at.
+            let lead = clip
+                .speed_curve
+                .as_deref()
+                .and_then(crate::speed::curve_of)
+                .map_or(clip.speed, |curve| curve.speed_at(0.0));
+            let shift = delta
+                .min(clip.duration - MIN_CLIP_DURATION)
+                .max(-clip.source_start / lead);
+            // A magnetic head trim never moves the clip, so the
+            // timeline's own start is no limit to it; a plain one
+            // stops at zero.
+            let start = if ripple {
+                clip.start + shift
+            } else {
+                (clip.start + shift).max(floor)
+            };
+            let moved = start - clip.start;
+            let duration = clip.duration - moved;
+            let old = clip.duration;
+            // The source the head took with it: a constant rate's
+            // share, or under a curve the curve's own. Worked on a
+            // copy, so a trim that changes nothing changes nothing.
+            let mut retimed = Clip::clone(clip);
+            let consumed = crate::speed::rewindow_clip(&mut retimed, old, moved, old)
+                .unwrap_or(moved * clip.speed);
+            let source_start = (clip.source_start + consumed).max(0.0);
+            // Bitwise so no assignment is short-circuited away.
+            let applied = assign(&mut clip.start, start)
+                | assign(&mut clip.duration, duration)
+                | assign(&mut clip.source_start, source_start);
+            if applied {
+                clip.rewindow_keys(old, moved, old);
+                clip.speed = retimed.speed;
+                clip.speed_curve = retimed.speed_curve;
+            }
+            if ripple {
+                // The in-point moved; the clip stays put, and the
+                // lane behind it closes by what came off the head.
+                clip.start = anchor;
+            }
+            (applied, -moved, anchor + JOIN_EPSILON)
+        }
+    };
+    if ripple && applied && by != 0.0 {
+        for other in timeline.clips_where(|other| {
+            other.id != clip_id && other.track_id == track_id && other.start >= behind
+        }) {
+            other.start = (other.start + by).max(0.0);
+        }
+        // In the lane's old time the edit is at the tail's old end
+        // or the clip's start, whichever edge moved: what came off
+        // went from there, what was restored went in there.
+        let at = match edge {
+            TrimEdge::End => old_end,
+            TrimEdge::Start => anchor,
+        };
+        let ripple = if by < 0.0 {
+            let from = match edge {
+                TrimEdge::End => old_end + by,
+                TrimEdge::Start => anchor,
+            };
+            Ripple::Removed(vec![(from, from - by)])
+        } else {
+            Ripple::Inserted { at, length: by }
+        };
+        follow_main(timeline, main.as_deref(), &track_id, ripple);
+    }
+    applied
+}
+
 /// How far apart two clips may sit and still count as touching, in seconds.
 const JOIN_EPSILON: f64 = 1e-6;
 
@@ -1317,7 +1354,9 @@ pub enum PlayheadSide {
 /// end, is skipped, the way [`Command::SplitClips`] skips it: there is
 /// nothing to take. So is a second clip on a lane that already has one:
 /// a magnetic cut moves what comes after it, and the second clip's cut
-/// was measured before that move. None when nothing is left to cut.
+/// was measured before that move. So is the second clip of a linked A/V
+/// pair: the trim of the first reaches its link, and one cut in two places
+/// is trimmed once, not twice. None when nothing is left to cut.
 pub fn delete_to_playhead(
     timeline: &Timeline,
     clip_ids: &[String],
@@ -1326,12 +1365,18 @@ pub fn delete_to_playhead(
     ripple: bool,
 ) -> Option<Command> {
     let mut lanes = HashSet::new();
+    let mut linked = HashSet::new();
     let mut trims: Vec<Command> = clip_ids
         .iter()
         .filter_map(|id| timeline.clip(id))
         .filter(|clip| {
             clip.start + MIN_CLIP_DURATION < at
                 && at < clip.start + clip.duration - MIN_CLIP_DURATION
+        })
+        .filter(|clip| {
+            clip.link
+                .as_ref()
+                .is_none_or(|link| linked.insert(link.clone()))
         })
         .filter(|clip| lanes.insert(clip.track_id.clone()))
         .map(|clip| {

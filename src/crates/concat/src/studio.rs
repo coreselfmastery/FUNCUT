@@ -12536,10 +12536,7 @@ impl Studio {
             .set_importing(self.sounds.importing);
         // The Forge page.
         sync(&models.forge_log, self.forge.log_lines());
-        sync(
-            &models.forge_stage_rows,
-            self.forge.auto.stage_rows(),
-        );
+        sync(&models.forge_stage_rows, self.forge.auto.stage_rows());
         sync(
             &models.forge_signal_families,
             self.forge.signals.family_rows(),

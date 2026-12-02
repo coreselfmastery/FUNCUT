@@ -35,6 +35,8 @@
     timers: [],
     timerId: 0,
     errors: [],
+    moduleJobs: [],      // free-composition modules settling at build (frameworks.js)
+    _moduleRecord: null, // the record a module's geneva.onFrame calls bind to
   };
 
   // ---------------------------------------------------------------- clock
@@ -45,30 +47,102 @@
   if (window.performance) {
     performance.now = function () { return V.t * 1000; };
   }
+
+  // The audio clock rides the virtual clock too. A library that schedules
+  // by AudioContext.currentTime (Tone.js above all) then draws what it
+  // scheduled must see the same time the frame does - the wall clock
+  // never runs inside a render. Real playback is muted headless anyway;
+  // what the module draws is a function of t, like everything else.
+  try {
+    if (window.AudioContext) {
+      var realNow = Object.getOwnPropertyDescriptor(AudioContext.prototype, 'currentTime');
+      Object.defineProperty(AudioContext.prototype, 'currentTime', {
+        get: function () {
+          if (window.__GC) return V.t;
+          return realNow && realNow.get ? realNow.get.call(this) : 0;
+        },
+        configurable: true,
+      });
+    }
+  } catch (e) { /* a context that will not yield its clock keeps the real one */ }
+  // The real, unvirtualized setTimeout/clearTimeout/now - kept for the
+  // engine's own coordination (module settle pumps and beats), never for
+  // author code.
+  var realSetTimeout = window.setTimeout ? window.setTimeout.bind(window) : null;
+  var realClearTimeout = window.clearTimeout ? window.clearTimeout.bind(window) : null;
+  var realNow = (function () { var d = window.Date; return d && d.now ? d.now.bind(d) : null; })();
+  GC.realSetTimeout = realSetTimeout;
+  GC.realClearTimeout = realClearTimeout;
+  GC.realNow = realNow;
+
+  // Deterministic Math.random: a seeded PRNG reset at every build, so
+  // unseeded library randomness (drei's starfields, particle systems,
+  // noise fields) draws the SAME values in every worker and every run -
+  // a frame is a pure function of the document and t. Same document,
+  // same stars.
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  Math.random = mulberry32(0x2f6e2b1);
+  GC.reseedRandom = function () { Math.random = mulberry32(0x2f6e2b1); };
+
+  // Fire a record's due ONE-SHOT timers at a settle-time "now". While a
+  // module settles (its imports, its async setup, a WASM init scheduling a
+  // virtual setTimeout), no frame pump runs yet - a virtual timer would
+  // deadlock the build forever. The settle pump drives one-shot timers on
+  // a real cadence; recurring timers stay virtual (they are render-time
+  // animation, and firing them here would make builds nondeterministic).
+  GC.settleTimers = function (record, now) {
+    var due = [];
+    for (var i = GC.timers.length - 1; i >= 0; i--) {
+      var tm = GC.timers[i];
+      if (tm.every > 0) continue;
+      if (tm.owner !== record && tm.owner !== null) continue;
+      if (tm.at <= now + 1e-9) {
+        due.push(tm);
+        GC.timers.splice(i, 1);
+      }
+    }
+    for (var j = 0; j < due.length; j++) {
+      try { due[j].cb.apply(null, due[j].args); } catch (e) { GC.errors.push(String(e && e.message || e)); }
+    }
+  };
+
   window.requestAnimationFrame = function (cb) {
-    GC.raf.push(cb); return GC.raf.length;
+    // Every raf is tagged with the record that asked for it (a timeline
+    // html clip or a scene code track), so a library's render loop -
+    // three, pixi, R3F, p5 - pumps on its OWN track's local clock, and a
+    // loop that re-requests inside its callback keeps its owner.
+    GC.raf.push({ cb: cb, owner: GC._moduleRecord || GC._currentHtmlClip || null });
+    return GC.raf.length;
   };
   window.cancelAnimationFrame = function (id) {
     if (GC.raf[id - 1]) GC.raf[id - 1] = null;
   };
   window.setTimeout = function (cb, ms) {
     var args = Array.prototype.slice.call(arguments, 2);
-    GC.timers.push({ id: ++GC.timerId, at: V.t + (Number(ms) || 0) / 1000, cb: cb, args: args, every: null });
+    GC.timers.push({ id: ++GC.timerId, at: V.t + (Number(ms) || 0) / 1000, cb: cb, args: args, every: null, owner: GC._moduleRecord || GC._currentHtmlClip || null });
     return GC.timerId;
   };
   window.setInterval = function (cb, ms) {
     var args = Array.prototype.slice.call(arguments, 2);
-    GC.timers.push({ id: ++GC.timerId, at: V.t + (Number(ms) || 0) / 1000, cb: cb, args: args, every: (Number(ms) || 0) / 1000 });
+    GC.timers.push({ id: ++GC.timerId, at: V.t + (Number(ms) || 0) / 1000, cb: cb, args: args, every: (Number(ms) || 0) / 1000, owner: GC._moduleRecord || GC._currentHtmlClip || null });
     return GC.timerId;
   };
   window.clearTimeout = window.clearInterval = function (id) {
     for (var i = GC.timers.length - 1; i >= 0; i--) if (GC.timers[i].id === id) GC.timers.splice(i, 1);
   };
 
-  function runTimers(now) {
+  function runTimers(now, owner) {
     var due = [];
     for (var i = GC.timers.length - 1; i >= 0; i--) {
       var tm = GC.timers[i];
+      if (tm.owner !== owner && tm.owner !== null) continue;
       if (tm.at <= now + 1e-9) {
         due.push(tm);
         if (tm.every > 0) tm.at += tm.every; else GC.timers.splice(i, 1);
@@ -78,6 +152,26 @@
       try { due[j].cb.apply(null, due[j].args); } catch (e) { GC.errors.push(String(e && e.message || e)); }
     }
   }
+
+  // Pump one record's own raf callbacks and timers at its local time.
+  // Used by the scene frame path, where several code tracks each own a
+  // library's render loop.
+  GC.pumpOwned = function (record, now) {
+    // Snapshot the queue length first: a library's render loop (pixi's
+    // ticker, anything self-re-requesting) appends its next tick while we
+    // drain; those appended ticks belong to the NEXT frame, not this one,
+    // and chasing them live would spin the pump forever.
+    var n = GC.raf.length;
+    for (var i = 0; i < n; i++) {
+      var slot = GC.raf[i];
+      if (!slot || (slot.owner !== record && slot.owner !== null)) continue;
+      GC.raf[i] = null;
+      try { slot.cb(now * 1000); } catch (e) { GC.errors.push(String(e && e.message || e)); }
+    }
+    runTimers(now, record);
+    // compact the drained head so the array does not grow forever
+    while (GC.raf.length && GC.raf[0] === null) GC.raf.shift();
+  };
 
   // The authoring API every html <script> source sees. Times are the
   // clip's own local time, exactly like the css-animation seek below.
@@ -278,6 +372,7 @@
   GC.build = function (timelineText, options) {
     options = options || {};
     GC.errors = [];
+    GC.reseedRandom();
     var doc;
     try { doc = JSON.parse(timelineText); }
     catch (e) { return { ok: false, diagnostics: [{ code: 'E101', message: 'the timeline is not valid JSON: ' + e.message }] }; }
@@ -292,6 +387,8 @@
     GC.layers = [];
     GC.htmlClips = [];
     GC.onFrameHooks = [];
+    GC.moduleJobs = [];
+    GC._moduleRecord = null;
     GC._currentHtmlClip = null;
 
     document.body.innerHTML = '';
@@ -351,7 +448,30 @@
     GC._currentHtmlClip = null;
 
     GC.built = true;
-    return { ok: true, diagnostics: [], layers: layers.length };
+    var result = { ok: true, diagnostics: [], layers: layers.length };
+
+    // Free-composition modules settle asynchronously (their imports resolve
+    // through the engine's import map). When there are any, the build itself
+    // is a promise - and a module that fails to compile, import or set up is
+    // a build failure the render dies on, not a silent blank layer. Modules
+    // settle in document order: each one's top-level code runs after the
+    // last, which keeps every library's loop registration deterministic.
+    if (GC.moduleJobs.length) {
+      var chain = Promise.resolve();
+      GC.moduleJobs.forEach(function (job) {
+        chain = chain.then(function () { return job(); });
+      });
+      return chain.then(function () {
+        return result;
+      }, function (err) {
+        return {
+          ok: false,
+          diagnostics: [{ code: 'E504', message: 'a module failed: ' + (err && err.message || String(err)) }],
+          layers: layers.length,
+        };
+      });
+    }
+    return result;
   };
 
   function buildClip(parent, clip, assets, compositions, nested) {
@@ -435,6 +555,34 @@
       runScripts(box);
       GC._currentHtmlClip = null;
       GC.htmlClips.push(record);
+      // The free-composition door: a module source is real TypeScript / TSX /
+      // JSX / ESM that the engine compiles and imports against the vendored
+      // framework shelf - React, three, fiber, drei, rapier, pixi, gsap, d3,
+      // p5, paper, tone, anime, opentype, curtains, lottie, matter - with
+      // every import resolving to local bytes. The module binds to this
+      // clip's clock exactly like an inline script would.
+      if (src.module) {
+        var moduleCtx = {
+          root: box,
+          params: src.params || {},
+          assets: assets || {},
+          theme: null,
+          W: GC.width, H: GC.height, width: GC.width, height: GC.height,
+          fps: GC.fps, duration: dur,
+          api: window.geneva,
+        };
+        var clipIndex = GC.layers.length;
+        (function (idx) {
+          GC.moduleJobs.push(function () {
+            return window.__GCF.run({
+              code: String(src.module), lang: src.lang || 'js',
+              record: record, ctx: moduleCtx,
+            }).then(function (r) {
+              if (!r.ok) throw new Error('html clip ' + idx + ' module: ' + r.error);
+            });
+          });
+        })(clipIndex);
+      }
     } else if (src.kind === 'composition') {
       var comp = compositions[src.composition];
       if (comp) {
@@ -674,10 +822,21 @@
       var lt = Math.max(0, local);
       V.t = lt;
       var from = record.hooksStart;
-      for (var i = from.raf; i < GC.raf.length; i++) {
-        if (GC.raf[i]) { var cb = GC.raf[i]; GC.raf[i] = null; try { cb(lt * 1000); } catch (e) { GC.errors.push(String(e)); } }
+      // Snapshot: a self-re-requesting rAF loop (pixi's ticker, any render
+      // loop) appends its next tick during the drain; the appended ticks
+      // belong to the next frame, and chasing them live would never end.
+      var rafUntil = GC.raf.length;
+      for (var i = from.raf; i < rafUntil; i++) {
+        var slot = GC.raf[i];
+        if (!slot) continue;
+        // an owner-tagged raf fires on its own record's clock; a legacy
+        // null-owner raf (an inline script's) fires on this clip's update
+        // exactly as it always did, from its registration index upward.
+        if (slot.owner && slot.owner !== record) continue;
+        GC.raf[i] = null;
+        try { slot.cb(lt * 1000); } catch (e) { GC.errors.push(String(e)); }
       }
-      runTimers(lt);
+      runTimers(lt, record);
       var hooks = record.frameHooks;
       if (hooks) for (var h = 0; h < hooks.length; h++) { try { hooks[h](lt); } catch (e) { GC.errors.push(String(e && e.message || e)); } }
       if (record.anims) {
@@ -712,6 +871,14 @@
     var waits = [];
     if (document.fonts && document.fonts.ready) waits.push(document.fonts.ready);
     (GC.fontLoads || []).forEach(function (load) { waits.push(load); });
+    // A build that carried free-composition modules settles them before
+    // its own promise resolves, but a caller that skipped awaiting the
+    // build still gets the truth here: the modules must land before any
+    // frame is drawn. (Module jobs are thunks the build's own chain has
+    // already run by now; only thenable stragglers would wait.)
+    (GC.moduleJobs || []).forEach(function (job) {
+      if (job && typeof job.then === 'function') waits.push(job.catch(function () { return true; }));
+    });
     return Promise.all(waits).then(function () {
       return new Promise(function (resolve) {
         var waited = 0;
@@ -730,7 +897,9 @@
     });
   };
 
-  // geneva.onFrame binds to the html clip being built (its local clock).
+  // geneva.onFrame binds to the html clip being built (its local clock) -
+  // or, while a free-composition module is settling, to that module's
+  // record, which can be a timeline clip or a scene track.
   var currentHtmlClip = null;
   Object.defineProperty(GC, '_currentHtmlClip', {
     get: function () { return currentHtmlClip; },
@@ -738,9 +907,10 @@
   });
   window.geneva.onFrame = function (fn) {
     if (typeof fn !== 'function') return fn;
-    if (currentHtmlClip) {
-      currentHtmlClip.frameHooks = currentHtmlClip.frameHooks || [];
-      currentHtmlClip.frameHooks.push(fn);
+    var target = GC._moduleRecord || currentHtmlClip;
+    if (target) {
+      target.frameHooks = target.frameHooks || [];
+      target.frameHooks.push(fn);
     } else {
       GC.onFrameHooks.push(fn);
     }

@@ -35,7 +35,10 @@ picks NVENC automatically when GPUs exist (both T4s on Kaggle).
 | file | role |
 | --- | --- |
 | `geneva-chromium` | the wrapper binary `CONCAT_GENEVA_BIN` points at |
-| `chromium_motion.py` | the engine: CDP client (stdlib websocket), render orchestration, ffmpeg encode, the geneva CLI protocol |
+| `chromium_motion.py` | the engine: CDP client (stdlib websocket), the stage server (a localhost origin so ES modules and fetch work), render orchestration, ffmpeg encode, the geneva CLI protocol |
+| `frameworks.js` | the free-composition runtime: TS/TSX compile, blob-import, settle pump, the module contract |
+| `free_showcase.py` | the all-frameworks compendium scene (`scene demo --free`) |
+| `fetch-vendor.py` | pins the 22-library shelf into `vendor/` with sha256 (closure-resolved, network-free at render) |
 | `runtime.js` | the in-page interpreter: DOM build, eased keyframes (bezier/steps/linear()/springs), word timing, masks, the frozen clock |
 | `templates.js` | the scene system: 32 premium HTML/CSS/JS motion templates (`scene list` for the JSON catalog) — backgrounds (gradient-mesh, particle-field, aurora, starfield, grid-plexus, film-grain, vignette), titles (cinematic-title, kinetic-type, bold-impact, glitch-text, neon-outline, typewriter, logo-sting), captions (caption-pop, lower-third, chapter-chip), data storytelling (quote-card, stat-counter, progress-bar, stats-triptych, ticker), transitions and effects (shape-wipe, zoom-punch, light-sweep, confetti-burst, rhythm-bars, split-bars, marquee-words, barcode-scan, hud-frame, cta-subscribe) |
 | `install.sh` | fetches chrome-headless-shell + a pinned OFL font set |
@@ -45,8 +48,23 @@ picks NVENC automatically when GPUs exist (both T4s on Kaggle).
 
 The geneva CLI surface: `--version · probe · explain · guide · validate [--
 probe] · frame --at · render [-o %04d.png | -o file.mp4] [--frames a..b] [--
-audio-only] · plan --parts · join [--audio]`, plus the scene layer:
-`scene list · scene demo · scene render`.
+audio-only] · plan --parts · join [--audio] · frameworks [--probe]`, plus the
+scene layer: `scene list · scene demo [--free] [--quick] · scene render`.
+
+## The framework shelf — free composition, no templates
+
+22 pinned JavaScript libraries — React, react-dom, three.js, React Three
+Fiber, drei, Rapier (deterministic WASM physics), PixiJS, GSAP (+Text/
+MotionPath), anime.js, p5.js, paper.js, opentype.js, Tone.js, D3,
+curtains.gl, lottie-web, matter-js, Babel (TypeScript/TSX in-page) and
+the Tailwind Play engine — plus the full web platform (HTML5, CSS, SVG,
+Canvas, WebGL/GLSL, WebGPU/WGSL where present). Scene tracks and timeline
+html clips carry **real code** (`code` / `module` + `lang` + `frameworks`),
+compiled and imported against local vendored bytes under the frozen
+virtual clock: byte-deterministic, offline, one video, every library.
+`scene demo --free` is the 14-track, 22-library compendium.
+**docs/FRAMEWORKS.md** is the authoring law; `frameworks` lists the shelf
+and `frameworks --probe` reports what the machine's page can do.
 
 ## Determinism contract
 

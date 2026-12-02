@@ -1166,6 +1166,7 @@
         return { ok: false, diagnostics: [{ code: 'E101', message: 'the scene is not valid JSON: ' + e.message }] };
       }
       var W = scene.width || 1920, H = scene.height || 1080;
+      GC.reseedRandom();
       GC.width = W; GC.height = H;
       GC.fps = scene.fps || 30;
       GC.duration = scene.duration || 0;
@@ -1182,7 +1183,11 @@
       GC.stage = stage;
 
       var style = el('style', {}, document.head);
-      style.textContent = '.gc-stage, .gc-stage * { box-sizing: border-box; }';
+      // The same determinism law the timeline stage holds: grayscale AA
+      // everywhere, so a glyph's raster never depends on the page's
+      // render history (a first raster and a re-raster after display
+      // toggles must be the same bytes).
+      style.textContent = '.gc-stage, .gc-stage * { box-sizing: border-box; -webkit-font-smoothing: antialiased; }';
 
       if (options.fontFaces && options.fontFaces.length) {
         var fstyle = el('style', {}, document.head);
@@ -1198,8 +1203,45 @@
       });
       var diagnostics = [];
       var records = [];
+      GC.moduleJobs = [];
+      GC._moduleRecord = null;
       for (var i = 0; i < tracks.length; i++) {
         var track = tracks[i];
+
+        // The free-composition track: not a template id but real code -
+        // TypeScript, TSX, JSX or ESM - spent against the vendored
+        // framework shelf. The AI (or a human in the GUI) composes with
+        // any library in any combination; the engine compiles, imports
+        // and drives it from the track's own clock.
+        if (track.code) {
+          var freeRoot = el('div', {
+            position: 'absolute', inset: '0', 'pointer-events': 'none', 'z-index': String(track.z || 0),
+          }, stage);
+          var freeRecord = { frameHooks: [], at: track.at || 0 };
+          var freeDuration = (track.duration || 0) <= 0 ? GC.duration : track.duration;
+          var freeCtx = {
+            root: freeRoot, params: track.params || {}, assets: scene.assets || {}, theme: theme,
+            W: W, H: H, width: W, height: H, fps: GC.fps,
+            duration: freeDuration, api: window.geneva,
+          };
+          var trackIndex = i;
+          (function (idx, trk, rec, cxt) {
+            GC.moduleJobs.push(function () {
+              return window.__GCF.run({
+                code: String(trk.code), lang: trk.lang || 'js',
+                record: rec, ctx: cxt,
+              }).then(function (r) {
+                if (!r.ok) throw new Error('tracks[' + idx + '] module: ' + r.error);
+              });
+            });
+          })(trackIndex, track, freeRecord, freeCtx);
+          records.push({
+            root: freeRoot, at: freeRecord.at, duration: freeDuration,
+            hooks: freeRecord.frameHooks, record: freeRecord,
+          });
+          continue;
+        }
+
         var def = T[track.template];
         if (!def) {
           diagnostics.push({ code: 'E101', message: 'unknown template ' + track.template, path: 'tracks[' + i + ']' });
@@ -1237,13 +1279,37 @@
           var visible = local >= -1e-9 && local < rec.duration;
           rec.root.style.display = visible ? '' : 'none';
           if (!visible) continue;
+          // A code track owns a clock: its library's render loop (three,
+          // pixi, R3F, p5) and its timers pump on the track's own local
+          // time before its hooks draw.
+          if (rec.record) {
+            var lt = Math.max(0, local);
+            GC.clock.t = lt;
+            GC.pumpOwned(rec.record, lt);
+          }
           for (var h = 0; h < rec.hooks.length; h++) {
             try { rec.hooks[h](local); } catch (e) { GC.errors.push(String(e && e.message || e)); }
           }
         }
         return { ok: GC.errors.length === 0, errors: GC.errors.slice(0, 8) };
       };
-      return { ok: diagnostics.length === 0, diagnostics: diagnostics, tracks: records.length };
+      var result = { ok: diagnostics.length === 0, diagnostics: diagnostics, tracks: records.length };
+      if (GC.moduleJobs.length) {
+        var chain = Promise.resolve();
+        GC.moduleJobs.forEach(function (job) {
+          chain = chain.then(function () { return job(); });
+        });
+        return chain.then(function () {
+          return result;
+        }, function (err) {
+          return {
+            ok: false,
+            diagnostics: [{ code: 'E504', message: 'a scene module failed: ' + (err && err.message || String(err)) }],
+            tracks: records.length,
+          };
+        });
+      }
+      return result;
     },
 
     catalog: function () {

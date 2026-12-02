@@ -182,6 +182,84 @@ def main():
     check("explain answers a code", "keyframe" in run("explain", "E303").stdout)
     check("guide answers a topic", "keyframes" in run("guide", "keyframes").stdout)
 
+    # -- the free-composition layer (the framework shelf) ------------------
+    manifest = ENGINE.parent / "vendor" / "manifest.json"
+    if manifest.is_file():
+        proc = run("frameworks")
+        try:
+            shelf = json.loads(proc.stdout or "{}")
+            libs = shelf.get("libraryCount", 0)
+        except Exception:
+            libs = 0
+        check("frameworks verb lists the shelf", libs >= 20, "%d libraries" % libs)
+
+        proc = run("frameworks", "--probe")
+        try:
+            probe = json.loads(proc.stdout or "{}")
+            ok_imports = probe.get("summary", {}).get("importsOk", 0)
+            total_imports = probe.get("summary", {}).get("importsTotal", 0)
+            page = (probe.get("probe") or {}).get("page") or {}
+        except Exception:
+            ok_imports = total_imports = 0
+            page = {}
+        check("every shelf import loads in a live page",
+              total_imports > 0 and ok_imports == total_imports,
+              "%d/%d imports" % (ok_imports, total_imports))
+        check("the probe reports WebGL2", bool(page.get("webgl2")), str(page)[:120])
+
+        # the all-frameworks compendium, squeezed for speed
+        free = work / "free.json"
+        run("scene", "demo", "--free", "--quick", "-o", str(free))
+        free_doc = json.loads(free.read_text())
+        code_tracks = sum(1 for t in free_doc["tracks"] if t.get("code"))
+        libs_used = {fw for t in free_doc["tracks"] for fw in (t.get("frameworks") or [])}
+        check("the free demo composes 14 code tracks", code_tracks == 14, "%d tracks" % code_tracks)
+        check("the free demo spends 18+ shelf libraries", len(libs_used) >= 18, "%d libraries" % len(libs_used))
+        free_doc["duration"] = 3.2  # a fast slice: the first three segments
+        free_doc["tracks"] = [t for t in free_doc["tracks"] if (t["at"] or 0) < 3.2]
+        free.write_text(json.dumps(free_doc))
+        free_video = work / "free.mp4"
+        rf = run("scene", "render", str(free), "-o", str(free_video))
+        check("the free scene renders to video", free_video.is_file() and report_ok(rf), (rf.stderr or "")[-300:])
+
+        # a module clip on a geneva timeline (the protocol door)
+        mod_timeline = {
+            "output": {"width": 320, "height": 180, "fps": 12, "duration": "1.5s"},
+            "layers": [{"clips": [{
+                "start": "0s", "duration": "1.5s",
+                "source": {"kind": "html", "width": "100%", "height": "100%",
+                           "module": "const d = document.createElement('div');"
+                                     "d.textContent = 'TS ' + (ctx.W) + 'x' + (ctx.H) + ' t=' + (0).toFixed(1);"
+                                     "d.style.cssText = 'position:absolute;left:20px;top:20px;color:#0ff;font:bold 28px monospace';"
+                                     "ctx.root.appendChild(d);"
+                                     "geneva.onFrame((t) => { d.textContent = 'TS ' + ctx.W + 'x' + ctx.H + ' t=' + t.toFixed(1); });",
+                           "lang": "ts", "frameworks": []},
+            }]}],
+        }
+        mod_dir = work / "module-timeline"
+        mod_dir.mkdir()
+        (mod_dir / "timeline.json").write_text(json.dumps(mod_timeline))
+        mod_png = work / "module-frame.png"
+        rm1 = run("--format", "json", "frame", "timeline.json", "-o", str(mod_png), "--at", "1s", cwd=mod_dir)
+        check("a timeline html module clip renders", mod_png.is_file() and mod_png.stat().st_size > 400 and report_ok(rm1),
+              (rm1.stderr or "")[-200:])
+
+        # a broken module must refuse loudly, not render a silent blank
+        bad = dict(mod_timeline)
+        bad["layers"] = [{"clips": [{
+            "start": "0s", "duration": "1s",
+            "source": {"kind": "html", "width": "100%", "height": "100%",
+                       "module": "const x: number = 'this is not a number' + undeclaredThing;",
+                       "lang": "ts", "frameworks": []},
+        }]}]
+        (mod_dir / "timeline.json").write_text(json.dumps(bad))
+        rb = run("--format", "json", "frame", "timeline.json", "-o", str(work / "bad.png"), "--at", "0.5s", cwd=mod_dir)
+        check("a broken module fails the build loudly",
+              rb.returncode != 0 and "module" in (rb.stdout + rb.stderr),
+              (rb.stdout or "")[:160])
+    else:
+        print("framework shelf not pinned on this machine - skipping the free-composition checks")
+
     print()
     if FAILURES:
         print("FAILED:", len(FAILURES))

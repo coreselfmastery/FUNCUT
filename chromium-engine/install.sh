@@ -78,4 +78,21 @@ fetch_font "Noto Sans Bengali.ttf" "$BASE/notosansbengali/NotoSansBengali%5Bwdth
 fetch_font "Noto Sans Thai.ttf" "$BASE/notosansthai/NotoSansThai%5Bwdth%2Cwght%5D.ttf" || true
 fetch_font "Noto Sans.ttf" "$BASE/notosans/NotoSans%5Bwdth%2Cwght%5D.ttf" || true
 
+# --------------------------------------------------------------- frameworks
+# The vendored JavaScript shelf (~12 MB, sha-pinned): react, three, R3F,
+# drei, rapier, pixi, gsap, anime, p5, paper, opentype, tone, d3,
+# curtains, lottie, matter, babel (TypeScript/TSX), tailwind. Best-effort
+# like the fonts: a machine that cannot reach the CDNs still renders
+# timelines and scenes that never name a framework.
+if command -v python3 >/dev/null 2>&1; then
+  if [ ! -f "$HERE/vendor/manifest.json" ]; then
+    echo "pinning the framework shelf..."
+    python3 "$HERE/fetch-vendor.py" || echo "framework shelf not fetched (offline?); template/protocol renders still work" >&2
+  else
+    echo "framework shelf: found"
+  fi
+else
+  echo "python3 not found; skipping the framework shelf" >&2
+fi
+
 echo "done. verify with: $HERE/geneva-chromium --version"

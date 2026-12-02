@@ -21,7 +21,9 @@ Conventions:
 """
 
 import base64
+import http.server
 import json
+import mimetypes
 import os
 import re
 import shutil
@@ -36,9 +38,19 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-ENGINE_VERSION = "1.9.0"          # major 1 -> passes concat-motion's gate
+ENGINE_VERSION = "1.10.0"          # major 1 -> passes concat-motion's gate
 TIMELINE_VERSION = "1.1"
 ENGINE_DIR = Path(__file__).resolve().parent
+VENDOR_DIR = ENGINE_DIR / "vendor"
+
+
+class BuildError(RuntimeError):
+    """A deterministic build failure - the document is wrong, not the page.
+
+    The render loop resurrects pages that die mid-render; a build that
+    refuses is not a dead page, and retrying it forty times would only
+    burn a minute before the same refusal. BuildError skips the loop.
+    """
 
 
 def log(*parts):
@@ -116,6 +128,12 @@ class Browser:
             self.binary,
             "--no-sandbox",
             "--disable-gpu",
+            # Software WebGL/WebGPU: the deterministic raster. A machine
+            # with a GPU raster is a machine whose frames can depend on the
+            # driver - SwiftShader draws the same bytes everywhere, and it
+            # is what three.js, pixi, curtains and every GLSL/WGSL shader
+            # render through.
+            "--enable-unsafe-swiftshader",
             "--disable-dev-shm-usage",
             "--hide-scrollbars",
             "--force-device-scale-factor=1",
@@ -326,36 +344,325 @@ class CDP:
 
 
 # --------------------------------------------------------------------------
+# The framework shelf: vendor manifest, the shell document, the stage server
+# --------------------------------------------------------------------------
+
+# What an author may call a framework, mapped to the shelf's own name.
+FRAMEWORK_ALIASES = {
+    "tailwind": "tailwindcss-play",
+    "tailwindcss": "tailwindcss-play",
+    "babel": "@babel/standalone",
+    "typescript": "@babel/standalone",
+    "r3f": "@react-three/fiber",
+    "fiber": "@react-three/fiber",
+    "drei": "@react-three/drei",
+    "rapier": "@react-three/rapier",
+    "curtains": "curtains.gl",
+    "curtainsjs": "curtains.gl",
+    "pixi": "pixi.js",
+    "gsap-text": "gsap/TextPlugin",
+    "gsap-motionpath": "gsap/MotionPathPlugin",
+}
+
+
+def vendor_manifest():
+    """The pinned shelf, or None when this machine never fetched it."""
+    path = VENDOR_DIR / "manifest.json"
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text())
+    except Exception:
+        return None
+
+
+def shelf_rows(manifest=None):
+    manifest = manifest or vendor_manifest()
+    return (manifest or {}).get("shelf") or []
+
+
+def resolve_framework(name):
+    """An author's framework name -> the shelf row, or None."""
+    wanted = FRAMEWORK_ALIASES.get((name or "").strip().lower(), (name or "").strip())
+    for row in shelf_rows():
+        if row.get("name") == wanted:
+            return row
+    return None
+
+
+def frameworks_of(document, scene=False):
+    """Every framework and language a document spends, for the shell.
+
+    Timelines: html sources carrying module code. Scenes: code tracks.
+    Returns (frameworks:set, needs_babel:bool).
+    """
+    frameworks = set()
+    needs_babel = False
+
+    def visit_source(src):
+        nonlocal needs_babel
+        if not isinstance(src, dict) or not src.get("module"):
+            return
+        if (src.get("lang") or "js").lower() in ("ts", "tsx", "jsx"):
+            needs_babel = True
+        for name in src.get("frameworks") or []:
+            frameworks.add(str(name))
+
+    if scene:
+        for track in (document or {}).get("tracks") or []:
+            if isinstance(track, dict) and track.get("code"):
+                if (track.get("lang") or "js").lower() in ("ts", "tsx", "jsx"):
+                    needs_babel = True
+                for name in track.get("frameworks") or []:
+                    frameworks.add(str(name))
+    else:
+        for layer in (document or {}).get("layers") or []:
+            for clip in (layer or {}).get("clips") or []:
+                visit_source((clip or {}).get("source"))
+    return frameworks, needs_babel
+
+
+def shell_document(frameworks, need_babel, base=""):
+    """The page every render lives in: the runtime's home and the shelf.
+
+    The import map names every ESM library the shelf pins (mapping is a
+    lookup table - it costs nothing and lets any module import anything
+    without pre-declaring it). The classic UMD scripts load only what the
+    document asked for, so a plain timeline pays for none of them.
+    """
+    rows = shelf_rows()
+    imports = {}
+    umd_files = {}
+    for row in rows:
+        if row.get("kind") == "esm" and row.get("import"):
+            imports[row["import"]] = base + "/gc-vendor/" + row["file"]
+        elif row.get("kind") in ("umd", "umd-plugin"):
+            if row.get("import") and row.get("global"):
+                wrap = "/gc-wrap/" + urllib.parse.quote(row["import"], safe="")
+                imports[row["import"]] = base + wrap
+                umd_files[row["import"]] = row
+
+    scripts = []
+    wanted = set()
+    for name in frameworks:
+        row = resolve_framework(name)
+        if row is None:
+            continue
+        wanted.add(row["name"])
+        if row.get("kind") in ("umd", "umd-plugin"):
+            scripts.append('<script src="%s/gc-vendor/%s"></script>' % (base, row["file"]))
+    if need_babel:
+        babel = next((r for r in rows if r.get("name") == "@babel/standalone"), None)
+        if babel:
+            scripts.insert(0, '<script src="%s/gc-vendor/%s"></script>' % (base, babel["file"]))
+
+    # An import map is raw JSON inside a script element - never HTML-escaped
+    # (escaping turns it into unparseable text); library names cannot contain
+    # a script-closing sequence, so the injection surface is the shelf itself.
+    import_map = json.dumps({"imports": imports}, separators=(",", ":"))
+    return (
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        "<script type='importmap'>" + import_map + "</script>"
+        + "".join(scripts) +
+        "</head><body></body></html>"
+    )
+
+
+def wrap_module(entry):
+    """The ESM wrapper a UMD library gets, so `import gsap from "gsap"`
+    works beside the classic global. A UMD file cannot itself be imported
+    as a module (its factory expects `this === window`; a module's top
+    level `this` is undefined), so the wrapper injects the UMD as a
+    classic script - where it does what it was built to do, set its
+    global - and then re-exports that global. Re-exports are stable: if
+    the shell already loaded the library the script tag is skipped."""
+    row = umd_row(entry)
+    if not row:
+        return "export default undefined;"
+    return (
+        'const g = (typeof window !== "undefined" && window.%s) || null;\n' % row["global"] +
+        'if (!g) {\n'
+        '  const s = document.createElement("script");\n'
+        '  s.src = "/gc-vendor/%s";\n' % row["file"] +
+        '  await new Promise((res, rej) => { s.onload = res; s.onerror = rej; document.head.appendChild(s); });\n'
+        '}\n'
+        'const lib = window.%s;\n' % row["global"] +
+        'export default lib;\nexport const %s = lib;\n' % row["global"]
+    )
+
+
+def umd_row(entry):
+    for row in shelf_rows():
+        if row.get("import") == urllib.parse.unquote(entry) and row.get("global"):
+            return row
+    return None
+
+
+MIME = {
+    ".js": "text/javascript", ".mjs": "text/javascript",
+    ".css": "text/css", ".html": "text/html", ".json": "application/json",
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".webp": "image/webp", ".svg": "image/svg+xml", ".gif": "image/gif",
+    ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
+    ".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".ogg": "audio/ogg",
+    ".flac": "audio/flac", ".aac": "audio/aac",
+    ".ttf": "font/ttf", ".otf": "font/otf", ".woff": "font/woff", ".woff2": "font/woff2",
+    ".wasm": "application/wasm", ".txt": "text/plain",
+}
+
+
+class StageServer:
+    """One localhost origin for one render.
+
+    ES modules refuse to load from file:// origins (CORS treats each file
+    as its own opaque origin), and fetch() of local bytes is the same
+    story. So the stage is served the way Remotion serves a bundle: from
+    127.0.0.1, bound to the loopback only, from the very directories the
+    engine already owns - the stage's own files at /, the engine's fonts
+    at /gc-fonts/, the vendored shelf at /gc-vendor/ and its UMD wrappers
+    at /gc-wrap/. Static files only; nothing here touches the network.
+    """
+
+    def __init__(self, stage_dir, frameworks=None, need_babel=False):
+        self.stage_dir = Path(stage_dir).resolve()
+        self.font_dirs = [ENGINE_DIR / "fonts"]
+        self.shell = shell_document(frameworks or set(), need_babel).encode("utf-8")
+        handler = self._make_handler()
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.httpd.daemon_threads = True
+        self.port = self.httpd.server_address[1]
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    @property
+    def base(self):
+        return "http://127.0.0.1:%d" % self.port
+
+    def _make_handler(self):
+        server = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def _send(self, data, mime, code=200):
+                self.send_response(code)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                parsed = urllib.parse.urlparse(self.path)
+                route = urllib.parse.unquote(parsed.path)
+                try:
+                    if route == "/__gc_shell":
+                        self._send(server.shell, "text/html")
+                        return
+                    if route.startswith("/gc-wrap/"):
+                        self._send(wrap_module(route[len("/gc-wrap/"):]).encode("utf-8"), "text/javascript")
+                        return
+                    if route.startswith("/gc-vendor/"):
+                        self._send_file(VENDOR_DIR, route[len("/gc-vendor/"):])
+                        return
+                    if route.startswith("/gc-fonts/"):
+                        for d in server.font_dirs:
+                            data = read_under(d, route[len("/gc-fonts/"):])
+                            if data is not None:
+                                self._send(data, MIME.get(Path(route).suffix, "application/octet-stream"))
+                                return
+                        self._send(b"missing font", "text/plain", 404)
+                        return
+                    data = read_under(server.stage_dir, route.lstrip("/"))
+                    if data is not None:
+                        self._send(data, MIME.get(Path(route).suffix, mimetypes.guess_type(route)[0] or "application/octet-stream"))
+                        return
+                    self._send(b"not found", "text/plain", 404)
+                except BrokenPipeError:
+                    pass
+                except Exception as exc:  # a serving error must not kill the render silently
+                    try:
+                        self._send(("stage server error: %s" % exc).encode(), "text/plain", 500)
+                    except Exception:
+                        pass
+
+            def _send_file(self, root, rel):
+                data = read_under(root, rel)
+                if data is None:
+                    self._send(b"not found", "text/plain", 404)
+                    return
+                self._send(data, MIME.get(Path(rel).suffix, "application/octet-stream"))
+
+        return Handler
+
+    def close(self):
+        try:
+            self.httpd.shutdown()
+            self.httpd.server_close()
+        except Exception:
+            pass
+
+
+def read_under(root, rel):
+    """Read `root/rel` but never escape the root: no .., no absolutes."""
+    rel = (rel or "").lstrip("/")
+    if not rel:
+        return None
+    path = (Path(root) / rel).resolve()
+    root = Path(root).resolve()
+    if not str(path).startswith(str(root) + os.sep) or not path.is_file():
+        return None
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
+# --------------------------------------------------------------------------
 # Page worker
 # --------------------------------------------------------------------------
 
 RUNTIME_JS = (ENGINE_DIR / "runtime.js").read_text()
 TEMPLATES_JS = (ENGINE_DIR / "templates.js").read_text() if (ENGINE_DIR / "templates.js").exists() else ""
+FRAMEWORKS_JS = (ENGINE_DIR / "frameworks.js").read_text() if (ENGINE_DIR / "frameworks.js").exists() else ""
 
 
-def file_url(path):
-    return "file://" + str(Path(path).resolve())
+def font_faces(server=None, extra_dirs=None):
+    """@font-face descriptors for every font the engine ships or stages.
 
-
-def font_faces(extra_dirs=None):
-    """@font-face descriptors for every font the engine ships or stages."""
+    Under a stage server the URLs are loopback http (a file:// font in an
+    http page is a mixed-content refusal); the legacy file:// form stays
+    for pages without a server.
+    """
     faces = []
     dirs = [ENGINE_DIR / "fonts"] + list(extra_dirs or [])
     for d in dirs:
         if not d or not Path(d).is_dir():
             continue
+        engine_own = (Path(d).resolve() == (ENGINE_DIR / "fonts").resolve())
         for font in sorted(Path(d).glob("*")):
             if font.suffix.lower() in (".ttf", ".otf", ".woff", ".woff2"):
-                faces.append({"family": font.stem, "url": file_url(font)})
+                if server is not None and engine_own:
+                    url = "%s/gc-fonts/%s" % (server.base, urllib.parse.quote(font.name))
+                elif server is not None:
+                    rel = font.resolve().relative_to(Path(d).resolve())
+                    url = "%s/%s" % (server.base, urllib.parse.quote(str(rel)))
+                else:
+                    url = "file://" + str(font.resolve())
+                faces.append({"family": font.stem, "url": url})
     return faces
 
 
 class Page:
     """One browser target: builds a document and renders frames from it."""
 
-    def __init__(self, browser, stage_dir, width, height, extra_font_dirs=None):
+    def __init__(self, browser, stage_dir, width, height, extra_font_dirs=None, server=None):
         self.width = width
         self.height = height
+        self.server = server
         self.cdp = CDP(browser.new_page())
         self.cdp.call("Page.enable")
         self.cdp.call("Emulation.setDeviceMetricsOverride", {
@@ -364,10 +671,13 @@ class Page:
         self.cdp.call("Emulation.setDefaultBackgroundColorOverride", {
             "color": {"r": 0, "g": 0, "b": 0, "a": 0},
         })
-        shell = Path(stage_dir) / ".gc-shell.html"
-        if not shell.exists():
-            shell.write_text("<!doctype html><html><head><meta charset='utf-8'></head><body></body></html>")
-        self.cdp.call("Page.navigate", {"url": file_url(shell)})
+        if server is not None:
+            self.cdp.call("Page.navigate", {"url": server.base + "/__gc_shell"})
+        else:
+            shell = Path(stage_dir) / ".gc-shell.html"
+            if not shell.exists():
+                shell.write_text("<!doctype html><html><head><meta charset='utf-8'></head><body></body></html>")
+            self.cdp.call("Page.navigate", {"url": "file://" + str(shell.resolve())})
         deadline = time.time() + 30
         while time.time() < deadline:
             try:
@@ -380,15 +690,25 @@ class Page:
         self.cdp.evaluate(RUNTIME_JS)
         if TEMPLATES_JS:
             self.cdp.evaluate(TEMPLATES_JS)
-        self.font_faces = font_faces(extra_font_dirs)
+        if FRAMEWORKS_JS:
+            self.cdp.evaluate(FRAMEWORKS_JS)
+        self.font_faces = font_faces(server, extra_font_dirs)
 
     def build_timeline(self, document):
         payload = json.dumps({"text": json.dumps(document), "options": {"fontFaces": self.font_faces}})
-        return self.cdp.evaluate("__GC.build(%s.text, %s.options)" % (payload, payload))
+        result = self.cdp.evaluate("__GC.build(%s.text, %s.options)" % (payload, payload), await_promise=True)
+        if isinstance(result, dict) and result.get("ok") is False:
+            diags = result.get("diagnostics") or []
+            raise BuildError(diags[0].get("message", "the timeline build failed") if diags else "the timeline build failed")
+        return result
 
     def build_scene(self, scene):
         payload = json.dumps({"text": json.dumps(scene), "options": {"fontFaces": self.font_faces}})
-        return self.cdp.evaluate("__GCS.build(%s.text, %s.options)" % (payload, payload))
+        result = self.cdp.evaluate("__GCS.build(%s.text, %s.options)" % (payload, payload), await_promise=True)
+        if isinstance(result, dict) and result.get("ok") is False:
+            diags = result.get("diagnostics") or []
+            raise BuildError(diags[0].get("message", "the scene build failed") if diags else "the scene build failed")
+        return result
 
     def wait_ready(self):
         return self.cdp.evaluate("__GC.ready()", await_promise=True)
@@ -639,6 +959,10 @@ def render_range(page_factory, build, fps, out_of, lo, hi, on_frame=None):
                 if on_frame:
                     on_frame(i)
                 i += 1
+            except BuildError:
+                # the document itself refused; a fresh page would refuse the
+                # same way - surface it now instead of retrying it blindly.
+                raise
             except Exception as exc:
                 crashes += 1
                 if crashes > 40:
@@ -677,6 +1001,8 @@ def render_png_sequence(timeline, stage_dir, pattern, frames_range=None):
     workers = worker_count(end - start)
     started = time.time()
     browser = Browser(width, height)
+    frameworks, need_babel = frameworks_of(timeline)
+    server = StageServer(stage_dir, frameworks, need_babel)
     errors = []
     lock = threading.Lock()
     done = [0]
@@ -690,7 +1016,7 @@ def render_png_sequence(timeline, stage_dir, pattern, frames_range=None):
     def run_worker(index, lo, hi):
         try:
             render_range(
-                lambda: Page(browser, stage_dir, width, height),
+                lambda: Page(browser, stage_dir, width, height, server=server),
                 lambda page: page.build_timeline(timeline),
                 fps,
                 lambda i: frames_dir / ("%0*d.png" % (digits, i + 1)),
@@ -711,6 +1037,7 @@ def render_png_sequence(timeline, stage_dir, pattern, frames_range=None):
         for t in threads:
             t.join()
     finally:
+        server.close()
         browser.close()
     if errors:
         die("render failed: " + errors[0][:400], code="E504")
@@ -776,13 +1103,15 @@ def render_video(timeline, stage_dir, out_path, frames_range=None, audio_only=Fa
                 frames_dir.mkdir()
                 workers = worker_count(end - start)
                 browser = Browser(width, height)
+                frameworks, need_babel = frameworks_of(timeline)
+                server = StageServer(stage_dir, frameworks, need_babel)
                 errors = []
                 lock = threading.Lock()
 
                 def run_worker(lo, hi):
                     try:
                         render_range(
-                            lambda: Page(browser, stage_dir, width, height),
+                            lambda: Page(browser, stage_dir, width, height, server=server),
                             lambda page: page.build_timeline(timeline),
                             fps,
                             # Absolute time, part-relative name: frame i shows
@@ -796,15 +1125,18 @@ def render_video(timeline, stage_dir, out_path, frames_range=None, audio_only=Fa
                             errors.append(str(exc))
 
                 threads = []
-                for lo, hi in split_range(start, end, workers):
-                    t = threading.Thread(target=run_worker, args=(lo, hi))
-                    t.start()
-                    threads.append(t)
-                    time.sleep(0.4)
-                for t in threads:
-                    t.join()
-                browser.close()
-                browser = None
+                try:
+                    for lo, hi in split_range(start, end, workers):
+                        t = threading.Thread(target=run_worker, args=(lo, hi))
+                        t.start()
+                        threads.append(t)
+                        time.sleep(0.4)
+                    for t in threads:
+                        t.join()
+                finally:
+                    server.close()
+                    browser.close()
+                    browser = None
                 if errors:
                     die("render failed: " + errors[0][:400], code="E504")
                 silent = Path(tmp) / "video.mp4"
@@ -835,8 +1167,9 @@ def render_single_frame(timeline, stage_dir, out_path, at, width=None):
     out = timeline.get("output") or {}
     w, h = int(out.get("width") or 1920), int(out.get("height") or 1080)
     browser = Browser(w, h)
+    server = StageServer(stage_dir, *frameworks_of(timeline))
     try:
-        page = Page(browser, stage_dir, w, h)
+        page = Page(browser, stage_dir, w, h, server=server)
         page.build_timeline(timeline)
         page.wait_ready()
         if width and width != w:
@@ -844,6 +1177,7 @@ def render_single_frame(timeline, stage_dir, out_path, at, width=None):
         page.render_frame_png(at, out_path)
         page.close()
     finally:
+        server.close()
         browser.close()
     return {"ok": True, "diagnostics": [], "summary": {"out": str(out_path), "at": at}}
 
@@ -865,13 +1199,15 @@ def render_scene_video(scene, stage_dir, out_path, crf=None, pngs_dir=None):
 
     workers = worker_count(total)
     browser = Browser(width, height)
+    frameworks, need_babel = frameworks_of(scene, scene=True)
+    server = StageServer(stage_dir, frameworks, need_babel)
     errors = []
     lock = threading.Lock()
 
     def run_worker(lo, hi):
         try:
             render_range(
-                lambda: Page(browser, stage_dir, width, height),
+                lambda: Page(browser, stage_dir, width, height, server=server),
                 lambda page: page.build_scene(scene),
                 fps,
                 lambda i: frames_dir / ("%04d.png" % (i + 1)),
@@ -883,14 +1219,17 @@ def render_scene_video(scene, stage_dir, out_path, crf=None, pngs_dir=None):
                 errors.append(str(exc))
 
     threads = []
-    for lo, hi in split_range(0, total, workers):
-        t = threading.Thread(target=run_worker, args=(lo, hi))
-        t.start()
-        threads.append(t)
-        time.sleep(0.4)
-    for t in threads:
-        t.join()
-    browser.close()
+    try:
+        for lo, hi in split_range(0, total, workers):
+            t = threading.Thread(target=run_worker, args=(lo, hi))
+            t.start()
+            threads.append(t)
+            time.sleep(0.4)
+        for t in threads:
+            t.join()
+    finally:
+        server.close()
+        browser.close()
     if errors:
         die("scene render failed: " + errors[0][:400], code="E504")
 
@@ -935,14 +1274,88 @@ def render_scene_video(scene, stage_dir, out_path, crf=None, pngs_dir=None):
 
 
 # --------------------------------------------------------------------------
+# The frameworks verb: the shelf, and what this machine's page can do
+# --------------------------------------------------------------------------
+
+def frameworks_cli(rest):
+    probe = "--probe" in rest
+    manifest = vendor_manifest()
+    if manifest is None:
+        die("the framework shelf is not on this machine - run fetch-vendor.py",
+            code="E504", help_="python3 chromium-engine/fetch-vendor.py (once; ~12 MB)")
+    rows = [r for r in shelf_rows(manifest) if r.get("kind") != "esm-dep"]
+    imports = {}
+    for row in rows:
+        if row.get("import"):
+            imports[row["import"]] = ("/gc-vendor/" + row["file"]) if row.get("kind") == "esm" \
+                else ("/gc-wrap/" + urllib.parse.quote(row["import"], safe=""))
+    report = {
+        "ok": True,
+        "engine": "chromium",
+        "engineVersion": ENGINE_VERSION,
+        "libraryCount": len(rows),
+        "libraries": [
+            {"name": r.get("name"), "version": r.get("version"), "kind": r.get("kind"),
+             "global": r.get("global"), "import": r.get("import"), "license": r.get("license"),
+             "bytes": r.get("bytes")}
+            for r in rows
+        ],
+        "importMap": imports,
+        "summary": {"libraries": len(rows), "shelfBytes": sum(r.get("bytes") or 0 for r in rows)},
+    }
+    if not probe:
+        print(json.dumps(report, indent=2))
+        return
+
+    # The live probe: one page, the whole shelf loaded the way a render
+    # would load it, every ESM entry imported, the platform asked what it
+    # is (WebGL2, WebGPU/WGSL, AudioContext).
+    browser = None
+    server = None
+    try:
+        browser = Browser(64, 64)
+        stage = tempfile.mkdtemp(prefix="gc-probe-")
+        frameworks = {r["name"] for r in rows if r.get("kind") in ("umd", "umd-plugin")}
+        server = StageServer(stage, frameworks, need_babel=True)
+        page = Page(browser, stage, 64, 64, server=server)
+        live = page.cdp.evaluate("JSON.stringify(window.__GCF ? __GCF.live() : {globals:{}, importmap:false})")
+        imports_js = "Promise.all(Object.entries(%s).map(function (e) { return import(e[0]).then(function () { return [e[0], true, '']; }, function (err) { return [e[0], false, String(err && err.message || err).slice(0, 160)]; }); })).then(function (rows) { return JSON.stringify(rows); })" % json.dumps(imports)
+        imported = page.cdp.evaluate(imports_js, await_promise=True)
+        try:
+            live = json.loads(live or "{}")
+        except Exception:
+            live = {}
+        try:
+            imported = json.loads(imported or "[]")
+        except Exception:
+            imported = []
+        report["probe"] = {
+            "page": live,
+            "imports": [{"specifier": k, "ok": ok, "error": err} for k, ok, err in imported],
+        }
+        report["summary"]["importsOk"] = sum(1 for _, ok, _ in imported if ok)
+        report["summary"]["importsTotal"] = len(imported)
+        page.close()
+    except Exception as exc:
+        report["probe"] = {"error": str(exc)[:300]}
+    finally:
+        if server:
+            server.close()
+        if browser:
+            browser.close()
+    print(json.dumps(report, indent=2))
+
+
+# --------------------------------------------------------------------------
 # Validation
 # --------------------------------------------------------------------------
 
 def validate_timeline(timeline, stage_dir, probe=False):
     diagnostics = []
 
-    def err(code, message, path=None):
-        diagnostics.append({"code": code, "message": message, "path": path, "help": explain_text(code)})
+    def err(code, message, path=None, help_=None):
+        diagnostics.append({"code": code, "message": message, "path": path,
+                            "help": help_ or explain_text(code)})
 
     out = timeline.get("output")
     if not isinstance(out, dict):
@@ -975,6 +1388,7 @@ def validate_timeline(timeline, stage_dir, probe=False):
                 walk_keys(sub, path + "[%d]" % i)
 
     walk_keys(timeline.get("transform") or {}, "transform")
+    shelf_names = None
     for i, layer in enumerate(layers):
         for clip in (layer or {}).get("clips", []):
             walk_keys(clip.get("transform") or {}, "layers[%d].transform" % i)
@@ -985,6 +1399,19 @@ def validate_timeline(timeline, stage_dir, probe=False):
             if src.get("kind") == "composition" and src.get("composition") not in (timeline.get("compositions") or {}):
                 err("E207", "the composition %r is not in the timeline" % src.get("composition"),
                     "layers[%d].source.composition" % i)
+            # The free-composition door: module code on an html source.
+            if src.get("kind") == "html" and src.get("module"):
+                if src.get("lang") not in (None, "js", "ts", "tsx", "jsx"):
+                    err("E101", "a module's lang must be js, ts, tsx or jsx", "layers[%d].source.lang" % i)
+                for fw in src.get("frameworks") or []:
+                    if shelf_names is None:
+                        shelf_names = {r.get("name") for r in shelf_rows()} | set(FRAMEWORK_ALIASES)
+                    if str(fw) not in shelf_names:
+                        err("E207", "the framework %r is not on the shelf" % fw,
+                            "layers[%d].source.frameworks" % i,
+                            help_="the shelf: " + ", ".join(sorted(
+                                r.get("import") or r.get("name") or "" for r in shelf_rows()
+                                if r.get("kind") != "esm-dep"))[:600])
 
     # The audio beds carry their own clip semantics - start, duration,
     # gain, fades - and every one of them is checked here so a reel that
@@ -1077,11 +1504,29 @@ GUIDES = {
     "keyframes": "Animated properties are {keyframes:[[time, value, ease?], ...]} with times like '0.5s'. "
                  "Eases: 'linear', {cubic-bezier:[x1,y1,x2,y2]}, {steps:[n,'jump-end']}, {linear:[[i,o],...]}, {spring:{stiffness,damping,mass}}.",
     "html": "An html source is full chromium: markup + css + scripts. Scripts see window.geneva (time, frame, duration, fps, "
-            "width, height, params, assets) and may call geneva.onFrame(fn) to animate deterministically from the virtual clock.",
+            "width, height, params, assets) and may call geneva.onFrame(fn) to animate deterministically from the virtual clock. "
+            "An html source may also carry module (real TypeScript / TSX / JSX / ESM code), lang ('ts'|'tsx'|'jsx'|'js') and "
+            "frameworks (the shelf libraries it spends) - see `guide modules`.",
     "text": "A text source carries font, size, weight, italic, letter_spacing, line_height, align, max_width, padding, background, "
             "radius, color or fill (a css gradient), outline, shadow, and word timing via words:[[text,start,end],...].",
     "masks": "A clip mask is {shape:'rect'|'ellipse', radius, feather, invert}. It is drawn as an svg mask over the clip.",
     "springs": "A spring ease {stiffness,damping,mass} is solved analytically per key segment and can overshoot - the physics is exact and deterministic.",
+    "frameworks": "The vendored shelf, importable by any module (imports resolve to local bytes, never the network): "
+                 "react 18, react-dom, three.js, @react-three/fiber, @react-three/drei, @react-three/rapier (WASM physics), "
+                 "pixi.js v8, gsap 3 (+ Text / MotionPath plugins), anime.js, p5.js, paper.js, opentype.js, tone.js, d3 v7, "
+                 "curtains.gl, lottie-web, matter-js, @babel/standalone (TypeScript / TSX in the page), tailwind (the Play engine). "
+                 "HTML5, CSS, SVG, Canvas, WebGL/GLSL and WebGPU/WGSL are the platform the page already is. "
+                 "The `frameworks` verb lists the shelf with versions and import names; `frameworks --probe` loads the shelf in a "
+                 "live page and reports WebGL2 / WebGPU (WGSL) / AudioContext availability.",
+    "modules": "A module is ESM code the engine compiles in-page (ts/tsx/jsx through @babel/standalone when the lang says so) "
+               "and imports from a blob against the shelf's import map. In a timeline it is an html source's `module` field; in a "
+               "scene it is a track's `code` field. The module may export setup(ctx) with ctx = {root, params, assets, theme, W, H, "
+               "width, height, fps, duration, api} (a scene track) or the clip's own box (a timeline clip), and it animates by "
+               "geneva.onFrame(t) - a pure function of t. The law: never accumulate state across frames; rebuild by seeking "
+               "(advance a simulation from 0 to t inside onFrame), so every frame is the same bytes whatever order it renders in. "
+               "GSAP/anime timelines seek to t; Tone's clock is the virtual clock; three/pixi/curtains render under software GL, "
+               "byte-deterministic; rapier steps a fixed dt from 0; d3/p5/paper/opentype draw from t. GLSL shaders run on webgl2 "
+               "canvases; WGSL runs when navigator.gpu exists (probe first, fall back to webgl2).",
 }
 
 
@@ -1133,6 +1578,9 @@ def main(argv):
 
     if verb == "scene":
         return scene_cli(rest)
+
+    if verb == "frameworks":
+        return frameworks_cli(rest)
 
     # every remaining verb works on a timeline.json in the working directory
     if not rest:
@@ -1264,16 +1712,33 @@ def scene_cli(rest):
         return
     if verb == "demo":
         out = "showreel.json"
+        free = False
+        quick = False
         i = 0
         while i < len(args):
             if args[i] in ("-o", "--output") and i + 1 < len(args):
                 out = args[i + 1]
                 i += 2
                 continue
+            if args[i] == "--free":
+                free = True
+                i += 1
+                continue
+            if args[i] == "--quick":
+                quick = True
+                i += 1
+                continue
             i += 1
-        scene = demo_scene()
+        if free:
+            from free_showcase import free_showcase_scene
+            scene = free_showcase_scene(quick=quick)
+        else:
+            scene = demo_scene()
         Path(out).write_text(json.dumps(scene, indent=2))
-        print(json.dumps({"ok": True, "summary": {"out": out, "tracks": len(scene["tracks"])}}))
+        libs = sorted({fw for t in scene["tracks"] for fw in (t.get("frameworks") or [])})
+        print(json.dumps({"ok": True, "summary": {"out": out, "tracks": len(scene["tracks"]),
+                          "codeTracks": sum(1 for t in scene["tracks"] if t.get("code")),
+                          "libraries": libs}}))
         return
     if verb == "render":
         scene_path = Path(args[0]) if args else die("scene render needs a scene.json", code="E101")
@@ -1310,13 +1775,15 @@ def render_scene_pngs(scene, stage_dir, pngs_dir):
     pngs_dir = Path(pngs_dir)
     pngs_dir.mkdir(parents=True, exist_ok=True)
     browser = Browser(width, height)
+    frameworks, need_babel = frameworks_of(scene, scene=True)
+    server = StageServer(stage_dir, frameworks, need_babel)
     workers = worker_count(total)
     errors = []
 
     def run_worker(lo, hi):
         try:
             render_range(
-                lambda: Page(browser, stage_dir, width, height),
+                lambda: Page(browser, stage_dir, width, height, server=server),
                 lambda page: page.build_scene(scene),
                 fps,
                 lambda i: pngs_dir / ("%04d.png" % (i + 1)),
@@ -1326,12 +1793,15 @@ def render_scene_pngs(scene, stage_dir, pngs_dir):
             errors.append(str(exc))
 
     threads = []
-    for lo, hi in split_range(0, total, workers):
-        t = threading.Thread(target=run_worker, args=(lo, hi))
-        t.start(); threads.append(t); time.sleep(0.4)
-    for t in threads:
-        t.join()
-    browser.close()
+    try:
+        for lo, hi in split_range(0, total, workers):
+            t = threading.Thread(target=run_worker, args=(lo, hi))
+            t.start(); threads.append(t); time.sleep(0.4)
+        for t in threads:
+            t.join()
+    finally:
+        server.close()
+        browser.close()
     if errors:
         die("scene render failed: " + errors[0][:400], code="E504")
     return {"ok": True, "diagnostics": [], "summary": {"frames": total, "out": str(pngs_dir)}}
@@ -1342,9 +1812,12 @@ def scene_catalog():
     if not TEMPLATES_JS:
         return []
     browser = None
+    server = None
     try:
         browser = Browser(64, 64)
-        page = Page(browser, tempfile.mkdtemp(prefix="gc-cat-"), 64, 64)
+        stage = tempfile.mkdtemp(prefix="gc-cat-")
+        server = StageServer(stage)
+        page = Page(browser, stage, 64, 64, server=server)
         catalog = page.cdp.evaluate("JSON.stringify((window.__GCS && __GCS.catalog) ? __GCS.catalog() : [])")
         page.close()
         return json.loads(catalog or "[]")
@@ -1352,6 +1825,8 @@ def scene_catalog():
         log("catalog failed:", exc)
         return []
     finally:
+        if server:
+            server.close()
         if browser:
             browser.close()
 

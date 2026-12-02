@@ -4163,7 +4163,10 @@ fn read_the_director_run(mut child: Child, kill: Arc<AtomicBool>) {
 /// has no runner to name its stage, so the pane reads the harness's
 /// output instead and advances only when a phase is actually named -
 /// the thirty headings the skill prints (1 through 30), which is
-/// the same sequence a Start Forge run walks.
+/// the same sequence a Start Forge run walks. A handed-over run may
+/// also emit the structured heartbeat [`director_heartbeat`] reads -
+/// `{"phase": 7, "stage": "voice edit proof"}` - which names the
+/// phase by number no matter how the run words the rest.
 ///
 /// The words are the *fallback*: the skill numbers every heading, so the
 /// numbered match in `director_phase` decides almost every line, and a
@@ -4291,6 +4294,46 @@ fn director_phase_stage(index: usize) -> String {
     }
 }
 
+/// A structured heartbeat the harness may emit beside its prose: one
+/// JSON line naming the phase - `{"phase": 7, "stage": "voice edit
+/// proof"}`. The number may be a JSON number or a string of digits,
+/// both as [`DIRECTOR_PHASE_LADDER`] knows them; a number the ladder
+/// does not carry matches nothing by number at all, exactly as a
+/// "phase 99" in prose does. A heartbeat with no `phase` but a `stage`
+/// matches the stage's words the way prose would. A line that is not
+/// JSON - the harness's own words - answers `None` at once and prose
+/// matching takes over.
+fn director_heartbeat(line: &str) -> Option<(usize, f32)> {
+    let total = DIRECTOR_PHASES.len() as f32;
+    let at = |index: usize| (index, (index as f32 + 0.5) / total);
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+        return None;
+    };
+    let Some(object) = value.as_object() else {
+        return None;
+    };
+    if let Some(phase) = object.get("phase") {
+        let number = match phase {
+            serde_json::Value::Number(number) => number.as_u64(),
+            serde_json::Value::String(digits)
+                if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) =>
+            {
+                digits.parse::<u64>().ok()
+            }
+            _ => None,
+        };
+        let number = number?;
+        return DIRECTOR_PHASE_LADDER
+            .iter()
+            .find(|(known, _, _)| u64::from(*known) == number)
+            .map(|(_, _, index)| at(*index));
+    }
+    object
+        .get("stage")
+        .and_then(serde_json::Value::as_str)
+        .and_then(director_phase)
+}
+
 /// The phase a line of the harness's output names, and how far through
 /// the skill's thirty phases that is. A phase sits halfway through
 /// its own slot while it runs - the last phase is 29.5/30, never 1.0, which
@@ -4298,6 +4341,14 @@ fn director_phase_stage(index: usize) -> String {
 /// phases is a sentence about them, not a stage, so only the earliest
 /// match is taken and the fraction is that phase's own position.
 fn director_phase(line: &str) -> Option<(usize, f32)> {
+    // The structured heartbeat first: the harness may emit one JSON line
+    // naming the phase by number - `{"phase": 7, "stage": "voice edit
+    // proof"}` - a form no paraphrase can stall. A handed-over run is an
+    // agent speaking its own words, and the word map below is the
+    // fallback it always was, for the runs that print prose.
+    if let Some(found) = director_heartbeat(line) {
+        return Some(found);
+    }
     let lower = line.to_ascii_lowercase();
     let total = DIRECTOR_PHASES.len() as f32;
     let at = |index: usize| (index, (index as f32 + 0.5) / total);
@@ -5029,6 +5080,37 @@ mod tests {
         ));
         assert!(!director_skill_listed(0, "maestro\nclip-skills"));
         assert!(!director_skill_listed(1, "funcut-director"));
+    }
+
+    /// The structured heartbeat: one JSON line names the phase by
+    /// number, and the pane reads it before any words - a handed-over
+    /// run is an agent speaking its own words, and the word map alone
+    /// stalls on a paraphrase.
+    #[test]
+    fn the_director_stage_reads_a_structured_heartbeat() {
+        // The number, as a JSON number, places its rung exactly.
+        let (seven, at_seven) = director_phase(r#"{"phase": 7, "stage": "voice edit proof"}"#)
+            .expect("the heartbeat names phase seven");
+        assert_eq!(seven, 6);
+        assert!(at_seven > 0.2 && at_seven < 0.3);
+        // The number, as a string of digits, is the same rung.
+        let (string_seven, _) =
+            director_phase(r#"{"phase": "7"}"#).expect("the number as a string");
+        assert_eq!(string_seven, 6);
+        // A heartbeat without the number matches its stage's words.
+        let (stage_only, _) = director_phase(r#"{"stage": "craft_critique the sheet"}"#)
+            .expect("the stage words match");
+        assert_eq!(stage_only, 21);
+        // A number the ladder does not carry matches nothing by number -
+        // neither does a heartbeat about nothing in particular.
+        assert_eq!(director_phase(r#"{"phase": 99}"#), None);
+        assert_eq!(director_phase(r#"{"unrelated": true}"#), None);
+        // Prose still works after the JSON try: the words are the
+        // fallback they always were.
+        let (prose, _) = director_phase("Phase 10 — Storyboard and shot list").expect("prose");
+        assert_eq!(prose, 9);
+        let (word, _) = director_phase("the rough cut is placed").expect("word prose");
+        assert_eq!(word, 15);
     }
 
     /// The handed-over run's progress is read from the harness's own

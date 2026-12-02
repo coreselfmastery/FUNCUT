@@ -205,7 +205,11 @@ Progress is read from the harness's own output. Each line that names one
 of the skill's thirty phase headings (1 through 30) moves the pane's
 stage and bar to that phase - and only forward; a
 line that names no phase moves nothing, so the bar cannot show work the
-Director has not reached. The stop button kills the harness at
+Director has not reached. A handed-over run may also emit a structured
+heartbeat - one JSON line, `{"phase": 7, "stage": "voice edit proof"}` -
+which the pane reads before the words: an agent run paraphrases the
+headings in its own words, and the heartbeat names the phase by number
+whatever the words say. The stop button kills the harness at
 once.
 
 #### When the Director is not available

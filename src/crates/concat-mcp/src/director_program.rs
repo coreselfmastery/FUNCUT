@@ -11835,37 +11835,53 @@ fn coverage_pictures(view: &Value) -> Vec<CoveragePicture> {
     pictures
 }
 
-/// The coverage repair: the `trimClip` commands that hand each narration
-/// span no picture plays over to the nearest picture clip, stretching
-/// that clip's edge across the hole instead of leaving a voiceover
-/// playing over black. Bounded and honest: an edge stretches at most
-/// [`COVERAGE_REACH`], never past the file it plays, never over a
-/// neighbour on its own lane, and never with ripple - the voiceover and
-/// every other clip stay exactly where the edit put them. A span no
-/// picture clip can reach is left alone here and named by the receipt's
-/// coverage gate instead: no media is invented, and a hole the edit
-/// cannot honestly fill is a flaw the record says out loud.
+/// One narration span no picture plays over, as the rescue ladder reads
+/// it: the take that plays it, where the hole sits in that take's own file
+/// seconds (the card rung's words are the line read there), and the
+/// timeline span it leaves black.
+struct CoverageGap {
+    take: String,
+    /// The hole's start in the take's own file seconds.
+    file_from: f64,
+    /// Where the hole starts on the timeline.
+    at: f64,
+    /// Where it ends.
+    to: f64,
+}
+
+/// The coverage repair in two halves: the `trimClip` commands that hand
+/// each narration span no picture plays over to the nearest picture clip
+/// (stretching that clip's edge across the hole), and the holes no honest
+/// stretch can reach - the rescue ladder's card rung spends those, so a
+/// hole longer than [`COVERAGE_REACH`] (or one whose lane or file bounds
+/// refuse the stretch) is never left black. Bounded and honest: an edge
+/// stretches at most [`COVERAGE_REACH`], never past the file it plays,
+/// never over a neighbour on its own lane, and never with ripple - the
+/// voiceover and every other clip stay exactly where the edit put them.
+/// A hole the stretch cannot honestly take is a hole the card must cover,
+/// and one no card can cover either is left to the receipt's coverage gate
+/// to name out loud: no media is invented.
 ///
 /// The timeline's own background is not the floor it might read as:
 /// `timeline_background` paints behind a picture clip - the bars round a
 /// shot that does not fill the frame - and a span no picture clip plays
 /// has no clip to paint behind, so a background set for the whole
 /// timeline still leaves the hole black. The floor for an unreachable
-/// span is the receipt's naming of it, not a background the renderer
-/// would not draw.
-fn coverage_repair(log: &[Value], takes: &[TakePaths]) -> Vec<Value> {
+/// span is a designed card or the receipt's naming of it, not a
+/// background the renderer would not draw.
+fn coverage_repair_plan(log: &[Value], takes: &[TakePaths]) -> (Vec<Value>, Vec<CoverageGap>) {
     // The takes this reading runs over: the source's own, or - when the
     // run speaks its script and the source carried none - the ones the
     // run's own replies placed.
     let resolved = run_takes(takes, log);
     let takes: &[TakePaths] = &resolved;
     let Some(view) = latest_view(log) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let media = media_paths(view);
     let pictures = coverage_pictures(view);
     if pictures.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     // Every lane's clips, for the room a stretched edge has: a plain trim
     // stops at the next clip on its own lane, so a stretch that would run
@@ -11886,6 +11902,23 @@ fn coverage_repair(log: &[Value], takes: &[TakePaths]) -> Vec<Value> {
             .push((start, start + duration));
     }
     let covered: Vec<(f64, f64)> = pictures.iter().map(|clip| (clip.start, clip.end)).collect();
+    // The holes no honest stretch can reach, for the ladder's card rung:
+    // each carries the take that plays it and where it sits in the take's
+    // own seconds, so the card rung reads the line under it for words. A
+    // hole under half a second is a flash, not a span - the stretch's
+    // to lose, never a card's to cover.
+    let mut gaps: Vec<CoverageGap> = Vec::new();
+    let mut leave_a_hole =
+        |take: &TakePaths, source_in: f64, speed: f64, start: f64, from: f64, to: f64| {
+            if to - from > 0.4 {
+                gaps.push(CoverageGap {
+                    take: take.take.clone(),
+                    file_from: source_in + (from - start) * speed,
+                    at: from,
+                    to,
+                });
+            }
+        };
     // The stretch each clip is asked for, keyed by id: how far past its
     // own end the tail must reach, and how far back the head. A clip that
     // serves two holes takes the farther reach.
@@ -11916,6 +11949,9 @@ fn coverage_repair(log: &[Value], takes: &[TakePaths]) -> Vec<Value> {
                             .then_with(|| left.start.total_cmp(&right.start))
                     })
                 else {
+                    // No neighbour the hole could be handed to at all:
+                    // nothing to stretch, everything for the card rung.
+                    leave_a_hole(take, source_in, speed, start, from, to);
                     continue;
                 };
                 // The lane the stretch would cross must be clear: the
@@ -11940,6 +11976,10 @@ fn coverage_repair(log: &[Value], takes: &[TakePaths]) -> Vec<Value> {
                             played + stretch * picture.speed > file_end + 1e-6
                         })
                     {
+                        // The reach, the lane or the file refused the
+                        // stretch: the hole is the card rung's, not the
+                        // receipt's alone.
+                        leave_a_hole(take, source_in, speed, start, from, to);
                         continue;
                     }
                     let asked = tails.entry(picture.id.clone()).or_insert(0.0);
@@ -11952,6 +11992,7 @@ fn coverage_repair(log: &[Value], takes: &[TakePaths]) -> Vec<Value> {
                         || !clear(from, picture.start)
                         || picture.source_start < stretch * picture.speed - 1e-6
                     {
+                        leave_a_hole(take, source_in, speed, start, from, to);
                         continue;
                     }
                     let asked = heads.entry(picture.id.clone()).or_insert(0.0);
@@ -11973,7 +12014,15 @@ fn coverage_repair(log: &[Value], takes: &[TakePaths]) -> Vec<Value> {
             "delta": round3(delta), "ripple": false,
         }));
     }
-    commands
+    (commands, gaps)
+}
+
+/// The commands half of the repair plan, on its own: every `trimClip` the
+/// bounded stretch can honestly issue, exactly the repair the stage always
+/// made. The holes the stretch cannot reach are the plan's other half -
+/// the rescue ladder's card rung spends them.
+fn coverage_repair(log: &[Value], takes: &[TakePaths]) -> Vec<Value> {
+    coverage_repair_plan(log, takes).0
 }
 
 /// The preset library's own shape, read from a `motion_presets` reply:
@@ -20521,11 +20570,18 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //     repairs what it can of a narration span playing over no picture
     //     - one bounded batch of edge stretches, issued before the final
     //     read-back so the view the stage lands is the view the export
-    //     renders. The repair is best-effort under the warn-tools policy
-    //     (a refused batch is a warning; the lane gate stays hard), and a
-    //     span no honest stretch can reach is left to the receipt's
-    //     coverage gate to name, span by span - never filled with media
-    //     the run does not have.
+    //     renders. The holes the stretch cannot honestly reach (longer
+    //     than COVERAGE_REACH, or refused by a lane or a file bound) are
+    //     never left black: the gather's rescue ladder already re-shopped
+    //     them, and the last rung is spent here - a designed motion card
+    //     baked over the span with the same library the motion stage bakes
+    //     its measured beats from, because a card that covers the span is
+    //     honest cover and a black span is the one flaw the viewer cannot
+    //     unsee. The repair is best-effort under the warn-tools policy (a
+    //     refused batch is a warning; the lane gate stays hard), and a span
+    //     not even a card could cover is left to the receipt's coverage
+    //     gate to name, span by span - never filled with media the run
+    //     does not have.
     let verify_project = source.project.clone();
     let verify_takes = source.takes.clone();
     steps.push(
@@ -20535,7 +20591,15 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 let verify_project = verify_project.clone();
                 let verify_takes = verify_takes.clone();
                 let mut phase = 0u8;
-                move |log| {
+                // The holes no honest stretch could reach, queued for the
+                // ladder's card rung, and the queue's own cursor.
+                let mut card_queue: Vec<CoverageGap> = Vec::new();
+                let mut card_at = 0usize;
+                // The preset library's own shape, read once for every card
+                // the rung bakes: the bake must fill the preset's own text
+                // slot or blank it, never ship the sample text as a fact.
+                let mut card_labels: Option<Vec<MotionPresetShape>> = None;
+                move |log| loop {
                     if phase == 0 {
                         phase = 1;
                         return Some(call(
@@ -20546,33 +20610,90 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     if phase == 1 {
                         phase = 2;
                         // The coverage repair, read from the view the run
-                        // has: a timeline with nothing to stretch is a
-                        // verify that simply reads the timeline back,
+                        // has: the stretches a neighbour can honestly
+                        // cover, and the holes beyond its reach - the
+                        // queue the card rung below spends.
+                        let (commands, gaps) = coverage_repair_plan(log, &verify_takes);
+                        card_queue = gaps;
+                        if !commands.is_empty() {
+                            return Some(call(
+                                "edit_apply",
+                                json!({
+                                    "path": verify_project.clone(),
+                                    "command": { "op": "batch", "commands": commands },
+                                }),
+                            ));
+                        }
+                        // Nothing to stretch: the card walk is next, in
+                        // this same ask - a timeline with nothing to
+                        // stretch and nothing to cover reads itself back,
                         // exactly as it always did.
-                        let commands = coverage_repair(log, &verify_takes);
-                        if commands.is_empty() {
-                            phase = 3;
+                        continue;
+                    }
+                    if phase == 2 {
+                        // The ladder's card rung, one hole at a time: when
+                        // the queue empties, the final read-back the
+                        // receipt and the export read is next.
+                        if card_at >= card_queue.len() {
+                            phase = 4;
                             return Some(call(
                                 "timeline_read",
                                 json!({ "path": verify_project.clone() }),
                             ));
                         }
-                        return Some(call(
-                            "edit_apply",
-                            json!({
-                                "path": verify_project.clone(),
-                                "command": { "op": "batch", "commands": commands },
-                            }),
-                        ));
+                        if card_labels.is_none() {
+                            phase = 3;
+                            return Some(call("motion_presets", json!({})));
+                        }
+                        let gap = &card_queue[card_at];
+                        let Some(arguments) = coverage_card_bake(
+                            &verify_project,
+                            log,
+                            &verify_takes,
+                            &gap.take,
+                            gap.file_from,
+                            gap.at,
+                            gap.to,
+                            card_labels.as_deref(),
+                        ) else {
+                            // A span too small for a card is the receipt's
+                            // to name, never a card's to flash.
+                            card_at += 1;
+                            continue;
+                        };
+                        phase = 5;
+                        return Some(call("motion_bake", arguments));
                     }
-                    if phase == 2 {
-                        phase = 3;
-                        return Some(call(
-                            "timeline_read",
-                            json!({ "path": verify_project.clone() }),
-                        ));
+                    if phase == 3 {
+                        // The library's reply: the rows the bakes fill
+                        // their text slots from. A reply that carries no
+                        // preset at all is no library - the card rung
+                        // declines and the holes go to the coverage
+                        // gate's naming, span by span. Either way the
+                        // walk resumes: the queue it left is next.
+                        let shapes = log.last().map(motion_library_shapes).unwrap_or_default();
+                        if shapes.is_empty() {
+                            card_queue.clear();
+                        } else {
+                            card_labels = Some(shapes);
+                        }
+                        phase = 2;
+                        continue;
                     }
-                    None
+                    if phase == 5 {
+                        // The bake's reply: the bake placed the card
+                        // itself, or refused - either way the hole is
+                        // spent. A refusal is a named warning under the
+                        // stage's warn-tools policy; a placement is cover.
+                        // The walk resumes on the next hole the queue
+                        // still holds.
+                        card_at += 1;
+                        phase = 2;
+                        continue;
+                    }
+                    // Phase 4: the read-back was the stage's last call, and
+                    // the timeline it landed is the one the export renders.
+                    return None;
                 }
             }),
         )
@@ -23146,10 +23267,11 @@ mod tests {
     /// A narration span no picture plays over is a voiceover on a black
     /// screen. The verify stage's repair hands the hole to the nearest
     /// picture clip with a bounded edge stretch - and the hole no stretch
-    /// can honestly reach is never invented over: the receipt's coverage
-    /// gate names the span out loud instead, so the flaw the edit ships
-    /// with is a thing the record says rather than a thing the viewer
-    /// finds.
+    /// can honestly reach is never invented over: it rides out of the
+    /// plan as a gap the ladder's card rung covers (see the test below),
+    /// and one no card could cover either is named out loud by the
+    /// receipt's coverage gate, so the flaw the edit ships with is a
+    /// thing the record says rather than a thing the viewer finds.
     #[test]
     fn a_narration_hole_gets_the_stretch_it_can_reach_and_names_the_rest() {
         let takes = vec![TakePaths {
@@ -23294,6 +23416,67 @@ mod tests {
             .find(|gate| gate.gate == "coverage")
             .expect("the receipt measures the picture over the words");
         assert_eq!(coverage.status, concat_director::GateStatus::Pass);
+    }
+
+    /// The repair's other half: the hole no honest stretch can reach is
+    /// not only named by the receipt - it rides out of the plan as a
+    /// gap the card rung can cover, carrying the take that plays it,
+    /// where the hole sits in the take's own file seconds (where the
+    /// card's words are read), and the timeline span it leaves black.
+    /// The 3-5 hole a neighbour reached rides in no queue at all: the
+    /// stretch already spent it.
+    #[test]
+    fn the_hole_beyond_the_reach_is_queued_for_the_card_rung() {
+        let takes = vec![TakePaths {
+            take: "/edits/Reel edit/voiceover/take.wav".to_owned(),
+            enhanced: String::new(),
+            aroll: None,
+        }];
+        // Twelve seconds of narration; picture over 0-3 and 5-8. The
+        // 3-5 hole has a neighbour within reach; the 8-12 tail does
+        // not - four seconds past the reach the repair trusts.
+        let view = json!({
+            "timeline": { "clips": [
+                { "id": "voice", "kind": "audio", "track": "t-voice", "media": "m-take",
+                  "start": 0.0, "duration": 12.0, "sourceStart": 0.0, "speed": 1.0 },
+                { "id": "c-shot-a", "kind": "video", "track": "t-broll", "media": "m-broll",
+                  "start": 0.0, "duration": 3.0, "sourceStart": 0.0, "speed": 1.0 },
+                { "id": "c-shot-b", "kind": "video", "track": "t-broll-2", "media": "m-broll",
+                  "start": 5.0, "duration": 3.0, "sourceStart": 5.0, "speed": 1.0 },
+            ]},
+            "media": [
+                { "id": "m-take", "path": "/edits/Reel edit/voiceover/take.wav",
+                  "duration": 12.0 },
+                { "id": "m-broll", "path": "/cache/broll.mp4", "duration": 12.0 },
+            ],
+        });
+        let (commands, gaps) = coverage_repair_plan(std::slice::from_ref(&view), &takes);
+        assert_eq!(
+            commands,
+            vec![json!({
+                "op": "trimClip", "clipId": "c-shot-a", "edge": "end",
+                "delta": 2.0, "ripple": false,
+            })],
+            "the reachable hole is stretched, exactly as it always was"
+        );
+        assert_eq!(gaps.len(), 1, "only the tail is beyond the reach");
+        let gap = &gaps[0];
+        assert_eq!(gap.take, "/edits/Reel edit/voiceover/take.wav");
+        assert!(
+            (gap.file_from - 8.0).abs() < 1e-6,
+            "the card's words are read at the hole's own file second: {}",
+            gap.file_from
+        );
+        assert!(
+            (gap.at - 8.0).abs() < 1e-6,
+            "the hole starts at 8.0: {}",
+            gap.at
+        );
+        assert!(
+            (gap.to - 12.0).abs() < 1e-6,
+            "the hole ends at 12.0: {}",
+            gap.to
+        );
     }
 
     /// A mix that missed the platform target buys one measured

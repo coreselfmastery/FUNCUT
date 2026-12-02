@@ -9647,6 +9647,112 @@ fn picture_clips_with_media(view: &Value) -> Vec<(String, f64, f64, bool, String
         .collect()
 }
 
+/// The scale at which a picture `width` by `height`, turned `rotation`
+/// degrees, covers the frame the view carries - `frameClip fill`'s own
+/// arithmetic (the model's `framing_scale`), written here because this
+/// crate does not link the model's crate: the contain-fit the picture is
+/// drawn at before it is scaled, then the cover over it, clamped on the
+/// model's own scale range (0.05..=8) so the base written here is the
+/// base the fill wrote. `None` when either side of the subtraction is
+/// missing: a picture nobody measured, a view without a frame worth the
+/// name.
+fn cover_scale(view: &Value, width: f64, height: f64, rotation: f64) -> Option<f64> {
+    let FrameOf {
+        width: frame_w,
+        height: frame_h,
+    } = frame_of(view);
+    if !(width > 0.0 && height > 0.0 && frame_w > 0.0 && frame_h > 0.0) {
+        return None;
+    }
+    let fit = (frame_w / width).min(frame_h / height);
+    let (fitted_w, fitted_h) = (width * fit, height * fit);
+    let turn = rotation.to_radians();
+    let (cos, sin) = (turn.cos().abs(), turn.sin().abs());
+    let fill = ((frame_w * cos + frame_h * sin) / fitted_w)
+        .max((frame_w * sin + frame_h * cos) / fitted_h);
+    Some(fill.clamp(0.05, 8.0))
+}
+
+/// The fill's own base scale for a picture clip the view carries: what
+/// `frameClip fill` would write on it, read from the same pair of
+/// numbers the API reads - the frame the project is and the size the
+/// probe measured for the clip's media. `None` when the view carries no
+/// such pair. A scale ride rooted below this number is the bars the
+/// fill exists to remove, which is why every ride this program writes
+/// roots here.
+fn fill_base(view: &Value, clip_id: &str) -> Option<f64> {
+    let clip = view["timeline"]["clips"]
+        .as_array()?
+        .iter()
+        .find(|clip| clip["id"].as_str() == Some(clip_id))?;
+    let media_id = clip["media"].as_str()?;
+    let (width, height) = view["media"]
+        .as_array()?
+        .iter()
+        .find(|item| item["id"].as_str() == Some(media_id))
+        .and_then(|item| Some((item["width"].as_f64()?, item["height"].as_f64()?)))?;
+    cover_scale(
+        view,
+        width,
+        height,
+        clip["rotation"].as_f64().unwrap_or(0.0),
+    )
+}
+
+/// The base a scale ride this program writes roots at, so a push-in is
+/// a push over a filled frame, never over the bars a fill just removed.
+/// A clip already carrying a ride (`keyed`) reads its constant nowhere -
+/// the ride owns the property while it plays - and a clip this batch
+/// just re-framed (`reframed`) had whatever the view still carries
+/// overwritten by the fill: for either, the base is the fill's own
+/// scale, falling back to the constant when nothing measured the
+/// picture. A clip with no ride that nothing re-framed keeps the
+/// constant it already sits at - a fill an earlier stage wrote, which
+/// the view carries - and only an unfilled clip the numbers measured
+/// takes the fill as its base. One, the contain-fit itself, is the
+/// answer when nothing measured the clip at all.
+fn scale_ride_base(view: &Value, clip_id: &str, keyed: bool, reframed: bool) -> f64 {
+    let constant = view["timeline"]["clips"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|clip| clip["id"].as_str() == Some(clip_id))
+        .and_then(|clip| clip["scale"].as_f64());
+    let fill = fill_base(view, clip_id);
+    if keyed || reframed {
+        fill.or(constant).unwrap_or(1.0)
+    } else {
+        constant.or(fill).unwrap_or(1.0)
+    }
+}
+
+/// The fill the law asks for every picture the critic saw bars on, as
+/// edit commands: an un-keyed clip takes `frameClip fill` alone, and
+/// one already carrying a scale ride takes `clearClipKeys` first - a
+/// ride's own values live in the document, not the view (the summary
+/// names the properties a clip rides, never their values), and a drift
+/// rooted at the contain-fit is the very bars the critic measured. The
+/// fill wins over the ride: the cleared clip is filled as a constant,
+/// and the rides the same batch writes root at the fill the way every
+/// ride after this fix does.
+fn fill_law_commands(pictures: &[(String, f64, f64, bool)]) -> Vec<Value> {
+    let mut commands: Vec<Value> = Vec::new();
+    for (id, _, _, keyed) in pictures {
+        if id.is_empty() {
+            continue;
+        }
+        if *keyed {
+            commands.push(json!({
+                "op": "clearClipKeys", "clipId": id, "property": "scale",
+            }));
+        }
+        commands.push(json!({
+            "op": "frameClip", "clipId": id, "framing": "fill",
+        }));
+    }
+    commands
+}
+
 /// The visual-change law, measured on the timeline the run certified:
 /// when the picture first changes after the opening, the longest
 /// stretch between two visual events, and that stretch's own midpoint.
@@ -10616,7 +10722,9 @@ fn craft_facts(log: &[Value]) -> Option<&Value> {
 /// Three rules, each the answer to a measured fault:
 ///
 /// - Bars in the frame are a picture that does not fill it: `frameClip`
-///   fill, on the pictures that carry no scale ride already.
+///   fill, on every picture - a clip already carrying a scale ride has
+///   the ride cleared first, so the fill (not a drift rooted at the
+///   contain-fit) is the scale the frame is drawn at.
 /// - A black opening is a hook that never landed: the measured lead-in is
 ///   trimmed, a quarter of the clip at most and half a second at most -
 ///   a black frame is a fault, a fade is not.
@@ -10636,13 +10744,9 @@ fn revise_commands(log: &[Value]) -> Vec<Value> {
     let mut commands: Vec<Value> = Vec::new();
 
     let bars = craft["letterboxedFrames"].as_f64().unwrap_or(0.0);
-    if bars / samples > 0.1 {
-        for (id, _, _, keyed) in &pictures {
-            if *keyed {
-                continue;
-            }
-            commands.push(json!({ "op": "frameClip", "clipId": id, "framing": "fill" }));
-        }
+    let bars_fired = bars / samples > 0.1;
+    if bars_fired {
+        commands.extend(fill_law_commands(&pictures));
     }
 
     let black = craft["blackFrames"].as_f64().unwrap_or(0.0);
@@ -10694,13 +10798,18 @@ fn revise_commands(log: &[Value]) -> Vec<Value> {
             if n % 2 == 1 || *keyed || *duration < 1.2 {
                 continue;
             }
+            // The ride roots at the picture's own base - the fill's
+            // scale - never at the contain-fit: a key at 1.0 on a clip
+            // whose fill is above it is the bars the batch's own fill
+            // just removed, written back in by the very same batch.
+            let base = scale_ride_base(view, id, *keyed, bars_fired);
             commands.push(json!({
                 "op": "setClipKey", "clipId": id, "property": "scale",
-                "at": 0.0, "value": 1.0, "ease": ease,
+                "at": 0.0, "value": round3(base), "ease": ease,
             }));
             commands.push(json!({
                 "op": "setClipKey", "clipId": id, "property": "scale",
-                "at": 1.0, "value": 1.04, "ease": ease,
+                "at": 1.0, "value": round3(base * 1.04), "ease": ease,
             }));
         }
     }
@@ -10743,20 +10852,29 @@ fn revise_commands(log: &[Value]) -> Vec<Value> {
             }
         }
         let interrupt = interrupt.or(nearest.map(|(_, index)| index));
-        if let Some((id, _, _, _)) = interrupt.map(|index| &pictures[index]) {
+        if let Some((id, _, _, keyed)) = interrupt.map(|index| &pictures[index]) {
             let ease = json!([0.42, 0.0, 0.58, 1.0]);
+            // The interrupt rides over the fill too: a key at 1.0 is the
+            // contain-fit, which is bars on a frame the picture does not
+            // shape to - and this batch's bars fix may just have written
+            // that fill.
+            let base = scale_ride_base(view, id, *keyed, bars_fired);
             commands.push(json!({
                 "op": "setClipKey", "clipId": id, "property": "scale",
-                "at": 0.0, "value": 1.0, "ease": ease,
+                "at": 0.0, "value": round3(base), "ease": ease,
             }));
             commands.push(json!({
                 "op": "setClipKey", "clipId": id, "property": "scale",
-                "at": 1.0, "value": 1.06, "ease": ease,
+                "at": 1.0, "value": round3(base * 1.06), "ease": ease,
             }));
         }
     }
 
-    commands.extend(critic_fix_commands(log, &picture_clips_with_media(view)));
+    commands.extend(critic_fix_commands(
+        log,
+        &picture_clips_with_media(view),
+        &|id, keyed| scale_ride_base(view, id, keyed, bars_fired),
+    ));
     commands
 }
 
@@ -10772,7 +10890,11 @@ fn revise_commands(log: &[Value]) -> Vec<Value> {
 /// business - not a blind edit. Every fix carries its confidence, and a
 /// fix under the bar is left to the report for the same reason: the run
 /// would rather ship a flaw it named than an edit it guessed.
-fn critic_fix_commands(log: &[Value], pictures: &[(String, f64, f64, bool, String)]) -> Vec<Value> {
+fn critic_fix_commands(
+    log: &[Value],
+    pictures: &[(String, f64, f64, bool, String)],
+    ride_base: &impl Fn(&str, bool) -> f64,
+) -> Vec<Value> {
     const LEAST_CONFIDENCE: f64 = 0.6;
     let Some(critique) = log.iter().rev().find(|reply| {
         reply.get("fixes").and_then(Value::as_array).is_some() || reply.get("scores").is_some()
@@ -10874,14 +10996,20 @@ fn critic_fix_commands(log: &[Value], pictures: &[(String, f64, f64, bool, Strin
                     continue;
                 }
                 already.push(key);
+                // The resize rides over the clip's own base - the fill's
+                // scale - the way every ride this batch writes does: a
+                // key at 1.0 on a filled clip is the bars the fill just
+                // removed, and this branch can name a clip the batch's
+                // own bars fix re-framed moments before.
+                let base = ride_base(clip_id, *keyed);
                 let ease = json!([0.42, 0.0, 0.58, 1.0]);
                 commands.push(json!({
                     "op": "setClipKey", "clipId": clip_id, "property": "scale",
-                    "at": 0.0, "value": 1.0, "ease": ease,
+                    "at": 0.0, "value": round3(base), "ease": ease,
                 }));
                 commands.push(json!({
                     "op": "setClipKey", "clipId": clip_id, "property": "scale",
-                    "at": 1.0, "value": round3(factor), "ease": ease,
+                    "at": 1.0, "value": round3(base * factor), "ease": ease,
                 }));
             }
             // Position: a shift the critic measured in the frames, as the
@@ -10917,10 +11045,14 @@ fn critic_fix_commands(log: &[Value], pictures: &[(String, f64, f64, bool, Strin
             }
             // Look: a framing fill for bars the critic saw, which is the
             // one restyle the edit vocabulary can apply without a taste
-            // call. A clip already carrying a scale ride is left alone.
+            // call. A clip already carrying a scale ride is re-framed the
+            // way the measured bars fix re-frames one: the ride is
+            // cleared and the fill takes the constant, because a ride the
+            // view cannot read is a ride rooted who knows where - and
+            // under the fill is the bars the critic named.
             "restyle" => {
                 let key = format!("restyle:{clip_id}");
-                if *keyed || already.contains(&key) {
+                if already.contains(&key) {
                     continue;
                 }
                 let fill = fix["change"]
@@ -10930,6 +11062,11 @@ fn critic_fix_commands(log: &[Value], pictures: &[(String, f64, f64, bool, Strin
                     continue;
                 }
                 already.push(key);
+                if *keyed {
+                    commands.push(json!({
+                        "op": "clearClipKeys", "clipId": clip_id, "property": "scale",
+                    }));
+                }
                 commands.push(json!({
                     "op": "frameClip", "clipId": clip_id, "framing": "fill",
                 }));
@@ -15555,14 +15692,34 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             let hold_scale = read.and_then(VisualRead::shot_scale)
                                 == Some(concat_motion::continuity::ShotScale::CloseUp)
                                 && !shop.force_push;
-                            let drift_enabled = !moving && !hold_scale;
-                            if drift_enabled {
+                            // The drift rides OVER the fill the batch
+                            // just placed, never under it: a key rooted
+                            // at the contain-fit (1.0) is the bars the
+                            // fill removed, and the drift is relative
+                            // motion - the same 1.03-to-1.10 push,
+                            // taken from the fill's own base. The base
+                            // is computed from the same pair of numbers
+                            // the API's fill reads - the frame the
+                            // project is and the size the shelf
+                            // measured for the chosen clip - and a clip
+                            // the numbers never measured gets no ride
+                            // at all: the fill the API runs on the
+                            // probed media may still land, and a
+                            // 1.0-rooted key would undo it (the .18
+                            // pillarbox).
+                            let base = latest_view(log).and_then(|view| {
+                                cover_scale(view, candidate.width, candidate.height, 0.0)
+                            });
+                            let drift_enabled = !moving && !hold_scale && base.is_some();
+                            if drift_enabled
+                                && let Some(base) = base
+                            {
                                 commands.push(json!({
                                     "op": "setClipKey",
                                     "clipId": clip_id,
                                     "property": "scale",
                                     "at": 0.0,
-                                    "value": 1.0,
+                                    "value": round3(base),
                                     "ease": [0.0, 0.0, 0.58, 1.0],
                                 }));
                             }
@@ -15638,13 +15795,15 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 }
                             }
                             let drift = round3(drift);
-                            if drift_enabled {
+                            if drift_enabled
+                                && let Some(base) = base
+                            {
                                 commands.push(json!({
                                     "op": "setClipKey",
                                     "clipId": clip_id,
                                     "property": "scale",
                                     "at": 1.0,
-                                    "value": drift,
+                                    "value": round3(base * drift),
                                     "ease": [0.0, 0.0, 0.58, 1.0],
                                 }));
                             }
@@ -20961,20 +21120,17 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     if phase == 13 {
                         // The re-fill: every picture clip the companion
                         // plays is asked to fill the new frame, the same
-                        // framing the bars fix applies - a clip already
-                        // carrying its own scale keys keeps the move it
-                        // already has.
+                        // framing - and the same law for a clip already
+                        // carrying a scale ride - the bars fix applies:
+                        // the ride's base is the master's fill, and a
+                        // master fill is bars on a frame the master is
+                        // not, so the ride is cleared and the fill takes
+                        // the clip.
                         phase = 14;
                         let Some(view) = latest_view(log) else {
                             continue;
                         };
-                        let commands: Vec<Value> = picture_clips(view)
-                            .into_iter()
-                            .filter(|(id, _, _, keyed)| !*keyed && !id.is_empty())
-                            .map(|(id, _, _, _)| {
-                                json!({ "op": "frameClip", "clipId": id, "framing": "fill" })
-                            })
-                            .collect();
+                        let commands: Vec<Value> = fill_law_commands(&picture_clips(view));
                         if commands.is_empty() {
                             continue;
                         }
@@ -25665,17 +25821,23 @@ mod tests {
 
         // Bars: a fill on the pictures, and never on the title - a title's
         // scale is its entrance. The clip already carrying a scale ride is
-        // left alone.
+        // filled too, its ride cleared first: a drift rooted at the
+        // contain-fit is the very bars the critic measured.
         let fills: Vec<&Value> = commands
             .iter()
             .filter(|command| command["op"] == "frameClip")
             .collect();
-        assert_eq!(fills.len(), 3, "every un-keyed picture is filled");
+        assert_eq!(fills.len(), 4, "every picture is filled, keyed or not");
         for fill in fills {
             assert_eq!(fill["framing"], "fill");
             assert_ne!(fill["clipId"], "t1");
-            assert_ne!(fill["clipId"], "k1");
         }
+        let cleared = commands
+            .iter()
+            .find(|command| command["op"] == "clearClipKeys")
+            .expect("the keyed clip's ride is cleared before its fill");
+        assert_eq!(cleared["clipId"], "k1");
+        assert_eq!(cleared["property"], "scale");
 
         // The black opening: the first picture's lead-in trimmed, rippled,
         // and bounded to a quarter of the clip.
@@ -25703,7 +25865,10 @@ mod tests {
             !pushed.contains(&"c2"),
             "the same zoom on every cut is the fault"
         );
-        assert!(!pushed.contains(&"k1"), "a keyed clip keeps its own ride");
+        assert!(
+            !pushed.contains(&"k1"),
+            "a keyed clip takes the fill, not a second ride"
+        );
 
         assert!(ops.contains(&"frameClip") && ops.contains(&"trimClip"));
 
@@ -25719,6 +25884,134 @@ mod tests {
         });
         let parsed: concat_api::Request =
             serde_json::from_value(request).expect("the revise batch is a legal edit");
+        assert!(matches!(parsed, concat_api::Request::EditApply { .. }));
+    }
+
+    /// The fill's own base, the way the API's `frameClip fill` computes
+    /// it from the two numbers the view carries: a 512x512 square - the
+    /// research shelf's own shape - fills a 9:16 frame at 16/9 (the
+    /// contain-fit is bars), a source shaped for the frame fills at one,
+    /// and a picture nobody measured answers nothing, the number a ride
+    /// must not be written without.
+    #[test]
+    fn the_fill_s_own_base_is_the_cover_not_the_fit() {
+        let view = json!({
+            "project": { "name": "Reel", "width": 1080.0, "height": 1920.0 },
+            "timeline": { "clips": [
+                { "id": "square", "kind": "video", "media": "m-square",
+                  "start": 0.0, "duration": 4.0 },
+                { "id": "shaped", "kind": "video", "media": "m-shaped",
+                  "start": 4.0, "duration": 4.0 },
+                { "id": "mystery", "kind": "video", "media": "m-mystery",
+                  "start": 8.0, "duration": 4.0 },
+            ]},
+            "media": [
+                { "id": "m-square", "path": "/cache/1.mp4", "width": 512.0, "height": 512.0 },
+                { "id": "m-shaped", "path": "/cache/2.mp4", "width": 1080.0, "height": 1920.0 },
+                { "id": "m-mystery", "path": "/cache/3.mp4" },
+            ],
+        });
+        let square = fill_base(&view, "square").expect("a measured square has a base");
+        assert!(
+            (square - 16.0 / 9.0).abs() < 1e-6,
+            "a 512 square fills 9:16 at 16/9: {square}"
+        );
+        assert_eq!(
+            fill_base(&view, "shaped"),
+            Some(1.0),
+            "a source shaped for the frame is its own fill"
+        );
+        assert_eq!(
+            fill_base(&view, "mystery"),
+            None,
+            "an unmeasured picture has no base"
+        );
+    }
+
+    /// The bars fix reaches the clip the drift keys live on, and the
+    /// pushes root at the fill: a keyed square on a 9:16 master is the
+    /// .18 pillarbox exactly - the gather rides its drift from the
+    /// contain-fit (1.0), the old fix refused to touch a keyed clip, and
+    /// the frame shipped bars. The ride is cleared and the fill takes the
+    /// clip; the push-in the same batch writes rides over the fill
+    /// (1.778, and 4% past it), never over the contain-fit the fill just
+    /// removed.
+    #[test]
+    fn the_bars_fill_reaches_the_drift_keyed_clip_and_the_push_roots_at_the_fill() {
+        let view = json!({
+            "project": { "name": "Reel", "width": 1080.0, "height": 1920.0 },
+            "timeline": { "clips": [
+                { "id": "plain", "kind": "video", "media": "m-square",
+                  "start": 0.0, "duration": 4.0 },
+                { "id": "drift", "kind": "video", "media": "m-square",
+                  "start": 4.0, "duration": 4.0, "keyframed": ["scale"] },
+                { "id": "title", "kind": "text", "start": 0.0, "duration": 2.0 },
+            ]},
+            "media": [
+                { "id": "m-square", "path": "/cache/stock/openvid/1.mp4",
+                  "width": 512.0, "height": 512.0 },
+            ],
+        });
+        let log = vec![
+            json!({
+                "craft": {
+                    "samples": 12, "letterboxedFrames": 8, "blackFrames": 0,
+                    "staticTransitions": 9,
+                },
+                "tiles": [{ "blackFraction": 0.0 }],
+            }),
+            view,
+        ];
+        let commands = revise_commands(&log);
+
+        // The keyed clip is re-framed: the ride is cleared and the fill
+        // takes the frame, where the old fix refused to touch it.
+        let cleared_at = commands
+            .iter()
+            .position(|command| command["op"] == "clearClipKeys")
+            .expect("the keyed clip's ride is cleared");
+        assert_eq!(commands[cleared_at]["clipId"], "drift");
+        assert_eq!(commands[cleared_at]["property"], "scale");
+        let fills: Vec<&Value> = commands
+            .iter()
+            .filter(|command| command["op"] == "frameClip")
+            .collect();
+        assert_eq!(fills.len(), 2, "every picture is filled, keyed or not");
+        let filled_at = commands
+            .iter()
+            .position(|command| command["op"] == "frameClip" && command["clipId"] == "drift")
+            .expect("the keyed clip is filled");
+        assert!(
+            cleared_at < filled_at,
+            "the clear lands first, so the fill writes the constant, not a key"
+        );
+
+        // The push-in rides over the fill: 1.778 - the fill's own base for
+        // a 512 square in a 9:16 frame - and 4% past it, where a key at
+        // 1.0 would re-write the bars the fill just removed.
+        let keys: Vec<&Value> = commands
+            .iter()
+            .filter(|command| command["op"] == "setClipKey")
+            .collect();
+        assert_eq!(
+            keys.len(),
+            2,
+            "one push on the one un-keyed picture: {commands:?}"
+        );
+        assert_eq!(keys[0]["clipId"], "plain");
+        assert_eq!(keys[0]["value"], 1.778, "the ride opens on the fill");
+        assert_eq!(keys[1]["value"], 1.849, "and pushes 4% past it");
+
+        // The batch is legal for the API, not merely shaped right: the
+        // clear is a command the reader knows, through the same reader the
+        // tool's arguments go through.
+        let request = json!({
+            "method": "edit.apply",
+            "path": "/edits/Reel",
+            "command": { "op": "batch", "commands": commands },
+        });
+        let parsed: concat_api::Request =
+            serde_json::from_value(request).expect("the fill-law batch is a legal edit");
         assert!(matches!(parsed, concat_api::Request::EditApply { .. }));
     }
 

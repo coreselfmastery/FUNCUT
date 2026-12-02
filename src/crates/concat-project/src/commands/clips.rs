@@ -907,6 +907,12 @@ pub(super) fn apply(
             frozen.source_start = 0.0;
             frozen.speed = 1.0;
             frozen.speed_curve = None;
+            // The ride the frozen instant was on continues over the hold,
+            // rather than the whole of it replaying compressed into one
+            // second of still: the keys are re-anchored to the window the
+            // still sits in, as every other span change re-anchors them
+            // (A4-8).
+            frozen.rewindow_keys(clip_duration, offset, offset + hold);
             frozen.volume = 1.0;
             frozen.fade_in = 0.0;
             frozen.fade_out = 0.0;
@@ -1821,6 +1827,72 @@ mod motion_clip_tests {
             project.active().clip("c2").expect("there").duration,
             11.0,
             "a still holds as long as it is asked to"
+        );
+    }
+
+    /// The still a freeze makes carries the ride the frozen instant was
+    /// on, re-anchored to the hold - not the whole ride compressed into
+    /// it: a scale ride from 2.0 to 5.0 over a 10 s clip, frozen at 2 s
+    /// for a second, holds 2.0 and follows the ride to where it had got
+    /// at 3 s (A4-8).
+    #[test]
+    fn a_freeze_frame_keeps_the_ride_over_the_hold() {
+        let mut project = Project::new();
+        let mut mint = IdMint::default();
+        let track = project.active().tracks[0].id.clone();
+        let mut clip = Clip::blank("c1", track, ClipKind::Video, "Ride", 0.0, 10.0);
+        clip.set_key(KeyProperty::Scale, 0.2, 2.0, KeyEase::LINEAR);
+        clip.set_key(KeyProperty::Scale, 0.5, 5.0, KeyEase::LINEAR);
+        project.active_mut().clips.push(Arc::new(clip));
+        let outcome = apply(
+            &mut project,
+            &mut mint,
+            Command::FreezeFrame {
+                clip_id: "c1".into(),
+                time: 2.0,
+                duration: Some(1.0),
+                still: Some(NewMedia {
+                    path: "/tmp/frame.png".into(),
+                    name: "frame.png".into(),
+                    duration: None,
+                    kind: MediaKind::Image,
+                    width: Some(1920),
+                    height: Some(1080),
+                    frame_rate: None,
+                    frame_rate_fraction: None,
+                    video_codec: None,
+                    audio_codec: None,
+                    has_audio: false,
+                    audio_tracks: Vec::new(),
+                    origin: None,
+                    color_space: ColorSpace::Sdr,
+                    stock: None,
+                }),
+            },
+        )
+        .expect("freezes");
+        let frozen = project
+            .active()
+            .clip(&outcome.created_id.expect("the still"))
+            .expect("there")
+            .clone();
+        assert_eq!(frozen.duration, 1.0, "the hold asked for");
+        let keys: Vec<(f64, f64)> = frozen
+            .keys_on(KeyProperty::Scale)
+            .map(|key| (key.at, key.value))
+            .collect();
+        assert_eq!(
+            keys.len(),
+            2,
+            "the ride over [2 s, 3 s] of the source, pinned at the window's edges: {keys:?}"
+        );
+        assert!(
+            (keys[0].0).abs() < 1e-9 && (keys[0].1 - 2.0).abs() < 1e-9,
+            "{keys:?}"
+        );
+        assert!(
+            (keys[1].0 - 1.0).abs() < 1e-9 && (keys[1].1 - 3.0).abs() < 1e-6,
+            "{keys:?}"
         );
     }
 }

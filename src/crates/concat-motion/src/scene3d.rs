@@ -2,6 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
 //! A small CPU 3D scene: meshes, a camera, lights and a z-buffer.
+//! The meshes a shape becomes are built once per thread and then
+//! remembered, so a bake pays for the build on its first frame and walks
+//! the same vertices for every frame after.
 //!
 //! This is the "Three.js shape" a comp can carry without a browser, a GPU
 //! or a JavaScript runtime: a scene graph of primitives (box, plane,
@@ -20,6 +23,9 @@
 //! nothing still gets its silhouettes feathered next to the 2D engine's
 //! AA'd ones; `samples: 1` is the economy a scene can still choose.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 use glam::{DMat3, DMat4, DQuat, DVec3, DVec4, EulerRot};
@@ -648,6 +654,9 @@ impl Scene {
         };
         let uniforms = lights.iter().map(LightUniform::new).collect::<Vec<_>>();
 
+        // One scratch for the clipped vertices, walked object over
+        // object instead of paid for again per object per frame.
+        let mut clipped: Vec<Clipped> = Vec::new();
         for object in &self.objects {
             let rotation = [
                 object.rotation[0] + object.spin[0] * at,
@@ -669,18 +678,15 @@ impl Scene {
             // ever reaches the screen, so the cull test flips with it.
             let mirrored = object.scale.iter().product::<f64>() < 0.0;
             let mesh = object.geometry.mesh();
-            let clipped = mesh
-                .vertices
-                .iter()
-                .map(|vertex| {
-                    let world = model.transform_point3(vertex.position);
-                    Clipped {
-                        clip: vp * world.extend(1.0),
-                        normal: normal_matrix.mul_vec3(vertex.normal).normalize_or_zero(),
-                        world,
-                    }
-                })
-                .collect::<Vec<_>>();
+            clipped.clear();
+            clipped.extend(mesh.vertices.iter().map(|vertex| {
+                let world = model.transform_point3(vertex.position);
+                Clipped {
+                    clip: vp * world.extend(1.0),
+                    normal: normal_matrix.mul_vec3(vertex.normal).normalize_or_zero(),
+                    world,
+                }
+            }));
             let base = [
                 srgb_to_linear(object.color.r as f32),
                 srgb_to_linear(object.color.g as f32),
@@ -1224,8 +1230,45 @@ impl Mesh {
     }
 }
 
+/// How many meshes the thread's cache carries before it starts over. A
+/// bake works a handful of geometries every frame; the cap only exists
+/// so a long-lived render thread cannot grow it without end.
+const MESH_CACHE_CAP: usize = 64;
+
+// The meshes each thread has built, keyed by the geometry that asked for
+// them: a mesh is a pure function of its `Geometry` (every number in the
+// shape is in the key), so the first frame of a bake pays for the build
+// and every frame after walks the same vertices - the same shape the
+// stills cache and the fit memo carry, keyed by the source and kept for
+// the bake. Per thread, so the farm's frames never contend over it and
+// no lock is held through the pixel walk.
+thread_local! {
+    static MESHES: RefCell<HashMap<String, Rc<Mesh>>> = RefCell::new(HashMap::new());
+}
+
 impl Geometry {
-    fn mesh(&self) -> Mesh {
+    /// The mesh for this shape, built once and then remembered.
+    fn mesh(&self) -> Rc<Mesh> {
+        // The key is the geometry's own printed shape: distinct
+        // geometries print distinctly (a float prints its shortest
+        // round-trip form), so the key is total where the floats
+        // themselves are not.
+        let key = format!("{self:?}");
+        MESHES.with(|cache| {
+            if let Some(mesh) = cache.borrow().get(&key).map(Rc::clone) {
+                return mesh;
+            }
+            let mesh = Rc::new(self.build_mesh());
+            let mut cache = cache.borrow_mut();
+            if cache.len() >= MESH_CACHE_CAP {
+                cache.clear();
+            }
+            cache.insert(key, Rc::clone(&mesh));
+            mesh
+        })
+    }
+
+    fn build_mesh(&self) -> Mesh {
         match self {
             Geometry::Box { size } => box_mesh(*size),
             Geometry::Plane { width, height } => plane_mesh(*width, *height),
@@ -1627,6 +1670,70 @@ mod tests {
         assert!(
             painted > 100,
             "the band in front of the near plane draws ({painted} pixels)"
+        );
+    }
+
+    #[test]
+    fn a_mesh_is_built_once_and_then_remembered() {
+        let geometry = Geometry::Torus {
+            radius: 150.0,
+            tube: 38.0,
+            segments: 48,
+            sides: 18,
+        };
+        let first = geometry.mesh();
+        let second = geometry.mesh();
+        assert!(
+            Rc::ptr_eq(&first, &second),
+            "the second ask is answered from the cache"
+        );
+        let other = Geometry::Torus {
+            radius: 151.0,
+            tube: 38.0,
+            segments: 48,
+            sides: 18,
+        }
+        .mesh();
+        assert!(
+            !Rc::ptr_eq(&first, &other),
+            "a different geometry is a different mesh"
+        );
+    }
+
+    #[test]
+    fn a_cache_that_overflows_starts_over() {
+        let tiny = |radius| Geometry::Sphere {
+            radius,
+            segments: 3,
+            rings: 2,
+        };
+        let first = tiny(2001.0).mesh();
+        // Walk the cache past its cap: starting over is the only way a
+        // long-lived thread's cache stays bounded.
+        for step in 0..=MESH_CACHE_CAP {
+            tiny(2002.0 + step as f64).mesh();
+        }
+        let again = tiny(2001.0).mesh();
+        assert!(
+            !Rc::ptr_eq(&first, &again),
+            "the overflow cleared the remembered mesh"
+        );
+        let third = tiny(2001.0).mesh();
+        assert!(
+            Rc::ptr_eq(&again, &third),
+            "the rebuilt mesh is remembered again"
+        );
+    }
+
+    #[test]
+    fn a_warm_cache_paints_the_same_frame() {
+        let scene = Scene::showcase(320, 180);
+        let cold = scene.render(320, 180, 2.0, 8.0, 1.0);
+        let warm = scene.render(320, 180, 2.0, 8.0, 1.0);
+        assert_eq!(
+            cold.data(),
+            warm.data(),
+            "the remembered meshes paint the frame they built"
         );
     }
 

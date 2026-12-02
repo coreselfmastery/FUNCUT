@@ -212,7 +212,8 @@ fn sweep_stale_prewarms(directory: &std::path::Path) {
     };
     let now = std::time::SystemTime::now();
     for entry in entries.flatten() {
-        let Some(name) = entry.file_name().to_str() else {
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
             continue;
         };
         if !name.ends_with(".prewarming") {
@@ -381,7 +382,10 @@ impl MediaBin {
                 // nothing to say to the window.
                 if let Some(session) = studio.session.as_ref() {
                     let project = session.path().to_owned();
-                    audible.sort();
+                    // The longest span first: the longest decode is the
+                    // one a queue behind it would wait on. f64 carries no
+                    // Ord, so the ladder says total_cmp itself.
+                    audible.sort_by(|(_, one), (_, two)| two.total_cmp(one));
                     audible.dedup();
                     for (path, duration) in audible {
                         concat_host::scheduler()

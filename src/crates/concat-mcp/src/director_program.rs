@@ -7549,11 +7549,7 @@ fn snap_sections_to_cuts(sections: Value, boundaries: &[f64]) -> Value {
             .filter(|boundary| (*boundary - start).abs() <= 0.5)
             .filter(|boundary| *boundary >= floor)
             .filter(|boundary| ceiling.is_none_or(|ceiling| *boundary <= ceiling))
-            .min_by(|left, right| {
-                (left - start)
-                    .abs()
-                    .total_cmp(&(right - start).abs())
-            });
+            .min_by(|left, right| (left - start).abs().total_cmp(&(right - start).abs()));
         if let Some(boundary) = snapped
             && (boundary - start).abs() > f64::EPSILON
         {
@@ -8588,12 +8584,7 @@ fn authored_brief(project: &str, monetized: bool) -> Value {
 /// same facts the local plan stands on, so the model's judgment competes
 /// with the heuristics on equal information rather than beating them on
 /// context the run never gave them.
-fn enrich_arguments(
-    log: &[Value],
-    source: &[TakePaths],
-    project: &str,
-    monetized: bool,
-) -> Value {
+fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetized: bool) -> Value {
     let lines: Vec<Value> = emotion_lines(log, source)
         .into_iter()
         .map(|line| {
@@ -15233,7 +15224,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 phase = 5;
                                 return Some(call(
                                     "llm_enrich",
-                                    enrich_arguments(log, &plan_source, &plan_project, plan_settings.monetized),
+                                    enrich_arguments(
+                                        log,
+                                        &plan_source,
+                                        &plan_project,
+                                        plan_settings.monetized,
+                                    ),
                                 ));
                             }
                         }
@@ -26132,10 +26128,8 @@ mod tests {
         // A boundary nowhere near the start changes nothing: the cut the
         // viewer can see is the one the segments measured, and a cut two
         // seconds away from a section change is not that.
-        let unmoved = snap_sections_to_cuts(
-            story_sections(30.0, "reel", 16.5, 27.0),
-            &[12.0, 22.0],
-        );
+        let unmoved =
+            snap_sections_to_cuts(story_sections(30.0, "reel", 16.5, 27.0), &[12.0, 22.0]);
         let after: Vec<(f64, f64)> = unmoved
             .as_array()
             .unwrap()
@@ -26151,10 +26145,8 @@ mod tests {
         // A boundary that would invert the order is refused even inside
         // the window: the progression's start never moves behind the
         // curiosity's own start.
-        let guarded = snap_sections_to_cuts(
-            story_sections(30.0, "reel", 16.5, 27.0),
-            &[0.0, 2.6, 3.4],
-        );
+        let guarded =
+            snap_sections_to_cuts(story_sections(30.0, "reel", 16.5, 27.0), &[0.0, 2.6, 3.4]);
         let guarded_list = guarded.as_array().unwrap();
         assert!(
             guarded_list[1]["start"].as_f64().unwrap()

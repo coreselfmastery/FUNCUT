@@ -1226,6 +1226,7 @@ mod tests {
                     confidence,
                 }],
                 confidence,
+                low_reported: false,
             }
         };
         let covered = transcript_coverage(&[segment(0.0, 4.0, "four", Some(0.9))], 4.0);
@@ -1265,6 +1266,7 @@ mod tests {
                 },
             ],
             confidence: Some(0.635),
+            low_reported: false,
         }];
         let flagged = uncertain_words(&segments, UNCERTAIN_WORD_FLOOR);
         assert_eq!(flagged.len(), 1);

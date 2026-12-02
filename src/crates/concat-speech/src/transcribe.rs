@@ -378,10 +378,20 @@ pub struct Segment {
     /// estimates interpolated from them are not timing.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub words: Vec<Word>,
-    /// The segment's own recognition confidence, 0..=1, the mean of its
-    /// words' token probabilities. Absent when the engine reported none.
+    /// The segment's own recognition confidence, 0..=1: the mean of its
+    /// words' token probabilities over ALL its words - a word the engine
+    /// reported no probability for counts at 0.5 (A3-15, FUNCUT audit
+    /// #3). Absent only when the segment has no words at all.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confidence: Option<f32>,
+    /// True when more than a fifth of the segment's words reported no
+    /// token probability, so `confidence` counts them at the 0.5 middle
+    /// rather than whisper's own answer (A3-15, FUNCUT audit #3): a
+    /// caller spending the confidence as certainty wants to know when
+    /// most of the mean is the filler's honest middle. Absent (false)
+    /// when enough words reported.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub low_reported: bool,
 }
 
 /// One word, measured from the tokens it was made of.
@@ -908,6 +918,7 @@ impl Transcriber {
                     }
                     seg.words = words;
                     seg.confidence = mean_confidence(&seg.words);
+                    seg.low_reported = low_reported(&seg.words);
                     seg
                 })
             })
@@ -943,6 +954,7 @@ fn keep_segment(start: f64, end: f64, text: String) -> Option<Segment> {
         text,
         words: Vec::new(),
         confidence: None,
+        low_reported: false,
     })
 }
 
@@ -1038,18 +1050,43 @@ fn language_code(id: i32) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// A segment's confidence: the mean of its words' token probabilities,
-/// `None` when the engine reported none for any word.
+/// The confidence a word the engine reported no probability for stands
+/// at in the segment mean (A3-15, FUNCUT audit #3): the honest middle -
+/// not absent, which inflated the mean by letting the weak words opt
+/// out, and not zero, which says whisper doubted a word it never rated.
+const UNREPORTED_WORD_CONFIDENCE: f32 = 0.5;
+
+/// A segment's confidence: the mean over ALL its words - every word in
+/// the denominator, an unreported one counting at
+/// [`UNREPORTED_WORD_CONFIDENCE`]. Averaging only the words that
+/// reported probabilities let the doubts silently opt out: a segment of
+/// two confident words read high while the weak ones went unnamed
+/// (A3-15, FUNCUT audit #3). `None` only when the segment has no words
+/// at all; see [`low_reported`] for when the mean is mostly the filler's
+/// middle.
 fn mean_confidence(words: &[Word]) -> Option<f32> {
-    let mut total = 0.0_f32;
-    let mut counted = 0_usize;
-    for word in words {
-        if let Some(confidence) = word.confidence {
-            total += confidence;
-            counted += 1;
-        }
+    if words.is_empty() {
+        return None;
     }
-    (counted > 0).then(|| total / counted as f32)
+    let total: f32 = words
+        .iter()
+        .map(|word| word.confidence.unwrap_or(UNREPORTED_WORD_CONFIDENCE))
+        .sum();
+    Some(total / words.len() as f32)
+}
+
+/// Whether a segment's confidence stands mostly on the filler: more than
+/// a fifth of its words carried no reported probability, so the 0.5 the
+/// mean counts them at does more of the answering than whisper did
+/// (A3-15, FUNCUT audit #3).
+fn low_reported(words: &[Word]) -> bool {
+    !words.is_empty()
+        && words
+            .iter()
+            .filter(|word| word.confidence.is_none())
+            .count()
+            * 5
+            > words.len()
 }
 
 /// Groups a segment's tokens into measured words.
@@ -1395,6 +1432,66 @@ mod tests {
         assert!((confidence(&words[2]) - 0.90).abs() < 1e-6);
         let mean = mean_confidence(&words).expect("the segment has words");
         assert!((mean - (0.98 + 0.47 + 0.90) / 3.0).abs() < 1e-6);
+        // Every word reported: no low_reported flag, the mean is all
+        // whisper's own answer.
+        assert!(!low_reported(&words));
+    }
+
+    /// A3-15 (FUNCUT audit #3): the mean is over ALL the words - an
+    /// unreported one counts at 0.5, the honest middle - so a segment
+    /// whose weak words silently opted out can no longer read high on
+    /// its confident ones alone; more than a fifth unreported flags the
+    /// segment as lowReported, so a caller spending the confidence
+    /// knows how much of it is the filler's middle.
+    #[test]
+    fn unreported_words_count_in_the_mean_at_the_honest_middle() {
+        let words = vec![
+            Word {
+                start: 0.0,
+                end: 0.2,
+                text: "sure".to_owned(),
+                confidence: Some(0.9),
+            },
+            Word {
+                start: 0.2,
+                end: 0.4,
+                text: "guess".to_owned(),
+                confidence: None,
+            },
+            Word {
+                start: 0.4,
+                end: 0.6,
+                text: "again".to_owned(),
+                confidence: Some(0.8),
+            },
+        ];
+        let mean = mean_confidence(&words).expect("the segment has words");
+        assert!((mean - (0.9 + 0.5 + 0.8) / 3.0).abs() < 1e-6);
+        assert!(low_reported(&words));
+        // A fifth unreported exactly - one word of five - is not "more
+        // than a fifth": the bar is strict. One of four clears it.
+        let word = |rated: bool| Word {
+            start: 0.0,
+            end: 0.1,
+            text: "w".to_owned(),
+            confidence: rated.then_some(0.9),
+        };
+        assert!(!low_reported(&[
+            word(false),
+            word(true),
+            word(true),
+            word(true),
+            word(true)
+        ]));
+        assert!(low_reported(&[
+            word(false),
+            word(true),
+            word(true),
+            word(true)
+        ]));
+        // No words at all: no mean to report and no flag to raise.
+        assert_eq!(mean_confidence(&[]), None);
+        assert!(!low_reported(&[]));
     }
 
     /// A non-finite probability is not a confidence reading: the word is
@@ -1405,7 +1502,11 @@ mod tests {
         let words = group_words(&[(" odd".to_owned(), 0, 30, f32::NAN)], 0.0, 0.3);
         assert_eq!(words.len(), 1);
         assert_eq!(words[0].confidence, None);
-        assert_eq!(mean_confidence(&words), None);
+        // The word itself stays unrated, but the segment's mean still
+        // counts it - at the 0.5 middle, with the lowReported flag saying
+        // the middle did all the answering (A3-15).
+        assert_eq!(mean_confidence(&words), Some(0.5));
+        assert!(low_reported(&words));
     }
 
     /// The `.en` suffix is the model's own word for "English only", and the

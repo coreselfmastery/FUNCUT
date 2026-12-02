@@ -37,7 +37,7 @@ picks NVENC automatically when GPUs exist (both T4s on Kaggle).
 | `geneva-chromium` | the wrapper binary `CONCAT_GENEVA_BIN` points at |
 | `chromium_motion.py` | the engine: CDP client (stdlib websocket), render orchestration, ffmpeg encode, the geneva CLI protocol |
 | `runtime.js` | the in-page interpreter: DOM build, eased keyframes (bezier/steps/linear()/springs), word timing, masks, the frozen clock |
-| `templates.js` | the scene system: 26 premium HTML/CSS/JS motion templates (`scene list` for the JSON catalog) |
+| `templates.js` | the scene system: 32 premium HTML/CSS/JS motion templates (`scene list` for the JSON catalog) — backgrounds (gradient-mesh, particle-field, aurora, starfield, grid-plexus, film-grain, vignette), titles (cinematic-title, kinetic-type, bold-impact, glitch-text, neon-outline, typewriter, logo-sting), captions (caption-pop, lower-third, chapter-chip), data storytelling (quote-card, stat-counter, progress-bar, stats-triptych, ticker), transitions and effects (shape-wipe, zoom-punch, light-sweep, confetti-burst, rhythm-bars, split-bars, marquee-words, barcode-scan, hud-frame, cta-subscribe) |
 | `install.sh` | fetches chrome-headless-shell + a pinned OFL font set |
 | `tests/run_tests.py` | the conformance suite (protocol, determinism, farm, scenes) |
 

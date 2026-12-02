@@ -8,7 +8,12 @@
 //! agglomerative cosine clustering. No model files, no network: a
 //! voiceprint-heuristic diarization, honest about being one - the output's
 //! `method` field says exactly what ran, and `available` is false (with a
-//! reason) when a take is too short or too unvoiced to cluster.
+//! reason) when a take is too short or too unvoiced to cluster. The
+//! `diarization` field names the state in one machine-readable word,
+//! `"heuristic"` or `"absent"` (A3-12, FUNCUT audit #3): a consumer that
+//! read `available:false` as "not a conversation" silently dropped the
+//! caption splits and the conversation duck a multi-speaker take wanted,
+//! and a consumer that warns once wants a state, not a reason to parse.
 //!
 //! A speaker change is a scene change: the director cuts to a different
 //! angle, colour or lower-third on the `changes` list.
@@ -69,6 +74,15 @@ pub struct SpeakerEntry {
 pub struct SpeakerOutAll {
     /// Whether a diarization was possible at all.
     pub available: bool,
+    /// The diarization state in one machine-readable word: `"heuristic"`
+    /// when the voiceprint-heuristic diarization ran (it is the only kind
+    /// there is - no model files, no network), `"absent"` when nothing
+    /// ran (A3-12, FUNCUT audit #3). `available:false` is the same fact
+    /// as `"absent"`; this field exists so a consumer never has to
+    /// infer it - reading `available:false` as "not a conversation"
+    /// silently dropped the caption splits and the conversation duck a
+    /// multi-speaker take wanted.
+    pub diarization: String,
     /// What ran, when something did.
     pub method: String,
     /// Why nothing ran, when nothing did.
@@ -105,6 +119,7 @@ impl SpeakerOutAll {
     pub fn absent(reason: &str) -> Self {
         Self {
             available: false,
+            diarization: "absent".into(),
             method: String::new(),
             reason: Some(reason.to_owned()),
             speech: Vec::new(),
@@ -187,6 +202,7 @@ pub fn analyse(take: &Take, spec: &Spec) -> Result<SpeakerOutAll, Error> {
     if speech.is_empty() {
         return Ok(SpeakerOutAll {
             available: false,
+            diarization: "absent".into(),
             method: "energy-vad".into(),
             reason: Some("no speech detected under the VAD threshold".into()),
             speech,
@@ -543,6 +559,7 @@ fn finish(spec: &Spec, speech: Vec<Span>, turns: Vec<Turn>, windows: &[Span]) ->
     }
     SpeakerOutAll {
         available: true,
+        diarization: "heuristic".into(),
         method: format!(
             "polyvoice EnergyVad + oximedia voice-print + polyvoice AHC (cosine {:.2}, {} windows)",
             spec.speaker_threshold,
@@ -679,6 +696,10 @@ mod tests {
         let spec = Spec::default();
         let out = analyse(&take, &spec).expect("diarization runs");
         assert!(out.available, "{out:?}");
+        // A3-12: the state in one machine-readable word - the voiceprint
+        // heuristic is the only diarization there is, and a consumer
+        // warns once off this field, never off a parsed reason.
+        assert_eq!(out.diarization, "heuristic");
         assert!(out.speakers.len() >= 2, "speakers {:?}", out.speakers);
         assert_eq!(out.changes.len(), 1, "{:?}", out.changes);
         // The utterance rhythm: at least two spans (the pause splits them)
@@ -701,5 +722,7 @@ mod tests {
         let out = analyse(&take, &Spec::default()).expect("runs");
         assert!(!out.available);
         assert!(out.reason.is_some());
+        // Nothing ran: the state says so as plainly as the reason does.
+        assert_eq!(out.diarization, "absent");
     }
 }

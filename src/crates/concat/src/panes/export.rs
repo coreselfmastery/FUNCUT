@@ -1264,7 +1264,7 @@ fn free_bytes(path: &str) -> Option<u64> {
         }
         // SAFETY: the call succeeded, so the struct holds what it filled.
         let stats = unsafe { stats.assume_init() };
-        Some(stats.f_bavail as u64 * stats.f_frsize as u64)
+        Some(stats.f_bavail * stats.f_frsize)
     }
     #[cfg(not(unix))]
     {

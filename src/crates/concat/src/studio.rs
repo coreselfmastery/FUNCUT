@@ -2600,7 +2600,11 @@ impl Studio {
             posters_pending: HashSet::new(),
             lengths: HashMap::new(),
             project_name: t("common.untitledProject"),
-            dock: default_dock(),
+            dock: prefs
+                .dock
+                .as_deref()
+                .and_then(Dock::decode)
+                .unwrap_or_else(default_dock),
             dock_aside: crate::dock::compact_dock(),
             compact: false,
             workspace: (0.0, 0.0),

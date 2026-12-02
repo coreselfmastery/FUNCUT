@@ -585,6 +585,47 @@ def worker_count(total_frames):
     return max(1, workers)
 
 
+def render_range(page_factory, build, fps, out_of, lo, hi, on_frame=None):
+    """Render frames [lo, hi) with a page that resurrects when it dies.
+
+    A chromium renderer is a process that can crash under memory pressure;
+    the render it was carrying does not have to die with it. Each worker
+    rebuilds its page and resumes at the exact frame it lost, so a flaky
+    renderer costs seconds, not the render. `out_of(i)` names frame i.
+    """
+    page = None
+    i = lo
+    crashes = 0
+    try:
+        while i < hi:
+            try:
+                if page is None:
+                    page = page_factory()
+                    build(page)
+                    page.wait_ready()
+                page.render_frame_png(i / fps, out_of(i))
+                if on_frame:
+                    on_frame(i)
+                i += 1
+            except Exception as exc:
+                crashes += 1
+                if crashes > 40:
+                    raise
+                log("worker page died at frame %d (%s); rebuilding" % (i, str(exc)[:120]))
+                try:
+                    page.close()
+                except Exception:
+                    pass
+                page = None
+                time.sleep(1.0)
+    finally:
+        if page:
+            try:
+                page.close()
+            except Exception:
+                pass
+
+
 def render_png_sequence(timeline, stage_dir, pattern, frames_range=None):
     total, fps, out = frame_count(timeline)
     width, height = int(out.get("width") or 1920), int(out.get("height") or 1080)
@@ -608,18 +649,21 @@ def render_png_sequence(timeline, stage_dir, pattern, frames_range=None):
     lock = threading.Lock()
     done = [0]
 
+    def on_frame(i):
+        with lock:
+            done[0] += 1
+            if done[0] % 25 == 0:
+                log("frames %d/%d" % (done[0], end - start))
+
     def run_worker(index, lo, hi):
         try:
-            page = Page(browser, stage_dir, width, height)
-            page.build_timeline(timeline)
-            page.wait_ready()
-            for i in range(lo, hi):
-                page.render_frame_png(i / fps, frames_dir / ("%0*d.png" % (digits, i + 1)))
-                with lock:
-                    done[0] += 1
-                    if done[0] % 25 == 0:
-                        log("frames %d/%d" % (done[0], end - start))
-            page.close()
+            render_range(
+                lambda: Page(browser, stage_dir, width, height),
+                lambda page: page.build_timeline(timeline),
+                fps,
+                lambda i: frames_dir / ("%0*d.png" % (digits, i + 1)),
+                lo, hi, on_frame,
+            )
         except Exception as exc:
             with lock:
                 errors.append(str(exc))
@@ -705,15 +749,16 @@ def render_video(timeline, stage_dir, out_path, frames_range=None, audio_only=Fa
 
                 def run_worker(lo, hi):
                     try:
-                        page = Page(browser, stage_dir, width, height)
-                        page.build_timeline(timeline)
-                        page.wait_ready()
-                        for i in range(lo, hi):
+                        render_range(
+                            lambda: Page(browser, stage_dir, width, height),
+                            lambda page: page.build_timeline(timeline),
+                            fps,
                             # Absolute time, part-relative name: frame i shows
                             # the timeline's own t=i/fps, while the file starts
                             # at 0001 so the image2 demuxer finds it.
-                            page.render_frame_png(i / fps, frames_dir / ("%04d.png" % (i - start + 1)))
-                        page.close()
+                            lambda i: frames_dir / ("%04d.png" % (i - start + 1)),
+                            lo, hi,
+                        )
                     except Exception as exc:
                         with lock:
                             errors.append(str(exc))
@@ -793,14 +838,14 @@ def render_scene_video(scene, stage_dir, out_path, crf=None, pngs_dir=None):
 
     def run_worker(lo, hi):
         try:
-            page = Page(browser, stage_dir, width, height)
-            page.build_scene(scene)
-            page.wait_ready()
-            for i in range(lo, hi):
-                page.render_frame_png(i / fps, frames_dir / ("%04d.png" % (i + 1)))
-                with lock:
-                    log("scene frame %d/%d" % (i + 1, total)) if (i - lo) % 50 == 0 else None
-            page.close()
+            render_range(
+                lambda: Page(browser, stage_dir, width, height),
+                lambda page: page.build_scene(scene),
+                fps,
+                lambda i: frames_dir / ("%04d.png" % (i + 1)),
+                lo, hi,
+                lambda i: log("scene frame %d/%d" % (i + 1, total)) if i % 50 == 0 else None,
+            )
         except Exception as exc:
             with lock:
                 errors.append(str(exc))
@@ -1201,12 +1246,13 @@ def render_scene_pngs(scene, stage_dir, pngs_dir):
 
     def run_worker(lo, hi):
         try:
-            page = Page(browser, stage_dir, width, height)
-            page.build_scene(scene)
-            page.wait_ready()
-            for i in range(lo, hi):
-                page.render_frame_png(i / fps, pngs_dir / ("%04d.png" % (i + 1)))
-            page.close()
+            render_range(
+                lambda: Page(browser, stage_dir, width, height),
+                lambda page: page.build_scene(scene),
+                fps,
+                lambda i: pngs_dir / ("%04d.png" % (i + 1)),
+                lo, hi,
+            )
         except Exception as exc:
             errors.append(str(exc))
 

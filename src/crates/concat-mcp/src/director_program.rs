@@ -18574,6 +18574,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
             /// The sound's identity - a shelf id or a written file's path -
             /// spent for anti-repetition.
             id: String,
+            /// Whether the add spends a local file (a generated accent)
+            /// instead of a shelf id: the same word `sounds_add` takes,
+            /// held so a section's figure can be returned to the way it
+            /// was first placed.
+            by_file: bool,
             /// The family the peak's emotion named, for a re-shop when
             /// the check drops what was placed.
             queries: Vec<&'static str>,
@@ -18705,6 +18710,42 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
         },
     }
 
+    /// One section's sound motif, as the run keeps it: the first accent
+    /// a section landed - shopped by the emotion the section's own
+    /// lines read in - held so every later accent in the same section
+    /// returns to it, the recurring figure that tells the ear the
+    /// section it is in. The record names the sound's identity, how far
+    /// into the file its transient lands (so a reuse places the same
+    /// accent, not the same file's first byte), and the placement that
+    /// established it - the one a refusal retires the whole figure by,
+    /// because a sound that measured wrong for the section once will
+    /// measure wrong at every return.
+    struct SfxMotif {
+        /// The section the figure belongs to: the act of the lines the
+        /// section's peaks read in.
+        act: String,
+        /// The mood the section read in where the figure was chosen:
+        /// the figure returns at the section's accents OF THAT MOOD - a
+        /// later accent that reads differently shops its own family,
+        /// the way the stage always did.
+        emotion: String,
+        /// The sound's identity, as the shelf or the generator wrote it.
+        id: String,
+        /// Whether the identity is a local file (a generated accent)
+        /// rather than a shelf id: a return places it the way it was
+        /// first placed.
+        by_file: bool,
+        /// How far into the file the sound lands its transient, the
+        /// manifest's own `syncAt` as the add spent it.
+        sync: f64,
+        /// The shelf word that selected the sound, held so a reuse is
+        /// checked against the same role it was shopped as.
+        query: &'static str,
+        /// The clip the figure's latest placement laid, retired with the
+        /// figure when the check refuses that placement.
+        clip: String,
+    }
+
     /// One accent's shopping, as the keyword ladder walks it - the fields
     /// every door into the ladder needs, in one place so the walk itself
     /// is written once and spent from wherever the ear could not answer.
@@ -18800,6 +18841,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     gain_db,
                     start,
                     id: id.clone(),
+                    by_file: false,
                     queries: queries.to_vec(),
                     tried,
                     query,
@@ -18904,6 +18946,20 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // on the index the first shop just wrote, before the
                 // first rank spends it.
                 let mut designed = false;
+                // The figure each section keeps: the first accent a
+                // section lands becomes the sound each later accent in
+                // that section that reads the same way returns to,
+                // placed again rather than shopped again - the one
+                // repetition the mix means, set apart from the
+                // repetition the `used` list refuses, because a
+                // section's figure is the section's own and no other
+                // section's shopping may spend it.
+                let mut motifs: Vec<SfxMotif> = Vec::new();
+                // The section the peak being shopped sits in, set at
+                // each fresh shop and read where that peak's accent
+                // lands: the act of the line the peak's own take and
+                // moment read in, and the mood that line read in.
+                let mut section: Option<(String, String)> = None;
                 move |log| {
                     let peaks = peaks.get_or_insert_with(|| {
                         // Each peak carries the take it was measured on:
@@ -19087,6 +19143,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     gain_db,
                                     start,
                                     id: path.to_owned(),
+                                    by_file: true,
                                     queries: queries.clone(),
                                     tried,
                                     query: queries[0],
@@ -19548,6 +19605,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         gain_db,
                                         start,
                                         id: id.to_owned(),
+                                        by_file: false,
                                         queries,
                                         tried,
                                         query,
@@ -19737,6 +19795,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         gain_db,
                                         start,
                                         id: id.to_owned(),
+                                        by_file: false,
                                         queries,
                                         tried,
                                         query,
@@ -19783,6 +19842,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             gain_db,
                             start,
                             id,
+                            by_file,
                             queries,
                             tried,
                             query,
@@ -19806,6 +19866,28 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             let file = added
                                 .and_then(|reply| reply.get("file"))
                                 .and_then(|file| file.as_str());
+                            // The section's own figure, recorded the moment
+                            // its clip lands: the sound's identity, the
+                            // manifest's own lead-up, and the word that
+                            // selected it - everything a later accent in
+                            // the same section that reads the same way
+                            // needs to return to it. The record is replaced
+                            // at every return, so it always names the
+                            // placement a refusal can retire the whole
+                            // figure by.
+                            if let (Some(clip), Some((act, mood))) = (clip, section.as_ref()) {
+                                let (act, mood) = (act.as_str(), mood.as_str());
+                                motifs.retain(|motif| !(motif.act == act && motif.emotion == mood));
+                                motifs.push(SfxMotif {
+                                    act: act.to_owned(),
+                                    emotion: mood.to_owned(),
+                                    id: id.clone(),
+                                    by_file,
+                                    sync: at - start,
+                                    query,
+                                    clip: clip.to_owned(),
+                                });
+                            }
                             if clip.is_none() {
                                 placed += 1;
                                 // No clip came back (a refused add under the
@@ -19920,6 +20002,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 // peak again - the same refusal the
                                 // check's `wrong_sound` makes, paid
                                 // before the placement instead of after.
+                                // The section's figure retires with the
+                                // placement: a sound that measured wrong
+                                // for the section once will measure
+                                // wrong at every return.
+                                motifs.retain(|motif| motif.clip != clip_id);
                                 pending = Some(SfxPending::Reshop {
                                     at,
                                     gain_db,
@@ -20007,7 +20094,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 // can put that right. The clip comes off, and
                                 // the family's next word shops the peak
                                 // again - a broken accent is not left on the
-                                // lane to be heard as one.
+                                // lane to be heard as one, and the section's
+                                // figure retires with the placement it was
+                                // refused at.
+                                motifs.retain(|motif| motif.clip != clip_id);
                                 pending = Some(SfxPending::Reshop {
                                     at,
                                     gain_db,
@@ -20138,6 +20228,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     let emotion = line
                         .map(|line| line.emotion.clone())
                         .unwrap_or_else(|| "neutral".to_owned());
+                    // The section this peak sits in - the act of the line
+                    // the peak's own take and moment read in, and the mood
+                    // that line read in - held for the accent that lands,
+                    // so the section's figure can be recorded where the
+                    // add answers and returned to where the section's
+                    // next peak of the same mood shops.
+                    section = line.map(|line| (line.act.clone(), line.emotion.clone()));
                     // The hook's own accent is not the mood's business:
                     // the first three seconds are the only part of a
                     // short cut a viewer is guaranteed to see, so a peak
@@ -20182,6 +20279,56 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         line,
                         &emotion,
                     );
+                    // The section's own figure, returned to: a later accent
+                    // in a section that already landed one does not shop
+                    // again - it places the same sound the section chose,
+                    // at its own strength's level and the manifest's own
+                    // lead-up, the way a recurring figure is the same notes
+                    // at a new moment. The figure belongs to the mood the
+                    // section read in where it was chosen: an accent that
+                    // reads differently shops its own family, the way the
+                    // stage always did. The reuse rides the same Add the
+                    // ladder's picks ride, so the shape and the placement
+                    // are held to the same standard, and a refused reuse
+                    // retires the figure and shops the peak afresh.
+                    if let Some((act, mood)) = section.as_ref()
+                        && let Some(motif) = motifs
+                            .iter()
+                            .find(|motif| motif.act == *act && motif.emotion == *mood)
+                    {
+                        let start = round3((at - motif.sync).max(0.0));
+                        pending = Some(SfxPending::Add {
+                            at,
+                            gain_db,
+                            start,
+                            id: motif.id.clone(),
+                            by_file: motif.by_file,
+                            queries: queries.clone(),
+                            tried: 0,
+                            query: motif.query,
+                            context,
+                        });
+                        // The same word the figure was first placed by - a
+                        // shelf id or the file the generator wrote - so a
+                        // return is placed exactly the way its first
+                        // placement was.
+                        let spend = if motif.by_file {
+                            json!({
+                                "path": sfx_project,
+                                "file": motif.id.clone(),
+                                "start": start,
+                                "track": accent_lane.clone(),
+                            })
+                        } else {
+                            json!({
+                                "path": sfx_project,
+                                "id": motif.id.clone(),
+                                "start": start,
+                                "track": accent_lane.clone(),
+                            })
+                        };
+                        return Some(call("sounds_add", spend));
+                    }
                     // The generator first, when the machine has one: the
                     // hook is the one accent worth the heavier model, and
                     // every other peak is a short sound the small model
@@ -32214,6 +32361,198 @@ mod tests {
             1,
             "an unread peak keeps its place in the budget"
         );
+    }
+
+    /// Each section keeps a sound motif: the first accent a section lands
+    /// becomes the figure its later accents of the same mood return to -
+    /// placed again, not shopped again - while an accent that reads
+    /// differently shops its own family the way the stage always did.
+    #[test]
+    fn each_section_returns_to_its_own_figure() {
+        use concat_director::ProgramStep;
+
+        let take = "/t/a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(sfx) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "sfx")
+            .expect("the program has an sfx stage")
+        else {
+            panic!("the sfx stage is derived");
+        };
+        // Two angry peaks in the tension act, one surprised peak in the
+        // reveal act: the tension figure returns at the second angry peak,
+        // and the reveal peak shops its own family.
+        let mut log = vec![
+            json!({
+                "timeline": { "clips": [{
+                    "id": "c1", "media": "m1", "start": 0.0, "duration": 30.0,
+                    "sourceStart": 0.0, "speed": 1.0,
+                }]},
+                "media": [{ "id": "m1", "path": take }],
+            }),
+            json!({
+                "path": take,
+                "output": json!({
+                    "segments": [
+                        { "start": 4.0, "end": 8.0, "text": "we found it" },
+                        { "start": 12.0, "end": 16.0, "text": "we found it again" },
+                        { "start": 20.0, "end": 24.0, "text": "and look at that" },
+                    ],
+                }).to_string(),
+            }),
+            json!({
+                "audio": { "path": take },
+                "lines": [
+                    { "start": 4.0, "end": 8.0,
+                      "prosody": { "emphasisWords": [{ "word": "found", "t": 4.5, "strength": 0.9 }] } },
+                    { "start": 12.0, "end": 16.0,
+                      "prosody": { "emphasisWords": [{ "word": "again", "t": 12.5, "strength": 0.8 }] } },
+                    { "start": 20.0, "end": 24.0,
+                      "prosody": { "emphasisWords": [{ "word": "look", "t": 20.5, "strength": 0.7 }] } },
+                ],
+            }),
+            json!({
+                "lines": [
+                    emotion_row(4.0, 8.0, "anger", 0.9, "tension", "hot", ""),
+                    emotion_row(12.0, 16.0, "anger", 0.9, "tension", "hot", ""),
+                    emotion_row(20.0, 24.0, "surprise", 0.9, "reveal", "warm", ""),
+                ],
+            }),
+        ];
+
+        // The lane is minted, the generator is absent, and the shelf
+        // answers the anger family's first word.
+        let mint = (sfx.next)(&log)
+            .expect("the accents' lane is minted first")
+            .expect("the derive owed a call");
+        assert_eq!(mint.tool, "edit_apply");
+        log.push(json!({ "createdId": "t-sfx" }));
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the first generator is asked")
+                .expect("the derive owed a call")
+                .tool,
+            "sense_sound_model"
+        );
+        log.push(json!({ "tool": "generate", "ok": true, "model": "absent",
+                         "generated": false }));
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the shelf is asked")
+                .expect("the derive owed a call")
+                .tool,
+            "sounds_search"
+        );
+        log.push(json!({ "sounds": [
+            { "id": "figure-1", "duration": 1.2, "syncAt": 0.1 },
+        ] }));
+        let placed = (sfx.next)(&log)
+            .expect("the first hit is added")
+            .expect("the derive owed a call");
+        assert_eq!(placed.tool, "sounds_add");
+        assert_eq!(placed.arguments["id"], json!("figure-1"));
+        assert_eq!(placed.arguments["start"], json!(4.4));
+        log.push(json!({ "clipId": "clip-1", "file": "/edits/Reel/audio/figure-1.ogg" }));
+        // The figure's shape and placement hold.
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the figure's shape is read")
+                .expect("the derive owed a call")
+                .tool,
+            "sense_sound"
+        );
+        log.push(json!({
+            "ok": true, "tool": "describe_sound", "path": "/edits/Reel/audio/figure-1.ogg",
+            "measured": { "silent": false, "role": "action_impact",
+                          "roles": { "action_impact": 0.8, "quick_transition": 0.1 } },
+        }));
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the figure's placement is checked")
+                .expect("the derive owed a call")
+                .tool,
+            "sense_sound"
+        );
+        log.push(json!({ "ok": true, "issues": [], "measured": { "moveBy": 0.0 } }));
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the figure is gained")
+                .expect("the derive owed a call")
+                .tool,
+            "clip_audio_levels_db"
+        );
+        log.push(json!({ "ok": true }));
+
+        // The section's second angry peak does not shop: it returns to
+        // the figure the section chose, placed at its own moment and
+        // gained at its own strength's level.
+        let returned = (sfx.next)(&log)
+            .expect("the section's second accent returns to its figure")
+            .expect("the derive owed a call");
+        assert_eq!(returned.tool, "sounds_add");
+        assert_eq!(returned.arguments["id"], json!("figure-1"));
+        assert_eq!(
+            returned.arguments["start"],
+            json!(12.4),
+            "the figure returns at its own moment, the manifest's lead-up held"
+        );
+        log.push(json!({ "clipId": "clip-2", "file": "/edits/Reel/audio/figure-1.ogg" }));
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the return's shape is read")
+                .expect("the derive owed a call")
+                .tool,
+            "sense_sound"
+        );
+        log.push(json!({
+            "ok": true, "tool": "describe_sound", "path": "/edits/Reel/audio/figure-1.ogg",
+            "measured": { "silent": false, "role": "action_impact",
+                          "roles": { "action_impact": 0.8, "quick_transition": 0.1 } },
+        }));
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the return's placement is checked")
+                .expect("the derive owed a call")
+                .tool,
+            "sense_sound"
+        );
+        log.push(json!({ "ok": true, "issues": [], "measured": { "moveBy": 0.0 } }));
+        let gained = (sfx.next)(&log)
+            .expect("the return is gained")
+            .expect("the derive owed a call");
+        assert_eq!(gained.tool, "clip_audio_levels_db");
+        assert_eq!(
+            gained.arguments["baseDb"],
+            json!(accent_gain_db(0.8)),
+            "the return lands at its own strength's level"
+        );
+        log.push(json!({ "ok": true }));
+
+        // The reveal act reads differently: its peak shops its own family
+        // - the surprise family's word the rotation has walked to.
+        let fresh = (sfx.next)(&log)
+            .expect("another section's accent shops its own family")
+            .expect("the derive owed a call");
+        assert_eq!(fresh.tool, "sounds_search");
+        assert_eq!(fresh.arguments["query"], json!("pop"));
     }
 
     /// The placement the check answers is the one the run keeps: a peak

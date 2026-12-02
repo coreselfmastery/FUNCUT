@@ -131,11 +131,55 @@ pub enum SettingsMsg {
     },
 }
 
-/// The Version page's index in the column of pages.
-const VERSION_PAGE: i32 = 6;
-/// The Shortcuts page's index, which the launch screen's Keyboard
-/// shortcuts card opens the sheet on.
-pub const SHORTCUTS_PAGE: i32 = 7;
+/// The settings sheet's pages, by the index settings.slint draws them at.
+/// The numbers are the sheet's, not this module's: they are the `page`
+/// fields of `page-list` in settings.slint, and a page inserted there
+/// moves them all - which is why they are one enum rather than a 6 and
+/// a 7 held apart, so the coupling is named in one place and read by
+/// name everywhere else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsPage {
+    General,
+    Appearance,
+    Transcribers,
+    Speech,
+    Automation,
+    About,
+    Version,
+    Shortcuts,
+}
+
+impl SettingsPage {
+    /// The page at the sheet's `index`; `None` for one the sheet does
+    /// not have.
+    pub fn at(index: i32) -> Option<Self> {
+        Some(match index {
+            0 => Self::General,
+            1 => Self::Appearance,
+            2 => Self::Transcribers,
+            3 => Self::Speech,
+            4 => Self::Automation,
+            5 => Self::About,
+            6 => Self::Version,
+            7 => Self::Shortcuts,
+            _ => return None,
+        })
+    }
+
+    /// The sheet's index for this page, for a `PageChanged` message.
+    pub fn index(self) -> i32 {
+        match self {
+            Self::General => 0,
+            Self::Appearance => 1,
+            Self::Transcribers => 2,
+            Self::Speech => 3,
+            Self::Automation => 4,
+            Self::About => 5,
+            Self::Version => 6,
+            Self::Shortcuts => 7,
+        }
+    }
+}
 
 /// One downloadable model, as the settings sheet shows it.
 #[derive(Clone, Debug)]
@@ -417,7 +461,7 @@ impl SettingsPane {
                 // The Version page looks for the releases the first time it
                 // is opened in a run, so it has something to say and to list
                 // without a press; the button looks again.
-                if index == VERSION_PAGE && !self.checked {
+                if SettingsPage::at(index) == Some(SettingsPage::Version) && !self.checked {
                     self.check_updates();
                 }
             }

@@ -319,10 +319,10 @@ impl StartPane {
             }
             StartMsg::Link(name) => {
                 if name == "shortcuts" {
-                    use crate::panes::settings::{SHORTCUTS_PAGE, SettingsMsg};
+                    use crate::panes::settings::{SettingsMsg, SettingsPage};
                     studio.handle(crate::panes::Msg::Settings(SettingsMsg::Open));
                     studio.handle(crate::panes::Msg::Settings(SettingsMsg::PageChanged(
-                        SHORTCUTS_PAGE,
+                        SettingsPage::Shortcuts.index(),
                     )));
                     return;
                 }

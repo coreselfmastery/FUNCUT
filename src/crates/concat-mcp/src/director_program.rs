@@ -1493,8 +1493,27 @@ enum GatherPhase {
     Gate,
     /// The gate's reply is in: the first candidate the sheet ranked
     /// highest among the ones the gate passed takes the slot, or the
-    /// beat is dropped.
+    /// rescue ladder takes over - never a dropped beat over black.
     ReadGate,
+    /// The slot stands uncovered - every gate refused it, or the
+    /// shelves came back with nothing that fits - and the rescue
+    /// ladder walks its rungs until something covers the span: the
+    /// planner's own words again, then the register's, then a designed
+    /// card. Never a fourth ask of a rung the slot already spent.
+    Rescue,
+    /// About to read the preset library for the ladder's card rung:
+    /// the bake must fill the preset's own text slot or blank it,
+    /// never ship the sample text as a fact.
+    Card,
+    /// The library's reply is in: no preset at all is no library, and
+    /// the card rung declines.
+    ReadCard,
+    /// About to bake the designed card over the span - the bake
+    /// places it itself, for the span's whole length.
+    CardBake,
+    /// The bake's reply is in: placed or refused, the rung is spent
+    /// and the slot moves on.
+    ReadCardBake,
     /// About to run the continuity gate over the chosen run.
     Continuity,
     /// The continuity reply is in: repair what the measurements flagged.
@@ -11957,6 +11976,95 @@ fn coverage_repair(log: &[Value], takes: &[TakePaths]) -> Vec<Value> {
     commands
 }
 
+/// The preset library's own shape, read from a `motion_presets` reply:
+/// each preset's id, first text slot, every slot label, and duration - the
+/// rows a bake's slot fills are named by. A reply that carries no preset
+/// at all is an empty library, not a refusal the caller owes a retry: the
+/// card rung declines and the hole goes to the coverage gate's naming.
+fn motion_library_shapes(reply: &Value) -> Vec<MotionPresetShape> {
+    reply["presets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|preset| {
+            let id = preset["id"].as_str()?.to_owned();
+            let slots = preset["slots"].as_array()?;
+            let slot = slots.iter().find(|slot| slot["field"] == json!("text"))?["label"]
+                .as_str()?
+                .to_owned();
+            let all = slots
+                .iter()
+                .filter_map(|slot| slot["label"].as_str().map(str::to_owned))
+                .collect();
+            let duration = preset["duration"].as_f64()?;
+            Some((id, slot, all, duration))
+        })
+        .collect()
+}
+
+/// The rescue ladder's last rung: the `motion_bake` arguments that place a
+/// designed card over a span no shelf could cover. The card comes from
+/// the existing vocabulary - the same `comp_for_line` the motion stage
+/// bakes measured beats from, or the plainest chapter chip when no line
+/// under the span earned one - and it carries the line's own words, never
+/// a preset's sample text: every slot the preset carries that the words
+/// do not fill is blanked by the bake's own ops. The bake places the card
+/// itself (`place: true`) for the span's whole length, because a card
+/// that covers the span is honest cover and a card that covers half of
+/// it is half a black span. `None` when the span is degenerate.
+fn coverage_card_bake(
+    project: &str,
+    log: &[Value],
+    takes: &[TakePaths],
+    take: &str,
+    file_moment: f64,
+    at: f64,
+    to: f64,
+    labels: Option<&[MotionPresetShape]>,
+) -> Option<Value> {
+    if !(to - at > 0.4) {
+        return None;
+    }
+    let lines = emotion_lines(log, takes);
+    let line = emotion_at(&lines, take, file_moment);
+    let preset = line
+        .and_then(comp_for_line)
+        // A quiet line earns no measured card - the restraint rule - but
+        // the ladder's card is cover, not a beat: the plainest chip in
+        // the vocabulary names the span without inventing one.
+        .unwrap_or("funcut.chapter.chip");
+    let words = line
+        .map(|line| card_words(&line.text))
+        .filter(|words| !words.trim().is_empty())
+        .unwrap_or_default();
+    let spec = MotionSpec {
+        take: take.to_owned(),
+        at: round3(at),
+        end: round3(to),
+        preset,
+        // A span no line read under keeps its card wordless rather than
+        // inventing one: the bake blanks the preset's text slots, and
+        // pixels without a fabricated fact still cover.
+        words,
+        act: line.map(|line| line.act.clone()).unwrap_or_default(),
+        pace: line.map(|line| line.pace.clone()).unwrap_or_default(),
+        pitch_range: None,
+        pitch_lift: None,
+        earned_by: "coverage",
+        intensity: line.map(|line| line.intensity).unwrap_or(0.5),
+        pulse: None,
+        motion_speed: None,
+        chapter: false,
+        slot: None,
+        slots: Vec::new(),
+    };
+    let mut arguments = motion_bake_arguments(project, &spec, labels);
+    arguments["place"] = json!(true);
+    arguments["start"] = json!(round3(at));
+    arguments["duration"] = json!(round3(to - at));
+    Some(arguments)
+}
+
 /// The narration clips of the final timeline, as the words-verify's
 /// `expectedTakes` rows: one row per voiceover piece the edit plays,
 /// mapped through the clip that plays it - the take file, where the
@@ -14066,8 +14174,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //     stands), then the live Pexels/Pixabay shelf the caller named.
     //     The selected provider's licence travels with every search hit
     //     and import reply. A missing key or empty shelf is a named
-    //     warning and leaves that gap unfilled, not an unlicensed clip
-    //     silently added to a project.
+    //     warning, and a gap nothing on any shelf could cover walks the
+    //     rescue ladder - the planner's words again, the register's, then
+    //     a designed card - so the edit never ships a picture-less span;
+    //     a gap nothing can cover honestly is a thing the receipt names,
+    //     not an unlicensed clip silently added to a project.
     //
     //     Each gap's cut-in is the transition the emotion at that moment
     //     asks for - a burst for surprise, a soft dissolve for sadness -
@@ -14136,6 +14247,24 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // word - the choice is spent only after the register
                 // allowed it.
                 let mut pending_gate: Vec<StockCandidate> = Vec::new();
+                // The rescue ladder's rung for the slot being shopped:
+                // 0 = untried, 1 = the planner's own words spent, 2 = the
+                // register's spent, 3 = the card rung spent. Keyed by the
+                // slot index it belongs to, so a rung never fires twice
+                // for one slot and the next slot starts at the top of the
+                // ladder.
+                let mut rescue: u8 = 0;
+                let mut rescue_slot: usize = usize::MAX;
+                // The planner's own words for each slot, kept before the
+                // director's override spends them: the ladder's second
+                // rung re-shops with them when the director's words (or
+                // the planner's own) found nothing the gates would pass.
+                let mut planner_queries: Option<Vec<String>> = None;
+                // The preset library's own shape, read once for the
+                // ladder's card rung: the bake must fill the preset's own
+                // text slot or blank it, never ship the sample text as a
+                // fact.
+                let mut card_labels: Option<Vec<MotionPresetShape>> = None;
                 // The slots whose choice the sheet made, in play order:
                 // the continuity pass reads them, the import pass spends
                 // them. A slot the continuity pass downgraded holds
@@ -14233,7 +14362,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // standing. The override is the last word before
                         // the walk, so every phase - local, search,
                         // fetch, sheet - spends the director's words.
+                        // The planner's own words are kept first: the
+                        // rescue ladder's second rung re-shops with them
+                        // when the director's found nothing any gate
+                        // would pass - the author's word outranks a
+                        // measured beat, never an uncovered span.
                         let mut shopped = broll_slots(log, &gather_source);
+                        planner_queries =
+                            Some(shopped.iter().map(|slot| slot.query.clone()).collect());
                         for slot in &mut shopped {
                             if let Some(query) =
                                 gather_director.query_for(slot.from, slot.to)
@@ -14447,11 +14583,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     }
                                     return Some(call("stock_search", arguments));
                                 }
-                                // A page with no eligible hit is a slot
-                                // left empty - the honest answer - not a
-                                // clip that will not fit.
-                                shopping += 1;
-                                phase = GatherPhase::Search;
+                                // A page with no eligible hit is not a
+                                // slot left black: the rescue ladder
+                                // walks its rungs - the planner's words,
+                                // the register's, then a designed card -
+                                // so the honest answer is the ladder's
+                                // bottom, not the first empty page's.
+                                phase = GatherPhase::Rescue;
                                 continue;
                             }
                             photo_tried = false;
@@ -14463,10 +14601,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         GatherPhase::Fetch => {
                             let Some(hit) = fetch_queue.first().cloned() else {
                                 if fetched.is_empty() {
-                                    // Every fetch refused: the slot is
-                                    // left empty, like an empty page.
-                                    shopping += 1;
-                                    phase = GatherPhase::Search;
+                                    // Every fetch refused: the slot goes
+                                    // to the ladder, like an empty page.
+                                    phase = GatherPhase::Rescue;
                                     continue;
                                 }
                                 phase = GatherPhase::Sheet;
@@ -14594,8 +14731,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 }
                             });
                             if candidates.is_empty() {
-                                shopping += 1;
-                                phase = GatherPhase::Search;
+                                // Nothing was fetched at all: the ladder,
+                                // not the next slot, is next.
+                                phase = GatherPhase::Rescue;
                                 continue;
                             }
                             // The emotion gate rides between the sheet and
@@ -14882,11 +15020,23 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     } else {
                                         candidate.caption.clone()
                                     };
-                                    json!({
+                                    let mut row = json!({
                                         "index": index,
                                         "id": candidate.id,
                                         "caption": text,
-                                    })
+                                    });
+                                    // The rerank's own verdict travels
+                                    // with the candidate: the gate's first
+                                    // rescue rung reads it - a lexical
+                                    // miss on frames already scored
+                                    // against the slot's own words is a
+                                    // preference, not a veto.
+                                    if let Some(score) =
+                                        semantic.get(index).and_then(|score| *score)
+                                    {
+                                        row["semantic"] = json!(score);
+                                    }
+                                    row
                                 })
                                 .collect();
                             phase = GatherPhase::ReadGate;
@@ -14908,16 +15058,22 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // sheet's own ranking decides: visual quality
                             // picks within the register the gate allowed.
                             // A gate that ANSWERED is authoritative: its
-                            // `order` (possibly empty - every candidate
-                            // failed 2+ checks, and the beat is dropped,
-                            // never padded) decides among the visually
-                            // qualified candidates. A reply that did not
-                            // answer (a refusal shape, a hosted-model
-                            // error riding the log) is a DEGRADED gate,
-                            // not a rejected beat: the sheet's own ranking
-                            // decides, the way it did before the gate
-                            // existed, among candidates the pixels did
-                            // not disqualify.
+                            // `order` decides among the visually qualified
+                            // candidates - and an answered-but-EMPTY order
+                            // is the rescue ladder's first rung, not a drop:
+                            // the gate spoke on caption words alone, while
+                            // the frames were already CLIP-scored against
+                            // the slot's own words, so the visually-best
+                            // already-scored candidate covers the span the
+                            // lexical register refused - the semantic
+                            // evidence outranks the lexical gate, exactly
+                            // the way the degraded branch below always
+                            // took the sheet's own ranking. A reply that
+                            // did not answer (a refusal shape, a
+                            // hosted-model error riding the log) is a
+                            // DEGRADED gate, the same way: the sheet's own
+                            // ranking decides among candidates the pixels
+                            // did not disqualify.
                             let gate_answered = log.last().is_some_and(|reply| {
                                 reply.get("order").is_some() || reply["ok"].as_bool() == Some(true)
                             });
@@ -15003,19 +15159,25 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     .or_else(|| pool.first().copied())
                             };
                             let chosen = if gate_answered {
-                                eligible(&passing)
+                                // The ladder's first rung: an answered gate
+                                // whose order left nothing (or whose
+                                // picture veto refused all it passed) is
+                                // not a drop - the visually-best
+                                // already-scored candidate takes the slot.
+                                eligible(&passing).or_else(|| eligible(&visual))
                             } else {
                                 eligible(&visual)
                             };
                             // The approved set the swap walks: the pool the
                             // choice itself was drawn from - the gate's own
-                            // order when it answered, the visually-scored
-                            // page when it did not - still carrying the
+                            // order when it passed anyone, the visually-
+                            // scored page when it did not (or its passes
+                            // were all vetoed) - still carrying the
                             // picture's veto and the visual-score floor
                             // `eligible` itself applies. A later continuity
                             // swap may only spend what these gates already
                             // passed.
-                            let approved: Vec<usize> = (if gate_answered {
+                            let approved: Vec<usize> = (if !passing.is_empty() {
                                 passing.clone()
                             } else {
                                 visual.clone()
@@ -15051,11 +15213,176 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     held: false,
                                     force_push: false,
                                 });
+                                shopping += 1;
+                                phase = GatherPhase::Search;
+                                continue;
                             }
-                            // Every candidate rejected (or no gate answer):
-                            // the beat is dropped - the A-roll covers the
-                            // span, the way the gate's own recommendation
-                            // reads. Never pad with a bad match.
+                            // Nothing the gates passed covers the span - the
+                            // ladder's remaining rungs, in order, until
+                            // something does. Never a dropped beat over a
+                            // black span.
+                            phase = GatherPhase::Rescue;
+                            continue;
+                        }
+                        GatherPhase::Rescue => {
+                            // The slot stands uncovered: every gate refused
+                            // it, or the shelves came back with nothing that
+                            // fits. The ladder walks its rungs - the
+                            // planner's own words, the register's own words,
+                            // then a designed card - once each per slot:
+                            // `rescue` is keyed to the slot it belongs to, so
+                            // no rung fires twice and a slot whose every
+                            // rung was spent moves on honestly, its span
+                            // left for the verify's coverage pass to cover
+                            // or name out loud.
+                            let rescued = if rescue_slot == shopping {
+                                rescue
+                            } else {
+                                0
+                            };
+                            // The second rung: the planner's original query,
+                            // kept before the director's override spent its
+                            // own words. A director whose query found nothing
+                            // any gate would pass is not a director whose
+                            // span ships black - the planner's own words are
+                            // re-shopped through every shelf, the bin first.
+                            if rescued < 1
+                                && let Some(planner) = planner_queries
+                                    .as_ref()
+                                    .and_then(|queries| queries.get(shopping))
+                                    .map(|query| query.trim())
+                                    .filter(|query| {
+                                        !query.is_empty()
+                                            && *query != slots[shopping].query.as_str()
+                                    })
+                            {
+                                rescue_slot = shopping;
+                                rescue = 1;
+                                slots[shopping].query = planner.to_owned();
+                                photo_tried = false;
+                                phase = GatherPhase::Search;
+                                continue;
+                            }
+                            // The third rung: the register's own words - the
+                            // vocabulary the gate itself checks captions
+                            // against, the extract's own `queries` for the
+                            // line the gap plays under - spent on the
+                            // licensed shelf, so the candidates arrive
+                            // pre-matched by construction.
+                            if rescued < 2 {
+                                let lines = emotion_lines(log, &gather_emotion);
+                                let register = emotion_at(
+                                    &lines,
+                                    &slots[shopping].take,
+                                    slots[shopping].from,
+                                )
+                                .and_then(|line| {
+                                    line.queries
+                                        .iter()
+                                        .map(|words| words.trim())
+                                        .find(|words| !words.is_empty())
+                                })
+                                .filter(|words| *words != slots[shopping].query.as_str());
+                                if let Some(register) = register {
+                                    rescue_slot = shopping;
+                                    rescue = 2;
+                                    slots[shopping].query = register.to_owned();
+                                    photo_tried = false;
+                                    phase = GatherPhase::SearchShelf;
+                                    continue;
+                                }
+                            }
+                            // The fourth rung: the designed card, the ladder's
+                            // last before the honest bottom.
+                            if rescued < 3 {
+                                rescue_slot = shopping;
+                                rescue = 3;
+                                phase = GatherPhase::Card;
+                                continue;
+                            }
+                            // The ladder's bottom: every rung spent, nothing
+                            // covered the span - the next slot's turn, and
+                            // the verify's coverage pass names the span out
+                            // loud. Never pad with a bad match, never ship a
+                            // black span unspoken.
+                            shopping += 1;
+                            phase = GatherPhase::Search;
+                            continue;
+                        }
+                        GatherPhase::Card => {
+                            // The ladder's last rung: a designed card over
+                            // the span. The library is read once for the
+                            // whole stage - the same rows the motion stage
+                            // bakes from - because the bake must fill the
+                            // preset's own text slot or blank it, never ship
+                            // the sample text as a fact.
+                            if card_labels.is_none() {
+                                phase = GatherPhase::ReadCard;
+                                return Some(call("motion_presets", json!({})));
+                            }
+                            phase = GatherPhase::CardBake;
+                            continue;
+                        }
+                        GatherPhase::ReadCard => {
+                            let shapes = log.last().map(motion_library_shapes).unwrap_or_default();
+                            if shapes.is_empty() {
+                                // No library at all: the rung declines - the
+                                // honest bottom, the coverage gate's naming.
+                                shopping += 1;
+                                phase = GatherPhase::Search;
+                                continue;
+                            }
+                            card_labels = Some(shapes);
+                            phase = GatherPhase::CardBake;
+                            continue;
+                        }
+                        GatherPhase::CardBake => {
+                            // The card's own span: the gap mapped onto the
+                            // timeline the placement machinery maps every
+                            // shot through - the surviving piece the tighten
+                            // left, not the file second the planner read.
+                            let slot = &slots[shopping];
+                            let at = latest_view(log).and_then(|view| {
+                                let media = media_paths(view);
+                                timeline_at_or_after(view, &media, &slot.take, slot.from)
+                            });
+                            let to = latest_view(log).and_then(|view| {
+                                let media = media_paths(view);
+                                timeline_at_or_before(view, &media, &slot.take, slot.to)
+                            });
+                            let baked = at.zip(to).and_then(|(at, to)| {
+                                coverage_card_bake(
+                                    &gather_project,
+                                    log,
+                                    &gather_emotion,
+                                    &slot.take,
+                                    slot.from,
+                                    at,
+                                    to,
+                                    card_labels.as_deref(),
+                                )
+                            });
+                            let Some(arguments) = baked else {
+                                // A gap that maps nowhere (or nowhere wide
+                                // enough for a card): the rung declines -
+                                // the honest bottom, the coverage gate's
+                                // naming.
+                                shopping += 1;
+                                phase = GatherPhase::Search;
+                                continue;
+                            };
+                            phase = GatherPhase::ReadCardBake;
+                            return Some(call("motion_bake", arguments));
+                        }
+                        GatherPhase::ReadCardBake => {
+                            // The bake placed the card itself (`place: true`)
+                            // or refused it: either way the rung is spent. A
+                            // refusal is a named warning the receipt carries
+                            // (the bake's own ok:false, or the runner's
+                            // respite for a hard failure); a placement is
+                            // cover - the clip counts as picture the
+                            // verify's coverage pass reads. The next slot's
+                            // turn.
                             shopping += 1;
                             phase = GatherPhase::Search;
                             continue;
@@ -29006,13 +29333,16 @@ mod tests {
         );
     }
 
-    /// The gate's two failure shapes behave differently: an ANSWERED
-    /// gate that rejected every candidate drops the beat (never pads),
-    /// while a gate that never answered (a refusal shape in the log)
-    /// degrades to the sheet's own ranking rather than dropping work on
-    /// a technicality.
+    /// The gate's empty order and its silence both fall back to the
+    /// sheet's own ranking: an ANSWERED gate that rejected every
+    /// candidate on caption words alone is not a dropped beat while the
+    /// frames were already scored - the visually-best already-scored
+    /// candidate takes the slot (the lexical gate is a preference, not
+    /// a veto over the semantic evidence) - and a gate that never
+    /// answered (a refusal shape in the log) degrades the same way
+    /// rather than dropping work on a technicality.
     #[test]
-    fn the_gate_s_rejection_drops_and_its_degradation_falls_back() {
+    fn the_gate_s_empty_order_rescues_and_its_degradation_falls_back() {
         use concat_director::ProgramStep;
 
         let take = "/takes/a.wav";
@@ -29131,9 +29461,12 @@ mod tests {
             assert_eq!(gate.tool, "emotion");
         };
 
-        // An answered gate that rejected every candidate: the beat is
-        // dropped, nothing is imported for it, and - this take tiles
-        // into exactly one coverage shot - the stage ends.
+        // An answered gate whose order left nothing: the rescue
+        // ladder's first rung, not a dropped beat - the frames were
+        // already scored against the slot's own words, so the
+        // visually-best already-scored candidate is imported over the
+        // lexical gate's empty order, exactly the way a degraded gate
+        // always fell back to the sheet's own ranking.
         let mut log = base(vec![]);
         let step = gather;
         {
@@ -29141,10 +29474,11 @@ mod tests {
             drive_to_gate(&mut log, gather);
         }
         log.push(json!({ "ok": true, "order": [] }));
-        assert!(
-            (step.next)(&log).is_ok_and(|call| call.is_none()),
-            "a rejected beat is dropped, not imported, and the stage ends"
-        );
+        let rescued = (step.next)(&log)
+            .expect("the empty order rescues the visually-best scored candidate")
+            .expect("the derive owed a call");
+        assert_eq!(rescued.tool, "stock_import");
+        assert_eq!(rescued.arguments["id"], "2499611");
 
         // A gate that never answered: the sheet's ranking decides among
         // the visually qualified candidates. A fresh program - the
@@ -29169,6 +29503,120 @@ mod tests {
             .expect("the derive owed a call");
         assert_eq!(import.tool, "stock_import");
         assert_eq!(import.arguments["id"], "2499611");
+    }
+
+    /// A page with nothing the gap can use is not a slot left black:
+    /// the rescue ladder walks its rungs in order - the planner's own
+    /// words (skipped when they are the very words the page already
+    /// refused), the register's (skipped when no line read under the
+    /// span), then the designed card - and the card rung bakes a
+    /// wordless chapter chip over the span, placed for its whole
+    /// length, so the honest answer to an empty shelf is cover, not a
+    /// black hole the receipt merely names.
+    #[test]
+    fn an_empty_page_walks_the_rescue_ladder_to_a_designed_card() {
+        use concat_director::ProgramStep;
+
+        let take = "/takes/a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: "/takes/a-enhanced.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(gather) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "gather")
+            .expect("the program has a gather stage")
+        else {
+            panic!("the gather stage is derived");
+        };
+        let view = json!({
+            "project": { "name": "Reel", "width": 1080, "height": 1920 },
+            "timeline": { "clips": [{
+                "id": "voice", "media": "voice-media",
+                "start": 0.0, "duration": 4.0,
+                "sourceStart": 0.0, "speed": 1.0,
+            }]},
+            "media": [{ "id": "voice-media", "path": take }],
+        });
+        let transcript = json!({
+            "segments": [
+                { "start": 0.0, "end": 2.0, "text": "the city skyline at dusk tonight" },
+                { "start": 4.0, "end": 6.0, "text": "the crowds crossing" },
+            ],
+        });
+        let mut log = vec![
+            view,
+            json!({ "path": take, "output": transcript.to_string() }),
+        ];
+        // The video page comes back empty; the stills aisle is asked
+        // once, the same words, and comes back empty too.
+        let search = (gather.next)(&log)
+            .expect("the shelf is shopped")
+            .expect("the derive owed a call");
+        assert_eq!(search.tool, "stock_search");
+        log.push(json!({ "provider": "pexels", "hits": [] }));
+        let photo = (gather.next)(&log)
+            .expect("the stills aisle is asked once")
+            .expect("the derive owed a call");
+        assert_eq!(photo.tool, "stock_search");
+        assert_eq!(photo.arguments["kind"], "photo");
+        log.push(json!({ "provider": "pexels", "hits": [] }));
+        // The ladder's last rung reads the library before it bakes:
+        // the bake must fill the preset's own text slot or blank it,
+        // never ship the sample text as a fact.
+        let library = (gather.next)(&log)
+            .expect("the card rung reads the preset library")
+            .expect("the derive owed a call");
+        assert_eq!(library.tool, "motion_presets");
+        log.push(json!({ "presets": [{
+            "id": "funcut.chapter.chip", "duration": 4.0,
+            "slots": [
+                { "field": "text", "label": "Headline" },
+                { "field": "text", "label": "Kicker" },
+            ],
+        }]}));
+        let bake = (gather.next)(&log)
+            .expect("the card rung bakes the span's cover")
+            .expect("the derive owed a call");
+        assert_eq!(bake.tool, "motion_bake");
+        assert_eq!(bake.arguments["preset"], "funcut.chapter.chip");
+        assert_eq!(
+            bake.arguments["place"], true,
+            "the card is placed over the span"
+        );
+        let duration = bake.arguments["duration"]
+            .as_f64()
+            .expect("the card covers the span's whole length");
+        assert!(
+            duration > 0.4,
+            "a card that covers half a span is half a black span: {duration}"
+        );
+        // The words the card carries: a span no line read under keeps
+        // its card wordless - every slot blank, never the sample text.
+        for op in bake.arguments["ops"].as_array().into_iter().flatten() {
+            assert_eq!(op["value"], "", "no sample text ships as a fact: {op}");
+        }
+        // The rung spent, the slot moves on: one slot, nothing placed,
+        // the stage ends honestly.
+        log.push(json!({ "ok": true, "clip": "card-1" }));
+        assert!(
+            (gather.next)(&log).is_ok_and(|call| call.is_none()),
+            "the card rung's slot is spent and the stage ends"
+        );
     }
 
     /// A malformed live-stock hit without a provider licence is not

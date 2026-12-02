@@ -16234,15 +16234,28 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     // line with no stressed word, the group's own longest
                     // word - take the accent colour and a touch of scale,
                     // one patch per word, through the title's own range
-                    // styling.
+                    // styling. Then every title takes its pop-in, keyed
+                    // here on the words it was placed from - the entrance
+                    // a pictured span's static title can honestly carry,
+                    // timed to the group's own first measured word.
                     if phase == 3 {
-                        let mut titles: Vec<(f64, String)> = view["timeline"]["clips"]
+                        // The titles the batch placed, one row per group
+                        // that found its clip: the timeline start, the id
+                        // the accent pass styles through, and the clip's
+                        // own length and placement - what the pop-in keys
+                        // its span and its rise around.
+                        let mut titles: Vec<(f64, String, f64, f64)> = view["timeline"]["clips"]
                             .as_array()
                             .into_iter()
                             .flatten()
                             .filter(|clip| clip["kind"] == json!("text"))
                             .filter_map(|clip| {
-                                Some((clip["start"].as_f64()?, clip["id"].as_str()?.to_owned()))
+                                Some((
+                                    clip["start"].as_f64()?,
+                                    clip["id"].as_str()?.to_owned(),
+                                    clip["duration"].as_f64().unwrap_or(0.0),
+                                    clip["offsetY"].as_f64().unwrap_or(0.0),
+                                ))
                             })
                             .collect();
                         titles.sort_by(|left, right| left.0.total_cmp(&right.0));
@@ -16252,8 +16265,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         let voice = voice_reads(log, &caption_source);
                         let mut commands: Vec<Value> = Vec::new();
                         for (at, _, group) in &placed_groups {
-                            let Some((_, clip_id)) =
-                                titles.iter().find(|(start, _)| (start - at).abs() < 0.1)
+                            let Some((_, clip_id, title_span, placed)) =
+                                titles.iter().find(|(start, ..)| (start - at).abs() < 0.1)
                             else {
                                 continue;
                             };
@@ -16426,6 +16439,97 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         "fontScale": 1.10,
                                     },
                                 }));
+                            }
+                            // The per-group pop-in, the words move with the
+                            // voice where the reel cannot reach: the title
+                            // model carries no word timing of its own - the
+                            // karaoke reveal stays the kinetic reel's,
+                            // where the comp's own word clock draws it over
+                            // a span no picture covers - so the static
+                            // title takes the delivery's entrance, and this
+                            // stage keys it rather than leaving it to the
+                            // one-size pass after the motion cards. The
+                            // settle spans the group's own first measured
+                            // word in the timeline's clock, the rise and
+                            // the drop are graded by the same delivery
+                            // gates the weight reads, and the curve is the
+                            // line's own easing. A group the confidence
+                            // gate could not hear already left at the
+                            // accent pass, and a line barely voiced under
+                            // its span - the transcript probably
+                            // misaligned - is left to the plain house
+                            // entrance the same way: a misheard word is
+                            // not a word to make dance.
+                            let gated = take_read
+                                .and_then(|take_read| take_read.line_at(group.start))
+                                .and_then(|line| line.voiced_ratio)
+                                .is_some_and(|ratio| ratio < 0.2);
+                            if !gated {
+                                // The delivery's own claim on the entrance:
+                                // a line the voice lifted AND performed
+                                // pops from further out, one factor alone
+                                // settles from the house rise, and a line
+                                // nothing measured keeps the house rise
+                                // too - only its timing is the words' own.
+                                let lifted = take_read.is_some_and(|take_read| {
+                                    take_read.line_at(group.start).is_some_and(|line| {
+                                        take_read.line_lift(line).is_some_and(|lu| lu >= 1.5)
+                                    }) || (*at < 3.0
+                                        && take_read.hook_lift().is_some_and(|lift| lift >= 2.0))
+                                });
+                                let performed = take_read.and_then(|take_read| {
+                                    take_read
+                                        .line_at(group.start)
+                                        .and_then(|line| take_read.performs(line))
+                                });
+                                let steady = take_read.and_then(|take_read| {
+                                    take_read
+                                        .line_at(group.start)
+                                        .and_then(|line| take_read.clean_voice(line))
+                                });
+                                let (from, rise) =
+                                    if lifted && performed == Some(true) && steady != Some(false) {
+                                        (0.90, 0.06)
+                                    } else if (lifted || performed == Some(true))
+                                        && steady != Some(false)
+                                    {
+                                        (0.92, 0.05)
+                                    } else {
+                                        (0.94, 0.04)
+                                    };
+                                // The settle spans the group's first word,
+                                // not a fixed beat: the recogniser measured
+                                // the word, and the title enters on the
+                                // voice's own clock.
+                                let hold = match group.words.first() {
+                                    Some(first) => {
+                                        let file = first.end - first.start;
+                                        match (
+                                            timeline_at(view, &media, &group.take, first.start),
+                                            timeline_at(view, &media, &group.take, first.end),
+                                        ) {
+                                            (Some(word_at), Some(word_ends))
+                                                if word_ends > word_at =>
+                                            {
+                                                word_ends - word_at
+                                            }
+                                            _ => file,
+                                        }
+                                    }
+                                    None => 0.4,
+                                };
+                                let ease = line
+                                    .map(|line| line.easing.clone())
+                                    .unwrap_or_else(default_ease);
+                                commands.extend(caption_pop_keys(
+                                    clip_id,
+                                    *title_span,
+                                    *placed,
+                                    hold,
+                                    from,
+                                    rise,
+                                    &ease,
+                                ));
                             }
                         }
                         phase = 4;
@@ -16612,6 +16716,60 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
         .warn()
         .into(),
     );
+    // One caption's own pop-in, keyed on the words it was placed from -
+    // the entrance a pictured span's static title can honestly carry,
+    // where the engine's title ops carry no word timing of their own
+    // (the karaoke reveal is the kinetic reel's, on the comp's own word
+    // clock). The keys are the entrance's own shape - the words rise a
+    // little and settle as they arrive, fading in under the settle - but
+    // timed to the group's own first measured word: the settle spans the
+    // word's hold, clamped where a held word would still be arriving
+    // when the next caption lands, and placed as fractions of the
+    // title's own span so a caption re-timed by the tighten still enters
+    // where it now begins. Offset keys are absolute, so the rise is
+    // keyed around the clip's own placement - a lower third stays a
+    // lower third while it settles, instead of being dragged to
+    // mid-frame. A title already keyed is left alone, and the entrance
+    // pass after the motion cards skips every clip these keys name, so
+    // the words enter once, on this clock, not twice on two.
+    fn caption_pop_keys(
+        clip_id: &str,
+        duration: f64,
+        placed: f64,
+        hold: f64,
+        from: f64,
+        rise: f64,
+        ease: &[f64],
+    ) -> Vec<Value> {
+        let span = (hold.clamp(0.18, 0.45) / duration.max(0.1)).clamp(0.05, 0.6);
+        let ease = json!(ease);
+        vec![
+            json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "opacity",
+                "at": 0.0, "value": 0.0, "ease": ease,
+            }),
+            json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "opacity",
+                "at": round3(span), "value": 1.0, "ease": ease,
+            }),
+            json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "scale",
+                "at": 0.0, "value": round3(from), "ease": ease,
+            }),
+            json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "scale",
+                "at": round3(span), "value": 1.0, "ease": ease,
+            }),
+            json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "offsetY",
+                "at": 0.0, "value": round3(placed + rise), "ease": ease,
+            }),
+            json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "offsetY",
+                "at": round3(span), "value": round3(placed), "ease": ease,
+            }),
+        ]
+    }
     // 9. The graphics, then the entrance. Two motions in one stage, in
     //    the order an editor works: the designed cards are baked through
     //    the Geneva engine and placed on the timeline as motion clips
@@ -27940,18 +28098,187 @@ mod tests {
         let commands = accents.arguments["command"]["commands"]
             .as_array()
             .expect("one undoable accent batch");
-        assert_eq!(commands.len(), 1, "one patch per stressed word");
-        assert_eq!(commands[0]["op"], "styleTextRange");
-        assert_eq!(commands[0]["clipId"], "title-1");
-        assert_eq!(commands[0]["start"], 0, "`hello` begins the group's text");
-        assert_eq!(commands[0]["end"], 5, "`hello` is five characters");
-        assert_eq!(commands[0]["patch"]["color"], "#ffd400");
+        // The accent patch, then the title's own pop-in: one batch, the
+        // words painted first and the entrance keyed after.
+        let patches: Vec<&Value> = commands
+            .iter()
+            .filter(|command| command["op"] == json!("styleTextRange"))
+            .collect();
+        assert_eq!(patches.len(), 1, "one patch per stressed word");
+        assert_eq!(patches[0]["clipId"], "title-1");
+        assert_eq!(patches[0]["start"], 0, "`hello` begins the group's text");
+        assert_eq!(patches[0]["end"], 5, "`hello` is five characters");
+        assert_eq!(patches[0]["patch"]["color"], "#ffd400");
+        // The pop-in: six keys - opacity, scale and offsetY, from and
+        // to - timed to the group's first measured word (`hello` held
+        // 0.5..0.9, so the settle spans the first 0.4 of the title's own
+        // second), on the house settle's own curve.
+        let pops: Vec<&Value> = commands
+            .iter()
+            .filter(|command| command["op"] == json!("setClipKey"))
+            .collect();
+        assert_eq!(pops.len(), 6, "opacity, scale and offsetY, from and to");
+        assert_eq!(pops[0]["property"], "opacity");
+        assert_eq!(pops[0]["at"], 0.0);
+        assert_eq!(pops[0]["value"], 0.0);
+        assert_eq!(
+            pops[1]["at"], 0.4,
+            "the settle spans the group's first measured word"
+        );
+        assert_eq!(pops[1]["value"], 1.0);
+        assert_eq!(pops[2]["property"], "scale");
+        assert_eq!(
+            pops[2]["value"], 0.94,
+            "a line nothing measured keeps the house rise"
+        );
+        assert_eq!(pops[3]["value"], 1.0);
+        assert_eq!(pops[4]["property"], "offsetY");
+        assert_eq!(
+            pops[4]["value"], 0.04,
+            "the rise is keyed around the title's own placement"
+        );
+        assert_eq!(pops[5]["value"], 0.0);
+        for pop in &pops {
+            assert_eq!(pop["ease"], json!([0.16, 1.0, 0.3, 1.0]));
+        }
         // A third ask is the stage's end, whatever the log grew by.
         log.push(json!({
             "timeline": { "id": "t1", "clips": [] },
             "media": [],
         }));
         assert_eq!((captions.next)(log.as_slice()), Ok(None));
+    }
+
+    /// The captions on a pictured span move with the voice the only way
+    /// the title model honestly can: a pop-in per word-group, timed to
+    /// the group's own first measured word and graded by the same
+    /// delivery gates the weight reads. A line the voice both lifted and
+    /// performed pops from further out than the house rise; a line the
+    /// voice barely voiced - the transcript probably misaligned - is
+    /// left to the plain house entrance, and the stage keys nothing it
+    /// cannot trust.
+    #[test]
+    fn the_captions_pop_in_on_the_words_own_clock() {
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let transcript = json!({
+            "segments": [{
+                "start": 0.5, "end": 1.5, "text": "hello there",
+                "words": [
+                    { "text": "hello", "start": 0.5, "end": 0.9 },
+                    { "text": "there", "start": 0.95, "end": 1.5 },
+                ],
+            }],
+        });
+        // The whole walk, over a delivery the profile read its own way:
+        // the `relativeLu` and `pitchRangeSemitones` the lift and the
+        // performance gates read, and the `voicedRatio` the gate keys on.
+        let walk = |relative_lu: Option<f64>, range: Option<f64>, voiced: Option<f64>| {
+            let mut program = auto_edit_program(&source);
+            let ProgramStep::Derived(captions) = program
+                .steps
+                .iter_mut()
+                .find(|step| step.stage().label() == "captions")
+                .expect("the program has a captions stage")
+            else {
+                panic!("the captions stage is derived");
+            };
+            let view = json!({
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "c1", "media": "m1", "start": 0.0, "duration": 4.0,
+                      "sourceStart": 0.0, "speed": 1.0 }
+                ]},
+                "media": [{ "id": "m1", "path": take }],
+            });
+            // One stressed word, so the accent batch is never empty and
+            // the walk ends on the pop's own terms, not the accent's.
+            let mut row = json!({
+                "start": 0.5, "end": 1.5,
+                "prosody": { "emphasisWords": [
+                    { "t": 0.6, "strength": 0.8, "wordIndex": 0, "wordText": "hello" },
+                ]},
+            });
+            if let Some(lu) = relative_lu {
+                row["loudness"] = json!({ "relativeLu": lu });
+            }
+            if let Some(semitones) = range {
+                row["prosody"]["pitchRangeSemitones"] = json!(semitones);
+            }
+            if let Some(ratio) = voiced {
+                row["prosody"]["voicedRatio"] = json!(ratio);
+            }
+            let signals = json!({ "audio": { "path": take }, "lines": [row] });
+            let mut log = vec![
+                view,
+                json!({ "path": take, "output": transcript.to_string() }),
+                signals,
+            ];
+            let first = captions_edit_after_readings(captions, &mut log);
+            assert_eq!(first.tool, "edit_apply");
+            // The batch's reply: a view carrying the title the run placed.
+            log.push(json!({
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "c1", "media": "m1", "start": 0.0, "duration": 4.0,
+                      "sourceStart": 0.0, "speed": 1.0 },
+                    { "id": "title-1", "kind": "text", "start": 0.5, "duration": 1.0 },
+                ]},
+                "media": [{ "id": "m1", "path": take }],
+            }));
+            let accents = (captions.next)(log.as_slice())
+                .expect("the accent pass runs")
+                .expect("the derive owed a call");
+            accents.arguments["command"]["commands"]
+                .as_array()
+                .expect("one undoable accent batch")
+                .iter()
+                .filter(|command| command["op"] == json!("setClipKey"))
+                .cloned()
+                .collect::<Vec<Value>>()
+        };
+        // The delivery that lifted AND performed: the pop starts from
+        // further out than the house rise, and settles on the first
+        // word's own hold.
+        let carried = walk(Some(5.0), Some(9.0), Some(0.9));
+        assert_eq!(carried.len(), 6, "opacity, scale and offsetY, from and to");
+        let scale_from = carried
+            .iter()
+            .find(|key| key["property"] == json!("scale") && key["at"] == 0.0)
+            .expect("the pop's scale key");
+        assert_eq!(
+            scale_from["value"], 0.90,
+            "a line the voice lifted and performed pops from further out"
+        );
+        let settle = carried
+            .iter()
+            .find(|key| key["property"] == json!("opacity") && key["at"] != 0.0)
+            .expect("the pop's settle key");
+        assert_eq!(
+            settle["at"], 0.4,
+            "the settle spans the group's first measured word: `hello` held 0.5..0.9"
+        );
+        // The line the voice barely voiced: the transcript probably
+        // misaligned, and the stage keys nothing - the plain house
+        // entrance is the honest entrance for it.
+        let unvoiced = walk(None, None, Some(0.1));
+        assert!(
+            unvoiced.is_empty(),
+            "a barely-voiced line is left to the house entrance: {unvoiced:?}"
+        );
     }
 
     /// A stretch the edit shows no picture over - the voiceover's own

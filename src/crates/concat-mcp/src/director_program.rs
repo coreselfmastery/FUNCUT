@@ -11684,7 +11684,7 @@ fn gcd(a: i64, b: i64) -> i64 {
 /// the shelf instead of failing a run over a bed. A `models_download`
 /// call with `kind: "all"` downloads the whole shelf for whoever wants
 /// everything at once.
-fn preflight(log: &[Value], _monetized: bool, speaks: bool) -> Option<ToolCall> {
+fn preflight(log: &[Value], speaks: bool) -> Option<ToolCall> {
     let call = |tool: &str, arguments: Value| ToolCall {
         tool: tool.to_owned(),
         arguments,
@@ -11722,10 +11722,7 @@ fn preflight(log: &[Value], _monetized: bool, speaks: bool) -> Option<ToolCall> 
     // walked the whole preflight only to die at the first section -
     // the exact late failure this stage exists to prevent. A run that
     // carries its own takes never synthesises a voice, so the 126 MiB
-    // lands only where the run will read it. The `_monetized` word the
-    // queue no longer reads for a bed set is still spoken by the Music
-    // stage's own generator call, and the signature keeps it for the
-    // tests that walk both sides of that gate.
+    // lands only where the run will read it.
     if speaks {
         // The queue's own last item now: the critic's eye used to stand
         // behind it, and the eye is its own step - so the voice the run
@@ -12264,12 +12261,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //    fails fast with the model named instead of dying at a later
     //    stage - and a warm one walks the whole queue in a breath.
     //
-    //    The queue is the run's own: the monetized word is captured here
-    //    because the one item it moves - the bed generator's set - is
-    //    the one a monetized run is refused by licence before it could
-    //    ever be read, and the setup stage is where that refusal saves
-    //    the download instead of the disk paying for it.
-    let preflight_monetized = source.monetized;
+    //    The queue is the run's own: the bed generator's set - the one
+    //    item a monetized run is refused by licence before it could ever
+    //    be read - is the Music stage's own short-cut fetch, never the
+    //    preflight's, so no side of the licence gate pays the 426 MiB
+    //    where the run cannot read it.
     // The same word the speaking stage answers: a run with no take and
     // a script that says something will speak, and the voice it speaks
     // with is the preflight's own material.
@@ -12280,7 +12276,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     steps.push(
         DerivedStep::react(
             Stage::Preflight,
-            Box::new(move |log| preflight(log, preflight_monetized, preflight_speaks)),
+            Box::new(move |log| preflight(log, preflight_speaks)),
         )
         // STRICT, not warn-tools: a download that failed - the wait's
         // own refusal because the job ended failed - fails this stage
@@ -22546,7 +22542,7 @@ mod tests {
         // branch (the only place that spends it), never by the
         // preflight, so no side of the licence gate pays the 426 MiB
         // where the run cannot read it.
-        let preflight = |log: &[Value]| super::preflight(log, false, false);
+        let preflight = |log: &[Value]| super::preflight(log, false);
 
         // Nothing asked yet: the transcriber itself, headlessly.
         let ask = preflight(&[]).expect("the first call");
@@ -22654,7 +22650,7 @@ mod tests {
             let started = json!({ "job": job, "path": path, "output": "" });
             let done = json!({ "job": job, "path": path, "state": "done" });
             monetized_log.extend([started, done]);
-            let ask = super::preflight(&monetized_log, true, false).expect(what);
+            let ask = super::preflight(&monetized_log, false).expect(what);
             assert_eq!(
                 ask.tool, "models_download",
                 "the monetized queue holds only downloads: {ask:?}"
@@ -22665,13 +22661,13 @@ mod tests {
         let done = json!({ "job": job, "path": path, "state": "done" });
         monetized_log.extend([started, done]);
         assert!(
-            super::preflight(&monetized_log, true, false).is_none(),
+            super::preflight(&monetized_log, false).is_none(),
             "the download queue ends when the large set settles: the eye is its own step"
         );
         let eye = json!({ "ok": true, "setup": true, "reused": true });
         monetized_log.push(eye);
         assert!(
-            super::preflight(&monetized_log, true, false).is_none(),
+            super::preflight(&monetized_log, false).is_none(),
             "the monetized setup queue ends without ever naming the bed"
         );
         assert!(
@@ -22698,7 +22694,7 @@ mod tests {
         }
         // Five required sets settled: the voice is the next ask, fetched
         // before the run can need it and before the critic's eye.
-        let ask = super::preflight(&speaking_log, false, true).expect("the voice");
+        let ask = super::preflight(&speaking_log, true).expect("the voice");
         assert_eq!(
             ask.tool, "models_download",
             "the voice is a download: {ask:?}"
@@ -22711,7 +22707,7 @@ mod tests {
         // The voice settled: the download queue is whole, and the eye
         // is its own step's first ask.
         assert!(
-            super::preflight(&speaking_log, false, true).is_none(),
+            super::preflight(&speaking_log, true).is_none(),
             "the speaking download queue ends when the voice settles"
         );
         let ask = super::preflight_eye(&speaking_log).expect("the eye");

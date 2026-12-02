@@ -26,6 +26,10 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Two thirds of a turn: the period of the elastic's swing, the same
+/// third-turn GSAP's `elastic.out` rings at.
+const TAU_THIRDS: f64 = 2.0 * std::f64::consts::PI / 3.0;
+
 /// A timing function for one segment between two keys.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -208,6 +212,43 @@ impl Curve {
         }
     }
 
+    /// The true elastic: GSAP's `elastic.out` sampled into a
+    /// [`Curve::Points`] ramp - a first overshoot about a third past the
+    /// mark, then a sag under it, then a smaller overshoot and a smaller
+    /// sag, each ring smaller than the last until the value rests on 1
+    /// exactly. Several decaying oscillations, which is what a designer
+    /// naming `elastic-out` means (GSAP muscle memory) and what the
+    /// single-overshoot spring it used to alias could not carry - one
+    /// bounce is a pop, an elastic *rings* (the audit's B-18).
+    ///
+    /// Sampled to 33 stops - fine enough that the piecewise-linear ramp
+    /// reads as the curve, coarse enough that the CSS `linear()` it
+    /// writes stays a stylesheet, not a spreadsheet. A function, not a
+    /// constant, because the stops are an allocation, like `bounce()`.
+    pub fn elastic() -> Curve {
+        // The elastic's own arithmetic: 2^(-10t) decays the ring,
+        // sin((10t - 0.75) * 2pi/3) swings it, + 1 centres it on the mark.
+        // At t = 0 the sine sits at -1 and the value is exactly 0; at
+        // t = 1 it lands a half-thousandth high, so the last stop is
+        // pinned to 1 exactly - a keyframe curve owes the next key its
+        // own value at the boundary, not one beside it.
+        const STOPS: usize = 32;
+        let ring = |t: f64| 2.0_f64.powf(-10.0 * t) * ((10.0 * t - 0.75) * TAU_THIRDS).sin() + 1.0;
+        let mut stops = Vec::with_capacity(STOPS + 1);
+        for step in 0..=STOPS {
+            let t = f64::from(step) / STOPS as f64;
+            let value = if step == 0 {
+                0.0
+            } else if step == STOPS {
+                1.0
+            } else {
+                ring(t)
+            };
+            stops.push((t, value));
+        }
+        Curve::Points { stops }
+    }
+
     /// GSAP's `expo.out` - all of the distance almost immediately, then
     /// the last fraction of it as a long glide. The curve a hook lands
     /// with: no wind-up, all arrival. Shares its numbers with the settle
@@ -351,7 +392,7 @@ impl Curve {
             "anticipate" => Some(Curve::ANTICIPATE),
             "spring" => Some(Curve::SPRING),
             "spring-pop" => Some(Curve::SPRING_POP),
-            "elastic-out" => Some(Curve::SPRING_POP),
+            "elastic-out" => Some(Curve::elastic()),
             "expo-in" => Some(Curve::EXPO_IN),
             "expo-out" => Some(Curve::EXPO_OUT),
             "expo-in-out" => Some(Curve::EXPO_IN_OUT),
@@ -732,11 +773,13 @@ mod tests {
         assert_eq!(Curve::named("  Ease-Out "), Some(Curve::EASE_OUT));
         // The GSAP families the adapter parsed now answer by name, so a
         // storyboard or an op carries `expo-out` instead of the bezier it
-        // had to spell out before - and `elastic.out`'s translation is
-        // the pop spring, the same one the adapter picks.
+        // had to spell out before - and `elastic-out` is the true elastic
+        // now, the multi-oscillation ramp, where it used to alias the
+        // pop spring's single overshoot (the audit's B-18).
         assert_eq!(Curve::named("expo-out"), Some(Curve::EXPO_OUT));
         assert_eq!(Curve::named("back-out"), Some(Curve::BACK_OUT));
-        assert_eq!(Curve::named("elastic-out"), Some(Curve::SPRING_POP));
+        assert_eq!(Curve::named("elastic-out"), Some(Curve::elastic()));
+        assert_ne!(Curve::named("elastic-out"), Some(Curve::SPRING_POP));
         assert_eq!(Curve::named("power4-out"), Some(Curve::POWER4_OUT));
     }
 
@@ -859,6 +902,79 @@ mod tests {
             "{}",
             Curve::bounce().css()
         );
+    }
+
+    /// The elastic rings and the ring decays: above the mark, below it,
+    /// above it again - several oscillations, each smaller than the one
+    /// before, landing on 1 exactly. That is what `elastic-out` means
+    /// (GSAP's own), and what the single-overshoot spring it used to
+    /// alias could not say: a pop overshoots once and settles, an
+    /// elastic *rings* (the audit's B-18: "a real elastic has multiple
+    /// decaying oscillations").
+    #[test]
+    fn an_elastic_rings_and_the_ring_decays() {
+        let elastic = Curve::elastic();
+        assert!(elastic.apply(0.0).abs() < 1e-12, "starts at exactly 0");
+        assert!(
+            (elastic.apply(1.0) - 1.0).abs() < 1e-12,
+            "lands on exactly 1"
+        );
+
+        let at = |t: f64| elastic.apply(t);
+        // The first overshoot: about a third past the mark.
+        assert!(at(0.13) > 1.2, "the first ring: {}", at(0.13));
+        // The sag under the mark between the rings - where the pop
+        // spring's single overshoot has already settled.
+        assert!(at(0.30) < 0.95, "the sag between rings: {}", at(0.30));
+        // And the second ring, smaller than the first but still a ring.
+        assert!(at(0.44) > 1.01, "the second ring: {}", at(0.44));
+
+        // Every peak above the mark is smaller than the one before: the
+        // decay is the elastic's own signature. Counted at 200 samples,
+        // the ramp rings three times (about 1.36, 1.05 and 1.01).
+        let samples: Vec<f64> = (0..=200)
+            .map(|step| elastic.apply(f64::from(step) / 200.0))
+            .collect();
+        let mut peaks: Vec<f64> = Vec::new();
+        for trio in samples.windows(3) {
+            if trio[1] > trio[0] && trio[1] >= trio[2] && trio[1] > 1.0 {
+                peaks.push(trio[1]);
+            }
+        }
+        assert!(peaks.len() >= 3, "several rings: {peaks:?}");
+        assert!(
+            peaks.windows(2).all(|pair| pair[0] > pair[1]),
+            "each ring smaller than the last: {peaks:?}"
+        );
+
+        // The pop spring it used to alias has one ring the eye reads:
+        // one peak past 1.01, then the settle. Several *visible* rings is
+        // what the name buys now - the audit's B-18, in numbers.
+        let rings = |curve: &Curve| -> usize {
+            (0..=200)
+                .map(|step| curve.apply(f64::from(step) / 200.0))
+                .fold((0_usize, false), |(rings, above), value| {
+                    let rings = if above && value <= 1.01 {
+                        rings + 1
+                    } else {
+                        rings
+                    };
+                    (rings, value > 1.01)
+                })
+                .0
+        };
+        assert!(
+            rings(&elastic) >= 2,
+            "the elastic rings twice: {}",
+            rings(&elastic)
+        );
+        assert_eq!(rings(&Curve::SPRING_POP), 1, "the pop overshoots once");
+
+        // The CSS it writes is a ramp of stops - the one grammar that
+        // carries several oscillations in a single timing function.
+        let css = elastic.css();
+        assert!(css.starts_with("linear("), "{css}");
+        assert!(css.matches(',').count() >= 20, "a sampled ramp: {css}");
     }
 
     /// The bezier a spring reads as accounts for its mass the way the

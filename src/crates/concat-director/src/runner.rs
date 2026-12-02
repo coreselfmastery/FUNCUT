@@ -2912,17 +2912,19 @@ mod tests {
         ]);
         let mut program = program(vec![StageStep::run(
             Stage::AudioRepair,
-            vec![call("enhance_speech")],
+            vec![call("sense_audio_repair")],
         )]);
         assert_eq!(runner.run(&mut program, &mut caller), RunOutcome::Completed);
         // The same call, made twice: the first refused, the second
-        // landed.
+        // landed. The call names the door the repair stage actually
+        // spends (the action rides inside its arguments), the door the
+        // rebuilt retry table knows.
         assert_eq!(caller.calls.len(), 2);
         assert!(
             caller
                 .calls
                 .iter()
-                .all(|call| call.tool == "enhance_speech")
+                .all(|call| call.tool == "sense_audio_repair")
         );
     }
 

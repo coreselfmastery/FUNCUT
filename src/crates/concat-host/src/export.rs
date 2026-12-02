@@ -11,7 +11,7 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use concat_export::{ExportClip, ExportRequest, Reporter, render_on};
+use concat_export::{ExportClip, ExportRequest, Reporter, render_audio_only, render_on};
 pub use concat_media::{ColorRange, RateMode, VideoCodec};
 pub use concat_render::WgpuCompositor;
 
@@ -109,6 +109,35 @@ pub fn request_for_timeline(
     })
 }
 
+/// Builds the audio-only twin of [`request`]: the active timeline's
+/// clips, flattened the same way for the destination given, bound for
+/// the mix alone - no titles to paint, no masks or steadies to run,
+/// because the mix reads the clips a full render reads and nothing of
+/// the picture. The rate the request still carries is the timeline's
+/// own - the mix is cut on the same frame grid - while the frame size
+/// says no picture: none is decoded, none is drawn, and the export's
+/// done event says so rather than claiming the timeline's frame.
+pub fn audio_request(session: &Session, output: &str) -> Result<ExportRequest, String> {
+    let timeline = session.project().active_timeline_id.clone();
+    let video = session
+        .video_for_timeline(&timeline)
+        .ok_or_else(|| format!("timeline {timeline:?} does not exist in this project"))?;
+    let clips = session
+        .flattened_clips_for_timeline(&timeline)
+        .ok_or_else(|| format!("timeline {timeline:?} does not exist in this project"))?;
+    Ok(ExportRequest {
+        output: output.to_owned(),
+        width: 0,
+        height: 0,
+        rate_num: video.rate_num,
+        rate_den: video.rate_den,
+        color_space: video.color_space,
+        effect_time_offset: 0.0,
+        clips,
+        ..ExportRequest::default()
+    })
+}
+
 /// Renders `request` and returns the path written, reporting through
 /// `progress` and stopping at the next frame once `cancel` is set. Blocks for
 /// the whole render: run it on its own thread. Draws on a device of its
@@ -143,6 +172,32 @@ pub fn run_on(
     render_on(
         request,
         compositor,
+        Reporter {
+            progress: &mut report,
+            cancel,
+        },
+    )
+}
+
+/// [`run_on`] for the mix alone: the same request, the same stop flag
+/// and the same reports, with no picture drawn - the loudness probe a
+/// full render is too heavy for. No compositor is opened or lent, and
+/// the stages it reports are the mix's own: "mixing audio", then
+/// "verifying".
+pub fn run_audio_only(
+    request: &ExportRequest,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(Progress),
+) -> Result<String, String> {
+    let mut report = |frame: i64, total: i64, stage: &'static str| {
+        progress(Progress {
+            frame,
+            total,
+            stage,
+        });
+    };
+    render_audio_only(
+        request,
         Reporter {
             progress: &mut report,
             cancel,
@@ -639,6 +694,210 @@ mod tests {
             )
             .is_err(),
             "an unknown id must not silently export a different timeline"
+        );
+
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// A 440 Hz tone at half scale, stereo 16-bit, as a WAV of `seconds` -
+    /// the same file the engine's own mix tests write, so a machine that
+    /// mixes here mixes there.
+    fn tone_wav(path: &std::path::Path, seconds: f64) {
+        let count = (seconds * f64::from(concat_media::MIX_RATE)) as usize;
+        let mut data = Vec::with_capacity(count * 4);
+        for index in 0..count {
+            let t = index as f64 / f64::from(concat_media::MIX_RATE);
+            let value = (0.5 * (2.0 * std::f64::consts::PI * 440.0 * t).sin() * 32767.0) as i16;
+            data.extend_from_slice(&value.to_le_bytes());
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        let mut bytes = Vec::with_capacity(44 + data.len());
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&concat_media::MIX_RATE.to_le_bytes());
+        bytes.extend_from_slice(&(concat_media::MIX_RATE * 4).to_le_bytes());
+        bytes.extend_from_slice(&4u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&data);
+        std::fs::write(path, bytes).expect("writes the wav");
+    }
+
+    /// One piece of media placed at the first free lane, audio or video
+    /// by `kind`, with the sound a clip of it would carry.
+    fn media_on_first_track(
+        session: &mut Session,
+        path: &str,
+        name: &str,
+        duration: f64,
+        kind: MediaKind,
+    ) {
+        session
+            .apply(Command::AddMedia {
+                item: NewMedia {
+                    path: path.to_owned(),
+                    name: name.to_owned(),
+                    duration: Some(duration),
+                    kind,
+                    width: (kind == MediaKind::Video).then_some(1920),
+                    height: (kind == MediaKind::Video).then_some(1080),
+                    frame_rate: (kind == MediaKind::Video).then_some(30.0),
+                    frame_rate_fraction: (kind == MediaKind::Video).then_some("30/1".into()),
+                    video_codec: (kind == MediaKind::Video).then_some("h264".into()),
+                    audio_codec: (kind == MediaKind::Audio).then_some("pcm_s16le".into()),
+                    has_audio: true,
+                    audio_tracks: Vec::new(),
+                    origin: None,
+                    color_space: Default::default(),
+                    stock: None,
+                },
+            })
+            .expect("adds the media")
+            .created_id
+            .expect("media id");
+        session
+            .apply(Command::AddClipAtFirstFree {
+                media_id,
+                start: 0.0,
+                above: false,
+            })
+            .expect("places the clip");
+    }
+
+    /// The audio-only request is the full request's twin: the same clips -
+    /// a video clip's own sound rides with an audio clip's - the same
+    /// rate, the same destination, and none of the picture - no titles to
+    /// paint and a frame size that says no picture is drawn.
+    #[test]
+    fn audio_request_carries_the_timelines_clips_and_none_of_the_pictures_work() {
+        let scratch = std::env::temp_dir().join(format!(
+            "concat-export-audio-request-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).expect("scratch dir");
+        let settings = DocumentSettings {
+            name: "Audio request".into(),
+            width: 1920,
+            height: 1080,
+            rate_num: 30,
+            rate_den: 1,
+        };
+        let mut session = Session::open(&scratch.to_string_lossy(), settings).expect("opens");
+        media_on_first_track(
+            &mut session,
+            &scratch.join("voice.wav").to_string_lossy(),
+            "voice.wav",
+            2.0,
+            MediaKind::Audio,
+        );
+        media_on_first_track(
+            &mut session,
+            &scratch.join("footage.mp4").to_string_lossy(),
+            "footage.mp4",
+            3.0,
+            MediaKind::Video,
+        );
+
+        let spec = ExportSpec {
+            output: scratch.join("probe.m4a").to_string_lossy().into_owned(),
+            ..ExportSpec::default()
+        };
+        let full = request(&session, &spec, Vec::new());
+        let probe = audio_request(&session, &spec.output).expect("the active timeline exists");
+        assert_eq!(
+            probe.clips, full.clips,
+            "the same clips flattened the same way"
+        );
+        assert_eq!(
+            (probe.rate_num, probe.rate_den),
+            (full.rate_num, full.rate_den)
+        );
+        assert_eq!(probe.output, spec.output, "the destination asked for");
+        assert_eq!(
+            (probe.width, probe.height),
+            (0, 0),
+            "no picture is drawn and the request says so"
+        );
+        assert_eq!(
+            (full.width, full.height),
+            (1920, 1080),
+            "the full render's own"
+        );
+        assert!(
+            probe
+                .clips
+                .iter()
+                .any(|clip| clip.kind == concat_export::ClipKind::Audio),
+            "the audio clip rides"
+        );
+        assert!(
+            probe
+                .clips
+                .iter()
+                .any(|clip| clip.kind == concat_export::ClipKind::Video),
+            "and the video clip's own sound rides with it"
+        );
+
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// The audio-only runner writes the mix through the host's own seam:
+    /// the request the builder built, run with a stop flag and reports,
+    /// lands a file that opens with sound and no picture.
+    #[test]
+    fn run_audio_only_writes_the_mix_through_the_hosts_seam() {
+        let scratch =
+            std::env::temp_dir().join(format!("concat-export-audio-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).expect("scratch dir");
+        let tone = scratch.join("tone.wav");
+        tone_wav(&tone, 0.2);
+        // The libav this build runs on: a machine without it has nothing
+        // to mix with.
+        if concat_media::probe(&tone).is_err() {
+            return; // no ffmpeg here
+        }
+        let settings = DocumentSettings {
+            name: "Audio run".into(),
+            width: 1920,
+            height: 1080,
+            rate_num: 30,
+            rate_den: 1,
+        };
+        let mut session = Session::open(&scratch.to_string_lossy(), settings).expect("opens");
+        media_on_first_track(
+            &mut session,
+            &tone.to_string_lossy(),
+            "tone.wav",
+            0.2,
+            MediaKind::Audio,
+        );
+
+        let out = scratch.join("probe.m4a");
+        let request = audio_request(&session, &out.to_string_lossy()).expect("builds the request");
+        let cancel = AtomicBool::new(false);
+        let mut stages = Vec::new();
+        let written = run_audio_only(&request, &cancel, |progress| {
+            stages.push(progress.stage);
+        })
+        .expect("mixes");
+        assert_eq!(
+            written,
+            out.to_string_lossy().into_owned(),
+            "the path written"
+        );
+        let info = concat_media::probe(&out).expect("the mix reads back");
+        assert!(info.audio.is_some(), "the mix carries sound");
+        assert!(info.video.is_none(), "the mix carries no picture");
+        assert!(
+            stages.contains(&"mixing audio") && stages.contains(&"verifying"),
+            "the mix's own stages: {stages:?}"
         );
 
         let _ = std::fs::remove_dir_all(&scratch);

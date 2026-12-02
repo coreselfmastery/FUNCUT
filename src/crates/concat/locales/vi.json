@@ -576,6 +576,7 @@
   "meters.peak": "Đỉnh: mức lớn nhất trong khoảnh khắc vừa qua, tính bằng dB dưới mức tối đa.",
   "modal.copied": "Đã sao chép",
   "monitor.previewFailed": "Xem trước thất bại: {0}",
+  "monitor.softwarePreview": "Bản xem trước được vẽ bằng phần mềm thay vì trên GPU, nên chất lượng bản xem trước đã bị hạ xuống để giữ cho nó mượt mà.",
   "motion.add": "Thêm",
   "motion.empty": "Chưa có comp chuyển động nào trong dự án này. Đạo diễn của trang Forge và các công cụ motion viết chúng trong lúc làm việc.",
   "motion.motion": "Chuyển động",

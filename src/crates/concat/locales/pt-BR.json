@@ -576,6 +576,7 @@
   "meters.peak": "Pico: o mais alto que o último momento chegou, em dB abaixo da escala cheia.",
   "modal.copied": "Copiado",
   "monitor.previewFailed": "A pré-visualização falhou: {0}",
+  "monitor.softwarePreview": "A pré-visualização é desenhada por software em vez de na GPU, então a qualidade da pré-visualização foi reduzida para mantê-la fluida.",
   "motion.add": "Adicionar",
   "motion.empty": "Ainda não há composições de motion neste projeto. O diretor da página Forge e as ferramentas de motion as escrevem enquanto trabalham.",
   "motion.motion": "Motion",

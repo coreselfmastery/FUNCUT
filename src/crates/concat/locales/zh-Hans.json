@@ -576,6 +576,7 @@
   "meters.peak": "峰值：最近一刻达到的最大电平，以低于满刻度的 dB 计。",
   "modal.copied": "已复制",
   "monitor.previewFailed": "预览失败：{0}",
+  "monitor.softwarePreview": "预览由软件而非 GPU 绘制，因此降低了预览质量以保持流畅。",
   "motion.add": "添加",
   "motion.empty": "此项目中还没有动效组合。Forge 页面的导演和动效工具会在工作时生成它们。",
   "motion.motion": "动效",

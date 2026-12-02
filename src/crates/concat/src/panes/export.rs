@@ -25,6 +25,8 @@ use crate::platform;
 use crate::studio::{AUDIO_BPS, EXPORT_CRF, EXPORT_SHORT_SIDES, RATES, Studio, home_folder};
 use crate::ui::{ExportData, ExportPhase};
 use slint::{ModelRc, SharedString, VecModel};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Everything that can happen to the export sheet.
 #[derive(Clone, Debug)]
@@ -56,7 +58,15 @@ pub enum ExportMsg {
     Reveal,
     /// Copy the finished file into the Downloads folder.
     Download,
-    /// The copy's worker, done: where the copy landed, or why it did not.
+    /// The copy's worker reporting where it is, for the footer's own
+    /// bar and clock: a multi-gigabyte export is minutes of copying on
+    /// a slow disk, and a wait with no word looks broken.
+    DownloadProgress(f32),
+    /// The copy was stopped from the footer: the partial file is taken
+    /// away, and the finished export is where it was.
+    DownloadStopped,
+    /// The copy's worker, done: where the copy landed, or why it did
+    /// not.
     Downloaded(Result<String, String>),
     Start,
     /// Start over a file already there: the confirmation sheet's answer.
@@ -127,6 +137,20 @@ pub struct ExportPane {
     pub queue: ExportQueue,
     /// When the running job started, for a real ETA.
     started_at: Option<std::time::Instant>,
+    /// The copy into the Downloads folder while one runs, with the stop
+    /// flag its worker watches. The footer follows it as it follows a
+    /// render - stage, bar, and the same rough clock.
+    downloading: Option<Downloading>,
+}
+
+/// A copy under way, as the footer reports it.
+struct Downloading {
+    /// Of the file, `0..=1`.
+    fraction: f32,
+    /// When the copy began, for its ETA.
+    started_at: std::time::Instant,
+    /// Set by the footer's cancel, watched by the worker.
+    stop: Arc<AtomicBool>,
 }
 
 impl Default for ExportPane {
@@ -151,6 +175,7 @@ impl Default for ExportPane {
             written: String::new(),
             queue: ExportQueue::new(),
             started_at: None,
+            downloading: None,
         }
     }
 }
@@ -275,12 +300,18 @@ impl ExportPane {
             ExportMsg::Start => self.begin(studio, false),
             ExportMsg::Overwrite => self.begin(studio, true),
             // The footer's cancel stops the running job; the queued ones
-            // stay, each with its own cancel on its row.
+            // stay, each with its own cancel on its row. A copy rather
+            // than a render under way - the footer's one cancel stops
+            // whichever of the two is going - is stopped the same way:
+            // the export stays where it was written, the half-copied
+            // file in Downloads goes away.
             ExportMsg::Cancel => {
                 if let Some(id) = self.queue.running().map(|job| job.id)
                     && self.queue.cancel(id) == concat_host::export::Cancelled::Stopping
                 {
                     studio.host.exporter.cancel();
+                } else if let Some(copy) = self.downloading.take() {
+                    copy.stop.store(true, Ordering::Relaxed);
                 }
             }
             // A row's own cancel: a waiting job is gone outright, the
@@ -349,10 +380,33 @@ impl ExportPane {
                 let folder = platform::published_folder().unwrap_or_default();
                 studio.notify(&tf("export.couldNotPublish", &[&folder, &error]), true);
             }
+            ExportMsg::DownloadProgress(fraction) => {
+                if let Some(copy) = self.downloading.as_mut() {
+                    // A late report cannot move the bar back.
+                    copy.fraction = copy.fraction.max(fraction);
+                    self.progress = copy.fraction;
+                }
+            }
+            ExportMsg::DownloadStopped => {
+                self.downloading = None;
+                self.phase = ExportPhase::Done;
+                self.progress = 1.0;
+                self.stage.clear();
+            }
             ExportMsg::Downloaded(Ok(path)) => {
+                self.downloading = None;
+                // Back where the button was found: the copy is not the
+                // export, and the sheet's result rows stand.
+                self.phase = ExportPhase::Done;
+                self.progress = 1.0;
+                self.stage.clear();
                 studio.notify(&tf("export.downloadedTo", &[&path]), false);
             }
             ExportMsg::Downloaded(Err(error)) => {
+                self.downloading = None;
+                self.phase = ExportPhase::Done;
+                self.progress = 1.0;
+                self.stage.clear();
                 studio.notify(&tf("export.couldNotDownload", &[&error]), true);
             }
         }
@@ -534,15 +588,41 @@ impl ExportPane {
     /// The copy into the Downloads folder, on a worker - an export can
     /// weigh gigabytes, and the sheet that reports the copy must not
     /// freeze waiting on it. Its result comes back as a message, the same
-    /// road every other export outcome takes.
+    /// road every other export outcome takes, and its progress rides the
+    /// same road while it goes, so the footer's bar and clock follow the
+    /// copy as they follow a render.
     fn download(&mut self) {
         if self.written.is_empty() {
             return;
         }
         let from = self.written.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        self.downloading = Some(Downloading {
+            fraction: 0.0,
+            started_at: std::time::Instant::now(),
+            stop: Arc::clone(&stop),
+        });
+        // The footer's running rows - stage, percentage, bar, clock -
+        // carry the copy while it goes, and carry it back to the
+        // finished file when the worker answers.
+        self.phase = ExportPhase::Running;
+        self.progress = 0.0;
+        self.stage = t("export.copying");
         spawn(
-            move || download_copy(&from),
-            |studio, _, _, result| studio.handle(Msg::Export(ExportMsg::Downloaded(result))),
+            move || {
+                download_copy(&from, &stop, &mut |fraction| {
+                    on_ui(move |studio, _, _| {
+                        studio.handle(Msg::Export(ExportMsg::DownloadProgress(fraction)));
+                    });
+                })
+            },
+            |studio, _, _, outcome| {
+                studio.handle(Msg::Export(match outcome {
+                    Copied::Landed(path) => ExportMsg::Downloaded(Ok(path)),
+                    Copied::Stopped => ExportMsg::DownloadStopped,
+                    Copied::Failed(error) => ExportMsg::Downloaded(Err(error)),
+                }));
+            },
         );
     }
 
@@ -954,7 +1034,17 @@ impl ExportPane {
             progress,
             stage: stage.as_str().into(),
             eta: if phase == ExportPhase::Running && progress > 0.02 {
-                self.started_at
+                // The clock the ETA times from: the job's while one runs
+                // - the queue's bar is the one showing - else the copy's.
+                let started = if self.queue.running().is_some() {
+                    self.started_at
+                } else {
+                    self.downloading
+                        .as_ref()
+                        .map(|copy| copy.started_at)
+                        .or(self.started_at)
+                };
+                started
                     .map(|started| {
                         let elapsed = started.elapsed().as_secs_f32();
                         eta(elapsed / progress * (1.0 - progress)).into()
@@ -971,28 +1061,60 @@ impl ExportPane {
 }
 
 /// The finished export copied into the person's Downloads folder - made
-/// if it is not there yet - and the path it landed at.
-fn download_copy(from: &str) -> Result<String, String> {
+/// if it is not there yet - and the path it landed at: the copy watches
+/// `stop` and reports its fraction while it goes, so the footer carries
+/// it as it carries a render.
+fn download_copy(from: &str, stop: &AtomicBool, report: &mut dyn FnMut(f32)) -> Copied {
     let folder = home_folder("Downloads");
     if folder.is_empty() {
-        return Err("the Downloads folder could not be found".into());
+        return Copied::Failed("the Downloads folder could not be found".into());
     }
-    download_into(&folder, from)
+    download_into(&folder, from, stop, report)
+}
+
+/// How much the copy reads and writes at a time: big enough that a
+/// report is not sent for every cluster of the disk, small enough that a
+/// stop is noticed at once.
+const COPY_CHUNK: usize = 4 * 1024 * 1024;
+
+/// How a copy ended.
+#[derive(Debug)]
+enum Copied {
+    /// The path the copy landed at.
+    Landed(String),
+    /// Stopped from the footer: the partial copy was taken away.
+    Stopped,
+    /// Why the copy did not happen.
+    Failed(String),
 }
 
 /// [`download_copy`] with the folder given: a copy, never a move - the
 /// export stays where it was written, Reveal still finds it, and Again
 /// still starts over beside it. A file of the same name already there is
 /// never replaced: the copy lands as `name (2).mp4`, `name (3).mp4`, ...,
-/// the way a browser numbers its own downloads.
-fn download_into(folder: &str, from: &str) -> Result<String, String> {
-    std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+/// the way a browser numbers its own downloads. A report a whole percent
+/// at a time reaches the sheet without flooding it; a copy that stops or
+/// fails partway leaves nothing behind, because a half file in Downloads
+/// looks finished to a person and to a player both.
+fn download_into(
+    folder: &str,
+    from: &str,
+    stop: &AtomicBool,
+    report: &mut dyn FnMut(f32),
+) -> Copied {
+    use std::io::{Read, Write};
+    if let Err(error) = std::fs::create_dir_all(folder) {
+        return Copied::Failed(error.to_string());
+    }
     let source = std::path::Path::new(from);
-    let file = source
+    let file = match source
         .file_name()
         .and_then(|name| name.to_str())
-        .ok_or("the finished file has no name")?
-        .to_owned();
+        .map(str::to_owned)
+    {
+        Some(file) => file,
+        None => return Copied::Failed("the finished file has no name".into()),
+    };
     let stem = source
         .file_stem()
         .and_then(|name| name.to_str())
@@ -1010,8 +1132,58 @@ fn download_into(folder: &str, from: &str) -> Result<String, String> {
         }
         target = std::path::PathBuf::from(folder).join(format!("{stem} ({counter}){suffix}"));
     }
-    std::fs::copy(source, &target).map_err(|error| error.to_string())?;
-    Ok(target.to_string_lossy().into_owned())
+    // The copy itself, a chunk at a time: the folder's own `copy` cannot
+    // be watched or stopped, and both are the point of the walk.
+    let mut reading = match std::fs::File::open(source) {
+        Ok(reading) => reading,
+        Err(error) => return Copied::Failed(error.to_string()),
+    };
+    let total = reading.metadata().map(|facts| facts.len()).unwrap_or(0);
+    let mut writing = match std::fs::File::create(&target) {
+        Ok(writing) => writing,
+        Err(error) => return Copied::Failed(error.to_string()),
+    };
+    let mut buffer = vec![0_u8; COPY_CHUNK];
+    let (mut done, mut told) = (0_u64, 0.0_f32);
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            drop(writing);
+            let _ = std::fs::remove_file(&target);
+            return Copied::Stopped;
+        }
+        let read = match reading.read(&mut buffer) {
+            Ok(read) => read,
+            Err(error) => {
+                drop(writing);
+                let _ = std::fs::remove_file(&target);
+                return Copied::Failed(error.to_string());
+            }
+        };
+        if read == 0 {
+            break;
+        }
+        if let Err(error) = writing.write_all(&buffer[..read]) {
+            drop(writing);
+            let _ = std::fs::remove_file(&target);
+            return Copied::Failed(error.to_string());
+        }
+        done += read as u64;
+        let fraction = if total > 0 {
+            (done as f32 / total as f32).min(1.0)
+        } else {
+            0.0
+        };
+        // A report a whole percent at a time, so the sheet hears the copy
+        // without being flooded by it.
+        if fraction * 100.0 >= told + 1.0 {
+            told = fraction * 100.0;
+            report(fraction);
+        }
+    }
+    // The last word the copy says is that it is done, so the bar
+    // reaches its end before the sheet says the file has landed.
+    report(1.0);
+    Copied::Landed(target.to_string_lossy().into_owned())
 }
 
 /// The typed name as the file's, or `None` for one that cannot be: empty
@@ -1049,9 +1221,27 @@ mod tests {
         std::fs::write(&from, b"bytes").unwrap();
 
         let folder = root.join("Downloads");
-        let first = download_into(&folder.to_string_lossy(), &from.to_string_lossy()).unwrap();
-        let second = download_into(&folder.to_string_lossy(), &from.to_string_lossy()).unwrap();
-        let third = download_into(&folder.to_string_lossy(), &from.to_string_lossy()).unwrap();
+        let stop = AtomicBool::new(false);
+        let copy = |folder: &std::path::Path| {
+            download_into(
+                &folder.to_string_lossy(),
+                &from.to_string_lossy(),
+                &stop,
+                &mut |_| {},
+            )
+        };
+        let first = match copy(&folder) {
+            Copied::Landed(path) => path,
+            other => panic!("the first copy lands: {other:?}"),
+        };
+        let second = match copy(&folder) {
+            Copied::Landed(path) => path,
+            other => panic!("the second copy lands: {other:?}"),
+        };
+        let third = match copy(&folder) {
+            Copied::Landed(path) => path,
+            other => panic!("the third copy lands: {other:?}"),
+        };
 
         assert_eq!(std::fs::read(&first).unwrap(), b"bytes".to_vec());
         assert!(first.ends_with("My cut.mp4"), "{first}");
@@ -1059,6 +1249,50 @@ mod tests {
         assert!(third.ends_with("My cut (3).mp4"), "{third}");
         // A copy, never a move: the export stays where it was written.
         assert!(from.exists());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A stopped copy leaves nothing behind: a half file in Downloads
+    /// looks finished to a person and to a player both, which is worse
+    /// than no file at all. The copy reports its way there a whole
+    /// percent at a time, and the last word it says is the whole file.
+    #[test]
+    fn a_stopped_copy_leaves_nothing_behind_and_a_full_one_reports_it() {
+        let root = std::env::temp_dir().join(format!(
+            "funcut-download-stop-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let source = root.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        let from = source.join("My cut.mp4");
+        std::fs::write(&from, vec![b'x'; COPY_CHUNK + 1024]).unwrap();
+
+        let folder = root.join("Downloads");
+        let mut reported = Vec::new();
+        let stopped = download_into(
+            &folder.to_string_lossy(),
+            &from.to_string_lossy(),
+            &AtomicBool::new(true),
+            &mut |fraction| reported.push(fraction),
+        );
+        assert!(matches!(&stopped, Copied::Stopped), "{stopped:?}");
+        assert!(
+            !folder.join("My cut.mp4").exists(),
+            "the stopped copy is not in Downloads"
+        );
+        assert!(from.exists(), "the export stays where it was written");
+
+        std::fs::remove_dir_all(&folder).unwrap();
+        reported.clear();
+        let landed = download_into(
+            &folder.to_string_lossy(),
+            &from.to_string_lossy(),
+            &AtomicBool::new(false),
+            &mut |fraction| reported.push(fraction),
+        );
+        assert!(matches!(&landed, Copied::Landed(_)), "{landed:?}");
+        assert_eq!(reported.last(), Some(&1.0), "the last report is the end");
         std::fs::remove_dir_all(&root).ok();
     }
 

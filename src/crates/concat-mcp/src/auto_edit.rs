@@ -47,9 +47,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use concat_api::{ApiError, ErrorCode};
-use concat_director::{
-    AcceptanceReceipt, AutoEditEvent, AutoEditState, RunOutcome, Runner, Stage, StageRecord,
-};
+use concat_director::{AcceptanceReceipt, AutoEditEvent, AutoEditState, RunOutcome, Runner, Stage};
 use serde_json::{Value, json};
 
 use crate::backend::{Backend, Mode};
@@ -1406,6 +1404,9 @@ fn stage_lines(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // The record the resume tests replay: a lib build never touches it,
+    // so it lives here with the only code that reads it.
+    use concat_director::StageRecord;
 
     #[test]
     fn a_client_that_hangs_up_is_carried_to_the_runner_and_lanes() {

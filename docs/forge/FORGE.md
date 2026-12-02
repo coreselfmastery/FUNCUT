@@ -53,7 +53,7 @@ or run Forge from inside this repository — the repo's own `.forge/mcp.toml`
 already declares the server (and a 1200 s call timeout, because the deep
 tools - transcription, the sense families, motion reels - are budgeted up
 to 1200 s server-side), with the per-tool allowlist already active in the
-server's `env`: the director's 109-tool surface, every tool but the eight
+server's `env`: the director's 111-tool surface, every tool but the eight
 an agent must never call by surprise - `project_close` and `export_cancel`
 among them, plus the diagnostics and farm doors the director has no use
 for:
@@ -216,7 +216,7 @@ once.
 | The harness wired to this editor | **Connect** on the Forge page |
 | The `funcut-director` skill installed | **Install** on the Forge page |
 | A model key saved | one of the eight LLM provider keys on the Forge page |
-| The editor's MCP surface serves the run's tools | `CONCAT_MCP_ALLOW` (the default 109-tool director surface already does) |
+| The editor's MCP surface serves the run's tools | `CONCAT_MCP_ALLOW` (the default 111-tool director surface already does) |
 
 If one is missing the button **says which**, and the run falls back to the
 deterministic spine - the same twenty-two-stage program a handed-over run's

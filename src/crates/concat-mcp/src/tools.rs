@@ -2959,7 +2959,7 @@ fn vlm_preflight() -> Value {
 }
 
 fn run(
-    toolbox: &Toolbox,
+    _toolbox: &Toolbox,
     tool: &Tool,
     arguments: Value,
     context: Context<'_>,

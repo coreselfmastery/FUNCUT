@@ -12,8 +12,9 @@
 //!
 //! The renderer is deliberately a rasteriser, not a raytracer. It shades
 //! each triangle per pixel (Phong normals), with a simple metal/rough
-//! response, and writes premultiplied sRGB into a `tiny_skia::Pixmap` so
-//! the native compositor can place it like any other layer. `samples: 2`,
+//! response, culls the faces that turn away before the walk, and writes
+//! premultiplied sRGB into a `tiny_skia::Pixmap` so the native compositor
+//! can place it like any other layer. `samples: 2`,
 //! the default, renders at twice the size and box-filters down - the cheap
 //! anti-aliasing this CPU path can afford - so a scene that asks for
 //! nothing still gets its silhouettes feathered next to the 2D engine's
@@ -664,6 +665,9 @@ impl Scene {
                 DVec3::from_array(object.position),
             );
             let normal_matrix = DMat3::from_mat4(model).inverse().transpose();
+            // A mirrored scale winds the mesh the other way round before it
+            // ever reaches the screen, so the cull test flips with it.
+            let mirrored = object.scale.iter().product::<f64>() < 0.0;
             let mesh = object.geometry.mesh();
             let clipped = mesh
                 .vertices
@@ -725,6 +729,7 @@ impl Scene {
                         shininess,
                         alpha,
                         object.emissive as f32,
+                        mirrored,
                     );
                 }
             }
@@ -914,6 +919,9 @@ fn project(vertex: &Clipped, pixel_scale: f64) -> Projected {
     }
 }
 
+/// Raster one triangle: the coverage walk, the z-buffer test and the
+/// per-pixel shade. `mirrored` says the object's own scale winds its
+/// faces the other way round, so the cull test flips with it.
 #[allow(clippy::too_many_arguments)]
 fn raster_triangle(
     pixels: &mut [[f32; 4]],
@@ -930,9 +938,18 @@ fn raster_triangle(
     shininess: f32,
     alpha: f32,
     emissive: f32,
+    mirrored: bool,
 ) {
     let area = edge([a.x, a.y], [b.x, b.y], [c.x, c.y]);
     if area.abs() < 1e-9 {
+        return;
+    }
+    // The faces that meet the eye wind one way round on screen (a
+    // negative area under this edge function) and the faces that turn
+    // away wind the other: cull the away half of every closed mesh
+    // before the walk - it would only pay the full interpolation to
+    // fail the light or the z-buffer after (audit B-10).
+    if (area > 0.0) != mirrored {
         return;
     }
     let min_x = a.x.min(b.x).min(c.x).floor().max(0.0) as i64;
@@ -1472,7 +1489,72 @@ mod tests {
     }
 
     #[test]
-    fn a_camera_inside_a_box_clips_instead_of_folding() {
+    fn the_face_that_turns_away_is_not_drawn() {
+        let plane = |yaw| Scene {
+            objects: vec![Object {
+                geometry: Geometry::Plane {
+                    width: 200.0,
+                    height: 150.0,
+                },
+                position: [160.0, 90.0, 0.0],
+                rotation: [0.0, yaw, 0.0],
+                color: Rgba::new(1.0, 0.3, 0.2, 1.0),
+                ..Object::default()
+            }],
+            background: None,
+            ..Scene::default()
+        };
+        let painted = |scene: &Scene| {
+            scene
+                .render(320, 180, 0.0, 1.0, 1.0)
+                .data()
+                .chunks_exact(4)
+                .filter(|pixel| pixel[3] > 0)
+                .count()
+        };
+        // A single-sided plane: toward the eye it draws, turned away
+        // every triangle fails the winding test before the walk.
+        assert!(
+            painted(&plane(0.0)) > 100,
+            "the face that meets the eye draws"
+        );
+        assert_eq!(
+            painted(&plane(180.0)),
+            0,
+            "the face that turns away is culled"
+        );
+    }
+
+    #[test]
+    fn a_mirrored_object_keeps_its_faces() {
+        let scene = Scene {
+            objects: vec![Object {
+                geometry: Geometry::Plane {
+                    width: 200.0,
+                    height: 150.0,
+                },
+                position: [160.0, 90.0, 0.0],
+                scale: [-1.0, 1.0, 1.0],
+                color: Rgba::new(1.0, 0.3, 0.2, 1.0),
+                ..Object::default()
+            }],
+            background: None,
+            ..Scene::default()
+        };
+        let painted = scene
+            .render(320, 180, 0.0, 1.0, 1.0)
+            .data()
+            .chunks_exact(4)
+            .filter(|pixel| pixel[3] > 0)
+            .count();
+        assert!(
+            painted > 100,
+            "a mirrored scale flips the winding, and the cull flips with it"
+        );
+    }
+
+    #[test]
+    fn the_eye_inside_a_closed_shape_sees_through_it() {
         let scene = Scene {
             camera: Camera3D {
                 path: vec![CameraStop {
@@ -1496,12 +1578,55 @@ mod tests {
             ..Scene::default()
         };
         let frame = scene.render(320, 180, 0.0, 1.0, 1.0);
+        // Every wall of the box turns away from an eye at its centre, so
+        // the cull takes them all and only the background is left.
         assert!(
             frame
                 .data()
                 .chunks_exact(4)
-                .any(|pixel| pixel[0] > 0 || pixel[1] > 0 || pixel[2] > 0),
-            "the box is drawn around the eye"
+                .all(|pixel| pixel == [0, 0, 0, 255]),
+            "the box is culled around the eye"
+        );
+    }
+
+    #[test]
+    fn a_triangle_crossing_the_near_plane_is_clipped_not_folded() {
+        let scene = Scene {
+            camera: Camera3D {
+                path: vec![CameraStop {
+                    at: 0.0,
+                    x: 160.0,
+                    y: 90.0,
+                    z: 0.0,
+                    curve: None,
+                }],
+                ..Camera3D::default()
+            },
+            objects: vec![Object {
+                geometry: Geometry::Plane {
+                    width: 600.0,
+                    height: 400.0,
+                },
+                position: [160.0, 90.0, -100.0],
+                rotation: [80.0, 0.0, 0.0],
+                color: Rgba::new(1.0, 0.2, 0.1, 1.0),
+                ..Object::default()
+            }],
+            background: None,
+            ..Scene::default()
+        };
+        let frame = scene.render(320, 180, 0.0, 1.0, 1.0);
+        let painted = frame
+            .data()
+            .chunks_exact(4)
+            .filter(|pixel| pixel[3] > 0)
+            .count();
+        // Two of the plane's corners sit behind the eye; the near-plane
+        // clip keeps the band in front, which still meets the eye and
+        // draws, instead of folding the far corners across the frame.
+        assert!(
+            painted > 100,
+            "the band in front of the near plane draws ({painted} pixels)"
         );
     }
 

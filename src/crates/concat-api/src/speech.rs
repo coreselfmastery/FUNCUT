@@ -801,6 +801,7 @@ impl SpeechJob {
                     let concat_speech::transcribe::Transcription {
                         segments,
                         language: detected_language,
+                        vad_trimmed,
                     } = transcription;
                     let words: String = segments
                         .iter()
@@ -829,6 +830,13 @@ impl SpeechJob {
                         "wordConfidence": confidence,
                         "uncertainWords": uncertain,
                         "coverage": coverage,
+                        // A3-10 (FUNCUT audit #3): the VAD clamp that
+                        // pulls the silence out of a caption's span
+                        // compresses its word timings too, and the
+                        // words-verify reads this flag to widen its
+                        // tolerance for exactly those transcripts
+                        // instead of false-failing a good edit.
+                        "vadTrimmed": vad_trimmed,
                         "glossary": prompt,
                         "glossaryMisses": misses,
                     })

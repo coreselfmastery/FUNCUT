@@ -301,6 +301,25 @@ fn on_speech(start: f64, end: f64, speech: &[(f64, f64)]) -> (f64, f64) {
     (start.max(first), end.min(last))
 }
 
+/// How far the voice detector may draw a caption's span in before the
+/// read counts as trimmed (A3-10, FUNCUT audit #3). Whisper starts a
+/// caption where the one before it ended, so `on_speech` pulling the
+/// silence out is its whole job - but a clamp past this bar compresses
+/// the word timings too, and a caption straddling two VAD spans is
+/// clamped from both sides. The words-verify's tolerance accounts for
+/// it through the transcript's `vadTrimmed` flag; under the bar the
+/// compression is whisper's own timestamp noise.
+const VAD_TRIM_SECS: f64 = 0.2;
+
+/// Whether the VAD's clamp moved a caption's span far enough to matter
+/// (A3-10): either edge drawn in by more than [`VAD_TRIM_SECS`]. The
+/// clamp only ever shrinks a span - a caption over no detected speech
+/// keeps whisper's times - so a `false` here is either no clamp or a
+/// small one, never a stretch.
+fn span_trimmed(raw_start: f64, raw_end: f64, start: f64, end: f64) -> bool {
+    start - raw_start > VAD_TRIM_SECS || raw_end - end > VAD_TRIM_SECS
+}
+
 /// The VAD model as a file whisper can open, written beside the
 /// transcription models the first time it is wanted.
 fn vad_model(dirs: &AppDirs) -> Result<PathBuf, String> {
@@ -395,6 +414,15 @@ pub struct Transcription {
     /// transliteration, so this field is what lets a caller notice that
     /// the model and the audio disagreed.
     pub language: Option<String>,
+    /// Whether the voice detector drew any kept caption's span in by more
+    /// than [`VAD_TRIM_SECS`], compressing the word timings the captions,
+    /// the emphasis and any alignment all inherit (A3-10, FUNCUT audit
+    /// #3). The clamp is the fix for captions that started where the
+    /// previous one ended (#438), but a take whose VAD disagreed with
+    /// whisper's own timing sense silently moved every word under it; the
+    /// words-verify reads this flag to widen its tolerance for exactly
+    /// those transcripts instead of false-failing a good edit.
+    pub vad_trimmed: bool,
 }
 
 /// What to transcribe.
@@ -837,13 +865,20 @@ impl Transcriber {
         } else {
             None
         };
+        // A3-10 (FUNCUT audit #3): the VAD clamp that pulls the silence
+        // out of a caption's span can also compress its word timings,
+        // and the read never said which it did. Any kept caption drawn
+        // in past [`VAD_TRIM_SECS`] flags the whole transcript so the
+        // words-verify can account for it.
+        let mut vad_trimmed = false;
         let segments: Vec<Segment> = state
             .as_iter()
             .filter_map(|segment| {
                 // Whisper's timestamps are centiseconds.
-                let start = segment.start_timestamp() as f64 / 100.0;
-                let end = segment.end_timestamp() as f64 / 100.0;
-                let (start, end) = on_speech(start, end, &speech);
+                let raw_start = segment.start_timestamp() as f64 / 100.0;
+                let raw_end = segment.end_timestamp() as f64 / 100.0;
+                let (start, end) = on_speech(raw_start, raw_end, &speech);
+                let trimmed = span_trimmed(raw_start, raw_end, start, end);
                 let text = segment.to_str_lossy().ok()?.trim().to_owned();
                 // `words_of` clamps its word timestamps into the segment, and
                 // a clamp needs end >= start: measure the words AFTER the
@@ -851,6 +886,9 @@ impl Transcriber {
                 // end falls before its start used to reach the clamp first
                 // and panic it, taking the whole transcription job down.
                 keep_segment(start, end, text).map(|mut seg| {
+                    if trimmed {
+                        vad_trimmed = true;
+                    }
                     let (words, looped) = collapse_loops(&words_of(&segment, start, end));
                     if looped > 0 {
                         // A loop collapsed: the caption is rebuilt from the
@@ -874,7 +912,11 @@ impl Transcriber {
                 })
             })
             .collect();
-        Ok(Transcription { segments, language })
+        Ok(Transcription {
+            segments,
+            language,
+            vad_trimmed,
+        })
     }
 
     /// Asks the running transcription to stop at its next check.
@@ -1163,6 +1205,26 @@ mod tests {
         // Over no detected speech, or with no detector: whisper's times.
         assert_eq!(on_speech(40.0, 45.0, &speech), (40.0, 45.0));
         assert_eq!(on_speech(0.0, 7.0, &[]), (0.0, 7.0));
+    }
+
+    /// A3-10 (FUNCUT audit #3): a VAD clamp that compresses a caption's
+    /// span far enough to move its word timings flags the read, so the
+    /// words-verify can account for it instead of false-failing a good
+    /// edit; the small clamp that is the clamp's whole job (#438) does
+    /// not.
+    #[test]
+    fn a_vad_clamp_far_enough_to_matter_flags_the_transcript() {
+        let speech = [(3.0, 4.9)];
+        // 3 s of silence drawn out of the head: a real compression.
+        let (start, end) = on_speech(0.0, 7.0, &speech);
+        assert_eq!((start, end), (3.0, 4.9));
+        assert!(span_trimmed(0.0, 7.0, start, end));
+        // The #438 trim itself - a tenth of a second off each edge - is
+        // under the bar, as is no clamp at all.
+        let (start, end) = on_speech(2.95, 5.05, &speech);
+        assert_eq!((start, end), (3.0, 4.9));
+        assert!(!span_trimmed(2.95, 5.05, start, end));
+        assert!(!span_trimmed(0.0, 7.0, 0.0, 7.0));
     }
 
     #[test]

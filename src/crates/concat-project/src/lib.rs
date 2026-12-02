@@ -1112,8 +1112,9 @@ mod tests {
 
     /// Linkage: a ripple delete on the main lane pulls the other lanes
     /// with it. What started inside the footage that went lands where the
-    /// cut is, what is after it moves back by as much, and words wholly
-    /// over the footage that went go with it.
+    /// cut is, what is after it moves back by as much, words wholly over
+    /// the footage that went go with it, and none of it lands on the clip
+    /// before it on its lane.
     #[test]
     fn ripple_delete_on_the_main_lane_pulls_the_linked_lanes() {
         let (mut editor, media_id, first) = fixture();
@@ -1133,8 +1134,16 @@ mod tests {
             })
             .expect("removes");
         assert_eq!(start_of(&editor, &rest[1]), 10.0, "the main lane closes up");
-        assert_eq!(start_of(&editor, &other[0]), 10.0, "started in what went");
-        assert_eq!(start_of(&editor, &other[1]), 15.0, "follows its footage");
+        assert_eq!(
+            start_of(&editor, &other[0]),
+            12.0,
+            "started in what went, and stopped at the words that ran across the cut"
+        );
+        assert_eq!(
+            start_of(&editor, &other[1]),
+            22.0,
+            "follows its footage, and stops at the clip before it on its lane"
+        );
         assert_eq!(
             start_of(&editor, &over_the_kept),
             12.0,
@@ -1150,6 +1159,45 @@ mod tests {
             "words over footage that went go with it"
         );
         assert_eq!(start_of(&editor, &first), 0.0);
+    }
+
+    /// The pull never lands a clip on the one before it on its lane: a
+    /// bed that ran across what went stays, and what was behind what went
+    /// is pulled back onto the bed and stopped at its end. The lane keeps
+    /// the law `placement.rs` states - no two clips share a span of it -
+    /// which the pull once broke, and a save in between would have kept.
+    #[test]
+    fn ripple_delete_pulls_a_linked_lane_no_further_than_the_clip_before_it() {
+        let (mut editor, media_id, first) = fixture();
+        let (video, sound) = {
+            let tracks = &editor.project().active().tracks;
+            (tracks[0].id.clone(), tracks[1].id.clone())
+        };
+        let rest = lane(&mut editor, &media_id, &video, &[10.0, 20.0]);
+        // A bed 5→12 running across the doomed footage, and two sounds
+        // behind the cut.
+        let bed = lane(&mut editor, &media_id, &sound, &[5.0, 20.0, 35.0]);
+        editor
+            .apply(trim(&bed[0], TrimEdge::End, -3.0, false))
+            .expect("shortens the bed to 5→12");
+        editor
+            .apply(Command::RemoveClips {
+                clip_ids: vec![rest[0].clone(), rest[1].clone()],
+                ripple: true,
+            })
+            .expect("removes [10, 30)");
+        assert_eq!(start_of(&editor, &first), 0.0);
+        assert_eq!(start_of(&editor, &bed[0]), 5.0, "ran across: stays");
+        assert_eq!(
+            start_of(&editor, &bed[1]),
+            12.0,
+            "pulled by the ten seconds that went before it, but stopped at the bed's end"
+        );
+        assert_eq!(
+            start_of(&editor, &bed[2]),
+            22.0,
+            "pulled by its own share, and stopped behind the stopped clip"
+        );
     }
 
     /// With linkage off a ripple delete closes its own lane and no other.

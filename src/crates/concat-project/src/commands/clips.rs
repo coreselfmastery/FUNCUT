@@ -1094,12 +1094,13 @@ pub(crate) enum Ripple {
 /// against. A clip on another lane that starts at or after an insertion
 /// moves along by its length, and one after a removal moves back by what
 /// was taken out before it - landing where the cut is when it started
-/// inside what went. A clip that runs across the edit stays: a music bed
-/// is not cut up or dragged. Words wholly inside footage that went - a
-/// caption, a title - go with it, as they would have been spoken over
-/// nothing. `main` is the timeline's main lane as it stood before the
-/// edit; a ripple on any other lane, or with linkage off, moves only its
-/// own lane, as it always did.
+/// inside what went, and never past the end of the clip before it on its
+/// own lane, so a pull cannot land one clip on top of another. A clip that
+/// runs across the edit stays: a music bed is not cut up or dragged. Words
+/// wholly inside footage that went - a caption, a title - go with it, as
+/// they would have been spoken over nothing. `main` is the timeline's main
+/// lane as it stood before the edit; a ripple on any other lane, or with
+/// linkage off, moves only its own lane, as it always did.
 pub(crate) fn follow_main(timeline: &mut Timeline, main: Option<&str>, lane: &str, ripple: Ripple) {
     if !timeline.linkage || main != Some(lane) {
         return;
@@ -1129,10 +1130,45 @@ pub(crate) fn follow_main(timeline: &mut Timeline, main: Option<&str>, lane: &st
                     })
             };
             timeline.clips.retain(|clip| !spoken_over_nothing(clip));
-            for clip in timeline.clips_where(|clip| {
+            let pulled = |clip: &Clip| {
                 clip.track_id != lane && spans.iter().any(|&(start, _)| start < clip.start)
-            }) {
-                clip.start = (clip.start - removed_before(&spans, clip.start)).max(0.0);
+            };
+            // Each pulled lane, walked front to back: the pull takes a clip
+            // back by everything the main lane lost before it, but a clip
+            // that ran across the loss - a music bed - stays where it is,
+            // and one that only started inside what went moves back by
+            // part of it. The pull must not land the clip behind on top of
+            // the one before it, so each is stopped at its predecessor's
+            // end, after the predecessor's own stop: the lane keeps the law
+            // `placement.rs` states, that no two clips share a span of it.
+            let mut lanes: Vec<String> = timeline
+                .clips
+                .iter()
+                .filter(|clip| pulled(clip))
+                .map(|clip| clip.track_id.clone())
+                .collect();
+            lanes.sort();
+            lanes.dedup();
+            for track in lanes {
+                let mut on_lane: Vec<(f64, String)> = timeline
+                    .clips
+                    .iter()
+                    .filter(|clip| clip.track_id == track)
+                    .map(|clip| (clip.start, clip.id.clone()))
+                    .collect();
+                on_lane.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let mut behind = 0.0;
+                for (_, id) in on_lane {
+                    let Some(clip) = timeline.clip_mut(&id) else {
+                        continue;
+                    };
+                    if pulled(clip) {
+                        clip.start = (clip.start - removed_before(&spans, clip.start))
+                            .max(0.0)
+                            .max(behind);
+                    }
+                    behind = clip.start + clip.duration;
+                }
             }
         }
     }

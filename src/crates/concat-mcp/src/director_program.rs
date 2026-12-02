@@ -5906,6 +5906,135 @@ fn sfx_budget_peaks(
     kept
 }
 
+/// The most stickers a run lays, whatever its length: the retention
+/// craft's own bound - an accent every handful of cues, not a collage.
+const STICKER_MOST: usize = 3;
+/// How long a sticker holds its peak: the word is long gone by the
+/// end, and the tail keeps the frame from flickering.
+const STICKER_HOLD: f64 = 2.0;
+/// The share of the frame a sticker takes: an accent, not a tile.
+const STICKER_SCALE: f64 = 0.22;
+/// How many times the sticker pass polls a shelf that is still
+/// downloading before it leaves the run as it found it: the index is
+/// small, but a slow link is not a run's reason to wait.
+const STICKER_POLLS: u8 = 12;
+
+/// The picture a mood reads in, said in the sticker shelf's own CLDR
+/// names: every name here is one of the 1,285 the index carries, so
+/// the fallback always has a real row to answer it.
+fn sticker_query_for_emotion(emotion: &str) -> &'static str {
+    match emotion {
+        "anger" => "enraged face",
+        "fear" => "face screaming in fear",
+        "surprise" => "exploding head",
+        "joy" => "grinning face",
+        "sadness" => "crying face",
+        "disgust" => "nauseated face",
+        _ => "sparkles",
+    }
+}
+
+/// The sticker queries a peak asks for, in the order the pass spends
+/// them: the word the voice stressed first - the shelf's own captions
+/// name their pictures, and the word the voice stressed is the most
+/// honest search there is - and the face the mood reads in after it,
+/// for a word no picture carries.
+fn sticker_queries_for(word: &str, emotion: &str) -> Vec<String> {
+    let mut queries = Vec::new();
+    let word = word.trim();
+    if word.chars().count() >= 3 {
+        queries.push(word.to_owned());
+    }
+    queries.push(sticker_query_for_emotion(emotion).to_owned());
+    queries
+}
+
+/// The sticker pass's own targets: the strongest peak each section
+/// read in, at most `STICKER_MOST` over the whole run, each mapped
+/// onto the timeline moment the cut actually plays - the same peaks
+/// the accents spent, the same honesty about what the timeline plays,
+/// the same section vocabulary the accents keyed their figures by. A
+/// peak no line read carries is still a target: no act is one act,
+/// neutral is a mood, and the word the voice stressed is the honest
+/// query for it.
+fn sticker_targets(
+    peaks: &[(String, f64, f64, String)],
+    read: &[EmotionLine],
+    view: Option<&Value>,
+) -> Vec<(f64, String, String)> {
+    let Some(view) = view else {
+        return Vec::new();
+    };
+    let media = media_paths(view);
+    // The strongest peak each act read in, kept as the act's own.
+    let mut kept: Vec<(String, f64, f64, String, String)> = Vec::new();
+    for (take, moment, strength, word) in peaks {
+        let Some(at) = timeline_at(view, &media, take, *moment) else {
+            continue;
+        };
+        let (act, emotion) = emotion_at(read, take, *moment)
+            .map(|line| (line.act.clone(), line.emotion.clone()))
+            .unwrap_or_else(|| (String::new(), "neutral".to_owned()));
+        // The act's strongest peak keeps the act's sticker: a stronger
+        // peak replaces the whole entry, word and mood and moment.
+        let stronger = kept
+            .iter()
+            .find(|(known, ..)| *known == act)
+            .is_none_or(|(_, best, ..)| strength > best);
+        if stronger {
+            kept.retain(|(known, ..)| *known != act);
+            kept.push((act, *strength, at, word.clone(), emotion));
+        }
+    }
+    // The strongest sections first - the run's sticker budget spent
+    // where the delivery peaked - then earliest first on the lane.
+    kept.sort_by(|left, right| right.1.total_cmp(&left.1));
+    kept.truncate(STICKER_MOST);
+    kept.sort_by(|left, right| left.2.total_cmp(&right.2));
+    kept.into_iter()
+        .map(|(_, _, at, word, emotion)| (at, word, emotion))
+        .collect()
+}
+
+/// One sticker's animation, as the batch of keys that draws it: the
+/// pop lands the picture on the peak (a back-out overshoot, scale
+/// over the first sixth of the hold), the opacity rides the same
+/// entrance, and the tail fades out over the last fifth so the picture
+/// leaves the way it came - never a still that snaps on and off. The
+/// scale keys ride the placement's own base, the number the inspector
+/// shows, so the pop is a fraction of the placed size and not a jump
+/// to a share of the frame.
+fn sticker_pop_keys(clip: &str, base: f64) -> Vec<Value> {
+    let pop = json!([0.34, 1.56, 0.64, 1.0]);
+    let settle = json!([0.33, 0.0, 0.2, 1.0]);
+    vec![
+        json!({
+            "op": "setClipKey", "clipId": clip, "property": "opacity",
+            "at": 0.0, "value": 0.0, "ease": pop,
+        }),
+        json!({
+            "op": "setClipKey", "clipId": clip, "property": "opacity",
+            "at": 0.12, "value": 1.0, "ease": pop,
+        }),
+        json!({
+            "op": "setClipKey", "clipId": clip, "property": "opacity",
+            "at": 0.8, "value": 1.0, "ease": settle,
+        }),
+        json!({
+            "op": "setClipKey", "clipId": clip, "property": "opacity",
+            "at": 1.0, "value": 0.0, "ease": settle,
+        }),
+        json!({
+            "op": "setClipKey", "clipId": clip, "property": "scale",
+            "at": 0.0, "value": round3(base * 0.55), "ease": pop,
+        }),
+        json!({
+            "op": "setClipKey", "clipId": clip, "property": "scale",
+            "at": 0.16, "value": round3(base), "ease": pop,
+        }),
+    ]
+}
+
 /// The take a timeline moment sits on, and the file-second of the take it
 /// is playing: the inverse of `timeline_at`, asked by a clip that carries
 /// no media of its own (a caption, a title) whose delivery must be read
@@ -18442,16 +18571,20 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
         .warn()
         .into(),
     );
-    // 11. The accents: the reading's own emphasis peaks, the strongest
-    //    up to the budget the cut's own runtime pays for (one per
-    //    twenty-five seconds of speech, floored at six, capped at
-    //    twenty-four, never more than four inside one act), each with a
-    //    library sound landed on the moment the peak measured - shopped
-    //    one at a time so the search's answer picks the sound, not the
-    //    program's guess. The query is the accent family the emotion at
-    //    that moment asks for (an anger peak shops an impact, a fear
-    //    peak a riser), and only a peak with no read behind it falls
-    //    back to the general vocabulary.
+    // 11. The accents and the stickers: the reading's own emphasis
+    //    peaks, the strongest up to the budget the cut's own runtime
+    //    pays for (one per twenty-five seconds of speech, floored at
+    //    six, capped at twenty-four, never more than four inside one
+    //    act), each with a library sound landed on the moment the peak
+    //    measured - shopped one at a time so the search's answer picks
+    //    the sound, not the program's guess. The query is the accent
+    //    family the emotion at that moment asks for (an anger peak
+    //    shops an impact, a fear peak a riser), and only a peak with no
+    //    read behind it falls back to the general vocabulary. Once the
+    //    accents are spent, the pass's own tail lays the sticker shelf
+    //    over the strongest peak each section read in - at most three
+    //    pictures, each animated as one batch of keys - the 1,285 MIT
+    //    emoji the engine carries and the auto edit never spent.
     let sfx_source = takes.clone();
     let sfx_project = project.clone();
     let sfx_emotion = takes.clone();
@@ -18746,6 +18879,31 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
         clip: String,
     }
 
+    /// Where the sticker pass stands, the accent pass's own tail: the
+    /// reply each state reads is its own, the way the accent shopping
+    /// keeps its own.
+    enum StickerPending {
+        /// The search's own rows are in: the first MIT hit the shelf
+        /// offered is added, the next query is asked, or the target is
+        /// stepped over.
+        Search {
+            /// The peak's timeline moment, already resolved.
+            at: f64,
+            /// The queries the target still owes: the word the voice
+            /// stressed first, the face the mood reads in after it.
+            queries: Vec<String>,
+        },
+        /// The add's own reply is in: the clip the picture laid is
+        /// animated, the next query is asked, or the target is stepped
+        /// over.
+        Add {
+            /// The peak's timeline moment, already resolved.
+            at: f64,
+            /// The queries the target still owes.
+            queries: Vec<String>,
+        },
+    }
+
     /// One accent's shopping, as the keyword ladder walks it - the fields
     /// every door into the ladder needs, in one place so the walk itself
     /// is written once and spent from wherever the ear could not answer.
@@ -18960,6 +19118,21 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // lands: the act of the line the peak's own take and
                 // moment read in, and the mood that line read in.
                 let mut section: Option<(String, String)> = None;
+                // The sticker pass, the accent pass's own tail: the
+                // shelf's own state asked once and polled while the
+                // index comes down, then one animated sticker on the
+                // strongest peak each section read in, capped at three
+                // over the whole run - the shelf is MIT-clean and
+                // local, but a machine that holds none is not made to
+                // wait for one, and a cut that earned no accents earns
+                // no stickers either.
+                let mut sticker_asked = false;
+                let mut sticker_prepared = false;
+                let mut sticker_polls = 0u8;
+                let mut sticker_shelf: Option<bool> = None;
+                let mut stickers: Option<Vec<(f64, String, String)>> = None;
+                let mut sticker_at = 0usize;
+                let mut sticker_pending: Option<StickerPending> = None;
                 move |log| {
                     let peaks = peaks.get_or_insert_with(|| {
                         // Each peak carries the take it was measured on:
@@ -20215,7 +20388,178 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     // accents are done", so answering it for one unplayed
                     // peak would drop every peak after it - the run would
                     // quietly lose the accents it was written to land.
-                    let at = next_played_peak(&mut placed, peaks, log)?;
+                    let Some(at) = next_played_peak(&mut placed, peaks, log) else {
+                        // The accents are spent: the sticker pass, the
+                        // stage's own tail. One animated picture on the
+                        // strongest peak each section read in, capped,
+                        // laid over the picture the way a title lands -
+                        // and a run that earned no accents, or holds no
+                        // shelf, ends exactly as it did before the pass
+                        // existed.
+                        if peaks.is_empty() {
+                            return None;
+                        }
+                        // A reply the pass was waiting for, read first:
+                        // each state reads only its own.
+                        match sticker_pending.take() {
+                            Some(StickerPending::Search { at, queries }) => {
+                                // The search's own rows: the first MIT
+                                // hit the shelf offered, added with the
+                                // hold and placement the vocabulary
+                                // itself carries.
+                                let hit = log
+                                    .last()
+                                    .and_then(|reply| reply.get("stickers"))
+                                    .and_then(Value::as_array)
+                                    .and_then(|rows| {
+                                        rows.iter().find(|row| {
+                                            row.get("id")
+                                                .and_then(Value::as_str)
+                                                .is_some_and(|id| !id.trim().is_empty())
+                                                && row.get("license").and_then(Value::as_str)
+                                                    == Some("MIT")
+                                        })
+                                    });
+                                if let Some(hit) = hit {
+                                    let id = hit["id"].as_str().unwrap_or_default();
+                                    sticker_pending = Some(StickerPending::Add { at, queries });
+                                    return Some(call(
+                                        "magick_add",
+                                        json!({
+                                            "path": sfx_project,
+                                            "id": id,
+                                            "start": at,
+                                            "duration": STICKER_HOLD,
+                                            "scale": STICKER_SCALE,
+                                            "offsetX": 0.3,
+                                            "offsetY": -0.24,
+                                        }),
+                                    ));
+                                }
+                                // No picture the word names: the face
+                                // the mood reads in.
+                                if let Some(query) = queries.first() {
+                                    let rest = queries[1..].to_vec();
+                                    sticker_pending =
+                                        Some(StickerPending::Search { at, queries: rest });
+                                    return Some(call(
+                                        "magick_search",
+                                        json!({
+                                            "query": query,
+                                            "limit": 3,
+                                        }),
+                                    ));
+                                }
+                                sticker_at += 1;
+                            }
+                            Some(StickerPending::Add { at, queries }) => {
+                                // The add's own reply: a clip laid is
+                                // animated as one batch - the pop, the
+                                // hold, the fade at the tail - placed
+                                // the way every other key the run
+                                // writes is placed.
+                                let clip = log
+                                    .last()
+                                    .and_then(|reply| reply.get("clipId"))
+                                    .and_then(Value::as_str)
+                                    .filter(|clip| !clip.trim().is_empty());
+                                if let Some(clip) = clip {
+                                    // The target is spent with its keys:
+                                    // the cursor advances here, and the
+                                    // keys' reply is the next target's
+                                    // fresh search, never a re-read.
+                                    sticker_at += 1;
+                                    return Some(call(
+                                        "edit_apply",
+                                        json!({
+                                            "path": sfx_project,
+                                            "command": {
+                                                "op": "batch",
+                                                "commands": sticker_pop_keys(clip, STICKER_SCALE),
+                                            },
+                                        }),
+                                    ));
+                                }
+                                // An add that laid nothing walks the
+                                // next query, the way the accent
+                                // ladder walks its family.
+                                if let Some(query) = queries.first() {
+                                    let rest = queries[1..].to_vec();
+                                    sticker_pending =
+                                        Some(StickerPending::Search { at, queries: rest });
+                                    return Some(call(
+                                        "magick_search",
+                                        json!({
+                                            "query": query,
+                                            "limit": 3,
+                                        }),
+                                    ));
+                                }
+                                sticker_at += 1;
+                            }
+                            None => {
+                                // The next call is a fresh ask.
+                            }
+                        }
+                        // The shelf's own state, asked once and polled
+                        // while the index comes down: a shelf this
+                        // machine does not hold is brought in by the
+                        // one prepare call, and a download that outlives
+                        // the polls leaves the run as it found it - the
+                        // stickers are an accent, never a wait.
+                        if sticker_shelf.is_none() {
+                            if !sticker_asked {
+                                sticker_asked = true;
+                                return Some(call("magick_status", json!({})));
+                            }
+                            let state = log
+                                .last()
+                                .and_then(|reply| reply.get("magick"))
+                                .and_then(Value::as_str)
+                                .unwrap_or_default();
+                            match state {
+                                "ready" => sticker_shelf = Some(true),
+                                "missing" | "downloading" => {
+                                    if !sticker_prepared && state == "missing" {
+                                        sticker_prepared = true;
+                                        return Some(call("magick_prepare", json!({})));
+                                    }
+                                    if sticker_polls < STICKER_POLLS {
+                                        sticker_polls += 1;
+                                        return Some(call("magick_status", json!({})));
+                                    }
+                                    sticker_shelf = Some(false);
+                                }
+                                _ => sticker_shelf = Some(false),
+                            }
+                        }
+                        if sticker_shelf == Some(false) {
+                            return None;
+                        }
+                        // The targets, computed once from the same
+                        // peaks the accents spent: the strongest peak
+                        // each section read in, capped at three.
+                        let targets = stickers.get_or_insert_with(|| {
+                            sticker_targets(
+                                peaks,
+                                &emotion_lines(log, &sfx_emotion),
+                                latest_view(log),
+                            )
+                        });
+                        let Some((at, word, emotion)) = targets.get(sticker_at).cloned() else {
+                            return None;
+                        };
+                        let mut queries = sticker_queries_for(&word, &emotion);
+                        let query = queries.remove(0);
+                        sticker_pending = Some(StickerPending::Search { at, queries });
+                        return Some(call(
+                            "magick_search",
+                            json!({
+                                "query": query,
+                                "limit": 3,
+                            }),
+                        ));
+                    };
                     // The accent family the peak's own line asks for: the
                     // peak's own take and file moment are the line's, so
                     // the emotion read there names the sound.
@@ -32280,10 +32624,19 @@ mod tests {
         assert_eq!(gain.arguments["clipId"], json!("clip-9"));
         assert_eq!(gain.arguments["baseDb"], json!(accent_gain_db(0.9)));
         after.push(view.clone());
+        // The accent pass is spent: the sticker pass asks the shelf's
+        // own state once, and a shelf this machine does not hold ends
+        // the pass without a wait.
+        let shelf = (sfx.next)(&after)
+            .expect("the sticker pass asks the shelf's own state")
+            .expect("the derive owed a call");
+        assert_eq!(shelf.tool, "magick_status");
+        after.push(json!({ "magick": "failed", "percent": 0 }));
         assert_eq!(
             (sfx.next)(&after),
             Ok(None),
-            "the calm line's peak never earns an accent"
+            "the calm line's peak never earns an accent, and a shelf the \
+             machine does not hold earns no sticker"
         );
     }
 
@@ -32553,6 +32906,280 @@ mod tests {
             .expect("the derive owed a call");
         assert_eq!(fresh.tool, "sounds_search");
         assert_eq!(fresh.arguments["query"], json!("pop"));
+    }
+
+    /// The sticker pass's own spend: the strongest peak each section read
+    /// in, never more than three over the run, however many sections the
+    /// read named - and the queries a target asks for are the word the
+    /// voice stressed, with the face the mood reads in behind it.
+    #[test]
+    fn the_sticker_pass_caps_its_own_spend() {
+        let take = "/t/a.wav";
+        let line = |start: f64, end: f64, act: &str| EmotionLine {
+            take: take.to_owned(),
+            start,
+            end,
+            emotion: "anger".to_owned(),
+            intensity: 0.9,
+            act: act.to_owned(),
+            temperature: "hot".to_owned(),
+            duck_db: -12.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: Vec::new(),
+            easing: default_ease(),
+            text: String::new(),
+            pace: String::new(),
+            confidence: None,
+        };
+        let read = vec![
+            line(0.0, 10.0, "tension"),
+            line(10.0, 20.0, "reveal"),
+            line(20.0, 30.0, "proof"),
+            line(30.0, 40.0, "cta"),
+        ];
+        let view = json!({
+            "timeline": { "clips": [{
+                "id": "c1", "media": "m1", "start": 0.0, "duration": 40.0,
+                "sourceStart": 0.0, "speed": 1.0,
+            }]},
+            "media": [{ "id": "m1", "path": take }],
+        });
+        let peak = |moment: f64, strength: f64, word: &str| {
+            (take.to_owned(), moment, strength, word.to_owned())
+        };
+        // Two peaks in the tension act: the act keeps only its strongest.
+        let peaks = vec![
+            peak(2.0, 0.75, "soft"),
+            peak(6.0, 0.95, "boom"),
+            peak(15.0, 0.8, "wide"),
+            peak(25.0, 0.85, "proof"),
+            peak(35.0, 0.7, "call"),
+        ];
+        let targets = sticker_targets(&peaks, &read, Some(&view));
+        let moments: Vec<f64> = targets.iter().map(|(at, ..)| *at).collect();
+        assert_eq!(
+            moments,
+            vec![6.0, 15.0, 25.0],
+            "the strongest peak each section read in, capped at three, earliest first"
+        );
+        assert_eq!(
+            targets[0].1, "boom",
+            "the act's strongest peak is the act's own sticker"
+        );
+        assert_eq!(
+            targets.len(),
+            STICKER_MOST,
+            "the fourth-strongest section waits, however strong it read"
+        );
+        // The queries a target asks for: the word the voice stressed,
+        // then the face the mood reads in - and a word too short to be
+        // one is skipped, not shopped.
+        assert_eq!(
+            sticker_queries_for("boom", "anger"),
+            vec!["boom", "enraged face"]
+        );
+        assert_eq!(
+            sticker_queries_for("go", "joy"),
+            vec!["grinning face"],
+            "a two-letter word is not a query"
+        );
+        assert_eq!(
+            sticker_queries_for(" launch ", "neutral"),
+            vec!["launch", "sparkles"]
+        );
+    }
+
+    /// The sticker pass, the accent pass's own tail: the shelf's own state
+    /// asked once, the strongest peak each section read in shopped for the
+    /// picture the word the voice stressed names - the face the mood reads
+    /// in when no picture does - and the picture that lands is animated as
+    /// one batch of keys: the pop, the hold, the fade at the tail.
+    #[test]
+    fn the_sticker_pass_lands_an_animated_sticker_on_the_strongest_peak() {
+        use concat_director::ProgramStep;
+
+        let take = "/t/a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(sfx) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "sfx")
+            .expect("the program has an sfx stage")
+        else {
+            panic!("the sfx stage is derived");
+        };
+        // Two peaks in two sections; the accent pass walks them with a
+        // generator that is not installed and a shelf that answers
+        // nothing, so both go unaccented the way a thin shelf leaves
+        // them - and the sticker pass then spends its own shelf.
+        let mut log = vec![
+            json!({
+                "timeline": { "clips": [{
+                    "id": "c1", "media": "m1", "start": 0.0, "duration": 30.0,
+                    "sourceStart": 0.0, "speed": 1.0,
+                }]},
+                "media": [{ "id": "m1", "path": take }],
+            }),
+            json!({
+                "path": take,
+                "output": json!({
+                    "segments": [
+                        { "start": 4.0, "end": 8.0, "text": "the boom landed" },
+                        { "start": 12.0, "end": 16.0, "text": "look at that" },
+                    ],
+                }).to_string(),
+            }),
+            json!({
+                "audio": { "path": take },
+                "lines": [
+                    { "start": 4.0, "end": 8.0,
+                      "prosody": { "emphasisWords": [{ "word": "boom", "t": 4.5, "strength": 0.9 }] } },
+                    { "start": 12.0, "end": 16.0,
+                      "prosody": { "emphasisWords": [{ "word": "look", "t": 12.5, "strength": 0.85 }] } },
+                ],
+            }),
+            json!({
+                "lines": [
+                    emotion_row(4.0, 8.0, "anger", 0.9, "tension", "hot", ""),
+                    emotion_row(12.0, 16.0, "surprise", 0.9, "reveal", "warm", ""),
+                ],
+            }),
+        ];
+        let mint = (sfx.next)(&log)
+            .expect("the accents' lane is minted first")
+            .expect("the derive owed a call");
+        assert_eq!(mint.tool, "edit_apply");
+        log.push(json!({ "createdId": "t-sfx" }));
+        for _ in 0..2 {
+            assert_eq!(
+                (sfx.next)(&log)
+                    .expect("the generator is asked")
+                    .expect("the derive owed a call")
+                    .tool,
+                "sense_sound_model"
+            );
+            log.push(json!({ "tool": "generate", "ok": true, "model": "absent",
+                             "generated": false }));
+            for _ in 0..3 {
+                assert_eq!(
+                    (sfx.next)(&log)
+                        .expect("the shelf is asked")
+                        .expect("the derive owed a call")
+                        .tool,
+                    "sounds_search"
+                );
+                log.push(json!({ "sounds": [], "total": 0 }));
+            }
+        }
+        // The accents are spent; the sticker pass asks the shelf's own
+        // state, and the shelf this machine holds is ready.
+        let shelf = (sfx.next)(&log)
+            .expect("the sticker pass asks the shelf's own state")
+            .expect("the derive owed a call");
+        assert_eq!(shelf.tool, "magick_status");
+        log.push(json!({ "magick": "ready", "percent": 100, "magickRows": 1285 }));
+        // The strongest peak each section read in, shopped for the
+        // picture the word the voice stressed names.
+        let asked = (sfx.next)(&log)
+            .expect("the strongest peak is shopped by its own word")
+            .expect("the derive owed a call");
+        assert_eq!(asked.tool, "magick_search");
+        assert_eq!(asked.arguments["query"], json!("boom"));
+        log.push(json!({
+            "stickers": [{ "id": "st-1", "source": "fluent", "subject": "bomb",
+                           "license": "MIT" }],
+            "total": 1,
+        }));
+        // The MIT hit is added with the placement the vocabulary itself
+        // carries: the moment, the hold, the size, the corner.
+        let laid = (sfx.next)(&log)
+            .expect("the picture is added")
+            .expect("the derive owed a call");
+        assert_eq!(laid.tool, "magick_add");
+        assert_eq!(laid.arguments["id"], json!("st-1"));
+        assert_eq!(laid.arguments["start"], json!(4.5));
+        assert_eq!(laid.arguments["duration"], json!(STICKER_HOLD));
+        assert_eq!(laid.arguments["scale"], json!(STICKER_SCALE));
+        assert_eq!(laid.arguments["offsetX"], json!(0.3));
+        assert_eq!(laid.arguments["offsetY"], json!(-0.24));
+        log.push(json!({ "mediaId": "m-2", "clipId": "stick-1",
+                         "file": "/edits/Reel/magick/bomb-st-1.png" }));
+        // The clip the picture laid is animated as one batch of keys:
+        // the pop, the hold, the fade at the tail.
+        let animated = (sfx.next)(&log)
+            .expect("the sticker is animated")
+            .expect("the derive owed a call");
+        assert_eq!(animated.tool, "edit_apply");
+        assert_eq!(animated.arguments["command"]["op"], json!("batch"));
+        let keys = animated.arguments["command"]["commands"]
+            .as_array()
+            .expect("the batch of keys");
+        assert_eq!(keys.len(), 6);
+        assert_eq!(keys[0]["op"], json!("setClipKey"));
+        assert_eq!(keys[0]["property"], json!("opacity"));
+        assert_eq!(keys[4]["property"], json!("scale"));
+        assert_eq!(keys[4]["value"], json!(round3(STICKER_SCALE * 0.55)));
+        assert_eq!(keys[5]["value"], json!(STICKER_SCALE));
+        log.push(json!({ "ok": true, "applied": 6 }));
+        // The next section's strongest peak: its word answers nothing,
+        // and the face the mood reads in is asked after it.
+        let next_word = (sfx.next)(&log)
+            .expect("the next section's peak is shopped by its own word")
+            .expect("the derive owed a call");
+        assert_eq!(next_word.tool, "magick_search");
+        assert_eq!(next_word.arguments["query"], json!("look"));
+        log.push(json!({ "stickers": [], "total": 0 }));
+        let next_face = (sfx.next)(&log)
+            .expect("the face the mood reads in is asked next")
+            .expect("the derive owed a call");
+        assert_eq!(next_face.tool, "magick_search");
+        assert_eq!(next_face.arguments["query"], json!("exploding head"));
+        log.push(json!({
+            "stickers": [{ "id": "st-2", "source": "fluent", "subject": "exploding head",
+                           "license": "MIT" }],
+            "total": 1,
+        }));
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the second picture is added")
+                .expect("the derive owed a call")
+                .tool,
+            "magick_add"
+        );
+        log.push(json!({ "mediaId": "m-3", "clipId": "stick-2",
+                         "file": "/edits/Reel/magick/exploding-head-st-2.png" }));
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the second sticker is animated")
+                .expect("the derive owed a call")
+                .tool,
+            "edit_apply"
+        );
+        log.push(json!({ "ok": true, "applied": 6 }));
+        // Every section's strongest peak is spent: the pass ends, and
+        // the stage with it.
+        assert_eq!(
+            (sfx.next)(&log),
+            Ok(None),
+            "the sticker pass ends when every target is spent"
+        );
     }
 
     /// The placement the check answers is the one the run keeps: a peak

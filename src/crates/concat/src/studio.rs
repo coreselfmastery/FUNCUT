@@ -1081,6 +1081,10 @@ pub struct Studio {
     /// Counts every change to the document. What the flattened clip list
     /// below is keyed on, so a frame of an unchanged document reuses it.
     revision: u64,
+    /// Counts every change to the echo - the clone a gesture mutates,
+    /// which `revision` does not see. What the gesture's own flattening
+    /// below is keyed on, so a frame of an unchanged echo reuses it.
+    echo_revision: u64,
     /// The last flattening of the document for the monitor - titles
     /// included - and the revision and output size it was made at. Shared
     /// with the monitor by pointer, so it can keep its plan for as long as
@@ -1089,6 +1093,19 @@ pub struct Studio {
         u64,
         u32,
         u32,
+        std::sync::Arc<Vec<concat_export::ExportClip>>,
+    )>,
+    /// The last flattening of the echo for the monitor - its titles,
+    /// painted live, included - and the echo revision, the output size and
+    /// the shown size it was made at. A gesture re-flattened the whole
+    /// timeline on every step before this, whatever the step moved: a
+    /// paint stroke moves nothing on the echo, and a frame the monitor
+    /// asks for again owes it the same list twice (audit A2-6).
+    flat_echo: Option<(
+        u64,
+        u32,
+        u32,
+        (u32, u32),
         std::sync::Arc<Vec<concat_export::ExportClip>>,
     )>,
     /// An inspector commit waiting to land: a knob being dragged commits
@@ -2608,7 +2625,9 @@ impl Studio {
             media_jump: 0,
             audition: None,
             revision: 0,
+            echo_revision: 0,
             flat: None,
+            flat_echo: None,
             commit_pending: false,
             commit_targets: Vec::new(),
             words: None,
@@ -3178,15 +3197,24 @@ impl Studio {
     }
 
     /// Starts a gesture's preview: the echo is a clone of the project the
-    /// pointer will mutate.
+    /// pointer will mutate. A fresh echo is a fresh revision of it, so
+    /// the gesture's flattening does not begin with the last one's.
     pub fn begin_echo(&mut self) {
         if self.echo.is_none() {
+            self.echo_revision += 1;
             self.echo = Some(self.project().clone());
         }
     }
 
+    /// The clip `id` on the echo, for the pointer's next step to move: a
+    /// step that moves one is a revision of the echo, which the gesture's
+    /// flattening is keyed on (audit A2-6).
     pub fn echo_clip_mut(&mut self, id: &str) -> Option<&mut Clip> {
-        self.echo.as_mut()?.active_mut().clip_mut(id)
+        let clip = self.echo.as_mut()?.active_mut().clip_mut(id);
+        if clip.is_some() {
+            self.echo_revision += 1;
+        }
+        clip
     }
 
     fn schedule_autosave(&mut self) {
@@ -3340,14 +3368,32 @@ impl Studio {
         // The flattening is the document's, not the frame's: kept between
         // frames of an unchanged document and handed over by pointer, so
         // playback and scrubbing neither flatten nor plan again. A gesture
-        // in flight - the echo - is not the document, and flattens fresh.
-        let cached = self.echo.is_none()
-            && self
-                .flat
+        // in flight - the echo - is not the document, but its flattening
+        // is kept too, keyed on the echo's own revision: a step of the
+        // gesture that moved nothing on it - a paint stroke, a frame the
+        // monitor asked for again - flattened the whole timeline fresh
+        // before (audit A2-6).
+        let shown =
+            crate::panes::monitor::MonitorPane::frame_size(self.quality_of(), (width, height));
+        let cached = if self.echo.is_some() {
+            self.flat_echo
                 .as_ref()
-                .is_some_and(|(at, w, h, _)| *at == self.revision && *w == width && *h == height);
+                .is_some_and(|(at, w, h, at_shown, _)| {
+                    *at == self.echo_revision && *w == width && *h == height && *at_shown == shown
+                })
+        } else {
+            self.flat
+                .as_ref()
+                .is_some_and(|(at, w, h, _)| *at == self.revision && *w == width && *h == height)
+        };
         let clips = if cached {
-            std::sync::Arc::clone(&self.flat.as_ref().expect("checked").3)
+            match (&self.flat, &self.flat_echo) {
+                (_, Some((_, _, _, _, clips))) if self.echo.is_some() => {
+                    std::sync::Arc::clone(clips)
+                }
+                (Some((_, _, _, clips)), _) => std::sync::Arc::clone(clips),
+                _ => unreachable!("checked"),
+            }
         } else {
             let mut clips = concat_export::flatten::flatten_timeline_in(
                 self.project(),
@@ -3361,10 +3407,7 @@ impl Studio {
                 // per pointer step - and the blocks they report are scaled
                 // back up to the output's terms, which the stage measures
                 // in. Nothing is written until the change is committed.
-                let (shown_w, shown_h) = crate::panes::monitor::MonitorPane::frame_size(
-                    self.quality_of(),
-                    (width, height),
-                );
+                let (shown_w, shown_h) = shown;
                 let scale = f64::from(shown_w) / f64::from(width);
                 let up = |px: u32| (f64::from(px) / scale).round() as u32;
                 let up_off = |px: i32| (f64::from(px) / scale).round() as i32;
@@ -3397,6 +3440,14 @@ impl Studio {
             let clips = std::sync::Arc::new(clips);
             if self.echo.is_none() {
                 self.flat = Some((self.revision, width, height, std::sync::Arc::clone(&clips)));
+            } else {
+                self.flat_echo = Some((
+                    self.echo_revision,
+                    width,
+                    height,
+                    shown,
+                    std::sync::Arc::clone(&clips),
+                ));
             }
             clips
         };

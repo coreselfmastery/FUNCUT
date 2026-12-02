@@ -61,7 +61,9 @@ CONCAT_MCP_ALLOW = "analysis_wait,analyze_beats,analyze_scenes,analyze_silence,a
 # served is what the operator said, not what the build happens to carry.
 # CONCAT_MCP_READ_ONLY=1 is the other switch: every tool that changes
 # something is refused, except motion_reel's plan, frame and sheet
-# halves, which are how an agent looks.
+# halves and watch_render's whole self, which are how an agent looks -
+# the watch's contact sheet is a cache file under the project's own
+# folder, not a change to the project or to anything outside it.
 #
 # THE WHOLE CATALOGUE, when a specialist needs it: CONCAT_MCP_ALLOW=all
 # (or --full-tools, or --mcp-allow all) serves every tool the build

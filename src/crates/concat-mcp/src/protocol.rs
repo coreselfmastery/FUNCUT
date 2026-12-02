@@ -122,7 +122,10 @@ struct Incoming {
 /// - **Read-only** refuses every tool that changes something, which is
 ///   the mode a harness or a stranger gets. `motion_reel` keeps its
 ///   look-before-you-render halves (`plan`, `frame`) and loses only its
-///   render.
+///   render; `watch_render` keeps its whole self, because the sheet it
+///   answers is the only way to SEE the cut - the file it writes is a
+///   cache under the project's own folder, not a change to the project
+///   or to anything outside it.
 /// - **The allowlist** names the only tools this server serves, in
 ///   `tools/list` and at `tools/call` alike: a tool not on the list is
 ///   neither shown nor called, as if it were not there. The surface is
@@ -424,15 +427,23 @@ impl Serving {
             ));
         }
         if self.read_only && !tool.read_only {
-            // The one exception that keeps the creative loop whole: a
-            // read-only agent may still LOOK - motion_reel's plan, frame
+            // The exceptions that keep the creative loop whole: a
+            // read-only agent may still LOOK. motion_reel's plan, frame
             // and sheet halves change nothing outside the project's
             // cache, and refusing them takes away the only way to see a
-            // design before committing to it.
+            // design before committing to it. watch_render's whole self
+            // is the same shape: it renders frames FOR READING - the
+            // contact sheet it answers is how an agent sees the cut -
+            // and the only file it writes is that sheet, a cache under
+            // the project's own folder; the project's document and
+            // everything outside it are untouched. A read-only server
+            // that cannot see the cut cannot run the see-don't-guess
+            // loop at all.
             let looks = tool.name == "motion_reel"
                 && (arguments.get("plan").and_then(Value::as_bool) == Some(true)
                     || arguments.get("frame").and_then(Value::as_f64).is_some()
-                    || arguments.get("sheet").and_then(Value::as_bool) == Some(true));
+                    || arguments.get("sheet").and_then(Value::as_bool) == Some(true))
+                || tool.name == "watch_render";
             if !looks {
                 return Err(format!(
                     "{} changes the project, and this server is read-only \
@@ -1363,6 +1374,27 @@ mod tests {
             serving.clone(),
         );
         assert!(refused(&render[0]), "the render is a change: {render:?}");
+        // The watch is a look too: the only file it writes is the sheet
+        // itself, a cache under the project's own folder - a read-only
+        // agent must be able to SEE the cut, or the see-don't-guess
+        // loop cannot run at all.
+        let watch = serve_safety(
+            call("watch_render", json!({ "project": "/tmp/p", "samples": 8 })).as_bytes(),
+            serving.clone(),
+        );
+        assert!(!refused(&watch[0]), "watch_render is a look: {watch:?}");
+        // And the watches' neighbour that DOES change something - a
+        // grade, an edit - keeps its refusal, so the exception stays an
+        // exception.
+        let edit = serve_safety(
+            call(
+                "edit_apply",
+                json!({ "path": "/tmp/p", "command": { "op": "addTrack" } }),
+            )
+            .as_bytes(),
+            serving,
+        );
+        assert!(refused(&edit[0]), "an edit is a change, still: {edit:?}");
     }
 
     #[test]

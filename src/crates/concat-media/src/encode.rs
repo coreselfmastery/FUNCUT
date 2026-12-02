@@ -692,6 +692,63 @@ fn implied_kbps(
     (mbps * 1000.0).round().clamp(500.0, 200_000.0) as u32
 }
 
+/// The constant-quality number a hardware family is told for the CRF the
+/// caller asked for (A5-10). The vendors' knobs are not x264's: NVENC's
+/// `cq`, Quick Sync's `global_quality` (ICQ) and AMF's `qp_i`/`qp_p`/
+/// `qp_b` are all QP-scale numbers on the JVT 0-51 scale, while x264's CRF
+/// is a rate factor whose average QP rides a couple of steps above its
+/// own number, and the newer codecs' QPs buy more a step than H.264's -
+/// the one documented anchor being libx265's default CRF 28 to libx264's
+/// 23 for the same class of picture. So the table adds the CRF's QP ride
+/// (+2) and, for HEVC and AV1, the newer codec's step (+5 more), and
+/// clamps each answer to the range its own encoder documents: NVENC's CQ
+/// 0-51, Quick Sync's ICQ 1-51, AMF's QPs 0-51. No vendor publishes a
+/// measured crosswalk against x264's CRF - these anchors are named, not
+/// measured - and the clamp is the worst a wrong anchor does: a file a
+/// little big or a little soft, never a refusal. The software encoders
+/// take x264's scale as their own (SVT and libaom's own CRF offsets are
+/// their arms' own), and VAAPI's family carries no quality number at all
+/// - [`implied_kbps`] is its calibration.
+const fn family_quality(family: Family, codec: VideoCodec, crf: u8) -> u8 {
+    // The CRF asked of us, on x264's own scale, at the top it runs to.
+    let crf = if crf > 51 { 51 } else { crf };
+    // The CRF's ride above its own number in QP, and the step the newer
+    // codecs' QPs buy over H.264's.
+    let ride = 2;
+    let newer = if matches!(codec, VideoCodec::Hevc | VideoCodec::Av1) {
+        5
+    } else {
+        0
+    };
+    let asked = crf + ride + newer;
+    match family {
+        Family::Nvenc => {
+            if asked > 51 {
+                51
+            } else {
+                asked
+            }
+        }
+        Family::Qsv => {
+            if asked < 1 {
+                1
+            } else if asked > 51 {
+                51
+            } else {
+                asked
+            }
+        }
+        Family::Amf => {
+            if asked > 51 {
+                51
+            } else {
+                asked
+            }
+        }
+        Family::Software | Family::Vaapi => crf,
+    }
+}
+
 /// One encoder's context, set up and opened for the file: the frame's
 /// size, rate and tags, and the settings `encoder_name` is steered by.
 /// Returns the encoder and the pixel format it takes its pictures in.
@@ -868,9 +925,10 @@ fn open_video(
         // no rate control a proxy would want. Its quality is the QSCALE
         // flag and the global quality set on the context above.
         "mjpeg" => ffmpeg::dict! {},
-        // The GPUs' own. Each is told the CRF as its own constant quality
-        // in VBR - NVENC's CQ, Quick Sync's ICQ and AMF's QP all run on
-        // the same 0-51 scale as x264's CRF - and the target in CBR.
+        // The GPUs' own. Each is told a quality calibrated from the CRF
+        // for its own scale in VBR - NVENC's CQ, Quick Sync's ICQ and
+        // AMF's QPs are QP-scale numbers, not x264's CRF rate factor
+        // (A5-10, see [`family_quality`]) - and the target in CBR.
         _ if family == Family::Nvenc && cbr => ffmpeg::dict! {
             "preset" => "p5",
             "rc" => "cbr",
@@ -885,13 +943,16 @@ fn open_video(
             "maxrate" => peak.as_str(),
             "bufsize" => window.as_str(),
         },
-        _ if family == Family::Nvenc => ffmpeg::dict! {
-            "preset" => "p5",
-            "rc" => "vbr",
-            "cq" => &options.crf.min(51).to_string(),
-            // No ceiling but the quality's.
-            "b" => "0",
-        },
+        _ if family == Family::Nvenc => {
+            let cq = family_quality(Family::Nvenc, options.codec, options.crf).to_string();
+            ffmpeg::dict! {
+                "preset" => "p5",
+                "rc" => "vbr",
+                "cq" => cq.as_str(),
+                // No ceiling but the quality's.
+                "b" => "0",
+            }
+        }
         _ if family == Family::Qsv && cbr => ffmpeg::dict! {
             "preset" => "medium",
             "b" => bitrate.as_str(),
@@ -904,10 +965,13 @@ fn open_video(
             "maxrate" => peak.as_str(),
             "bufsize" => window.as_str(),
         },
-        _ if family == Family::Qsv => ffmpeg::dict! {
-            "preset" => "medium",
-            "global_quality" => &options.crf.clamp(1, 51).to_string(),
-        },
+        _ if family == Family::Qsv => {
+            let icq = family_quality(Family::Qsv, options.codec, options.crf).to_string();
+            ffmpeg::dict! {
+                "preset" => "medium",
+                "global_quality" => icq.as_str(),
+            }
+        }
         _ if family == Family::Amf && cbr => ffmpeg::dict! {
             "quality" => "quality",
             "rc" => "cbr",
@@ -919,20 +983,23 @@ fn open_video(
             "b" => bitrate.as_str(),
             "maxrate" => peak.as_str(),
         },
-        _ if family == Family::Amf => ffmpeg::dict! {
-            "quality" => "quality",
-            "rc" => "cqp",
-            "qp_i" => &options.crf.min(51).to_string(),
-            "qp_p" => &options.crf.min(51).to_string(),
-            "qp_b" => &options.crf.min(51).to_string(),
-        },
+        _ if family == Family::Amf => {
+            let qp = family_quality(Family::Amf, options.codec, options.crf).to_string();
+            ffmpeg::dict! {
+                "quality" => "quality",
+                "rc" => "cqp",
+                "qp_i" => qp.as_str(),
+                "qp_p" => qp.as_str(),
+                "qp_b" => qp.as_str(),
+            }
+        }
         // The machine's own. VAAPI's encoders carry no CRF and no preset:
-        // the bitrate is the quality, as the constant target itself or as
-        // an average under a ceiling, and the numbers ride in the options
-        // every encoder reads - "b", "maxrate" and "bufsize" are
-        // libavcodec's own, which the driver's rate control then holds
-        // to. With no bitrate asked for, the CRF's worth is worked out
-        // for it (see [`implied_kbps`]).
+        // the bitrate is the quality - the calibration the CRF is worth is
+        // worked out for it ([`implied_kbps`], A5-10) - as the constant
+        // target itself or as an average under a ceiling, and the numbers
+        // ride in the options every encoder reads - "b", "maxrate" and
+        // "bufsize" are libavcodec's own, which the driver's rate control
+        // then holds to.
         _ if family == Family::Vaapi && cbr => ffmpeg::dict! {
             "b" => bitrate.as_str(),
             "maxrate" => bitrate.as_str(),
@@ -2267,6 +2334,24 @@ mod tests {
         assert_eq!(svt_preset("veryfast"), 10);
         assert_eq!(svt_preset("nonsense"), 6);
         assert_eq!(fourcc(*b"hvc1"), 0x3163_7668);
+        // The vendors' quality knobs are calibrated from the CRF, not
+        // pasted onto it (A5-10): the CRF's ride above its own number in
+        // QP, and the newer codecs' step, each clamped to the family's
+        // documented range.
+        assert_eq!(family_quality(Family::Nvenc, VideoCodec::H264, 20), 22);
+        assert_eq!(family_quality(Family::Nvenc, VideoCodec::Hevc, 20), 27);
+        assert_eq!(family_quality(Family::Nvenc, VideoCodec::Av1, 20), 27);
+        assert_eq!(family_quality(Family::Qsv, VideoCodec::Hevc, 20), 27);
+        assert_eq!(family_quality(Family::Amf, VideoCodec::H264, 20), 22);
+        // The clamps: nothing over 51 to NVENC, AMF or Quick Sync, and
+        // never under 1 to Quick Sync.
+        assert_eq!(family_quality(Family::Nvenc, VideoCodec::Hevc, 45), 51);
+        assert_eq!(family_quality(Family::Amf, VideoCodec::H264, 48), 51);
+        assert_eq!(family_quality(Family::Qsv, VideoCodec::H264, 49), 51);
+        // x264's own scale is the software encoders' and VAAPI's answer
+        // is a bitrate, not a number.
+        assert_eq!(family_quality(Family::Software, VideoCodec::H264, 20), 20);
+        assert_eq!(family_quality(Family::Vaapi, VideoCodec::Hevc, 20), 20);
     }
 
     /// The tags a file carries, read back through libavformat.

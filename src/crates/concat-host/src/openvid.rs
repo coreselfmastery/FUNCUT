@@ -265,6 +265,13 @@ pub struct Query {
     /// before the ranking does - an excluded id is not ordered lower, it
     /// is not there.
     pub exclude_ids: Vec<i64>,
+    /// The shelves a caller will not shop, whatever their captions score.
+    /// The likeness shelf (`celebv` - people, talking heads, faces) is
+    /// the one a published edit must not spend without its own release,
+    /// so the auto-edit's gather names it here rather than hoping the
+    /// ranking buries it. An excluded shelf is not ordered lower, it is
+    /// not there.
+    pub exclude_sources: Vec<Source>,
 }
 
 /// How many excluded ids one search may carry. The clause is a NOT IN
@@ -337,6 +344,24 @@ fn scalar_filters(query: &Query) -> Result<(Vec<String>, Vec<Bind>), String> {
             .join(", ");
         where_parts.push(format!("clips.id NOT IN ({placeholders})"));
         binds.extend(query.exclude_ids.iter().map(|id| Bind::Integer(*id)));
+    }
+    // The shelf exclusion sits beside the id exclusion, and for the same
+    // reason: a likeness shelf is not a score's opinion, it is a door
+    // shut before the ranking ever runs.
+    if !query.exclude_sources.is_empty() {
+        let placeholders = query
+            .exclude_sources
+            .iter()
+            .map(|_| "?")
+            .collect::<Vec<_>>()
+            .join(", ");
+        where_parts.push(format!("clips.source NOT IN ({placeholders})"));
+        binds.extend(
+            query
+                .exclude_sources
+                .iter()
+                .map(|source| Bind::Integer(source.number())),
+        );
     }
     Ok((where_parts, binds))
 }
@@ -1929,6 +1954,37 @@ mod tests {
         };
         let error = scalar_filters(&query).unwrap_err();
         assert!(error.contains("at most 500"), "{error}");
+    }
+
+    /// The likeness shelf a caller will not shop is not a score's
+    /// opinion: it is one NOT IN clause, bound per shelf, before the
+    /// ranking ever runs.
+    #[test]
+    fn the_excluded_shelves_become_one_not_in_clause() {
+        let query = Query {
+            exclude_sources: vec![Source::CelebV],
+            ..Query::default()
+        };
+        let (parts, binds) = scalar_filters(&query).expect("the shelf named");
+        assert_eq!(parts, vec!["clips.source NOT IN (?)".to_owned()]);
+        let values: Vec<rusqlite::types::Value> = binds.iter().map(Bind::value).collect();
+        assert_eq!(values, vec![rusqlite::types::Value::Integer(2)]);
+
+        // Two shelves, two binds, still one clause.
+        let query = Query {
+            exclude_sources: vec![Source::CelebV, Source::Other],
+            ..Query::default()
+        };
+        let (parts, binds) = scalar_filters(&query).expect("the shelves named");
+        assert_eq!(parts, vec!["clips.source NOT IN (?, ?)".to_owned()]);
+        let values: Vec<rusqlite::types::Value> = binds.iter().map(Bind::value).collect();
+        assert_eq!(
+            values,
+            vec![
+                rusqlite::types::Value::Integer(2),
+                rusqlite::types::Value::Integer(3),
+            ]
+        );
     }
 
     /// When the exact phrasing matches nothing, the retry ORs the terms

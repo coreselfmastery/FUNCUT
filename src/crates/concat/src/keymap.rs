@@ -354,6 +354,12 @@ pub fn reserved(chord: &str) -> bool {
     // menus, and Ctrl+Q is the quit the bar's own entry is.
     matches!(chord, "ctrl+o" | "ctrl+w")
         || matches!(chord, "ctrl+q" | "f10" | "alt+f" | "alt+e" | "alt+v")
+        // Ctrl+Y is redo's alias on Windows and Linux - [`resolve`] hands
+        // it to redo while redo itself is where it ships - so a row that
+        // claimed it would answer one press twice, once as the row's own
+        // and once as redo. Ctrl+Tab is the window's next-timeline chord,
+        // the browser's shape for the same move.
+        || matches!(chord, "ctrl+y" | "ctrl+tab")
 }
 
 /// The chord the key event makes, or `None` when the press is no chord:
@@ -756,6 +762,12 @@ mod tests {
         assert!(reserved("f10"));
         assert!(reserved("alt+f"));
         assert!(reserved("ctrl+q"));
+        // Redo's alias and the window's next-timeline chord: a row that
+        // held either would answer one press twice or shadow the window.
+        assert!(reserved("ctrl+y"));
+        assert!(reserved("ctrl+tab"));
+        // Tab itself stays the table's to give.
+        assert!(!reserved("tab"));
     }
 
     #[test]

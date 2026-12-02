@@ -2963,7 +2963,7 @@ fn vlm_preflight() -> Value {
 fn run(
     toolbox: &Toolbox,
     tool: &Tool,
-    arguments: Value,
+    mut arguments: Value,
     context: Context<'_>,
 ) -> Result<Outcome, ApiError> {
     if let Action::AutoEdit = tool.action {

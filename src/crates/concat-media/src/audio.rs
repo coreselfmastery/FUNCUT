@@ -325,7 +325,17 @@ fn mix_graph_from(clips: &[AudioClip], leads: &[f64]) -> Result<String> {
     // split makes - so the trim never saw the end come and the pad went on
     // forever: an export with a split clip never finished. `mix_to_file`
     // counts the samples it takes instead, on the clock it stamps itself.
-    chains.push(format!("{mix};[mixed]aresample={MIX_RATE},apad[out]"));
+    // The master limiter is the mix's own safety, the one a broadcast
+    // chain always had: a voice, a bed and an effect can each sit at a
+    // clean level and still sum past full scale, and the hard digital
+    // clip that follows is damage no later normalise repairs. Half a dB
+    // of ceiling, a 5 ms attack and a 50 ms release - felt on a
+    // transient, never on a voice - and `level=disabled` so nothing
+    // pulls the limited mix back up. The loudness gate downstream still
+    // decides the target; this only keeps the peaks honest on the way.
+    chains.push(format!(
+        "{mix};[mixed]aresample={MIX_RATE},apad,alimiter=limit=0.944:attack=5:release=50:level=disabled[out]"
+    ));
 
     Ok(chains.join(";"))
 }
@@ -1033,10 +1043,12 @@ mod tests {
     }
 
     #[test]
-    fn the_final_stage_pads_and_leaves_the_end_to_the_reader() {
+    fn the_final_stage_pads_limits_and_leaves_the_end_to_the_reader() {
         let graph = mix_graph(&[clip("a.mp4")]).expect("valid");
         assert!(
-            graph.ends_with("aresample=48000,apad[out]"),
+            graph.ends_with(
+                "aresample=48000,apad,alimiter=limit=0.944:attack=5:release=50:level=disabled[out]"
+            ),
             "graph was: {graph}"
         );
         assert!(!graph.contains("atrim=duration"), "graph was: {graph}");

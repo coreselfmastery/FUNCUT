@@ -6040,6 +6040,126 @@ fn entrance_keys(clip_id: &str, duration: f64, placed: f64, ease: &[f64]) -> Vec
     ]
 }
 
+/// The entrance a placed motion card plays, composed from the
+/// motion-design measurements of its own line: the emphasis hit decides
+/// a pop, the pitch's direction and travel decide which way the card
+/// arrives from, the delivery's tempo decides how long the entrance
+/// takes, the arc's own shape decides the easing curve, the rhythm
+/// layers stagger the second property behind the first, and the line's
+/// loudness lift earns a mid-hold pulse. The confidence gate holds the
+/// last word: a line whose words the recogniser was unsure of gets a
+/// plain fade - the motion never celebrates a guess. A take with no
+/// motion read keeps the card as the preset drew it: unmeasured is not
+/// the same as measured-boring.
+fn card_entrance(log: &[Value], spec: &MotionSpec, clip_id: &str, hold: f64) -> Vec<Value> {
+    if motion_read_of(log, &spec.take).is_none() {
+        return Vec::new();
+    }
+    let unsure = motion_line_unsure(log, &spec.take, spec.at, spec.end);
+    let ease = json!(motion_emotion_ease(log, &spec.take)
+        .unwrap_or([0.42, 0.0, 0.58, 1.0]));
+    // The tempo decides the span: a punchy line snaps in, a slow one
+    // takes its time - 0.2 to 0.55 of a second, around the editorial
+    // 0.35 the house entrance always wore.
+    let speed = spec.motion_speed.or_else(|| motion_speed_at(log, &spec.take, spec.at));
+    let span = (0.35 / speed.unwrap_or(1.0)).clamp(0.2, 0.55);
+    // The rhythm's own stagger: the scale lags the fade by the layers'
+    // own count, so a multi-layer delivery enters as a sequence rather
+    // than a single block.
+    let stagger = motion_rhythm_stagger(log, &spec.take, spec.at).unwrap_or(0.0);
+    let mut keys = vec![
+        json!({
+            "op": "setClipKey", "clipId": clip_id, "property": "opacity",
+            "at": 0.0, "value": 0.0, "ease": ease,
+        }),
+        json!({
+            "op": "setClipKey", "clipId": clip_id, "property": "opacity",
+            "at": round3(span), "value": 1.0, "ease": ease,
+        }),
+    ];
+    if unsure {
+        // A plain fade is all an unsure line earns: no pop, no travel,
+        // no pulse - the words carry themselves.
+        return keys;
+    }
+    // The kinetic scale decides how far the card travels to rest: a
+    // performed line throws further than a reported one, clamped to a
+    // move that reads as intention rather than a bounce.
+    let kinetic = motion_kinetic_at(log, &spec.take, spec.at).unwrap_or(1.0).clamp(1.0, 1.35);
+    let from_scale = (2.0 - kinetic).clamp(0.82, 1.0);
+    let scale_at = round3((span + stagger).min(0.7));
+    keys.push(json!({
+        "op": "setClipKey", "clipId": clip_id, "property": "scale",
+        "at": 0.0, "value": round3(from_scale), "ease": ease,
+    }));
+    keys.push(json!({
+        "op": "setClipKey", "clipId": clip_id, "property": "scale",
+        "at": scale_at, "value": 1.0, "ease": ease,
+    }));
+    // The pitch decides the direction of arrival: a rising line enters
+    // from below, a falling one settles from above, and the measured
+    // travel is how far - a steep question lifts further than a flat
+    // statement, exactly the reading's own words.
+    let (direction, travel) = (
+        motion_pitch_direction(log, &spec.take, spec.at).unwrap_or("flat"),
+        motion_pitch_travel(log, &spec.take, spec.at).unwrap_or(0.03),
+    );
+    let rise = match direction {
+        "rise" => travel.abs().max(0.02),
+        "fall" => -travel.abs().max(0.02),
+        _ => 0.03,
+    };
+    keys.push(json!({
+        "op": "setClipKey", "clipId": clip_id, "property": "offsetY",
+        "at": 0.0, "value": round3(rise), "ease": ease,
+    }));
+    keys.push(json!({
+        "op": "setClipKey", "clipId": clip_id, "property": "offsetY",
+        "at": scale_at, "value": 0.0, "ease": ease,
+    }));
+    // The emphasis hit earns a pop at its own measured moment, sized by
+    // its own strength: the card breathes out once on the word the ear
+    // called the loudest, then rests. The keys stay ordered after the
+    // entrance's own: a pop that would land before the entrance settled
+    // waits for the settle instead.
+    let mut last_scale = scale_at;
+    if let Some((hit_at, _strength, hit_scale)) =
+        motion_emphasis_hit(log, &spec.take, spec.at, spec.end)
+    {
+        let fraction =
+            ((hit_at - spec.at) / hold.max(0.001)).clamp(scale_at + 0.1, 0.75);
+        let settle = (fraction + 0.25).min(0.95);
+        let pop = hit_scale.clamp(1.0, 1.16);
+        keys.push(json!({
+            "op": "setClipKey", "clipId": clip_id, "property": "scale",
+            "at": round3(fraction), "value": round3(pop), "ease": ease,
+        }));
+        keys.push(json!({
+            "op": "setClipKey", "clipId": clip_id, "property": "scale",
+            "at": round3(settle), "value": 1.0, "ease": ease,
+        }));
+        last_scale = settle;
+    }
+    // The line's loudness lift earns a mid-hold pulse: a lifted line
+    // swells a touch, a quiet one holds back - the card follows the
+    // delivery's own dynamics, and only where the hold is long enough
+    // to hold a pulse after everything before it has settled.
+    if let Some(pulse) = motion_level_pulse(log, &spec.take, spec.at) {
+        if (pulse - 1.0).abs() >= 0.02 && hold >= 2.5 && last_scale + 0.05 <= 0.55 {
+            let peak = pulse.clamp(0.94, 1.1);
+            keys.push(json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "scale",
+                "at": 0.55, "value": round3(peak), "ease": ease,
+            }));
+            keys.push(json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "scale",
+                "at": 0.9, "value": 1.0, "ease": ease,
+            }));
+        }
+    }
+    keys
+}
+
 /// The texture the look asks for beside it: a warm film look wants the
 /// grain a film actually carries, a cold night wants the vignette the
 /// edges of the frame already imply, a dream wants the haze the grade
@@ -9908,6 +10028,163 @@ fn motion_speed_at(log: &[Value], take: &str, at: f64) -> Option<f64> {
     })
 }
 
+/// The motion-design read of one take, the newest reply that carries it.
+fn motion_read_of<'a>(log: &'a [Value], take: &str) -> Option<&'a Value> {
+    log.iter().rev().find_map(|reply| {
+        (reply.pointer("/audio/path").and_then(Value::as_str) == Some(take))
+            .then(|| reply.get("motion"))
+            .flatten()
+    })
+}
+
+/// The line index a file-second belongs to, from the motion read's own
+/// sentence map: the per-line rows that carry no times of their own
+/// (pitch direction, level pulse, rhythm stagger) are addressed by it.
+fn motion_line_index(log: &[Value], take: &str, at: f64) -> Option<usize> {
+    let motion = motion_read_of(log, take)?;
+    motion.get("sentenceEntry")?.as_array()?.iter().find_map(|row| {
+        let start = row["start"].as_f64()?;
+        let end = row["end"].as_f64()?;
+        (start <= at + 0.05 && end > at - 0.05)
+            .then(|| row["line"].as_u64().map(|line| line as usize))
+            .flatten()
+    })
+}
+
+/// One row of a per-line motion array, by the line's own index.
+fn motion_row_for_line<'a>(
+    motion: &'a Value,
+    field: &str,
+    line: usize,
+) -> Option<&'a Value> {
+    motion.get(field)?.as_array()?.iter().find(|row| {
+        row["line"].as_u64().map(|row| row as usize) == Some(line)
+    })
+}
+
+/// The kinetic scale the motion read measured for a line: how far the
+/// performed delivery says the card may travel. `None` keeps the
+/// editorial default - the reading is a permission, never a demand.
+fn motion_kinetic_at(log: &[Value], take: &str, at: f64) -> Option<f64> {
+    let motion = motion_read_of(log, take)?;
+    let by_time = motion.get("kineticScale").and_then(Value::as_array).and_then(
+        |rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    let start = row["start"].as_f64()?;
+                    Some((start, row["scale"].as_f64()?))
+                })
+                .filter(|(start, _)| *start <= at + 0.05)
+                .next_back()
+                .map(|(_, scale)| scale)
+        },
+    );
+    by_time.or_else(|| {
+        let line = motion_line_index(log, take, at)?;
+        motion_row_for_line(motion, "kineticScale", line)
+            .and_then(|row| row["scale"].as_f64())
+    })
+}
+
+/// The pitch's own direction for a line: "rise", "fall" or "flat".
+fn motion_pitch_direction(log: &[Value], take: &str, at: f64) -> Option<&'static str> {
+    let motion = motion_read_of(log, take)?;
+    let line = motion_line_index(log, take, at)?;
+    let row = motion_row_for_line(motion, "pitchDirection", line)?;
+    match row["direction"].as_str() {
+        Some("rise") => Some("rise"),
+        Some("fall") => Some("fall"),
+        _ => Some("flat"),
+    }
+}
+
+/// The pitch travel of a line as a bounded vertical fraction of the
+/// frame: a steep rise lifts further than a flat statement.
+fn motion_pitch_travel(log: &[Value], take: &str, at: f64) -> Option<f64> {
+    let motion = motion_read_of(log, take)?;
+    let line = motion_line_index(log, take, at)?;
+    let row = motion_row_for_line(motion, "pitchTravel", line)?;
+    let pixels = row["travelPx"].as_f64()?;
+    Some((pixels / 1080.0).clamp(-0.05, 0.05))
+}
+
+/// The emphasis hit inside a span, as the prosody ear heard it: the
+/// moment the card can pop on, and how hard.
+fn motion_emphasis_hit(log: &[Value], take: &str, from: f64, to: f64) -> Option<(f64, f64, f64)> {
+    let motion = motion_read_of(log, take)?;
+    motion.get("emphasisHits")?.as_array()?.iter().find_map(|row| {
+        let at = row["at"].as_f64()?;
+        (at >= from - 0.05 && at <= to + 0.05).then(|| {
+            let strength = row["strength"].as_f64().unwrap_or(0.5);
+            let scale = row["scale"].as_f64().unwrap_or(1.0 + 0.25 * strength);
+            (at, strength, scale)
+        })
+    })
+}
+
+/// The rhythm's own stagger for a line: how long the second property
+/// should lag the first, from the count of rhythm layers under the line.
+fn motion_rhythm_stagger(log: &[Value], take: &str, at: f64) -> Option<f64> {
+    let motion = motion_read_of(log, take)?;
+    let line = motion_line_index(log, take, at)?;
+    motion_row_for_line(motion, "rhythmStagger", line)?
+        .get("staggerSec")
+        .and_then(Value::as_f64)
+        .map(|stagger| stagger.clamp(0.0, 0.25))
+}
+
+/// The level pulse a line earned: its loudness lift over the take as a
+/// bounded scale pulse.
+fn motion_level_pulse(log: &[Value], take: &str, at: f64) -> Option<f64> {
+    let motion = motion_read_of(log, take)?;
+    let line = motion_line_index(log, take, at)?;
+    motion_row_for_line(motion, "levelPulse", line)?
+        .get("scale")
+        .and_then(Value::as_f64)
+}
+
+/// Whether the confidence gate flagged most of a span's words: the
+/// motion never celebrates a guess, so an unsure line holds still.
+fn motion_line_unsure(log: &[Value], take: &str, from: f64, to: f64) -> bool {
+    let Some(motion) = motion_read_of(log, take) else {
+        return false;
+    };
+    let Some(rows) = motion.get("confidenceGate").and_then(Value::as_array) else {
+        return false;
+    };
+    let flagged = rows
+        .iter()
+        .filter(|row| {
+            row["at"]
+                .as_f64()
+                .is_some_and(|at| at >= from - 0.05 && at <= to + 0.05)
+        })
+        .count();
+    // A span with no measured words at all is not unsure - it is
+    // unmeasured, and unmeasured keeps the editorial default.
+    flagged > 0 && flagged * 2 >= rows.len().max(1)
+}
+
+/// The emotional arc's own easing word for the take, mapped to the
+/// bezier the engine keys with. `None` keeps the house curve.
+fn motion_emotion_ease(log: &[Value], take: &str) -> Option<[f64; 4]> {
+    let motion = motion_read_of(log, take)?;
+    let ease = motion
+        .get("emotionEase")
+        .and_then(Value::as_array)?
+        .first()?
+        .get("ease")
+        .and_then(Value::as_str)?;
+    Some(match ease {
+        // A spring overshoots: the card lands past its rest and settles
+        // back, the shape a rising arc actually has.
+        "spring" => [0.3, 1.45, 0.4, 1.0],
+        "ease-out" => [0.0, 0.0, 0.58, 1.0],
+        "linear" => [0.0, 1.0, 1.0, 1.0],
+        _ => [0.42, 0.0, 0.58, 1.0],
+    })
+}
+
 /// Every signal family the profile answered, with the confidence the
 /// profile gave it and the one measured fact behind it. This is the
 /// brief's whole reading rather than its highlights: a critic that is
@@ -11374,6 +11651,12 @@ fn repair_calls(take: &TakePaths) -> Vec<ToolCall> {
                 "audio": take.take,
                 "out": take.enhanced,
                 "overwrite": true,
+                // The platform's own target, the same -14 the export's
+                // loudness gate measures against: the chain's -16 default
+                // handed the gate a take it had to re-encode a second
+                // time to lift, an extra AAC generation the whole mix
+                // paid for nothing.
+                "targetLufs": -14.0,
             }),
         ),
         call(
@@ -12451,12 +12734,29 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             };
                             phase = 1;
                             waits = 0;
+                            // The voice follows the section's own script:
+                            // the voice bank's lexicons genuinely cover
+                            // English and Chinese, and a Chinese section
+                            // read by the English default is garbage
+                            // audio - moans through glyphs it cannot
+                            // pronounce. Voice 8 (af_river) keeps the
+                            // English default the runs always had; 47
+                            // (zf_xiaoxiao) is the bank's own Chinese
+                            // reader for the section that is one.
+                            let voice = if sections[at]
+                                .chars()
+                                .any(|c| matches!(c as u32, 0x2E80..=0x9FFF))
+                            {
+                                47
+                            } else {
+                                8
+                            };
                             Some(call(
                                 "tts_generate",
                                 json!({
                                     "project": script_voice_project,
                                     "text": sections[at],
-                                    "voice": 8,
+                                    "voice": voice,
                                     "delivery": delivery,
                                 }),
                             ))
@@ -14105,13 +14405,39 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     && let Some(texture_id) = texture_layer["id"].as_str()
                                 {
                                     let (texture_key, whisper) = texture_param(texture);
+                                    // The noise grain the take measured
+                                    // earns its own share of the dial: a
+                                    // noisy take wears a grain that
+                                    // matches the world its picture lives
+                                    // in, a clean one keeps the whisper.
+                                    // Still a feel, never a storm: the
+                                    // reading moves the key inside the
+                                    // band the craft already chose.
+                                    let whisper = if texture == "concat.film-grain" {
+                                        let grain = grade_source
+                                            .first()
+                                            .and_then(|take| {
+                                                motion_read_of(log, &take.take)
+                                            })
+                                            .and_then(|motion| {
+                                                motion.get("noiseGrain")
+                                                    .and_then(Value::as_array)
+                                            })
+                                            .and_then(|rows| rows.first())
+                                            .and_then(|row| row["grain"].as_f64())
+                                            .unwrap_or(0.0)
+                                            .clamp(0.0, 1.0);
+                                        whisper + grain * 6.0
+                                    } else {
+                                        whisper
+                                    };
                                     commands.push(json!({
                                         "op": "setEffectKey",
                                         "clipId": texture_id,
                                         "entry": 0,
                                         "key": texture_key,
                                         "at": 0.0,
-                                        "value": whisper,
+                                        "value": round3(whisper),
                                     }));
                                 }
                                 return Some(call(
@@ -14595,6 +14921,30 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             continue;
                         }
                         GatherPhase::SearchShelf => {
+                            // The licensed shelf answers only with its own
+                            // key, and this headless run hands it no
+                            // `apiKey` argument - the key it would use is
+                            // the environment's own. A machine without
+                            // one is not a failed edit: the slot falls
+                            // back to what the bin and the open shelf
+                            // already offered, and the NEXT slot keeps
+                            // shopping instead of the whole stage ending
+                            // at the first refusal. (The window's own
+                            // stock page is unaffected: it passes its
+                            // Settings key explicitly.)
+                            let key_env = match gather_provider.as_str() {
+                                "pixabay" => "PIXABAY_API_KEY",
+                                _ => "PEXELS_API_KEY",
+                            };
+                            if std::env::var(key_env)
+                                .ok()
+                                .filter(|key| !key.trim().is_empty())
+                                .is_none()
+                            {
+                                shopping += 1;
+                                phase = GatherPhase::Search;
+                                continue;
+                            }
                             phase = GatherPhase::ReadSearch;
                             // The shelf is shopped for the frame the
                             // project actually is: a vertical reel asks
@@ -16675,22 +17025,34 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // engine quantises them to the frame the edit
                         // itself runs at.
                         let (rate_num, rate_den) = rate_of(view);
+                        // The same family the static titles were set in:
+                        // the reel's words carry the take's own script,
+                        // and a kinetic caption in the preset's Latin
+                        // face over a Devanagari or Arabic take renders
+                        // as boxes - the exact gap the static path's own
+                        // font mapping closed.
+                        let voice = voice_reads(log, &caption_source);
+                        let font = voice
+                            .iter()
+                            .map(|read| read.take_wide.font.as_str())
+                            .find(|font| !font.is_empty())
+                            .map(bundled_font)
+                            .unwrap_or("Hanken Grotesk");
                         let words = plan.words.clone();
                         let budget = plan.budget;
                         kinetic = Some(plan);
                         phase = 5;
-                        return Some(call(
-                            "captions_animate",
-                            json!({
-                                "project": caption_project,
-                                "words": words,
-                                "wordsPerLine": budget,
-                                "maxLineSeconds": 3.5,
-                                "curtain": false,
-                                "kinetic": true,
-                                "fps": round3(rate_num as f64 / rate_den.max(1) as f64),
-                            }),
-                        ));
+                        let arguments = json!({
+                            "project": caption_project,
+                            "words": words,
+                            "wordsPerLine": budget,
+                            "maxLineSeconds": 3.5,
+                            "curtain": false,
+                            "kinetic": true,
+                            "fps": round3(rate_num as f64 / rate_den.max(1) as f64),
+                            "font": font,
+                        });
+                        return Some(call("captions_animate", arguments));
                     }
                     // Phase 5: the caption engine's reply carries the
                     // reel it drew. The file goes to the bin first, so a
@@ -17096,7 +17458,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     });
                                     if let Some(engine) =
                                         baked["engine"].as_str().filter(|engine| {
-                                            matches!(*engine, "geneva" | "native" | "lottie")
+                                            matches!(
+                                                *engine,
+                                                "geneva" | "native" | "lottie" | "chromium"
+                                            )
                                         })
                                     {
                                         command["engine"] = json!(engine);
@@ -17125,7 +17490,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // it is trimmed to the line's own hold. The
                             // trim is a tail trim with no ripple: the
                             // card owns a lane of its own and nothing
-                            // follows it on that lane.
+                            // follows it on that lane. The same batch
+                            // carries the card's entrance - the
+                            // motion-design read's own keyframes, so the
+                            // card arrives the way its line was spoken,
+                            // not the way every card always has.
                             let spec = &specs[at];
                             let placed = log.last().cloned().unwrap_or_default();
                             let id = placed["createdId"].as_str().map(str::to_owned);
@@ -17135,7 +17504,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 .flatten()
                                 .find(|clip| clip["id"] == placed["createdId"])
                                 .and_then(|clip| clip["duration"].as_f64());
-                            let change = match (id, default) {
+                            let mut change = None;
+                            let mut entrance = Vec::new();
+                            match (&id, default) {
                                 (Some(id), Some(duration)) => {
                                     // A hold longer than the comp's own
                                     // duration freezes the last frame; the
@@ -17149,26 +17520,36 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         .unwrap_or(f64::MAX);
                                     let hold = spec.hold().min(comp);
                                     let delta = hold - duration;
-                                    (delta.abs() > 0.05).then_some((id, delta))
+                                    if delta.abs() > 0.05 {
+                                        change = Some(delta);
+                                    }
+                                    entrance = card_entrance(log, spec, id, hold);
                                 }
-                                _ => None,
-                            };
+                                _ => {}
+                            }
                             at += 1;
                             proof_tries = 0;
                             phase = 0;
-                            if let Some((id, delta)) = change {
-                                return Some(call(
-                                    "edit_apply",
-                                    json!({
-                                        "path": motion_project,
-                                        "command": {
-                                            "op": "trimClip",
-                                            "clipId": id,
-                                            "edge": "end",
-                                            "delta": round3(delta),
-                                        },
-                                    }),
-                                ));
+                            if let Some(id) = &id {
+                                let mut commands = Vec::new();
+                                if let Some(delta) = change {
+                                    commands.push(json!({
+                                        "op": "trimClip",
+                                        "clipId": id,
+                                        "edge": "end",
+                                        "delta": round3(delta),
+                                    }));
+                                }
+                                commands.extend(entrance);
+                                if !commands.is_empty() {
+                                    return Some(call(
+                                        "edit_apply",
+                                        json!({
+                                            "path": motion_project,
+                                            "command": { "op": "batch", "commands": commands },
+                                        }),
+                                    ));
+                                }
                             }
                         }
                         _ => return None,

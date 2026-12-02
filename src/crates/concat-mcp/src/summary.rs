@@ -177,6 +177,25 @@ fn clip_of(clip: &Value) -> Value {
     if clip.get("cutout").is_some_and(|cutout| !cutout.is_null()) {
         out.insert("cutout".into(), json!(true));
     }
+    // The comp a motion clip shows, with the file and cache key an agent
+    // needs to re-author or re-bake exactly this card: the motion tools
+    // take `comp` by that name, and without it here a chat that wants to
+    // change one card's animation cannot even name it.
+    if let Some(motion) = clip.get("motion").filter(|motion| !motion.is_null()) {
+        let mut card = Map::new();
+        if let Some(comp) = motion["comp"].as_str().filter(|comp| !comp.is_empty()) {
+            card.insert("comp".into(), json!(comp));
+        }
+        if let Some(hash) = motion["hash"].as_str().filter(|hash| !hash.is_empty()) {
+            card.insert("hash".into(), json!(hash));
+        }
+        if let Some(engine) = motion["engine"].as_str().filter(|engine| !engine.is_empty()) {
+            card.insert("engine".into(), json!(engine));
+        }
+        if !card.is_empty() {
+            out.insert("motion".into(), Value::Object(card));
+        }
+    }
     Value::Object(out)
 }
 

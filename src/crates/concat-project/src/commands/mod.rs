@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::model::{
     AppliedFilter, AudioTrack, Background, Clip, ClipKind, ClipMask, ColorRange, ColorSpace, Crop,
     CustomFont, Cutout, CutoutMode, Enhanced, Framing, KeyEase, KeyProperty, MediaItem, MediaKind,
-    MediaOrigin, Project, RunStyle, ShapeStyle, SpeedPoint, Stabilize, StockSource, Stroke,
-    TextStyle, Timeline, Track, Transition, VideoSettings,
+    MediaOrigin, MotionClip, Project, RunStyle, ShapeStyle, SpeedPoint, Stabilize, StockSource,
+    Stroke, TextStyle, Timeline, Track, Transition, VideoSettings,
 };
 
 mod audio;
@@ -199,6 +199,15 @@ pub struct ClipPatch {
     )]
     #[cfg_attr(feature = "schema", schemars(with = "Option<Background>"))]
     pub background: Option<Option<Background>>,
+    /// Re-points a motion clip at another comp: the document the motion
+    /// tools baked, its cache key and the engine that drew it, exactly as
+    /// `addMotionClip` names them. Absent leaves the clip's comp alone; a
+    /// value replaces it - the replace hand a chat that wants to change
+    /// one card's animation needs, so the card's place on the timeline,
+    /// its trim and its keyframes all survive the swap. Only a motion
+    /// clip takes it; any other kind ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<MotionClip>,
 }
 
 /// Whether a motion clip names a safe comp id and the 16-digit bake key
@@ -213,7 +222,7 @@ fn valid_motion_reference(comp: &str, hash: &str, engine: &str) -> bool {
         })
         && hash.len() == 16
         && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-        && matches!(engine, "geneva" | "native" | "lottie")
+        && matches!(engine, "geneva" | "native" | "lottie" | "chromium")
 }
 
 /// `Option<Option<T>>` over JSON: absent → None, null → Some(None).

@@ -955,7 +955,20 @@ fn group_words(tokens: &[(String, i64, i64, f32)], start: f64, end: f64) -> Vec<
         }
         let t0 = (*t0 as f64 / 100.0).clamp(lo, hi);
         let t1 = (*t1 as f64 / 100.0).clamp(lo, hi);
-        let opens_word = text.starts_with(' ') || current.is_none();
+        // A token that begins a spaceless-script word right after another
+        // spaceless-script word opens its own word: the space-led
+        // convention the grouping rides on never happens in these
+        // scripts, so without this a whole Chinese or Japanese segment
+        // glues into one mega-word and the karaoke caption timing
+        // collapses with it.
+        let spaceless_boundary = {
+            let first = stage.chars().next();
+            let last = current
+                .as_ref()
+                .and_then(|(word, ..)| word.chars().next_back());
+            matches!((last, first), (Some(last), Some(first)) if spaceless(last) && spaceless(first))
+        };
+        let opens_word = text.starts_with(' ') || current.is_none() || spaceless_boundary;
         if let Some((closed, word_start, word_end, sum, count)) = current.take_if(|_| opens_word) {
             push_word(&mut words, closed, word_start, word_end, sum, count);
         }
@@ -1001,9 +1014,69 @@ fn push_word(
     }
 }
 
+/// The scripts whose writing carries no spaces between words: Han,
+/// Kana, Hangul, Thai, Lao, Myanmar, Khmer. A token in one of them
+/// following another opens its own word, because the space-led grouping
+/// convention whisper rides on never happens there.
+fn spaceless(c: char) -> bool {
+    matches!(c as u32,
+        0x2E80..=0x9FFF        // CJK radicals, Kangxi, Han, Hiragana, Katakana
+        | 0xA960..=0xA97F      // Hangul Jamo extended-A
+        | 0xAC00..=0xD7FF      // Hangul syllables and Jamo extended-B
+        | 0x0E00..=0x0E7F      // Thai
+        | 0x0E80..=0x0EFF      // Lao
+        | 0x1000..=0x109F      // Myanmar
+        | 0x1780..=0x17FF      // Khmer
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The centisecond tuple the grouping reads, spelled short.
+    fn tok(text: &str, t0: i64, t1: i64) -> (String, i64, i64, f32) {
+        (text.to_owned(), t0, t1, 0.9)
+    }
+
+    /// CJK tokens carry no leading space, so without the spaceless rule a
+    /// whole Chinese sentence glues into one word and every karaoke span
+    /// that reads word timings collapses. Each ideographic token keeps
+    /// its own timing instead.
+    #[test]
+    fn spaceless_scripts_split_per_token() {
+        let words = group_words(
+            &[
+                tok("你好", 0, 120),
+                tok("世界", 120, 240),
+                tok("这", 240, 300),
+                tok("是", 300, 360),
+                tok("字幕", 360, 480),
+            ],
+            0.0,
+            4.8,
+        );
+        let texts: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(texts, ["你好", "世界", "这", "是", "字幕"]);
+        assert!((words[1].start - 1.2).abs() < 1e-9);
+        assert!((words[1].end - 2.4).abs() < 1e-9);
+    }
+
+    /// A Latin word after an ideographic one still rides whisper's own
+    /// space convention when it carries one, and glues only when the
+    /// model gave no space at all - the same rule as before, with the
+    /// spaceless check added beside it.
+    #[test]
+    fn latin_after_spaceless_keeps_the_space_rule() {
+        let words = group_words(
+            &[tok("你好", 0, 100), tok(" world", 100, 200)],
+            0.0,
+            2.0,
+        );
+        assert_eq!(words.len(), 2);
+        assert_eq!(words[0].text, "你好");
+        assert_eq!(words[1].text, "world");
+    }
 
     /// Prints the captions a downloaded model makes of a file, for timing
     /// them by hand against the speech: `CONCAT_CAPTION_FILE=talk.wav

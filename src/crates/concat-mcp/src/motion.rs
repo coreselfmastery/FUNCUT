@@ -1412,7 +1412,7 @@ pub fn bake(arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, ApiE
     for key in fields.keys() {
         if ![
             "project", "preset", "comp", "ops", "width", "height", "fps", "crf", "encode", "name",
-            "vars", "place", "start", "duration",
+            "vars", "place", "start", "duration", "clipId",
         ]
         .contains(&key.as_str())
         {
@@ -1458,7 +1458,12 @@ pub fn bake(arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, ApiE
 
     // The comp lands in the project, content-addressed: two bakes of the
     // same comp share one file, and an edit is a new hash by itself.
+    // The engine is chosen BEFORE the comp is written: a route the bake
+    // refuses - a Lottie import, a sidecar that cannot start - leaves no
+    // orphan comp behind in comps/, a file nothing on the timeline names
+    // and no bake ever drew.
     let hash = format!("{:016x}", comp.hash());
+    let (engine, route) = engine_for(&comp)?;
     std::fs::create_dir_all(comps_dir(&project))
         .map_err(|error| ApiError::failed(format!("could not create comps/: {error}")))?;
     let comp_file = comps_dir(&project).join(format!("{hash}.json"));
@@ -1482,7 +1487,6 @@ pub fn bake(arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, ApiE
         request.height(&comp),
         request.fps(&comp),
     ));
-    let (engine, route) = engine_for(&comp)?;
     // The incremental seam: a fix patch changes the comp's hash, and the
     // whole bake re-rendered for it - even when the change was one node's
     // timing, and only the frames that node's window touches ever drew
@@ -1509,7 +1513,12 @@ pub fn bake(arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, ApiE
         predecessor(&project, &comp, &request, engine.kind())
     {
         let fps = request.fps(&comp);
-        let frames = ((comp.duration * fps).ceil() as usize).max(1);
+        // The mask is sized the way the engines size their own frame
+        // count - round, never ceil: a ceil one frame over the engine's
+        // own count is a mask entry for a frame no renderer draws, and
+        // the inheritance cap reading it would wait on a frame that
+        // never lands.
+        let frames = ((comp.duration * fps).round() as usize).max(1);
         // The mask is computed at the BAKE's own rate - an explicit `fps`
         // on the request can differ from the comp document's, and a
         // comp-rate mask padded or truncated to the bake's frame count
@@ -1704,25 +1713,49 @@ pub fn bake(arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, ApiE
             serde_json::from_value(json!({ "method": "project.open", "path": path.clone() }))
                 .map_err(|error| ApiError::failed(format!("opening the project: {error}")))?,
         )?;
+        // The replace hand: a `clipId` that names a motion clip on the
+        // timeline re-points that clip at the comp this bake just wrote,
+        // instead of placing a new card. The card's own place, trim and
+        // keyframes survive the swap - this is how a chat changes one
+        // specific card's animation without rebuilding the timeline
+        // around it. A `clipId` that names a clip of any other kind is
+        // a no-op the patch itself defines: only a motion clip takes
+        // the motion arm, exactly as `updateClip` skips the fields a
+        // clip does not carry.
+        let replace = fields.get("clipId").and_then(Value::as_str).map(str::to_owned);
+        let command = match &replace {
+            Some(clip_id) => json!({
+                "op": "updateClip",
+                "clipId": clip_id,
+                "patch": {
+                    "motion": {
+                        "comp": format!("{hash}.json"),
+                        "hash": hash.clone(),
+                        "engine": baked.engine.as_str(),
+                    },
+                },
+            }),
+            None => json!({
+                "op": "addMotionClip",
+                "start": start,
+                "comp": format!("{hash}.json"),
+                "hash": hash.clone(),
+                "engine": baked.engine.as_str(),
+                "duration": duration,
+            }),
+        };
         let placed = backend.call(
             serde_json::from_value(json!({
                 "method": "edit.apply",
                 "path": path,
-                "command": {
-                    "op": "addMotionClip",
-                    "start": start,
-                    "comp": format!("{hash}.json"),
-                    "hash": hash.clone(),
-                    "engine": baked.engine.as_str(),
-                    "duration": duration,
-                },
+                "command": command,
             }))
             .map_err(|error| ApiError::failed(format!("placing the motion clip: {error}")))?,
         )?;
         reply["placed"] = json!({
             "start": start,
             "duration": duration,
-            "clip": placed.get("createdId").cloned().unwrap_or(Value::Null),
+            "clip": placed.get("createdId").cloned().unwrap_or_else(|| replace.into()),
         });
     }
 
@@ -2049,6 +2082,7 @@ pub fn captions_animate(arguments: Value, backend: &dyn Backend) -> Result<Outco
             "name",
             "curtain",
             "kinetic",
+            "font",
         ]
         .contains(&key.as_str())
         {
@@ -2120,6 +2154,18 @@ pub fn captions_animate(arguments: Value, backend: &dyn Backend) -> Result<Outco
     }
     if let Some(tail) = fields.get("tailSeconds").and_then(Value::as_f64) {
         caps.tail = tail.clamp(0.0, 5.0);
+    }
+    // The face the caption is drawn in: a language's own font, or a
+    // design's own face. A font name the way the preset's own text node
+    // takes one - no paths, and nothing exotic to validate beyond that.
+    if let Some(font) = fields.get("font").and_then(Value::as_str) {
+        let font = font.trim();
+        if font.is_empty() || font.len() > 64 {
+            return Err(ApiError::invalid(
+                "invalid arguments: `font` is a font family name, 1 to 64 characters",
+            ));
+        }
+        caps.font = Some(font.to_owned());
     }
     // The kinetic hand: `kinetic: true` takes the library's word-staggered
     // default, and an object spells it out - `stagger` ("word" or "char"),

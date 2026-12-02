@@ -23,7 +23,7 @@ use crate::stage::Stage;
 /// retry means the same thing through either. The licensed stock search
 /// sits here beside its openvid twin: a transient network hiccup during
 /// the gather must not cost the run its B-roll.
-const RETRYABLE_TOOLS: [&str; 38] = [
+const RETRYABLE_TOOLS: [&str; 40] = [
     "transcribe",
     "analysis_wait",
     "project_get",
@@ -35,6 +35,12 @@ const RETRYABLE_TOOLS: [&str; 38] = [
     "footage_plan_suggest",
     "stock_contact_sheet",
     "stock_search",
+    // The two fetches land in the cache, byte for byte, every time - a
+    // retry stands exactly where the first attempt stood. A shelf that
+    // rate-limits one clip's download must not cost the run every clip
+    // that came after it.
+    "stock_fetch",
+    "openvid_fetch",
     "detect_music_segments",
     "identify_music",
     "measure_loudness",
@@ -73,7 +79,7 @@ const RETRYABLE_TOOLS: [&str; 38] = [
 /// What a failure sounds like when it is the network's side of the
 /// contract, not the tool's. The watcher's own markers, kept word for
 /// word.
-const RETRYABLE_MARKERS: [&str; 10] = [
+const RETRYABLE_MARKERS: [&str; 12] = [
     "timeout",
     "timed out",
     "unreachable",
@@ -84,6 +90,10 @@ const RETRYABLE_MARKERS: [&str; 10] = [
     "502",
     "504",
     "try again",
+    // The rate limit's own answer: spent now, spendable again after the
+    // wait - the refusal's own hint says "a minute's wait".
+    "429",
+    "rate limit",
 ];
 
 /// One tool call, in the shape every tool call already has on the wire:

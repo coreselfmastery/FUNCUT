@@ -320,7 +320,7 @@ pub fn catalogue() -> Vec<Tool> {
         Tool {
             name: "timeline_read",
             title: "Read the timeline",
-            description: "The active timeline as a compact summary: lanes, clips in time order with ids, the media bin. Read it for the ids other tools need.",
+            description: "The active timeline as a compact summary: lanes, clips in time order with ids, the media bin. Read it for the ids other tools need. `detail: \"keys\"` also returns each keyed clip's keyframes (at, value, ease) - the numbers setClipKey placed - so a ride can be read back and rebased rather than cleared.",
             read_only: true,
             destructive: false,
             idempotent: true,
@@ -1588,7 +1588,20 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
         Action::ModelsDownload => models_download_schema(schemas),
         Action::Command { op } => schemas.command(op),
         Action::Version => schemas.method("version"),
-        Action::TimelineRead => schemas.method("project.get"),
+        // `project.get`'s own arguments - the path - plus this layer's
+        // `detail`, the read-back depth an agent asks for: "keys" adds
+        // each keyed clip's keyframes to the summary, so a ride an agent
+        // placed comes back as the numbers that placed it. The default
+        // stays the names only, so nothing grows unasked (A9-6).
+        Action::TimelineRead => {
+            let mut schema = schemas.method("project.get")?;
+            schema["properties"]["detail"] = json!({
+                "type": "string",
+                "enum": ["keys"],
+                "description": "Read the keyframes back, not just their names: each keyed clip gains `keys` - each property to its {at, value, ease}, the numbers setClipKey placed - and a ride cut at the cap says so in `keysCut`. Absent is the default summary, keyframe property names only.",
+            });
+            Some(schema)
+        }
         Action::PlanValidate => plan_validate_schema(),
         Action::AutoEdit => Some(auto_edit_schema()),
         Action::AudioLevelsDb => audio_levels_schema(schemas),
@@ -3008,8 +3021,31 @@ fn run(
             Ok(Outcome::json(result))
         }
         Action::TimelineRead => {
+            // `detail` is this layer's option, not the API's -
+            // `project.get` takes only the path - so it is taken out of
+            // the arguments before the request is built, the way
+            // `export_wait` takes out `timeoutSeconds`: the API never
+            // sees a field it does not know.
+            let detail = match arguments
+                .as_object_mut()
+                .and_then(|fields| fields.remove("detail"))
+            {
+                None | Some(Value::Null) => summary::Detail::Names,
+                Some(value) => match value.as_str() {
+                    Some("keys") => summary::Detail::Keys,
+                    _ => {
+                        return Err(ApiError::invalid(
+                            "invalid arguments: `detail` is \"keys\" or absent",
+                        ));
+                    }
+                },
+            };
             let result = backend.call(request("project.get", arguments)?)?;
-            Ok(Outcome::json(summary::view(&result)))
+            let shown = match detail {
+                summary::Detail::Names => summary::view(&result),
+                summary::Detail::Keys => summary::view_keys(&result),
+            };
+            Ok(Outcome::json(shown))
         }
         Action::Captions => {
             let result = backend.call(captions(arguments)?)?;
@@ -5468,7 +5504,10 @@ mod tests {
             ("project_open", json!({ "path": "/tmp/Cut" })),
             ("project_save", json!({ "path": "/tmp/Cut" })),
             ("project_close", json!({ "path": "/tmp/Cut", "save": true })),
-            ("timeline_read", json!({ "path": "/tmp/Cut" })),
+            (
+                "timeline_read",
+                json!({ "path": "/tmp/Cut", "detail": "keys" }),
+            ),
             ("timeline_seek", json!({ "time": 42.5, "path": "/tmp/Cut" })),
             (
                 "plan_validate",
@@ -6016,7 +6055,14 @@ mod tests {
                 Action::Method { method, .. } => request(method, sample.clone()),
                 Action::Command { op } => edit(op, sample.clone()),
                 Action::Version => request("version", sample.clone()),
-                Action::TimelineRead => request("project.get", sample.clone()),
+                // The sample carries this layer's own option; the request
+                // the tool builds takes it out first, and the round trip
+                // reads the same way.
+                Action::TimelineRead => {
+                    let mut sample = sample.clone();
+                    sample.as_object_mut().map(|fields| fields.remove("detail"));
+                    request("project.get", sample)
+                }
                 Action::Captions => captions(sample.clone()),
                 Action::AudioLevelsDb => audio_levels_db(sample.clone()),
                 Action::PlanValidate => {
@@ -7006,6 +7052,115 @@ mod tests {
         let text = outcome.content[0]["text"].as_str().expect("says why");
         assert!(text.contains("style2"), "names the key: {text}");
         assert!(backend.0.is_empty(), "nothing reached the backend");
+    }
+
+    /// `timeline_read {detail: "keys"}`: the read-back an agent that placed
+    /// a ride needs - the keys come back as the numbers `setClipKey`
+    /// placed, and the option never reaches the API, which takes only the
+    /// path. Without `detail` the summary stays the names only, and a
+    /// spelling the schema does not name is refused at the door (A9-6).
+    #[test]
+    fn timeline_read_at_detail_keys_reads_the_rides_back() {
+        let keyed = json!({
+            "project": {
+                "media": [],
+                "activeTimelineId": "tl1",
+                "timelines": [
+                    { "id": "tl1", "name": "One",
+                      "tracks": [{ "id": "t1", "visible": true, "muted": false }],
+                      "clips": [
+                        { "id": "c1", "kind": "video", "trackId": "t1", "start": 0.0,
+                          "duration": 5.0, "mediaId": "m1", "volume": 1.0,
+                          "opacity": 1.0, "speed": 1.0,
+                          "keys": [
+                              { "property": "scale", "at": 0.0, "value": 1.0,
+                                "ease": [0.16, 1.0, 0.3, 1.0] },
+                              { "property": "scale", "at": 1.0, "value": 1.04,
+                                "ease": [0.16, 1.0, 0.3, 1.0] }
+                          ] }
+                      ] }
+                ]
+            },
+            "canUndo": true, "canRedo": false,
+            "settings": { "name": "P", "width": 1920, "height": 1080,
+                          "rateNum": 30, "rateDen": 1 }
+        });
+        let toolbox = Toolbox::new();
+        let mut backend = Answers(
+            std::cell::RefCell::new(Vec::new()),
+            [keyed.clone(), keyed].into(),
+        );
+        let cancelled = AtomicBool::new(false);
+        let outcome = toolbox
+            .call(
+                "timeline_read",
+                json!({ "path": "/tmp/Cut", "detail": "keys" }),
+                Context {
+                    backend: &mut backend,
+                    cancelled: &cancelled,
+                    progress: None,
+                },
+            )
+            .expect("the tool exists");
+        assert!(!outcome.is_error, "{:?}", outcome.content);
+        let said = outcome.structured.expect("structured");
+        let clip = &said["timeline"]["clips"][0];
+        assert_eq!(clip["keyframed"], json!(["scale"]));
+        assert_eq!(
+            clip["keys"],
+            json!({ "scale": [
+                { "at": 0.0, "value": 1.0, "ease": [0.16, 1.0, 0.3, 1.0] },
+                { "at": 1.0, "value": 1.04, "ease": [0.16, 1.0, 0.3, 1.0] }
+            ] }),
+            "the ride reads back as the numbers that placed it"
+        );
+
+        // The default: the names only, so nothing an agent has not asked
+        // for grows the reply.
+        let plain = toolbox
+            .call(
+                "timeline_read",
+                json!({ "path": "/tmp/Cut" }),
+                Context {
+                    backend: &mut backend,
+                    cancelled: &cancelled,
+                    progress: None,
+                },
+            )
+            .expect("the tool exists")
+            .structured
+            .expect("structured");
+        let plain_clip = &plain["timeline"]["clips"][0];
+        assert_eq!(plain_clip["keyframed"], json!(["scale"]));
+        assert!(plain_clip.get("keys").is_none(), "values only when asked");
+
+        // Both calls reached the API as the one method it knows: the
+        // option is this layer's, and never rides along.
+        let calls = backend.0.borrow();
+        assert_eq!(calls.len(), 2);
+        for call in calls.iter() {
+            assert_eq!(call["method"], "project.get");
+            assert!(call.get("detail").is_none(), "the option is not forwarded");
+        }
+
+        // And a spelling the schema does not name is refused at the door.
+        let mut refused_backend = Answers(std::cell::RefCell::new(Vec::new()), Vec::new().into());
+        let refused = toolbox
+            .call(
+                "timeline_read",
+                json!({ "path": "/tmp/Cut", "detail": "keyframes" }),
+                Context {
+                    backend: &mut refused_backend,
+                    cancelled: &cancelled,
+                    progress: None,
+                },
+            )
+            .expect("the tool exists");
+        assert!(refused.is_error, "the misspelling is refused");
+        assert!(
+            refused_backend.0.borrow().is_empty(),
+            "nothing reached the API"
+        );
     }
 
     /// The whole-registry download: the id-less spelling a cold machine's

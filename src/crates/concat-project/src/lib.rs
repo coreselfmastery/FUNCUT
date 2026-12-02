@@ -4023,6 +4023,114 @@ mod tests {
         );
     }
 
+    // ── lane reorder (audit Deep Dive 4, sketch 7 / Phase 6) ──
+
+    #[test]
+    fn a_lane_moves_in_the_stack_and_its_clips_come_with_it() {
+        let (mut editor, media_id, first) = fixture();
+        let tracks: Vec<String> = editor
+            .project()
+            .active()
+            .tracks
+            .iter()
+            .map(|track| track.id.clone())
+            .collect();
+        let above = lane(&mut editor, &media_id, &tracks[1], &[0.0]);
+        // The bottom lane moves to the top of the stack: index 3 of the
+        // four lanes, counted with it already out of its old slot.
+        editor
+            .apply(Command::MoveTrack {
+                track_id: tracks[0].clone(),
+                index: 3,
+            })
+            .expect("moves");
+        let order: Vec<&str> = editor
+            .project()
+            .active()
+            .tracks
+            .iter()
+            .map(|track| track.id.as_str())
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                tracks[1].as_str(),
+                tracks[2].as_str(),
+                tracks[3].as_str(),
+                tracks[0].as_str()
+            ],
+            "the bottom lane sits on top"
+        );
+        // The clips keep their lanes: they moved with them, and nothing
+        // else about the clips changed.
+        let timeline = editor.project().active();
+        assert_eq!(timeline.clip(&first).expect("there").track_id, tracks[0]);
+        assert_eq!(timeline.clip(&above[0]).expect("there").track_id, tracks[1]);
+        // One undo step puts the stack back where it was.
+        assert!(editor.undo());
+        let order: Vec<&str> = editor
+            .project()
+            .active()
+            .tracks
+            .iter()
+            .map(|track| track.id.as_str())
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                tracks[0].as_str(),
+                tracks[1].as_str(),
+                tracks[2].as_str(),
+                tracks[3].as_str()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_lane_move_clamps_and_an_unknown_lane_moves_nothing() {
+        let (mut editor, _, _) = fixture();
+        let tracks: Vec<String> = editor
+            .project()
+            .active()
+            .tracks
+            .iter()
+            .map(|track| track.id.clone())
+            .collect();
+        // Moving a lane to where it already sits changed nothing: no
+        // undo step for it.
+        let moved = editor
+            .apply(Command::MoveTrack {
+                track_id: tracks[0].clone(),
+                index: 0,
+            })
+            .expect("moves");
+        assert!(!moved.applied, "moving to where it already sits is no move");
+        // An index past the top lands the lane on the top, not off it.
+        editor
+            .apply(Command::MoveTrack {
+                track_id: tracks[0].clone(),
+                index: 99,
+            })
+            .expect("moves");
+        assert_eq!(
+            editor.project().active().tracks.last().expect("there").id,
+            tracks[0]
+        );
+        // A lane that is not there is a tolerated no-op, not an error.
+        let moved = editor
+            .apply(Command::MoveTrack {
+                track_id: "t99".to_owned(),
+                index: 0,
+            })
+            .expect("moves");
+        assert!(!moved.applied);
+        assert_eq!(
+            editor.project().active().tracks[0].id,
+            tracks[1],
+            "nothing moved"
+        );
+    }
+
     #[test]
     fn a_gesture_is_one_undo_step() {
         let (mut editor, _, clip_id) = fixture();

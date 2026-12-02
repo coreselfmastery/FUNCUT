@@ -949,6 +949,23 @@ pub enum Command {
         /// The new setting.
         value: bool,
     },
+    /// Moves a lane to a new place in the stack - the reorder the document
+    /// could never do, the only way to move one having been moving its
+    /// clips one by one (Phase 6; audit Deep Dive 4, sketch 7). Clips stay
+    /// on their lane: they move with it. Only where each lane sits in the
+    /// stack changes, which is the order the lanes composite in - so this
+    /// is an edit, recorded and undone as one, not the view order a
+    /// [`Command::MoveTimeline`] tab is. An unknown id is a no-op.
+    MoveTrack {
+        /// The lane to move.
+        track_id: String,
+        /// Where it lands in the stack, 0-based, counted with the lane
+        /// already removed from its old slot, as [`Command::MoveTimeline`]
+        /// counts its tabs. 0 is the bottom of the stack - under every
+        /// other lane - and clamped to the top, where the last track is
+        /// the lane drawn on top (see [`Command::AddTrack`]).
+        index: usize,
+    },
     /// Adds a fresh timeline - four new lanes, "Timeline N" after the
     /// highest in use - and makes it active. Mints a "tl" id.
     AddTimeline,
@@ -1533,7 +1550,8 @@ pub fn apply(
         | Command::UngroupClips { .. }) => companions::apply(project, mint, command),
         command @ (Command::AddTrack { .. }
         | Command::RemoveTrack { .. }
-        | Command::SetTrackFlag { .. }) => tracks::apply(project, mint, command),
+        | Command::SetTrackFlag { .. }
+        | Command::MoveTrack { .. }) => tracks::apply(project, mint, command),
         command @ (Command::AddTimeline
         | Command::SetTimelineVideo { .. }
         | Command::SetTimelineBackground { .. }

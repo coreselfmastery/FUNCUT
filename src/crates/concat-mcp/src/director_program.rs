@@ -9556,10 +9556,15 @@ fn auto_plan(log: &[Value], takes: &[TakePaths], source: &AutoEditProgramSource)
         "visualVariety": variety,
         "youtube": youtube,
         "signalLog": signal_log,
+        // The export block the Export stage renders, verbatim: the
+        // professional dial - CRF 18, preset slow - a 1080p master's rung
+        // rather than the consumer CRF 20 and medium the exporter fills
+        // in when nobody says (audit 5, A5-5/A5-6).
         "export": {
             "output": source.export,
             "codec": "h264",
-            "crf": 20,
+            "crf": 18,
+            "preset": "slow",
         },
     }))
 }
@@ -20454,14 +20459,22 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // The plan's own export block, verbatim: the
                         // codec and the crf the run validated, so the
                         // file is rendered as the plan promised and not
-                        // as a default nobody wrote down.
+                        // as a default nobody wrote down. The dial is the
+                        // professional one - CRF 18 at preset slow, the
+                        // rung a 1080p master deserves, not the consumer
+                        // CRF 20 and medium the exporter fills in when
+                        // nobody says (audit 5, A5-5/A5-6). The 2-second
+                        // GOP is not this ask's to make: `export_start`'s
+                        // arguments carry no keyint, so the encoder's own
+                        // stands until the encoder writes one (A5-13).
                         return Some(call(
                             "export_start",
                             json!({
                                 "path": export_project.clone(),
                                 "output": export_target.clone(),
                                 "codec": "h264",
-                                "crf": 20,
+                                "crf": 18,
+                                "preset": "slow",
                             }),
                         ));
                     }
@@ -20968,13 +20981,19 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     if phase == 14 {
                         phase = 15;
                         pack_waits = 0;
+                        // The master's own dial, again: the companion is
+                        // rendered at the same CRF 18 preset slow, so the
+                        // pack matches the master it ships beside rather
+                        // than quietly shipping the consumer file (audit
+                        // 5, A5-6).
                         return Some(call(
                             "export_start",
                             json!({
                                 "path": pack_project.clone(),
                                 "output": pack_output.clone(),
                                 "codec": "h264",
-                                "crf": 20,
+                                "crf": 18,
+                                "preset": "slow",
                             }),
                         ));
                     }
@@ -23137,7 +23156,9 @@ mod tests {
         let mut log: Vec<Value> = vec![view];
 
         // The render is started on the fixed path, exactly as the plan's
-        // own export block wrote it down.
+        // own export block wrote it down: the professional dial - CRF 18,
+        // preset slow - not the consumer CRF 20 and medium the exporter
+        // fills in when nobody says.
         let started = (step.next)(&log)
             .expect("the render is started")
             .expect("the derive owed a call");
@@ -23148,7 +23169,8 @@ mod tests {
                 "path": "/edits/Reel edit",
                 "output": "/edits/Reel edit/export/auto-edit.mp4",
                 "codec": "h264",
-                "crf": 20,
+                "crf": 18,
+                "preset": "slow",
             })
         );
         log.push(json!({
@@ -23307,6 +23329,65 @@ mod tests {
         assert!(
             (step.next)(&log).is_ok_and(|call| call.is_none()),
             "the fourth wait is the last: a render still running is the gate's, not the queue's"
+        );
+    }
+
+    /// The plan's export block and the stage's render agree on the dial:
+    /// the professional one - CRF 18, preset slow - so the sheet the run
+    /// writes promises the file the renderer makes, and neither quietly
+    /// regresses to the consumer CRF 20 the exporter fills in when
+    /// nobody says (audit 5, A5-5/A5-6).
+    #[test]
+    fn the_plans_export_block_promises_the_dial_the_stage_renders_at() {
+        let takes = vec![TakePaths {
+            take: "/t/a.wav".to_owned(),
+            enhanced: String::new(),
+            aroll: None,
+        }];
+        let transcript = json!({
+            "segments": [{ "start": 0.0, "end": 3.0, "text": "we found the wreck" }],
+        });
+        let view = json!({
+            "timeline": { "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 3.0,
+                  "sourceStart": 0.0, "speed": 1.0 },
+            ]},
+            "media": [{ "id": "m1", "path": "/t/a.wav" }],
+        });
+        let read = json!({ "lines": [
+            emotion_row(0.0, 3.0, "surprise", 0.9, "hook", "hot", ""),
+        ]});
+        let log = vec![
+            json!({ "path": "/t/a.wav", "output": transcript.to_string() }),
+            view,
+            read,
+        ];
+        let plan = auto_plan(
+            &log,
+            &takes,
+            &AutoEditProgramSource {
+                project: "/t".to_owned(),
+                takes: takes.clone(),
+                placements: Vec::new(),
+                export: "/t/out.mp4".to_owned(),
+                sheet: "sheet.png".to_owned(),
+                stock_provider: "pexels".to_owned(),
+                script: None,
+                orientation: None,
+                frame_rate: None,
+                monetized: true,
+            },
+        )
+        .expect("a plan from the read");
+        assert_eq!(
+            plan["export"],
+            json!({
+                "output": "/t/out.mp4",
+                "codec": "h264",
+                "crf": 18,
+                "preset": "slow",
+            }),
+            "the plan promises the dial the stage's export_start renders at"
         );
     }
 

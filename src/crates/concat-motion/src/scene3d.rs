@@ -13,9 +13,11 @@
 //! The renderer is deliberately a rasteriser, not a raytracer. It shades
 //! each triangle per pixel (Phong normals), with a simple metal/rough
 //! response, and writes premultiplied sRGB into a `tiny_skia::Pixmap` so
-//! the native compositor can place it like any other layer. `samples: 2`
-//! renders at twice the size and box-filters down, which is the cheap
-//! anti-aliasing this CPU path can afford.
+//! the native compositor can place it like any other layer. `samples: 2`,
+//! the default, renders at twice the size and box-filters down - the cheap
+//! anti-aliasing this CPU path can afford - so a scene that asks for
+//! nothing still gets its silhouettes feathered next to the 2D engine's
+//! AA'd ones; `samples: 1` is the economy a scene can still choose.
 
 use std::sync::OnceLock;
 
@@ -43,8 +45,11 @@ pub struct Scene {
     /// background and the layers under it show through.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<Rgba>,
-    /// 1 for one sample a pixel, 2 for a 2x2 supersample. Clamped to 1..=2.
-    #[serde(default = "one_u32")]
+    /// 1 for one sample a pixel, 2 for a 2x2 supersample, the default: at 1
+    /// a silhouette is a hard per-pixel coverage test and reads jaggied
+    /// next to the 2D engine's AA'd edges, so the library ships 2 and lets
+    /// a scene ask for the economy of 1. Clamped to 1..=2.
+    #[serde(default = "two_u32")]
     pub samples: u32,
 }
 
@@ -55,7 +60,7 @@ impl Default for Scene {
             lights: Vec::new(),
             objects: Vec::new(),
             background: None,
-            samples: 1,
+            samples: 2,
         }
     }
 }
@@ -498,7 +503,7 @@ impl Scene {
                 },
             ],
             background: Some(Rgba::new(0.025, 0.035, 0.05, 1.0)),
-            samples: 1,
+            samples: 2,
         }
     }
 
@@ -579,7 +584,7 @@ impl Scene {
                 },
             ],
             background: Some(Rgba::new(0.02, 0.03, 0.045, 1.0)),
-            samples: 1,
+            samples: 2,
         }
     }
 
@@ -1141,8 +1146,8 @@ fn one() -> f64 {
     1.0
 }
 
-fn one_u32() -> u32 {
-    1
+fn two_u32() -> u32 {
+    2
 }
 
 fn one3() -> [f64; 3] {
@@ -1527,6 +1532,65 @@ mod tests {
         )
         .expect("the documented scene reads");
         scene.validate().expect("the documented scene validates");
+    }
+
+    #[test]
+    fn a_scene_that_asks_for_nothing_is_answered_with_two_samples() {
+        assert_eq!(Scene::default().samples, 2, "the default is the AA default");
+        assert_eq!(
+            Scene::showcase(320, 180).samples,
+            2,
+            "the showcase ships AA"
+        );
+        assert_eq!(
+            Scene::product(320, 180).samples,
+            2,
+            "the product shot ships AA"
+        );
+        let read: Scene = serde_json::from_str("{}").expect("an empty scene reads");
+        assert_eq!(
+            read.samples, 2,
+            "a document that spells no samples gets the AA default"
+        );
+    }
+
+    #[test]
+    fn two_samples_feather_the_silhouette() {
+        let scene = |samples| Scene {
+            objects: vec![Object {
+                geometry: Geometry::Box {
+                    size: [120.0, 120.0, 120.0],
+                },
+                position: [160.0, 90.0, -40.0],
+                rotation: [30.0, 20.0, 40.0],
+                color: Rgba::new(1.0, 0.4, 0.2, 1.0),
+                ..Object::default()
+            }],
+            background: None,
+            samples,
+            ..Scene::default()
+        };
+        let half_covered = |scene: &Scene| {
+            scene
+                .render(320, 180, 0.0, 1.0, 1.0)
+                .data()
+                .chunks_exact(4)
+                .filter(|pixel| pixel[3] > 0 && pixel[3] < 255)
+                .count()
+        };
+        // An opaque object over a transparent ground: one sample a pixel
+        // is a hard coverage test, so every pixel is all in or all out.
+        assert_eq!(
+            half_covered(&scene(1)),
+            0,
+            "a single sample leaves a hard edge"
+        );
+        // The 2x2 downsample averages the four, so the pixels a silhouette
+        // crosses land between the two.
+        assert!(
+            half_covered(&scene(2)) > 100,
+            "the supersample feathers the silhouette"
+        );
     }
 
     #[test]

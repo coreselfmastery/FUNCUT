@@ -315,6 +315,12 @@ pub fn sequence(words: &[Word], caps: &Captions, width: u32, height: u32, fps: f
             f64::from(height) * 0.75,
         ));
     }
+    // The comp is authored on the reel's frame now - its text size, wrap
+    // width and anchor speak the frame's own pixels - so the re-anchoring
+    // pass every other comp takes at the timeline must not scale them a
+    // second time.
+    comp.width = width;
+    comp.height = height;
     for line in lay_out(words, caps) {
         // The kinetic hand: the caption node is rebuilt as markup, its
         // word spans timed from the line's own words, in the style the

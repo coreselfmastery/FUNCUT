@@ -101,6 +101,7 @@ pub mod presets;
 pub mod progress;
 pub mod pulse;
 pub mod reel;
+pub mod restyle;
 pub mod revision;
 pub mod route;
 pub mod scene3d;
@@ -138,6 +139,7 @@ pub use particles::{Emission, ParticlePatch, ParticleSystem, Shape, Turbulence};
 pub use plan::{Entry, Exit, SlotJob, SlotRole, Treatment, broll_share};
 pub use pulse::{Driven, Pulse, curve_for_act, sound_starts_at};
 pub use reel::{ReelReport, SceneOutcome, render_reel, scene_key};
+pub use restyle::{for_frame, restyle_in_place};
 pub use revision::{
     GateDecision, MAX_RETRIES, SHIP_SCORE, SlotRevision, attempt_path, decide, failing_slot_ids,
 };

@@ -487,6 +487,23 @@ impl Geneva {
         let width = request.width(comp);
         let height = request.height(comp);
         let fps = request.fps(comp);
+        // A comp authored on one frame, asked for another, is re-anchored
+        // before anything is mapped: the document's pixels are absolute
+        // (`left: 120px`, a position track at `(960, 554)`, a markup box of
+        // 1920x1080), so the same card that sits in the lower third of a
+        // landscape frame lands near the right edge of a portrait one and
+        // clips - the "wrong text placement" every vertical video carried.
+        // The pass is proportional and the comp is a clone, so a comp
+        // meeting its own frame pays nothing, and the caller's document is
+        // never rewritten under it. Only the captions pipeline re-anchored
+        // before, by hand, for exactly this reason.
+        let restyled;
+        let comp = if width == comp.width && height == comp.height {
+            comp
+        } else {
+            restyled = crate::restyle::for_frame(comp, width, height);
+            &restyled
+        };
 
         let mut assets = serde_json::Map::new();
         collect_assets(comp, "", &mut assets, &mut warnings);

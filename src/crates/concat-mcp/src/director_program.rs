@@ -21377,9 +21377,7 @@ mod tests {
         // The house arc over a five-section script: the hook urgent, the
         // story conversational all the way through, the close
         // authoritative - the arc the stage always spoke.
-        let words: Vec<String> = (0..5)
-            .map(|at| section_delivery(&house, at, 5))
-            .collect();
+        let words: Vec<String> = (0..5).map(|at| section_delivery(&house, at, 5)).collect();
         assert_eq!(
             words,
             vec![
@@ -21570,7 +21568,13 @@ mod tests {
                 speaker
             );
         }
-        for named in [json!(87), json!(-1), json!("eight"), json!(8.5), json!(true)] {
+        for named in [
+            json!(87),
+            json!(-1),
+            json!("eight"),
+            json!(8.5),
+            json!(true),
+        ] {
             let kit = Some(json!({ "voice": { "speaker": named } }));
             let error =
                 delivery_speaker_of(&kit).expect_err("a voice the engine cannot speak is refused");
@@ -22305,7 +22309,10 @@ mod tests {
         let reading = (script_voice.next)(&log)
             .expect("the ScriptVoice derivation did not fail")
             .expect("the second take is read");
-        assert_eq!(reading.arguments["audio"], "/edits/Scripted/audio/legacy-hook-excited.wav");
+        assert_eq!(
+            reading.arguments["audio"],
+            "/edits/Scripted/audio/legacy-hook-excited.wav"
+        );
         log.push(json!({
             "action": "classify_recording_quality",
             "audio": "/edits/Scripted/audio/legacy-hook-excited.wav",
@@ -22333,8 +22340,7 @@ mod tests {
             .expect("the winning WAV is probed");
         assert_eq!(probe.tool, "media_probe");
         assert_eq!(
-            probe.arguments["path"],
-            "/edits/Scripted/audio/legacy-hook-excited.wav",
+            probe.arguments["path"], "/edits/Scripted/audio/legacy-hook-excited.wav",
             "the healthiest reading is the take that survives"
         );
         log.push(json!({
@@ -22494,8 +22500,7 @@ mod tests {
             .expect("the claimed WAV is still probed");
         assert_eq!(probe.tool, "media_probe");
         assert_eq!(
-            probe.arguments["path"],
-            "/edits/Scripted/audio/hook.wav",
+            probe.arguments["path"], "/edits/Scripted/audio/hook.wav",
             "the broadcast verdict crowns the under-reporting take"
         );
         // The probe's own measurement: half a second longer than the
@@ -22596,6 +22601,10 @@ mod tests {
             .expect("the first derivation succeeds")
             .expect("the script is spoken");
         assert_eq!(speak.tool, "tts_generate");
+        // A lone section speaks its story word, so the hook's bake-off
+        // draws two takes: the story word first, the house's excited
+        // alternate after it - and the drive below walks exactly that
+        // list, one job reply per take the derive asks for.
         log.push(json!({
             "job": "hook",
             "state": "done",
@@ -22608,14 +22617,6 @@ mod tests {
             "job": "hook-excited",
             "state": "done",
             "output": "/edits/Scripted/audio/legacy-hook-excited.wav"
-        }));
-        (script_voice.next)(&log)
-            .expect("the ScriptVoice derivation did not fail")
-            .expect("the hook's last take is drawn");
-        log.push(json!({
-            "job": "hook-conversational",
-            "state": "done",
-            "output": "/edits/Scripted/audio/legacy-hook-conversational.wav"
         }));
         (script_voice.next)(&log)
             .expect("the ScriptVoice derivation did not fail")
@@ -22636,28 +22637,18 @@ mod tests {
             "verdict": "clean",
             "measures": { "snrDb": 31.5 }
         }));
-        (script_voice.next)(&log)
-            .expect("the ScriptVoice derivation did not fail")
-            .expect("the third take is read");
-        log.push(json!({
-            "action": "classify_recording_quality",
-            "audio": "/edits/Scripted/audio/legacy-hook-conversational.wav",
-            "verdict": "clean",
-            "measures": { "snrDb": 29.0 }
-        }));
         let probe = (script_voice.next)(&log)
             .expect("the completed speech job is read")
             .expect("the winning WAV is probed");
         assert_eq!(probe.tool, "media_probe");
         assert_eq!(
-            probe.arguments["path"],
-            "/edits/Scripted/audio/legacy-hook-excited.wav",
+            probe.arguments["path"], "/edits/Scripted/audio/legacy-hook-excited.wav",
             "the healthiest reading is the take that survives"
         );
 
         log.push(json!({ "probe": { "path": "/edits/Scripted/audio/legacy-hook-excited.wav" } }));
-        let error = (script_voice.next)(&log)
-            .expect_err("a duration-less probe must fail the stage");
+        let error =
+            (script_voice.next)(&log).expect_err("a duration-less probe must fail the stage");
         assert!(
             error.message.contains("positive duration"),
             "the refusal names the missing measurement: {}",
@@ -22679,7 +22670,10 @@ mod tests {
             hook_take_words("urgent"),
             vec!["urgent", "excited", "conversational"]
         );
-        assert_eq!(hook_take_words("excited"), vec!["excited", "conversational"]);
+        assert_eq!(
+            hook_take_words("excited"),
+            vec!["excited", "conversational"]
+        );
         assert_eq!(
             hook_take_words("calm"),
             vec!["calm", "excited", "conversational"]
@@ -22696,7 +22690,11 @@ mod tests {
         };
         let takes = vec![
             ("calm".to_owned(), "/reel/take-calm.wav".to_owned(), 3.0),
-            ("excited".to_owned(), "/reel/take-excited.wav".to_owned(), 2.8),
+            (
+                "excited".to_owned(),
+                "/reel/take-excited.wav".to_owned(),
+                2.8,
+            ),
             (
                 "conversational".to_owned(),
                 "/reel/take-plain.wav".to_owned(),
@@ -22720,7 +22718,8 @@ mod tests {
             reading("/reel/take-plain.wav", "clean", 30.0),
         ];
         assert_eq!(
-            best_hook_take(&takes, &log), 1,
+            best_hook_take(&takes, &log),
+            1,
             "the SNR breaks the verdict's tie"
         );
 
@@ -22747,7 +22746,8 @@ mod tests {
             }),
         ];
         assert_eq!(
-            best_hook_take(&takes, &log), 0,
+            best_hook_take(&takes, &log),
+            0,
             "the fewest faults break the SNR's tie"
         );
 
@@ -22755,7 +22755,8 @@ mod tests {
         // even a rough one: unmeasured is not a verdict.
         let log = vec![reading("/reel/take-excited.wav", "rough", 5.0)];
         assert_eq!(
-            best_hook_take(&takes, &log), 1,
+            best_hook_take(&takes, &log),
+            1,
             "a rough reading still beats no reading"
         );
 
@@ -22769,7 +22770,8 @@ mod tests {
             reading("/reel/take-plain.wav", "clean", 30.0),
         ];
         assert_eq!(
-            best_hook_take(&takes, &log), 0,
+            best_hook_take(&takes, &log),
+            0,
             "a perfect tie keeps the first take drawn"
         );
     }

@@ -756,6 +756,36 @@ fn start(
     macro_rules! on_dock {
         ($($handler:tt)*) => { handler!(publish_dock, $($handler)*) };
     }
+    // The light tiers (A2-5). A callback that turned one scalar over pays
+    // one scalar's worth of publishing - the tray's and the brushes'
+    // readouts - and none of the lanes' model construction; a keystroke
+    // into the font picker's search box pays the picker's stamp-guarded
+    // lists alone.
+    macro_rules! on_tray {
+        ($($handler:tt)*) => { handler!(publish_tray, $($handler)*) };
+    }
+    macro_rules! on_fonts {
+        ($($handler:tt)*) => { handler!(publish_fonts, $($handler)*) };
+    }
+    // The lightest tier: mutate and refresh the art, and publish nothing.
+    // A pointer crossing the lanes only moves the ask the monitor will
+    // answer through `spawn_frame`'s own publish, so the crossing itself
+    // must not pay one - the lanes' full rebuild per pointer event was
+    // the audit's hover cost (A2-5).
+    macro_rules! on_bare {
+        (|$state:ident $(, $arg:ident : $ty:ty)*| $body:block) => {{
+            move |$($arg : $ty),*| {
+                Shell::with(|shell, _app| {
+                    {
+                        let mut $state = shell.studio.borrow_mut();
+                        #[allow(clippy::redundant_closure_call)]
+                        (|| $body)();
+                    }
+                    shell.studio.borrow_mut().refresh_art();
+                });
+            }
+        }};
+    }
 
     let editor = app.global::<Editor>();
 
@@ -1106,39 +1136,40 @@ fn start(
     }));
 
     // ── the tray ──
-    editor.on_tool_changed(on_window!(|state, tool: TimelineTool| {
+    editor.on_tool_changed(on_tray!(|state, tool: TimelineTool| {
         state.handle(Msg::Timeline(TimelineMsg::ToolChanged(tool)));
     }));
-    editor.on_pan_changed(on_window!(|state, on: bool| {
+    editor.on_pan_changed(on_tray!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::PanChanged(on)));
     }));
-    editor.on_snap_changed(on_window!(|state, snap: bool| {
+    editor.on_snap_changed(on_tray!(|state, snap: bool| {
         state.handle(Msg::Timeline(TimelineMsg::SnapChanged(snap)));
     }));
-    editor.on_magnetic_changed(on_window!(|state, on: bool| {
+    editor.on_magnetic_changed(on_tray!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::MagneticChanged(on)));
     }));
     editor.on_linkage_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::LinkageChanged(on)));
     }));
-    editor.on_trim_follow_changed(on_window!(|state, on: bool| {
+    editor.on_trim_follow_changed(on_tray!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::TrimFollowChanged(on)));
     }));
-    editor.on_meters_shown_changed(on_window!(|state, on: bool| {
+    editor.on_meters_shown_changed(on_tray!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::MetersShownChanged(on)));
     }));
-    editor.on_preview_axis_changed(on_window!(|state, on: bool| {
+    editor.on_preview_axis_changed(on_tray!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::PreviewAxisChanged(on)));
     }));
-    editor.on_preview_axis_audio_changed(on_window!(|state, on: bool| {
+    editor.on_preview_axis_audio_changed(on_tray!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::PreviewAxisAudioChanged(on)));
     }));
     // The preview axis: on every move of the pointer across the lanes, so
-    // it publishes the lanes and no more, the way a scrub does.
-    editor.on_hovered(on_lanes!(|state, seconds: f32| {
+    // it publishes nothing at all - the frame it asks for lands through
+    // `spawn_frame`'s own publish, and nothing else it moves is read.
+    editor.on_hovered(on_bare!(|state, seconds: f32| {
         state.handle(Msg::Timeline(TimelineMsg::Hovered(seconds)));
     }));
-    editor.on_hover_ended(on_lanes!(|state| {
+    editor.on_hover_ended(on_bare!(|state| {
         state.handle(Msg::Timeline(TimelineMsg::HoverEnded));
     }));
     editor.on_add_track(on_window!(|state, bottom: bool| {
@@ -1179,7 +1210,7 @@ fn start(
     editor.on_scrolled(on_lanes!(|state, seconds: f32| {
         state.handle(Msg::Timeline(TimelineMsg::Scrolled(seconds)));
     }));
-    editor.on_track_scroll_changed(on_lanes!(|state, pixels: f32| {
+    editor.on_track_scroll_changed(on_tray!(|state, pixels: f32| {
         state.lanes.track_scroll = pixels;
     }));
     editor.on_zoom(on_lanes!(|state, factor: f32, anchor: f32| {
@@ -1519,7 +1550,7 @@ fn start(
         state.play_toggle();
     }));
     app.global::<FontSearch>()
-        .on_query_changed(on_window!(|state, text: SharedString| {
+        .on_query_changed(on_fonts!(|state, text: SharedString| {
             state.font_query = text.to_string();
         }));
     app.global::<Meters>().on_clip_cleared({
@@ -1877,10 +1908,10 @@ fn start(
     editor.on_cutout_mode(on_window!(|state, mode: i32| {
         state.cutout_mode(mode);
     }));
-    editor.on_cutout_tool(on_window!(|state, index: i32| {
+    editor.on_cutout_tool(on_tray!(|state, index: i32| {
         state.cutout_tool(index);
     }));
-    editor.on_cutout_size(on_lanes!(|state, size: f32| {
+    editor.on_cutout_size(on_tray!(|state, size: f32| {
         state.cutout_size(size);
     }));
     editor.on_cutout_painting(on_window!(|state, on: bool| {
@@ -2374,7 +2405,7 @@ fn start(
     app.on_settings_gpu_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Settings(SettingsMsg::GpuChanged(on)));
     }));
-    app.on_settings_magnetic_changed(on_window!(|state, on: bool| {
+    app.on_settings_magnetic_changed(on_tray!(|state, on: bool| {
         state.handle(Msg::Settings(SettingsMsg::MagneticChanged(on)));
     }));
     app.on_settings_download_source_changed(on_window!(|state, index: i32| {

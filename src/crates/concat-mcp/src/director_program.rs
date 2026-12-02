@@ -14870,6 +14870,25 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     .is_some_and(|read| !read.usable() || read.montage())
                             };
                             let any_pass = pending_gate.iter().any(|candidate| !refused(candidate));
+                            // The taste door's say in the ranking: when the
+                            // aesthetic model is installed (dover-mobile or
+                            // laion-aesthetic, the same readiness check the
+                            // door's own asks walk), its reading is HALF the
+                            // score, not a tiebreak behind one the 1960s
+                            // arithmetic left (A8-15) - the door scores what
+                            // the saturation/contrast/detail heuristic
+                            // cannot see, so a machine that paid for taste
+                            // shops by it. The blend is on the door's own
+                            // 0-10 scale (normalised the way the Python
+                            // half already normalises it), beside the
+                            // combined score the same scale carries. A
+                            // candidate the door could not read keeps the
+                            // heuristic alone - unmeasured is not judged
+                            // bad. With no door installed the ranking is
+                            // exactly what it was: the heuristic's, with
+                            // the door's score only ever breaking its ties.
+                            let taste_installed = model_ready(log, "dover-mobile")
+                                || model_ready(log, "laion-aesthetic");
                             if any_pass {
                                 pending_gate.sort_by(|left, right| {
                                     let class = refused(left).cmp(&refused(right));
@@ -14878,21 +14897,33 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                             visual_read_of(&reads, &candidate.local_path)
                                         };
                                         let score = |candidate: &StockCandidate| {
-                                            read(candidate)
+                                            let heuristic = read(candidate)
                                                 .and_then(|read| read.score())
-                                                .unwrap_or(0.0)
+                                                .unwrap_or(0.0);
+                                            if !taste_installed {
+                                                return heuristic;
+                                            }
+                                            match read(candidate).and_then(|read| read.aesthetic) {
+                                                Some(aesthetic) => {
+                                                    0.5 * heuristic
+                                                        + 0.5
+                                                            * (aesthetic / 10.0).clamp(0.0, 1.0)
+                                                }
+                                                None => heuristic,
+                                            }
                                         };
                                         score(right)
                                             .total_cmp(&score(left))
                                             .then_with(|| {
                                                 // The aesthetic door's own
                                                 // score breaks the tie the
-                                                // sheet's combined score
-                                                // left: two candidates the
-                                                // sheet scored alike are
-                                                // separated by the door
-                                                // that scores beauty,
-                                                // when it is installed.
+                                                // blended score left: two
+                                                // candidates the blend scored
+                                                // alike are separated by the
+                                                // door that scores beauty
+                                                // outright, and on a door-less
+                                                // machine this is where the
+                                                // door's say lived all along.
                                                 let beauty =
                                                     |candidate: &StockCandidate| {
                                                         read(candidate)
@@ -31055,6 +31086,235 @@ mod tests {
             "gate",
             "three unanswered slots in a row latch the pair absent for the run"
         );
+    }
+
+    /// An installed aesthetic door is half the ranking, not a tiebreak:
+    /// two candidates the heuristic scored alike are separated by the
+    /// door's own reading, which decides the slot (A8-15) - while a
+    /// machine without the door keeps the order it always had, the
+    /// heuristic's own, and the door's score only ever breaks ties there.
+    #[test]
+    fn an_installed_aesthetic_door_is_half_the_ranking() {
+        use concat_director::ProgramStep;
+
+        let take = "/takes/a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: "/takes/a-enhanced.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let search_hits = json!({
+            "provider": "pexels",
+            "license": "Pexels License",
+            "hits": [
+                {
+                    "id": "240011", "provider": "pexels",
+                    "url": "https://videos.pexels.com/files/240011.mp4",
+                    "license": "Pexels License",
+                    "caption": "aerial city skyline at dusk",
+                    "width": 1920.0, "height": 1080.0, "seconds": 10.0
+                },
+                {
+                    "id": "240022", "provider": "pexels",
+                    "url": "https://videos.pexels.com/files/240022.mp4",
+                    "license": "Pexels License",
+                    "caption": "drone over neon skyscrapers at night",
+                    "width": 1920.0, "height": 1080.0, "seconds": 8.0
+                },
+            ],
+        });
+        let fetch_reply = |id: &str| {
+            json!({
+                "id": id, "provider": "pexels",
+                "path": format!("/cache/stock/pexels/{id}.mp4"), "bytes": 8_000_000,
+            })
+        };
+        let sheet_reply = json!({
+            "pngPath": "/cache/sense/sheet-1.png",
+            "tiles": ["240011", "240022"].iter().enumerate().map(|(index, id)| json!({
+                "index": index,
+                "localPath": format!("/cache/stock/pexels/{id}.mp4"),
+                "luma": 128.0, "contrast": 40.0, "detail": 4.0,
+                "blackFraction": 0.0, "blownFraction": 0.0, "barRatio": 0.0,
+                "saturation": 0.4, "warmth": 0.2,
+                "hash": format!("hash-{id}"),
+                "cropHint": { "x": 0.0, "y": 0.0 },
+                "reframeHint": { "clipTransform": { "offsetX": 0.0, "offsetY": 0.0 } },
+            })).collect::<Vec<_>>(),
+        });
+        // Two candidates the heuristic scored ALIKE, carrying the taste
+        // door's own readings when it ran: the second reads far more
+        // beautiful. Without the door the reads carry no aesthetic at
+        // all - the door that measures beauty never ran.
+        let visual_reply = |door: bool| {
+            let aesthetic = |score: f64| {
+                if door {
+                    json!({ "aesthetic": score })
+                } else {
+                    json!({})
+                }
+            };
+            json!({
+                "clips": [
+                    {
+                        "path": "/cache/stock/pexels/240011.mp4",
+                        "ok": true,
+                        "motion": { "mean": 0.03, "peak": 0.09, "peakAt": 1.2, "still": false },
+                        "quality": { "verdict": "pass" },
+                        "saliency": { "focus": "center" },
+                        "scene": { "cuts": 0 },
+                        "visualScore": 74.0,
+                        "models": aesthetic(2.0),
+                    },
+                    {
+                        "path": "/cache/stock/pexels/240022.mp4",
+                        "ok": true,
+                        "motion": { "mean": 0.03, "peak": 0.09, "peakAt": 1.2, "still": false },
+                        "quality": { "verdict": "pass" },
+                        "saliency": { "focus": "center" },
+                        "scene": { "cuts": 0 },
+                        "visualScore": 74.0,
+                        "models": aesthetic(9.0),
+                    },
+                ],
+            })
+        };
+        let view = json!({
+            "timeline": { "clips": [{
+                "id": "voice", "media": "voice-media",
+                "start": 0.0, "duration": 4.0, "sourceStart": 0.0, "speed": 1.0
+            }]},
+            "media": [{ "id": "voice-media", "path": take }],
+        });
+        let transcript = json!({
+            "segments": [
+                { "start": 0.0, "end": 2.0, "text": "the city skyline at dusk tonight" },
+            ],
+        });
+        // One slot's shopping trip, scripted: the search, both fetches,
+        // the sheet, the picture's read, a rerank that misses (so the
+        // visual ranking is the order that decides), the door's own ask
+        // when the door is installed, and the gate - the import that
+        // follows is the choice the ranking made.
+        let drive = |log: &mut Vec<Value>,
+                     gather: &mut concat_director::DerivedStep,
+                     door: bool|
+         -> (ToolCall, Option<ToolCall>) {
+            let _ = (gather.next)(log)
+                .expect("the slot is searched")
+                .expect("the derive owed a call");
+            log.push(search_hits.clone());
+            let _ = (gather.next)(log)
+                .expect("the first hit is fetched")
+                .expect("the derive owed a call");
+            log.push(fetch_reply("240011"));
+            let _ = (gather.next)(log)
+                .expect("the second hit is fetched")
+                .expect("the derive owed a call");
+            log.push(fetch_reply("240022"));
+            let _ = (gather.next)(log)
+                .expect("both are looked at")
+                .expect("the derive owed a call");
+            log.push(sheet_reply.clone());
+            let _ = (gather.next)(log)
+                .expect("both pictures are measured")
+                .expect("the derive owed a call");
+            log.push(visual_reply(door));
+            let rerank = (gather.next)(log)
+                .expect("the frames are ranked")
+                .expect("the derive owed a call");
+            assert_eq!(rerank.tool, "sense_visual");
+            log.push(json!({ "ok": false, "error": "the pair is absent" }));
+            let mut door_ask = None;
+            if door {
+                // The installed door's own ask, for the top-ranked
+                // candidate only - the ranking it now owns half of.
+                let ask = (gather.next)(log)
+                    .expect("the aesthetic door is asked")
+                    .expect("the derive owed a call");
+                assert_eq!(ask.arguments["action"], "aesthetic");
+                door_ask = Some(ask);
+                log.push(json!({ "ok": true, "score": 9.0 }));
+            }
+            let gate = (gather.next)(log)
+                .expect("the gate is asked")
+                .expect("the derive owed a call");
+            assert_eq!(gate.tool, "emotion");
+            log.push(json!({ "ok": true, "order": [0, 1] }));
+            // The continuity pass needs two shots to judge; one slot
+            // goes straight to the import the ranking chose.
+            let import = (gather.next)(log)
+                .expect("the choice is imported")
+                .expect("the derive owed a call");
+            (import, door_ask)
+        };
+
+        // With the door installed: the blended score ranks the beautiful
+        // second hit first, the door asks about IT, and the import spends
+        // the choice the blend made.
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(gather) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "gather")
+            .expect("the program has a gather stage")
+        else {
+            panic!("the gather stage is derived");
+        };
+        let mut log = vec![
+            view.clone(),
+            json!({ "path": take, "output": transcript.to_string() }),
+            // The handoff's own capability reply: the taste door is
+            // installed on this machine.
+            json!({
+                "action": "models",
+                "models": [{ "id": "dover-mobile", "ready": true }],
+            }),
+        ];
+        let (import, door_ask) = drive(&mut log, gather, true);
+        assert_eq!(
+            import.arguments["id"], "240022",
+            "the door's reading is half the ranking, so the beautiful clip takes the slot"
+        );
+        assert_eq!(
+            door_ask.expect("the door was asked").arguments["path"],
+            json!("/cache/stock/pexels/240022.mp4"),
+            "the door asks about the candidate the blend ranked first"
+        );
+
+        // Without the door: the heuristic's order stands - the tie the
+        // door was bought to break stays broken the old way, by the
+        // shelf's own order, and the first hit takes the slot.
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(gather) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "gather")
+            .expect("the program has a second gather stage")
+        else {
+            panic!("the gather stage is derived");
+        };
+        let mut log = vec![
+            view,
+            json!({ "path": take, "output": transcript.to_string() }),
+        ];
+        let (import, door_ask) = drive(&mut log, gather, false);
+        assert_eq!(
+            import.arguments["id"], "240011",
+            "a machine without the door keeps the heuristic's own order"
+        );
+        assert!(door_ask.is_none(), "no door, no ask");
     }
 
     /// A continuity swap never seats a candidate the emotion gate

@@ -3150,6 +3150,55 @@ fn worded_lines(log: &[Value], take: &str) -> Vec<Value> {
         .collect()
 }
 
+/// The take the delivery's reading could not read, named as the run's own
+/// standing warning instead of the run's end: a take whose transcription
+/// landed zero usable segments - a silent take, a music-only one, a badly
+/// hallucinated one - and whose run carried no script to fall back on has
+/// no lines for `voice_signals` to read, and the reading refuses it with
+/// "no lines: pass transcript, lines, or script". On the stage's old
+/// strict policy that refusal killed the whole run after the preflight,
+/// the repair and the transcription were already paid for; the reading now
+/// skips the take (A3-1) and this warning names it, so the run ships
+/// measured everywhere else and the receipt says what is missing and why.
+/// `Ok(None)` - never a refusal - for a take the reading answered, a take
+/// with lines or a script of its own, and a run that shows no take at all:
+/// the warning is keyed to the same refusal the reading predicts, never to
+/// one it invented.
+fn unspoken_take_warning(
+    log: &[Value],
+    takes: &[TakePaths],
+    script: &Option<String>,
+) -> Result<Option<ToolCall>, ToolError> {
+    let resolved = run_takes(takes, log);
+    let unspoken: Vec<&str> = resolved
+        .iter()
+        .filter(|take| {
+            // A reading that landed is a take this warning has no claim
+            // on, whatever shape the reading landed in.
+            !log.iter()
+                .any(|reply| VoiceRead::of(reply).is_some_and(|read| read.take == take.take))
+                && worded_lines(log, &take.take).is_empty()
+                && spoken_lines(log, &take.take).is_empty()
+        })
+        .map(|take| take.take.as_str())
+        .collect();
+    if unspoken.is_empty() || script.is_some() {
+        return Ok(None);
+    }
+    Err(ToolError {
+        message: format!(
+            "no voice profile for {}: voice_signals refuses \"no lines\" - the take(s) \
+             transcribed to zero usable segments and the run carried no script to fall \
+             back on; pass a script or a take with speech, and every other reading stands",
+            unspoken.join(", ")
+        ),
+        // A silent take is not a state a retry can change.
+        retryable: Some(false),
+        retry_after: None,
+        code: None,
+    })
+}
+
 /// The language a take's transcript detected, as the newest transcript
 /// the log carries for the path says it: the re-transcription the words
 /// stage lands for a non-English take supersedes the base read it
@@ -13093,6 +13142,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //    for. A run handed a script keeps it: the alignment reconciles
     //    the words against the author's wording, and the lines ride
     //    along as the measured side.
+    //
+    //    A take whose transcription landed ZERO usable segments - a
+    //    silent take, a music-only one, a badly hallucinated one - and
+    //    whose run carried no script has no lines to read, and the
+    //    reading's refusal is not a run-stopper: the step below names
+    //    every such take as the run's own standing warning and the run
+    //    goes on measured everywhere else, the same warn-tools honesty
+    //    every other producer stage already carries (A3-1).
     let signals_source = takes.clone();
     let signals_script = script.clone();
     steps.push(
@@ -13105,32 +13162,65 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     // the ones the script-voice stage placed - a spoken
                     // script is measured exactly as a recorded take is.
                     let spoken = run_takes(&signals_source, log);
-                    let take = spoken.get(next)?;
-                    next += 1;
-                    let mut arguments = json!({ "audio": take.take });
-                    // The one silence rule: the profile's pause map
-                    // measures under the same threshold and the same
-                    // minimum the survey's silence map just did, so the
-                    // two maps of the same take agree about what a
-                    // silence is (A3-14).
-                    arguments["thresholdDb"] = json!(SILENCE_THRESHOLD_DB);
-                    arguments["minSilenceMs"] = json!(SILENCE_MIN_MS);
-                    let worded = worded_lines(log, &take.take);
-                    let lines = if worded.is_empty() {
-                        spoken_lines(log, &take.take)
-                    } else {
-                        worded
-                    };
-                    if !lines.is_empty() {
-                        arguments["lines"] = json!(lines);
+                    loop {
+                        let take = spoken.get(next)?;
+                        next += 1;
+                        let worded = worded_lines(log, &take.take);
+                        let lines = if worded.is_empty() {
+                            spoken_lines(log, &take.take)
+                        } else {
+                            worded
+                        };
+                        // A take with no lines and no script to fall back
+                        // on is the take the reading refuses: the call
+                        // would burn its retries on "no lines" and, on
+                        // this stage's old strict policy, kill the run
+                        // after the repair and the transcription were
+                        // already paid for. The warning step below names
+                        // it; the reading walks on to the takes it can
+                        // measure (A3-1).
+                        if lines.is_empty() && signals_script.is_none() {
+                            continue;
+                        }
+                        let mut arguments = json!({ "audio": take.take });
+                        // The one silence rule: the profile's pause map
+                        // measures under the same threshold and the same
+                        // minimum the survey's silence map just did, so the
+                        // two maps of the same take agree about what a
+                        // silence is (A3-14).
+                        arguments["thresholdDb"] = json!(SILENCE_THRESHOLD_DB);
+                        arguments["minSilenceMs"] = json!(SILENCE_MIN_MS);
+                        if !lines.is_empty() {
+                            arguments["lines"] = json!(lines);
+                        }
+                        if let Some(script) = signals_script.as_deref() {
+                            arguments["script"] = json!(script);
+                        }
+                        return Some(call("voice_signals", arguments));
                     }
-                    if let Some(script) = signals_script.as_deref() {
-                        arguments["script"] = json!(script);
-                    }
-                    Some(call("voice_signals", arguments))
                 }
             }),
         )
+        .warn()
+        .into(),
+    );
+    // 5a. The take the reading could not read, named as the run's own
+    //     standing warning instead of the run's end: the reading above
+    //     skips a take whose transcript holds nothing and whose run
+    //     carried no script, and this step is where that skip becomes a
+    //     sentence the receipt carries - the profile is absent for the
+    //     take, the run says so, and the edit goes on measured everywhere
+    //     else. A warned step is never skippable (the runner's own law),
+    //     so the warning a retry replays is this step's own refusal, never
+    //     a silence the run never explained (A3-1).
+    let unspoken_source = takes.clone();
+    let unspoken_script = script.clone();
+    steps.push(
+        DerivedStep::try_react(
+            Stage::VoiceSignals,
+            Box::new(move |log| unspoken_take_warning(log, &unspoken_source, &unspoken_script)),
+        )
+        .warn()
         .into(),
     );
     // 5b. The survey: the take read as a picture and a breath.
@@ -22964,8 +23054,10 @@ mod tests {
                 // The preflight rides two steps - its strict downloads
                 // and its own warned critic's eye - so the spine's step
                 // list names it twice, the same way the words stage's
-                // fan and small-model re-hear name "transcribe" twice:
-                // steps are the walk, the 22-stage register is the map.
+                // fan and small-model re-hear name "transcribe" twice;
+                // the delivery's reading and its own no-lines warning
+                // name "voice-signals" twice the same way: steps are
+                // the walk, the 22-stage register is the map.
                 "preflight",
                 "preflight",
                 "handoff-voiceover",
@@ -22973,6 +23065,7 @@ mod tests {
                 "audio-repair",
                 "transcribe",
                 "transcribe",
+                "voice-signals",
                 "voice-signals",
                 "survey",
                 "understand",
@@ -23021,6 +23114,11 @@ mod tests {
                 "preflight",
                 "audio-repair",
                 "transcribe",
+                // The delivery's reading and its own no-lines warning:
+                // a take that transcribed to nothing is named, never
+                // the run's end (A3-1).
+                "voice-signals",
+                "voice-signals",
                 "survey",
                 "understand",
                 "timeline",
@@ -31126,10 +31224,11 @@ mod tests {
     /// landed: `voice_signals` reads `lines`, `transcript` or `script` and
     /// nothing else, so a call that named only the audio was refused - and
     /// the refusal was fatal, which killed every run whose voiceover was
-    /// imported without a script. The words ride on the call; a take with
-    /// no transcript is still asked (the audio's own doors measure it) but
-    /// carries no lines; and a run handed a script carries both, because
-    /// the alignment reconciles the two.
+    /// imported without a script. The words ride on the call; a take whose
+    /// transcript holds nothing and whose run carried no script is never
+    /// asked at all - the refusal it would draw is the standing warning
+    /// the step below names it with instead (A3-1); and a run handed a
+    /// script carries both, because the alignment reconciles the two.
     #[test]
     fn the_delivery_read_is_asked_with_the_transcripts_words() {
         use concat_director::ProgramStep;
@@ -31180,7 +31279,10 @@ mod tests {
         while let Ok(Some(next)) = (signals.next)(&log) {
             asked.push(next);
         }
-        assert_eq!(asked.len(), 2, "one read per take");
+        // One read, for the take that has words: the take whose transcript
+        // holds nothing is never asked at all, because the call it would
+        // draw is the refusal the warning step below names it with (A3-1).
+        assert_eq!(asked.len(), 1, "one read per take that has lines");
         assert!(asked.iter().all(|call| call.tool == "voice_signals"));
         let lines = asked[0].arguments["lines"]
             .as_array()
@@ -31189,9 +31291,26 @@ mod tests {
         assert_eq!(lines[0]["text"], "we found it");
         assert_eq!(lines[1]["end"], 3.0);
         assert!(asked[0].arguments.get("script").is_none());
+        // The take that transcribed to nothing is the warning's to name,
+        // never the run's to die on: the reading skips it and the standing
+        // warning names the take, the refusal it would have drawn, and the
+        // remedy (a script or a take with speech).
+        let warning_at = program
+            .steps
+            .iter()
+            .rposition(|step| step.stage() == Stage::VoiceSignals)
+            .expect("the program has the voice-signals warning step");
+        let ProgramStep::Derived(warning) = &program.steps[warning_at] else {
+            panic!("the no-lines warning is derived");
+        };
+        let refused = (warning.next)(&log)
+            .expect_err("a take with no lines and no script is the warning's to name");
         assert!(
-            asked[1].arguments.get("lines").is_none(),
-            "a take with no transcript carries no lines - never an empty list"
+            refused
+                .message
+                .contains("no voice profile for /edits/Reel/voiceover/b.wav")
+                && refused.message.contains("no lines"),
+            "the warning names the take and the refusal it would draw: {refused:?}"
         );
         // A script rides along beside the measured lines.
         let mut program = auto_edit_program(&build(Some("we found it. and it was ours.")));
@@ -31208,6 +31327,17 @@ mod tests {
             .expect("the derive owed a call");
         assert_eq!(first.arguments["script"], "we found it. and it was ours.");
         assert!(first.arguments["lines"].is_array());
+        // And the warning step stays quiet: a script is the fallback the
+        // reading reads, so no take is unnamed.
+        let ProgramStep::Derived(warning) = &program.steps[signals_at + 1] else {
+            panic!("the no-lines warning is derived");
+        };
+        assert!(
+            (warning.next)(&log)
+                .expect("the warning step walks its log")
+                .is_none(),
+            "a run handed a script never draws the no-lines warning"
+        );
     }
 
     /// The emotion read the stage asks for is derived from the take's own

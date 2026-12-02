@@ -456,9 +456,7 @@ impl AutoEditPane {
         let closed: Vec<Duration> = self
             .stages
             .iter()
-            .filter_map(|entry| {
-                entry.ended.map(|ended| ended.duration_since(entry.began))
-            })
+            .filter_map(|entry| entry.ended.map(|ended| ended.duration_since(entry.began)))
             .collect();
         stage_eta(&closed, count.total.saturating_sub(count.current))
             .map(|eta| tf("forge.autoEditEta", &[&elapsed_text(eta)]))
@@ -5228,7 +5226,11 @@ mod tests {
     #[test]
     fn a_projection_reads_only_a_history_and_a_future() {
         assert_eq!(stage_eta(&[], 5), None, "nothing closed yet");
-        assert_eq!(stage_eta(&[Duration::from_secs(30)], 0), None, "nothing ahead");
+        assert_eq!(
+            stage_eta(&[Duration::from_secs(30)], 0),
+            None,
+            "nothing ahead"
+        );
         // Three closed stages of 30, 60 and 30 seconds read as 40 each;
         // two ahead project 80 more.
         assert_eq!(

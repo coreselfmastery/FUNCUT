@@ -1584,13 +1584,21 @@ struct SlotChoice {
 }
 
 /// The project's own answer to a slot: a media file already in the bin -
-/// placed or not - whose own name carries one of the query's significant
-/// words. The user's bytes beat any shelf's, and a name that answers the
-/// query is the one match a shelf-free run can make honestly: no semantic
-/// theatre over files nobody indexed, just the words the file itself
-/// carries. Audio is not B-roll (the narration's own files answer nothing
-/// here), and a query with no significant word passes the bin by rather
-/// than matching everything in it.
+/// placed or not - whose own name, or the caption/keywords sidecar the
+/// bin carries beside it, carries one of the query's significant words.
+/// The user's bytes beat any shelf's, and words the file itself carries
+/// are the one match a shelf-free run can make honestly. The sidecar is
+/// the honest floor of semantic matching on a machine with no embeddings
+/// file (A8-10 - the openvid caption-embedding index this wants is not
+/// built yet): a same-stem `.txt`/`.json`/`.caption`/`.keywords` file
+/// beside the media, the way bins exported from libraries arrive, its
+/// words matched exactly as the file name's are - no image hashing, no
+/// model, and the limit named plainly: a bin with neither a naming
+/// convention nor a sidecar still matches only by name, and a file whose
+/// sidecar lies still matches on its own name first. Audio is not B-roll
+/// (the narration's own files answer nothing here), and a query with no
+/// significant word passes the bin by rather than matching everything in
+/// it.
 fn local_bin_match(view: Option<&Value>, query: &str) -> Option<(String, String)> {
     const AUDIO: [&str; 5] = [".wav", ".mp3", ".m4a", ".flac", ".aac"];
     // The run's own import folders are not the user's material: a clip
@@ -1598,6 +1606,30 @@ fn local_bin_match(view: Option<&Value>, query: &str) -> Option<(String, String)
     // path, and the bed is never B-roll. The watcher's own matcher keeps
     // the same rule, so the two sides of the seam never disagree.
     const RUN_FOLDERS: [&str; 3] = ["/bgm/", "/stock/", "/openvid/"];
+    // The sidecar extensions a bin carries its words in, tried in this
+    // order; the first that exists answers.
+    const SIDECARS: [&str; 4] = [".caption", ".keywords", ".txt", ".json"];
+    // A sidecar longer than this is a document, not a caption: the words
+    // past the cap are not what a bin's sidecar carries.
+    const SIDECAR_MOST: usize = 64 * 1024;
+    // One picture's own words: the file name's, plus the sidecar's when
+    // the bin carries one (A8-10). The sidecar is raw text, read as it
+    // lies - a JSON sidecar's own field names can match a query word
+    // too, which is noise a caption's few words rarely make.
+    fn bin_words(path: &std::path::Path, lowered_name: &str) -> String {
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            return lowered_name.to_owned();
+        };
+        for extension in SIDECARS {
+            let sidecar = path.with_file_name(format!("{stem}{extension}"));
+            if let Ok(bytes) = std::fs::read(&sidecar) {
+                let words = String::from_utf8_lossy(&bytes[..bytes.len().min(SIDECAR_MOST)])
+                    .to_ascii_lowercase();
+                return format!("{lowered_name} {words}");
+            }
+        }
+        lowered_name.to_owned()
+    }
     let view = view?;
     let query_words: Vec<String> = query
         .split_whitespace()
@@ -1625,9 +1657,13 @@ fn local_bin_match(view: Option<&Value>, query: &str) -> Option<(String, String)
         if RUN_FOLDERS.iter().any(|folder| path.contains(folder)) {
             continue;
         }
+        // The file's own words: its name, plus the sidecar the bin
+        // carries beside it (A8-10) - a bin whose names say nothing can
+        // still answer through the caption its library exported.
+        let words = bin_words(std::path::Path::new(&path), &lowered);
         let hits = query_words
             .iter()
-            .filter(|word| lowered.contains(word.as_str()))
+            .filter(|word| words.contains(word.as_str()))
             .count();
         if hits == 0 {
             continue;
@@ -22432,6 +22468,64 @@ mod tests {
             "the bin's own rain answers before the shelf's import does"
         );
         assert_eq!(local_bin_match(None, "city skyline"), None);
+    }
+
+    /// The bin's sidecar words answer where the name cannot (A8-10): a
+    /// caption or keywords file beside the media - the way bins exported
+    /// from libraries arrive - matches exactly as the name's words do,
+    /// and the honest floor is named in the code: no embeddings index
+    /// exists yet, so the words the file itself carries, its name and
+    /// the sidecar beside it, are the whole of the match.
+    #[test]
+    fn the_local_bin_s_sidecar_answers_where_the_name_cannot() {
+        let dir = std::env::temp_dir().join(format!(
+            "concat-binsidcar-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|since| since.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        // A picture whose name says nothing, with a caption beside it.
+        std::fs::write(dir.join("img_2044.jpg"), b"picture").expect("the picture");
+        std::fs::write(
+            dir.join("img_2044.caption"),
+            b"rain falling on a window at night",
+        )
+        .expect("the caption");
+        // A second picture whose name matches a word, with no sidecar.
+        std::fs::write(dir.join("city-timelapse.mp4"), b"clip").expect("the clip");
+        let view = json!({
+            "media": [
+                { "id": "m1", "path": dir.join("img_2044.jpg").display().to_string() },
+                { "id": "m2", "path": dir.join("city-timelapse.mp4").display().to_string() },
+            ],
+            "timeline": { "clips": [] },
+        });
+        let view = Some(&view);
+        // The caption answers where the name cannot: every significant
+        // word of the query is a word the sidecar carries.
+        let rain = local_bin_match(view, "rain falling on a window at night");
+        assert_eq!(
+            rain.as_ref().map(|(id, _)| id.as_str()),
+            Some("m1"),
+            "a bin file whose name says nothing answers through its sidecar"
+        );
+        assert_eq!(
+            rain.map(|(_, path)| path),
+            Some(dir.join("img_2044.jpg").display().to_string()),
+            "the sidecar's own file is the one the slot imports"
+        );
+        // A query neither the names nor the sidecar carries still finds
+        // nothing - the sidecar widens the words, it does not invent them.
+        assert!(local_bin_match(view, "a quiet forest path").is_none());
+        // A name match stands as it always did, sidecar or none.
+        assert_eq!(
+            local_bin_match(view, "a city skyline from above").map(|(id, _)| id),
+            Some("m2".to_owned())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The script's own stage: a source with a script and no take is

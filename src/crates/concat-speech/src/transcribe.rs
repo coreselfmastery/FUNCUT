@@ -774,6 +774,17 @@ impl Transcriber {
         // fills each token's t0/t1 from the same attention that timed
         // the segments.
         params.set_token_timestamps(true);
+        // Whisper's own non-speech suppression - suppress_nst, off by
+        // whisper.cpp's C default. OpenAI's reference decoder refuses
+        // the tokens no caption is ever made of ("*", "#", the brackets,
+        // the long dashes), and the greedy read on music and silence
+        // reaches for exactly those to spell its hallucinations. The
+        // .18 acceptance's read-back counted 31 duplicated words the
+        // render never placed (A3-4, A3-5); the temperature fallback
+        // ladder is armed by the C defaults already, and this is the one
+        // door the reference implementation keeps closed that ours did
+        // not.
+        params.set_suppress_nst(true);
         // The raw hooks, not `set_abort_callback_safe`. whisper-rs 0.16's
         // safe one hands whisper a pointer to a boxed trait object with a
         // trampoline typed for the closure itself, so whisper reads the

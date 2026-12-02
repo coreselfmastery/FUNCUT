@@ -49,6 +49,7 @@ pub(super) fn apply(
                 tracks,
                 clips: Vec::new(),
                 linkage,
+                markers: Vec::new(),
                 extra: Default::default(),
             }));
             project.active_timeline_id = id.clone();
@@ -177,6 +178,52 @@ pub(super) fn apply(
             Ok(Outcome {
                 created_id: None,
                 applied: true,
+            })
+        }
+
+        Command::AddMarker { at, name, colour } => {
+            let timeline = project.active_mut();
+            let id = mint.next("mk");
+            // The name is the caller's to give: whatever it is - including
+            // nothing, the jump keys work without words - is the marker's
+            // label, taken verbatim. Only the place is held to a line, and
+            // to that the same line every start is held to.
+            timeline.markers.push(Marker {
+                id: id.clone(),
+                at: within_timeline(at),
+                name,
+                colour: colour.unwrap_or_default(),
+            });
+            Ok(Outcome {
+                created_id: Some(id),
+                applied: true,
+            })
+        }
+
+        Command::RemoveMarker { marker_id } => {
+            let timeline = project.active_mut();
+            // The count, not the position: an unknown id removed nothing.
+            let count = timeline.markers.len();
+            timeline.markers.retain(|marker| marker.id != marker_id);
+            Ok(Outcome {
+                created_id: None,
+                applied: timeline.markers.len() != count,
+            })
+        }
+
+        Command::RenameMarker { marker_id, name } => {
+            let timeline = project.active_mut();
+            // Trimmed, as a tab's rename is, but empty is allowed: a marker
+            // can lose its words and keep its place.
+            let trimmed = name.trim();
+            let applied = timeline
+                .markers
+                .iter_mut()
+                .find(|marker| marker.id == marker_id)
+                .is_some_and(|marker| assign(&mut marker.name, trimmed.to_owned()));
+            Ok(Outcome {
+                created_id: None,
+                applied,
             })
         }
 

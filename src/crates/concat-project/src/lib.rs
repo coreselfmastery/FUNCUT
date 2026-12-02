@@ -3172,6 +3172,116 @@ mod tests {
         assert_eq!(editor.project().timelines[2].name, "Timeline 2");
     }
 
+    // ── markers: Phase 6's notes on the cut (audit Deep Dive 4, sketch 1) ──
+
+    #[test]
+    fn markers_are_added_jumped_to_renamed_and_removed_as_edits() {
+        let (mut editor, _, _) = fixture();
+        let first = editor
+            .apply(Command::AddMarker {
+                at: 5.0,
+                name: "first".to_owned(),
+                colour: None,
+            })
+            .expect("adds")
+            .created_id
+            .expect("an id, for the label edit");
+        let second = editor
+            .apply(Command::AddMarker {
+                at: 12.5,
+                name: String::new(),
+                colour: Some("#ff0000".to_owned()),
+            })
+            .expect("adds")
+            .created_id
+            .expect("an id");
+        let timeline = editor.project().active();
+        assert_eq!(timeline.marker_times(), vec![5.0, 12.5]);
+        assert_eq!(timeline.markers[0].name, "first");
+        assert_eq!(
+            timeline.markers[1].name, "",
+            "a marker without words is still a marker"
+        );
+        assert_eq!(timeline.markers[1].colour, "#ff0000");
+        // The jump keys: the nearest marker strictly beyond, either way;
+        // the one the playhead sits on is where it is, not where it goes.
+        assert_eq!(timeline.marker_after(0.0, true), Some(5.0));
+        assert_eq!(timeline.marker_after(5.0, true), Some(12.5));
+        assert_eq!(timeline.marker_after(6.0, false), Some(5.0));
+        assert_eq!(timeline.marker_after(5.0, false), None);
+        assert_eq!(timeline.marker_after(20.0, true), None);
+        drop(timeline);
+
+        editor
+            .apply(Command::RenameMarker {
+                marker_id: first.clone(),
+                name: "  first cut  ".to_owned(),
+            })
+            .expect("renames");
+        assert_eq!(editor.project().active().markers[0].name, "first cut");
+        // A marker that never was is a no-op, not a step.
+        assert!(
+            !editor
+                .apply(Command::RemoveMarker {
+                    marker_id: "mk99".to_owned(),
+                })
+                .expect("tolerated")
+                .applied
+        );
+        assert!(
+            !editor
+                .apply(Command::RenameMarker {
+                    marker_id: "mk99".to_owned(),
+                    name: "no".to_owned(),
+                })
+                .expect("tolerated")
+                .applied
+        );
+        editor
+            .apply(Command::RemoveMarker {
+                marker_id: second.clone(),
+            })
+            .expect("removes");
+        assert_eq!(editor.project().active().marker_times(), vec![5.0]);
+        // Every one of those was an edit: four steps stand, and walking
+        // them back walks the markers back with them.
+        assert!(editor.undo(), "the removal");
+        assert_eq!(editor.project().active().marker_times(), vec![5.0, 12.5]);
+        assert!(editor.undo(), "the rename");
+        assert_eq!(editor.project().active().markers[0].name, "first");
+        assert!(editor.undo(), "the second marker");
+        assert!(editor.undo(), "the first marker");
+        assert!(editor.project().active().markers.is_empty());
+    }
+
+    #[test]
+    fn markers_travel_with_the_document_and_settle_into_the_line() {
+        let (mut editor, _, _) = fixture();
+        let bare = editor.to_document(&settings()).expect("serialises");
+        assert!(
+            bare["timelines"][0].get("markers").is_none(),
+            "a timeline that never had a marker writes no markers block"
+        );
+        editor
+            .apply(Command::AddMarker {
+                at: 4.0,
+                name: "cut".to_owned(),
+                colour: None,
+            })
+            .expect("adds");
+        let mut document = editor.to_document(&settings()).expect("serialises");
+        let restored = Editor::from_document(&document).expect("loads");
+        assert_eq!(
+            restored.project().active().markers,
+            editor.project().active().markers
+        );
+        // A hand-edited place outside the line settles back inside it, the
+        // way a clip's start does - and a marker without an id is nowhere.
+        document["timelines"][0]["markers"][0]["at"] = serde_json::json!(-5.0);
+        let restored = Editor::from_document(&document).expect("loads");
+        assert_eq!(restored.project().active().markers[0].at, 0.0);
+    }
+
     #[test]
     fn a_gesture_is_one_undo_step() {
         let (mut editor, _, clip_id) = fixture();

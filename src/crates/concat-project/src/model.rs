@@ -2717,6 +2717,31 @@ impl Clip {
     }
 }
 
+/// A named place in the cut, for the person cutting it: a diamond on the
+/// ruler, a label beside it, and the time it sits at. Markers never touch a
+/// clip - they are notes on the cut, not edits of it - but they are the
+/// document's own notes: added, renamed and removed as edits, undone as
+/// edits, and saved with the timeline they mark.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Marker {
+    /// Minted by the editor ("mk1", ...); how every marker command names its
+    /// target.
+    pub id: String,
+    /// Where the diamond sits, in timeline seconds - a place a jump key or a
+    /// snap target can name.
+    pub at: f64,
+    /// The label beside the diamond. Empty is still a marker: the jump keys
+    /// work without words.
+    #[serde(default)]
+    pub name: String,
+    /// The diamond's colour, as a hex string a swatch can hand over. Empty
+    /// is the timeline's own default colour.
+    #[serde(default)]
+    pub colour: String,
+}
+
 /// One timeline: a name and its lanes and clips. Every operation takes the
 /// project and works on whichever timeline is active.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -2761,6 +2786,13 @@ pub struct Timeline {
     /// while on.
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub linkage: bool,
+    /// The cut's own marks: named places on the ruler for the person cutting
+    /// it, added and removed as edits (see [`Marker`]). Left out of the
+    /// document while empty, the way `linkage` is, so a timeline that never
+    /// had a marker reads and writes exactly as it did before them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "wire::list")]
+    pub markers: Vec<Marker>,
     /// Fields this build does not know, kept so they round-trip.
     #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
     pub extra: Map<String, Value>,
@@ -2776,6 +2808,7 @@ impl Default for Timeline {
             tracks: Vec::new(),
             clips: Vec::new(),
             linkage: true,
+            markers: Vec::new(),
             extra: Map::new(),
         }
     }
@@ -2996,6 +3029,7 @@ impl Project {
                     .collect(),
                 clips: Vec::new(),
                 linkage: true,
+                markers: Vec::new(),
                 extra: Map::new(),
             })],
             active_timeline_id: "TL1".to_owned(),
@@ -3162,5 +3196,36 @@ impl Timeline {
             .iter()
             .map(|clip| clip.start + clip.duration)
             .fold(0.0, f64::max)
+    }
+
+    /// Every marker's time, for the window's snap targets: one line beside
+    /// the clip edges and the playhead, so a dragged edge meets the marks
+    /// the way it meets the cut (audit Deep Dive 4, sketch 1).
+    pub fn marker_times(&self) -> Vec<f64> {
+        self.markers.iter().map(|marker| marker.at).collect()
+    }
+
+    /// The nearest marker strictly beyond `at` - forward or back - so a jump
+    /// key can step marker to marker the way the edit-point keys step cut to
+    /// cut. A marker sitting exactly at `at` is this one, not the next: the
+    /// jump from a marker lands on the next one. None when no marker lies
+    /// that way, which is how "no further that way" is told from "no
+    /// markers at all".
+    pub fn marker_after(&self, at: f64, forward: bool) -> Option<f64> {
+        self.markers
+            .iter()
+            .map(|marker| marker.at)
+            .filter(|&time| {
+                if forward {
+                    time > at + crate::placement::TOUCH
+                } else {
+                    time < at - crate::placement::TOUCH
+                }
+            })
+            .copied()
+            .min_by(|a, b| {
+                let reach = |time: f64| (time - at).abs();
+                reach(a).total_cmp(&reach(b))
+            })
     }
 }

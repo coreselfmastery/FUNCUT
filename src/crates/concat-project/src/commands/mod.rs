@@ -14,9 +14,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{
     AppliedFilter, AudioTrack, Background, Clip, ClipKind, ClipMask, ColorRange, ColorSpace, Crop,
-    CustomFont, Cutout, CutoutMode, Enhanced, Framing, KeyEase, KeyProperty, MediaItem, MediaKind,
-    MediaOrigin, Project, RunStyle, ShapeStyle, SpeedPoint, Stabilize, StockSource, Stroke,
-    TextStyle, Timeline, Track, Transition, VideoSettings,
+    CustomFont, Cutout, CutoutMode, Enhanced, Framing, KeyEase, KeyProperty, Marker, MediaItem,
+    MediaKind, MediaOrigin, Project, RunStyle, ShapeStyle, SpeedPoint, Stabilize, StockSource,
+    Stroke, TextStyle, Timeline, Track, Transition, VideoSettings,
 };
 
 mod audio;
@@ -965,6 +965,35 @@ pub enum Command {
         /// timeline already removed from its old slot. Clamped to the end.
         index: usize,
     },
+    /// Drops a marker on the ruler at `at`: a diamond the jump keys step to
+    /// and the snap targets pull to, named whatever the person cutting calls
+    /// the place. Mints an "mk" id, which [`Outcome::created_id`] returns
+    /// so the window can start its label edit.
+    AddMarker {
+        /// Where the diamond sits, in timeline seconds, held to the same
+        /// line every start is (not negative, not past `MAX_TIME`).
+        at: f64,
+        /// The label beside the diamond. Empty is still a marker.
+        #[serde(default)]
+        name: String,
+        /// The diamond's colour, as a hex string. Absent keeps the
+        /// timeline's own default.
+        #[serde(default)]
+        colour: Option<String>,
+    },
+    /// Takes a marker off the ruler. An unknown id is a no-op.
+    RemoveMarker {
+        /// The marker to take off.
+        marker_id: String,
+    },
+    /// Renames a marker - or clears its name, with empty. An unknown id is
+    /// a no-op.
+    RenameMarker {
+        /// The marker to rename.
+        marker_id: String,
+        /// The new label, trimmed before it lands; empty clears it.
+        name: String,
+    },
     /// Registers a font file for titles. A path already registered is a
     /// no-op, so re-adding cannot duplicate.
     AddFont {
@@ -1078,8 +1107,8 @@ pub struct IdMint {
 }
 
 impl IdMint {
-    /// The next fresh id: the prefix ("c", "t", "tl", "m") plus a counter
-    /// shared across all prefixes, so no two ids ever share a number.
+    /// The next fresh id: the prefix ("c", "t", "tl", "m", "mk") plus a
+    /// counter shared across all prefixes, so no two ids ever share a number.
     pub fn next(&mut self, prefix: &str) -> String {
         self.counter += 1;
         format!("{prefix}{}", self.counter)
@@ -1101,7 +1130,8 @@ impl IdMint {
     }
 
     /// Adopts every id a restored project uses - media, timelines, tracks,
-    /// clips - so nothing minted afterwards can collide with the file.
+    /// clips, markers - so nothing minted afterwards can collide with the
+    /// file.
     pub fn adopt_project(&mut self, project: &Project) {
         for item in &project.media {
             self.adopt(&item.id);
@@ -1113,6 +1143,9 @@ impl IdMint {
             }
             for clip in &timeline.clips {
                 self.adopt(&clip.id);
+            }
+            for marker in &timeline.markers {
+                self.adopt(&marker.id);
             }
         }
     }
@@ -1269,6 +1302,7 @@ impl Command {
             // target clip and cannot carry anything through.
             Command::MatchClip { like, .. } => like.has_non_finite(),
             Command::TrimClip { delta, .. } => bad([*delta]),
+            Command::AddMarker { at, .. } => bad([*at]),
             Command::SplitClips { time, .. } => bad([*time]),
             Command::RemoveSpans { spans, .. } => {
                 bad(spans.iter().flat_map(|&(from, to)| [from, to]))
@@ -1460,6 +1494,9 @@ pub fn apply(
         | Command::RemoveTimeline { .. }
         | Command::RenameTimeline { .. }
         | Command::SelectTimeline { .. }
-        | Command::MoveTimeline { .. }) => timelines::apply(project, mint, command),
+        | Command::MoveTimeline { .. }
+        | Command::AddMarker { .. }
+        | Command::RemoveMarker { .. }
+        | Command::RenameMarker { .. }) => timelines::apply(project, mint, command),
     }
 }

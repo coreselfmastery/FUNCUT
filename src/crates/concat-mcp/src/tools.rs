@@ -318,7 +318,7 @@ pub fn catalogue() -> Vec<Tool> {
         Tool {
             name: "timeline_read",
             title: "Read the timeline",
-            description: "The active timeline as a compact summary: lanes, clips in time order with ids, the media bin. Read it for the ids other tools need. `detail: \"keys\"` also returns each keyed clip's keyframes (at, value, ease) - the numbers setClipKey placed - so a ride can be read back and rebased rather than cleared.",
+            description: "The active timeline: lanes, time-ordered clips and ids, and the media bin. detail: keys returns keyframes (at, value, ease) so rides can be read back and rebased.",
             read_only: true,
             destructive: false,
             idempotent: true,

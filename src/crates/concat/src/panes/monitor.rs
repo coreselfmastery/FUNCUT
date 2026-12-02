@@ -119,7 +119,17 @@ pub struct MonitorPane {
     /// generation is a position already scrubbed past - it is dropped, not
     /// drawn on its way to the newest one (audit 2026-11-04, #1).
     generation: u64,
+    /// The clip the last original was fetched for while the pointer hovered,
+    /// and when: the preview axis crossing the lanes is owed the original
+    /// at most once a tenth of a second a clip, and the proxy between
+    /// (audit A2-10).
+    hover_original: Option<(String, std::time::Instant)>,
 }
+
+/// How often the pointer's hover is owed an original frame, per clip: a
+/// sweep of the pointer costs one decode of a file a tenth of a second and
+/// proxies between (audit A2-10).
+const HOVER_ORIGINAL: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// How smoothly a playback's frames reached the monitor: one line in the
 /// log when it stops, so a stutter is a number and not an impression.
@@ -370,6 +380,28 @@ impl MonitorPane {
             return;
         };
         let quality = self.quality_of(studio.project());
+        // The pointer crossing the lanes with the preview axis on is a
+        // moving picture in every sense that matters: its frames are owed
+        // the way a scrub's are - the proxy while the pointer is between,
+        // and the original itself at most once a tenth of a second a clip,
+        // so a sweep of the pointer costs one decode of the file a clip
+        // and proxies between (audit A2-10).
+        let hovering = studio.hover.is_some() && studio.source.is_none();
+        let under = hovering
+            .then(|| studio.showing_clip())
+            .flatten()
+            .map(|clip| clip.id.clone());
+        let original_due = match (&under, self.hover_original.as_ref()) {
+            (Some(under), Some((clip, at))) => *clip != *under || at.elapsed() >= HOVER_ORIGINAL,
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        if hovering
+            && original_due
+            && let Some(under) = under
+        {
+            self.hover_original = Some((under, std::time::Instant::now()));
+        }
         let spec = FrameSpec {
             time: f64::from(studio.preview_time()),
             width,
@@ -386,7 +418,8 @@ impl MonitorPane {
                 && ((quality > 0
                     && (studio.playing
                         || studio.source.as_ref().is_some_and(|source| source.playing)))
-                    || (studio.prefs.proxies_on_scrub() && studio.scrubbing())),
+                    || (studio.prefs.proxies_on_scrub() && studio.scrubbing())
+                    || (hovering && !original_due)),
             color_space: studio.project().active().video.color_space,
         };
         self.frame_was_proxied = spec.proxy;

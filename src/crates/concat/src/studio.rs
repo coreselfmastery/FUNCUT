@@ -3764,6 +3764,26 @@ impl Studio {
         self.hover.unwrap_or(self.playhead)
     }
 
+    /// The clip the monitor is showing: the topmost one under the instant it
+    /// shows - the pointer's while the preview axis has it, the playhead's
+    /// otherwise - stacked the way the compositor stacks them, as
+    /// `publish_lanes` picks what the readout names. None when the moment is
+    /// between pictures. The monitor owes the file under the pointer its
+    /// original, throttled per clip (audit A2-10).
+    pub fn showing_clip(&self) -> Option<&Clip> {
+        let at = f64::from(self.preview_time());
+        self.timeline()
+            .clips
+            .iter()
+            .filter(|clip| {
+                (clip.kind.is_visual()
+                    || matches!(clip.kind, model::ClipKind::Text | model::ClipKind::Shape))
+                    && clip.start <= at
+                    && at < clip.start + clip.duration
+            })
+            .max_by_key(|clip| -self.row_of(&clip.track_id))
+    }
+
     /// The pointer is over the lanes at `seconds`. Nothing while playing -
     /// the transport owns the monitor then - and nothing with the axis off.
     pub fn hover(&mut self, seconds: f32) {

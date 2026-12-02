@@ -1164,6 +1164,18 @@ fn muxed_of(directory: &Path, run: &str) -> PathBuf {
     directory.join(format!("{run}.concat-muxed.mp4"))
 }
 
+/// The probe's mixed sound, [`mixed_of`] with the destination's own
+/// extension: the mix writes PCM or AAC by the name it is given, so a
+/// `.wav` probe is mixed as the PCM a `.wav` is and not an AAC file
+/// renamed to one.
+fn probe_of(directory: &Path, run: &str, output: &Path) -> PathBuf {
+    let extension = output.extension().map_or_else(
+        || "m4a".to_owned(),
+        |extension| extension.to_string_lossy().into_owned(),
+    );
+    directory.join(format!("{run}.concat-audio.{extension}"))
+}
+
 /// How a stopped mix or mux is said: the same words the render's own
 /// cancellation is, so a person who cancels reads one message whatever
 /// stage the stop landed in.
@@ -1267,17 +1279,16 @@ fn sweep_temps(directory: &Path, stem: &str) {
         if let Some(run) = run_of(name, &prefix) {
             // This build's shape: `.{stem}.{pid}.{nonce}.concat-…`. Dead
             // when its lock can be taken - or is missing, for a run whose
-            // guard removed the lock and then could not remove a temp - and
-            // a dead run's temps go, however many of the three there are.
+            // guard removed the lock and then could not remove a temp -
+            // and a dead run's temps go, however many there are: the
+            // three of a full render, the lock, and the mix's own one,
+            // whose extension is whatever its destination was - a name
+            // only the run that wrote it knew. They all carry the run's
+            // own name and the `.concat-` marker, which is what makes
+            // them this run's to take.
             if !run_is_live(directory, &run) {
-                for kind in [
-                    "concat-video.mp4",
-                    "concat-audio.m4a",
-                    "concat-muxed.mp4",
-                    "concat-export.lock",
-                ] {
-                    let _ = std::fs::remove_file(directory.join(format!("{run}.{kind}")));
-                }
+                let _ = std::fs::remove_file(entry.path());
+                let _ = std::fs::remove_file(directory.join(format!("{run}.concat-export.lock")));
             }
         } else {
             // The older builds' fixed names, held by no lock: gone only
@@ -1625,9 +1636,10 @@ pub fn render_audio_only(
     }
 
     let (directory, run, mut temps) = claim_run(&output)?;
-    // The mix alone: this run's one temp, the same hidden sibling a full
-    // render's sound is mixed into.
-    temps.files = vec![mixed_of(&directory, &run)];
+    // The mix alone: this run's one temp, hidden beside the output under
+    // the run's name and carrying the destination's own extension, so a
+    // `.wav` probe is mixed as the PCM a `.wav` is.
+    temps.files = vec![probe_of(&directory, &run, &output)];
 
     // The output path is touched once, by the rename at the end, as every
     // render does.
@@ -4242,6 +4254,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A `.wav` probe lands as the PCM a `.wav` is - the temp carries the
+    /// destination's own extension, so the mix writes by the name it was
+    /// given and not as the AAC it would have written into the full
+    /// render's `.m4a` temp, renamed into a lie.
+    #[test]
+    fn a_wav_probe_lands_as_pcm() {
+        let root = std::env::temp_dir().join(format!(
+            "concat-export-wav-probe-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos())
+        ));
+        std::fs::create_dir_all(&root).expect("the folder");
+        let tone = root.join("tone.wav");
+        tone_wav(&tone, 0.2);
+        if concat_media::probe(&tone).is_err() {
+            return; // no ffmpeg here
+        }
+        let mut piece = clip("audio", 0, 0.0, 0.2, 0.0);
+        piece.path = tone.to_string_lossy().into_owned();
+        let out = root.join("probe.wav");
+        let request = ExportRequest {
+            output: out.to_string_lossy().into_owned(),
+            rate_num: 30,
+            rate_den: 1,
+            clips: vec![piece],
+            ..ExportRequest::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let mut progress = |_: i64, _: i64, _: &'static str| {};
+        let reporter = Reporter {
+            progress: &mut progress,
+            cancel: &cancel,
+        };
+        render_audio_only(&request, reporter).expect("mixes");
+        let info = concat_media::probe(&out).expect("the wav reads back");
+        assert!(
+            info.audio
+                .as_ref()
+                .is_some_and(|stream| stream.codec.contains("pcm")),
+            "a wav probe is PCM, not AAC renamed: {:?}",
+            info.audio
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The audio-only render refuses a timeline with no sound in words,
     /// and leaves nothing behind - no file, no temps - because nothing
     /// was ever mixed.
@@ -4408,10 +4467,11 @@ mod tests {
 
     /// An export's hidden siblings are this run's own names, they go on
     /// every way out, and the ones a crash left behind - this build's,
-    /// beside a lock no one holds, and the older builds' fixed names, old
-    /// by any export's measure - are swept by the next export of the same
-    /// file. What a live export in another process holds is not (audit
-    /// 2026-11-04, #14, #15).
+    /// beside a lock no one holds (a full render's three and a probe's
+    /// one, whose extension is whatever its destination was), and the
+    /// older builds' fixed names, old by any export's measure - are swept
+    /// by the next export of the same file. What a live export in another
+    /// process holds is not (audit 2026-11-04, #14, #15).
     #[test]
     fn an_export_sweeps_a_crashs_temps_and_leaves_none_of_its_own() {
         use std::time::Duration;
@@ -4445,11 +4505,15 @@ mod tests {
 
         // A crash of this build: its temps, and a lock no process holds.
         // The names are the ones `render_on` makes - `.{stem}.{pid}.
-        // {nonce}.concat-…` for an output called `out.mp4`.
+        // {nonce}.concat-…` for an output called `out.mp4` - and the one
+        // `render_audio_only` makes, carrying the destination's own
+        // extension.
         let dead_video = root.join(".out.999999.7.concat-video.mp4");
         let dead_lock = root.join(".out.999999.7.concat-export.lock");
+        let dead_probe = root.join(".out.999999.8.concat-audio.wav");
         std::fs::write(&dead_video, b"half a picture").expect("writes");
         std::fs::write(&dead_lock, b"").expect("writes");
+        std::fs::write(&dead_probe, b"half a mix").expect("writes");
         // An older build's leftover: the fixed name `.{stem}.concat-…`, old
         // past any export.
         let ancient = root.join(".out.concat-video.mp4");
@@ -4513,6 +4577,10 @@ mod tests {
         // it fails the render after the sweep and the claim both ran.
         assert!(!dead_video.is_file(), "a dead run's temp is swept");
         assert!(!dead_lock.is_file(), "a dead run's lock goes with it");
+        assert!(
+            !dead_probe.is_file(),
+            "a dead probe's temp is swept, extension and all"
+        );
         assert!(!ancient.is_file(), "an older build's old leftover is swept");
         assert!(live_video.is_file(), "a live run's temp is left alone");
         let mut leftovers: Vec<String> = std::fs::read_dir(&root)

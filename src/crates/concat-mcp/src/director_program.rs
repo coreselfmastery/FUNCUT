@@ -28624,12 +28624,12 @@ mod tests {
         };
         // The number word wears the `.18` gold under every pack: the
         // class colouring is the floor, and no style turns it off.
-        let numbers_gold = |patches: &[Value]| {
+        fn numbers_gold<'p>(patches: &'p [Value]) -> &'p Value {
             patches
                 .iter()
                 .find(|patch| patch["start"] == json!(9) && patch["end"] == json!(11))
                 .unwrap_or_else(|| panic!("the number word wears its class colour: {patches:?}"))
-        };
+        }
         // A brief that never heard of style packs: the house look, the
         // floor exactly - the face the spine already fell back to, the
         // plate, the pop, the floor's own widths, the source's own case.

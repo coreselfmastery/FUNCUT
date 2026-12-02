@@ -19,6 +19,11 @@
 //! reaches the arm that clears the busy flag - the pane clears it
 //! itself, or waits forever on a frame that will not be handed to it.
 //!
+//! A run on the software rasteriser - lavapipe, the adapter wgpu answers
+//! with on a machine whose GPU it cannot drive - draws gentler here:
+//! Quarter is the finest tier, the frame is capped at 960×540, and the
+//! first frame says so, once, in words (audit A2-1).
+//!
 //! The stage's gestures - pressing, dragging and releasing a picture on
 //! the monitor - are not here: one [`crate::studio::Gesture`] spans the
 //! stage and the lanes, so they live with the timeline's.
@@ -94,6 +99,10 @@ pub struct MonitorPane {
     /// Said once per project: a monitor that cannot decode says so, and
     /// then stops repeating itself.
     failed: bool,
+    /// Said once per run: a pane drawing on the software rasteriser says
+    /// so the first time it draws, and never again - a slow preview is a
+    /// known thing, not a mystery to blame the editor for (audit A2-1).
+    warned_software: bool,
     /// 0 Full, 1 Half, 2 Quarter of the output size, by timeline id. Kept
     /// per timeline because the cost it trades against is the timeline's
     /// frame - a 4K cut wants the quarter setting that a 1080p cut beside
@@ -188,7 +197,9 @@ impl MonitorPane {
                     // Drawn here and not on the worker: this is the event
                     // loop, the one thread the window's renderer submits
                     // from, and a second thread submitting beside it hangs
-                    // the GPU - see `Monitor::texture_of`.
+                    // the GPU - see `Monitor::texture_of`. A software
+                    // rasteriser never gets this far: its frames arrive as
+                    // pixels, drawn on the worker (audit A2-2).
                     Ok(Picture::Sources(sources)) => studio
                         .host
                         .monitor
@@ -239,22 +250,58 @@ impl MonitorPane {
     }
 
     /// The quality tier for the project's active timeline: 0 full, 1
-    /// half, 2 quarter. Half until chosen.
+    /// half, 2 quarter. Half until chosen - and where the run's adapter
+    /// is the software rasteriser, Quarter is as fine as it gets,
+    /// whatever was picked; see [`Self::tier_for`].
     pub fn quality_of(&self, project: &Project) -> usize {
-        self.quality
+        let picked = self
+            .quality
             .get(&project.active_timeline_id)
             .copied()
-            .unwrap_or(1)
+            .unwrap_or(1);
+        Self::tier_for(crate::gpu::adapter_is_software(), picked)
+    }
+
+    /// The tier the pane draws at, from the tier that was picked:
+    /// Quarter wherever the adapter is a software rasteriser, because on
+    /// one every preview pixel is a CPU pixel and a finer tier is a
+    /// promise the machine cannot keep (audit A2-1).
+    pub fn tier_for(software: bool, picked: usize) -> usize {
+        if software { picked.max(2) } else { picked }
     }
 
     /// The frame's size at a quality tier: the output scaled, rounded to
-    /// even dimensions, never smaller than two pixels a side.
+    /// even dimensions, never smaller than two pixels a side - and on the
+    /// software rasteriser never larger than 960×540 either, whatever the
+    /// timeline's quarter works out to; see [`Self::cap_for_software`].
     pub fn frame_size(quality: usize, (width, height): (u32, u32)) -> (u32, u32) {
         let scale = match quality {
             0 => 1.0,
             1 => 0.5,
             _ => 0.25,
         };
+        let side = |px: u32| ((f64::from(px) * scale).round() as u32).max(2) & !1;
+        let sized = (side(width), side(height));
+        if crate::gpu::adapter_is_software() {
+            Self::cap_for_software(sized)
+        } else {
+            sized
+        }
+    }
+
+    /// The size a software rasteriser may be asked for: the tier's frame
+    /// capped at 960×540 - the shape kept, the sides even, nothing
+    /// smaller than two pixels. Four times the area is four times the CPU
+    /// seconds on an adapter that is a CPU, and the quarter of a 4K
+    /// timeline is exactly this cap; an 8K one is what it stops
+    /// (audit A2-1).
+    pub fn cap_for_software((width, height): (u32, u32)) -> (u32, u32) {
+        const MAX: (u32, u32) = (960, 540);
+        if width <= MAX.0 && height <= MAX.1 {
+            return (width, height);
+        }
+        let scale = (f64::from(MAX.0) / f64::from(width.max(1)))
+            .min(f64::from(MAX.1) / f64::from(height.max(1)));
         let side = |px: u32| ((f64::from(px) * scale).round() as u32).max(2) & !1;
         (side(width), side(height))
     }
@@ -292,12 +339,30 @@ impl MonitorPane {
         self.image = slint::Image::default();
     }
 
+    /// The software rasteriser's one line, said on the first frame the
+    /// pane draws on it and never again: a preview drawing on the CPU
+    /// rather than a GPU is slower, and the tier and cap that came with
+    /// the news are why - the person is told so, in words, instead of
+    /// being left with a slow preview to blame the editor for
+    /// (audit A2-1).
+    fn warn_software(&mut self, studio: &mut Studio) {
+        if self.warned_software || !crate::gpu::adapter_is_software() {
+            return;
+        }
+        self.warned_software = true;
+        studio.notify_warning(
+            "The preview draws in software rather than on the GPU, so preview \
+             quality is lowered to keep it smooth.",
+        );
+    }
+
     /// Asks the engine for the frame at the playhead - or under the pointer,
     /// while the preview axis has it - one at a time.
     fn request(&mut self, studio: &mut Studio) {
         if studio.on_start || studio.session.is_none() {
             return;
         }
+        self.warn_software(studio);
         if self.busy {
             self.note_wanted();
             return;
@@ -340,8 +405,13 @@ impl MonitorPane {
         spawn_frame(
             move || {
                 // On the window's device the frame stays a texture; without
-                // one it comes back as pixels and is uploaded here.
-                let frame = if monitor.has_gpu() {
+                // one it comes back as pixels and is uploaded here. The
+                // software rasteriser takes the pixel path too: it is a
+                // device to `has_gpu`, but drawing on it is a CPU frame,
+                // and a CPU frame belongs on this worker rather than on
+                // the one thread the window's renderer draws the window
+                // on (audit A2-2).
+                let frame = if monitor.has_gpu() && !crate::gpu::adapter_is_software() {
                     monitor
                         .frame_sources(Arc::clone(&clips), &settings, spec)
                         .map(Picture::Sources)
@@ -393,6 +463,57 @@ mod tests {
         assert_eq!(MonitorPane::frame_size(2, (0, 0)), (2, 2));
         // A tier past the picker's three is the smallest one.
         assert_eq!(MonitorPane::frame_size(9, (400, 400)), (100, 100));
+    }
+
+    /// A software rasteriser draws no finer than Quarter, whatever was
+    /// picked - and a real adapter keeps exactly what was picked
+    /// (audit A2-1).
+    #[test]
+    fn a_software_rasteriser_draws_no_finer_than_quarter() {
+        assert_eq!(
+            MonitorPane::tier_for(true, 0),
+            2,
+            "Full is clamped to Quarter"
+        );
+        assert_eq!(
+            MonitorPane::tier_for(true, 1),
+            2,
+            "Half is clamped to Quarter"
+        );
+        assert_eq!(MonitorPane::tier_for(true, 2), 2);
+        assert_eq!(
+            MonitorPane::tier_for(false, 0),
+            0,
+            "a GPU keeps the picked tier"
+        );
+        assert_eq!(MonitorPane::tier_for(false, 1), 1);
+    }
+
+    /// A software rasteriser draws no larger than a quarter of HD: the
+    /// tier's frame, capped at 960×540 with the shape kept and the sides
+    /// even. A 4K timeline's quarter is exactly the cap; an 8K one's is a
+    /// quarter of it again (audit A2-1).
+    #[test]
+    fn a_software_rasteriser_draws_no_larger_than_a_quarter_of_hd() {
+        assert_eq!(
+            MonitorPane::cap_for_software((960, 540)),
+            (960, 540),
+            "exactly the cap, untouched"
+        );
+        assert_eq!(
+            MonitorPane::cap_for_software((480, 270)),
+            (480, 270),
+            "under the cap, as asked"
+        );
+        // 8K's quarter is 1920×1080: back to the 960×540 floor.
+        assert_eq!(MonitorPane::cap_for_software((1920, 1080)), (960, 540));
+        // A tall frame past the cap keeps its shape: the height is what
+        // stops it, and the width follows - to the even pixel.
+        assert_eq!(MonitorPane::cap_for_software((270, 1080)), (134, 540));
+        // One side past the cap caps the other with it, shape kept.
+        assert_eq!(MonitorPane::cap_for_software((1920, 540)), (960, 270));
+        // Nothing gets smaller than two pixels a side, however it is capped.
+        assert_eq!(MonitorPane::cap_for_software((2, 2)), (2, 2));
     }
 
     #[test]

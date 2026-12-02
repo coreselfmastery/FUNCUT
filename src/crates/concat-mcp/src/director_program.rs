@@ -4346,6 +4346,119 @@ fn entity_stock_query(entity: &Entity) -> Option<String> {
     Some(format!("{subject} {suffix}"))
 }
 
+/// The content a slot's own segment names, for the query that ranks its
+/// B-roll: the entities the NER timed inside the slot's span - the same
+/// reading the coverage floor shops a tile's own query by, in the same
+/// shelf vocabulary ([`entity_stock_query`]) - then the headline of the
+/// chapter the tiling says the slot sits in. The register's vocabulary
+/// says how a shot should FEEL ("dark abandoned corridor"); these words
+/// say what the segment is ABOUT - and a query of register alone ranks
+/// every dark corridor on the shelf equal, whichever video asked for
+/// one, which is how all videos of one mood ended up judged against the
+/// same shelf page (blocker 9's other half). At most two terms, the
+/// entity's own reading before the chapter's: a named company, place,
+/// person or date is a subject a shelf can shop by, and the chapter's
+/// headline is the topic the tiling measured - and a term already among
+/// the terms is not spent twice.
+fn segment_content_terms(
+    voice: &[VoiceRead],
+    chapters: &[TopicBoundary],
+    take: &str,
+    from: f64,
+    to: f64,
+) -> Vec<String> {
+    const MOST: usize = 2;
+    let mut terms: Vec<String> = Vec::new();
+    if let Some(read) = voice.iter().find(|read| read.take == take) {
+        for entity in &read.entities {
+            if terms.len() >= MOST {
+                break;
+            }
+            let Some(at) = entity.at else {
+                continue;
+            };
+            if at < from || at >= to {
+                continue;
+            }
+            if let Some(term) = entity_stock_query(entity)
+                && !terms.contains(&term)
+            {
+                terms.push(term);
+            }
+        }
+    }
+    if terms.len() >= MOST {
+        return terms;
+    }
+    // The chapter's own headline, when the entities left room: the
+    // words the tiling says the chapter the slot sits in is about. The
+    // fallback headline joins its keywords with a dot the shelf cannot
+    // read, so the dot becomes the one space a query is made of.
+    let headline = chapters
+        .iter()
+        .filter(|chapter| chapter.take == take && chapter.at <= from)
+        .max_by(|left, right| left.at.total_cmp(&right.at))
+        .map(|chapter| {
+            card_words(
+                &chapter
+                    .headline
+                    .split('·')
+                    .flat_map(str::split_whitespace)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )
+            .trim()
+            .to_owned()
+        })
+        .filter(|headline| !headline.is_empty());
+    if let Some(headline) = headline
+        && !terms.contains(&headline)
+    {
+        terms.push(headline);
+    }
+    terms
+}
+
+/// The words the rerank ranks the candidates' frames against: the
+/// segment's own subjects first, then the slot's own query, then the
+/// register the emotional read named for the line the slot plays under
+/// - the same vocabulary the search shopped with, judged now against
+/// what the pixels actually show. The register says how a shot should
+/// FEEL ("dark abandoned corridor"); the segment's own subjects - the
+/// entities the NER timed in the span and the chapter headline the
+/// tiling measured - say what the segment is ABOUT, and they come first
+/// ("server room location dark corridor", not "dark corridor" alone),
+/// so the frames are ranked against content and register together
+/// rather than against the mood register alone that made every video
+/// of one mood rank the same shelf page against its clips (blocker 9's
+/// other half). A term the slot's own query already carries is not
+/// spent twice, and neither is a register the joined query already
+/// names.
+fn rerank_query(
+    slot: &BrollSlot,
+    voice: &[VoiceRead],
+    chapters: &[TopicBoundary],
+    line: Option<&EmotionLine>,
+) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for term in segment_content_terms(voice, chapters, &slot.take, slot.from, slot.to) {
+        if !term.trim().is_empty() && !slot.query.contains(&term) {
+            parts.push(term);
+        }
+    }
+    parts.push(slot.query.clone());
+    let mut query = parts.join(" ");
+    if let Some(line) = line {
+        for words in line.queries.iter().take(3) {
+            if !words.trim().is_empty() && !query.contains(words) {
+                query.push(' ');
+                query.push_str(words);
+            }
+        }
+    }
+    query
+}
+
 /// The preset an entity's kind asks for, and the words the card carries.
 ///
 /// The NER is the only reader that knows a line said a number, a date or a
@@ -15036,23 +15149,22 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         }
                         GatherPhase::Rerank => {
                             // The words the frames are ranked against: the
-                            // slot's own query first, then the register the
-                            // emotional read named for the line this gap
-                            // plays under - the same vocabulary the search
-                            // shopped with, judged now against what the
-                            // pixels actually show.
+                            // segment's own subjects first, then the slot's
+                            // own query, then the register the emotional
+                            // read named for the line this gap plays under.
+                            // The register says how a shot should feel
+                            // ("dark abandoned corridor"); the entities the
+                            // NER timed in the span and the chapter
+                            // headline the tiling measured say what the
+                            // segment is about - so the frames are ranked
+                            // against content and register together, not
+                            // the mood register alone that made every
+                            // video of one mood rank the same shelf page
+                            // against its clips (blocker 9's other half).
                             let slot = &slots[shopping];
                             let lines = emotion_lines(log, &gather_source);
                             let line = emotion_at(&lines, &slot.take, slot.from);
-                            let mut query = slot.query.clone();
-                            if let Some(line) = line {
-                                for words in line.queries.iter().take(3) {
-                                    if !words.trim().is_empty() && !query.contains(words) {
-                                        query.push(' ');
-                                        query.push_str(words);
-                                    }
-                                }
-                            }
+                            let query = rerank_query(slot, voice, chapters, line);
                             let paths: Vec<Value> = pending_gate
                                 .iter()
                                 .map(|candidate| json!(candidate.local_path))
@@ -31221,6 +31333,233 @@ mod tests {
             entity_stock_query(&entity("ORG", "Acme", Some(0.4))),
             None,
             "an unsure reading is not a subject"
+        );
+    }
+
+    /// The entities the NER timed inside the slot's span are the
+    /// segment's own subjects: a name timed inside the span becomes a
+    /// term, a name timed outside it does not, a number earns no term
+    /// (its artefact is the stat card, not footage), and a span crowded
+    /// with names spends at most two of them.
+    #[test]
+    fn the_content_terms_name_the_segment_s_own_subjects() {
+        let entity = |kind: &str, text: &str, at: Option<f64>| Entity {
+            take: "/t/a.wav".to_owned(),
+            kind: kind.to_owned(),
+            text: text.to_owned(),
+            card: String::new(),
+            at,
+            approximate: false,
+            confidence: Some(0.9),
+            value: None,
+            unit: None,
+        };
+        let read = |entities: Vec<Entity>| VoiceRead {
+            take: "/t/a.wav".to_owned(),
+            entities,
+            ..Default::default()
+        };
+        let terms = segment_content_terms(
+            &[read(vec![
+                entity("ORG", "Elsewhere", Some(9.0)),
+                entity("MONEY", "$10,450", Some(2.5)),
+                entity("ORG", "Acme", Some(2.0)),
+                entity("ORG", "Globex", Some(3.5)),
+                entity("ORG", "Initech", Some(3.9)),
+            ])],
+            &[],
+            "/t/a.wav",
+            2.0,
+            4.0,
+        );
+        assert_eq!(
+            terms,
+            vec!["Acme company".to_owned(), "Globex company".to_owned()],
+            "the span's own names are the terms, at most two of them"
+        );
+        // The span's bounds are the NER's own clock: a name timed at
+        // the span's opening is inside it, a name timed at its close is
+        // the next segment's, and a name with no clock at all is not a
+        // term any span can spend.
+        let edge = segment_content_terms(
+            &[read(vec![
+                entity("ORG", "Acme", Some(2.0)),
+                entity("ORG", "Globex", Some(4.0)),
+                entity("ORG", "Untimed", None),
+            ])],
+            &[],
+            "/t/a.wav",
+            2.0,
+            4.0,
+        );
+        assert_eq!(
+            edge,
+            vec!["Acme company".to_owned()],
+            "the opening is inside, the close is outside, no clock is no term"
+        );
+    }
+
+    /// The chapter's headline fills the terms when no entity names one:
+    /// the words the tiling says the chapter the slot sits in is about
+    /// become the query's subject, the chapter that opened latest
+    /// before the slot wins over an earlier one, another take's chapter
+    /// never does, and the keyword dot the fallback headline joins with
+    /// becomes the one space a query is made of.
+    #[test]
+    fn the_chapter_s_headline_fills_when_no_entity_names_a_term() {
+        let chapter = |take: &str, at: f64, headline: &str| TopicBoundary {
+            take: take.to_owned(),
+            at,
+            headline: headline.to_owned(),
+            confidence: Some(0.8),
+        };
+        let terms = segment_content_terms(
+            &[VoiceRead {
+                take: "/t/a.wav".to_owned(),
+                ..Default::default()
+            }],
+            &[
+                chapter("/t/a.wav", 0.0, "the opening"),
+                chapter("/t/b.wav", 3.5, "the sister take's turn"),
+                chapter("/t/a.wav", 4.5, "the chapter after the slot"),
+                chapter("/t/a.wav", 3.0, "servers · cooling · uptime"),
+            ],
+            "/t/a.wav",
+            3.5,
+            5.0,
+        );
+        assert_eq!(
+            terms,
+            vec!["servers cooling uptime".to_owned()],
+            "the chapter the slot sits in is the subject, its dot is a space"
+        );
+    }
+
+    /// A term is never spent twice: two entities that name the same
+    /// subject spend it once, and a chapter headline that repeats an
+    /// entity's own term does not spend it again - the query ranks
+    /// against what the segment is about, not against one word said
+    /// twice.
+    #[test]
+    fn a_term_is_never_spent_twice() {
+        let entity = |text: &str, at: f64| Entity {
+            take: "/t/a.wav".to_owned(),
+            kind: "ORG".to_owned(),
+            text: text.to_owned(),
+            card: String::new(),
+            at: Some(at),
+            approximate: false,
+            confidence: Some(0.9),
+            value: None,
+            unit: None,
+        };
+        let read = VoiceRead {
+            take: "/t/a.wav".to_owned(),
+            entities: vec![entity("Acme", 2.0), entity("Acme", 3.0)],
+            ..Default::default()
+        };
+        let once = segment_content_terms(&[read.clone()], &[], "/t/a.wav", 2.0, 4.0);
+        assert_eq!(
+            once,
+            vec!["Acme company".to_owned()],
+            "two readings of one name are one subject"
+        );
+        let twice = segment_content_terms(
+            &[read],
+            &[TopicBoundary {
+                take: "/t/a.wav".to_owned(),
+                at: 1.0,
+                headline: "Acme company".to_owned(),
+                confidence: Some(0.8),
+            }],
+            "/t/a.wav",
+            2.0,
+            4.0,
+        );
+        assert_eq!(
+            twice,
+            vec!["Acme company".to_owned()],
+            "a headline that repeats a term does not spend it again"
+        );
+    }
+
+    /// The query the rerank ranks frames against names the segment's
+    /// own subject before the register's mood: the entity the NER timed
+    /// in the span comes first, the slot's own query follows, and the
+    /// register's vocabulary rides last - "server room location dark
+    /// corridor night city", not "dark corridor" alone - so two videos
+    /// of one mood rank their clips against what each is about. A term
+    /// the slot's query already carries is not spent twice, and a
+    /// segment that names nothing leaves the register its slot.
+    #[test]
+    fn the_rerank_s_query_names_the_segment_before_the_register() {
+        let slot = BrollSlot {
+            take: "/t/a.wav".to_owned(),
+            from: 2.0,
+            to: 4.0,
+            query: "dark corridor".to_owned(),
+        };
+        let read = VoiceRead {
+            take: "/t/a.wav".to_owned(),
+            entities: vec![Entity {
+                take: "/t/a.wav".to_owned(),
+                kind: "FAC".to_owned(),
+                text: "server room".to_owned(),
+                card: String::new(),
+                at: Some(2.5),
+                approximate: false,
+                confidence: Some(0.9),
+                value: None,
+                unit: None,
+            }],
+            ..Default::default()
+        };
+        let register = EmotionLine {
+            take: "/t/a.wav".to_owned(),
+            start: 2.0,
+            end: 4.0,
+            emotion: "sad".to_owned(),
+            intensity: 0.6,
+            act: "reveal".to_owned(),
+            temperature: "cold".to_owned(),
+            duck_db: -14.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: vec!["night city".to_owned()],
+            easing: default_ease(),
+            text: "the old server room hums at night".to_owned(),
+            pace: "conversational".to_owned(),
+            confidence: Some(0.9),
+        };
+        assert_eq!(
+            rerank_query(&slot, &[read.clone()], &[], Some(&register)),
+            "server room location dark corridor night city".to_owned(),
+            "content before register, register never alone"
+        );
+        // A segment that names nothing leaves the register its slot:
+        // the mood vocabulary still rides with the slot's own query.
+        assert_eq!(
+            rerank_query(&slot, &[], &[], Some(&register)),
+            "dark corridor night city".to_owned(),
+            "a nameless segment keeps the register, not silence"
+        );
+        // A line the emotional read never named answers with the
+        // slot's own words alone beside the content.
+        assert_eq!(
+            rerank_query(&slot, &[read.clone()], &[], None),
+            "server room location dark corridor".to_owned(),
+            "no register read is no empty query"
+        );
+        // A term the slot's own query already carries is not asked
+        // for twice.
+        let carried = BrollSlot {
+            query: "server room location night city".to_owned(),
+            ..slot
+        };
+        assert_eq!(
+            rerank_query(&carried, &[read], &[], Some(&register)),
+            "server room location night city".to_owned(),
+            "a carried term is not spent twice"
         );
     }
 

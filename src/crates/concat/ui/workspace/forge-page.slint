@@ -694,6 +694,9 @@ export component ForgePage inherits VerticalLayout {
                     single-line: true;
                     color: Theme.fg;
                     font-size: Theme.fs-sm;
+                    // The key reads as dots, as the server token's field
+                    // does: a screen other people look at carries no keys.
+                    input-type: InputType.password;
                     text: row.id == "groq" ? Forge.groq-key
                         : row.id == "gemini" ? Forge.gemini-key
                         : row.id == "zai" ? Forge.zai-key
@@ -704,6 +707,7 @@ export component ForgePage inherits VerticalLayout {
                         : row.id == "nim" ? Forge.nim-key
                         : Forge.hf-key;
                     edited => { Forge.key-edited(row.id, self.text); }
+                    accepted => { Forge.key-edited(row.id, self.text); }
                 }
             }
         }

@@ -66,6 +66,68 @@ fn ensure_geneva_expressible(comp: &Comp) -> Result<(), MotionError> {
     })
 }
 
+/// The node kinds a Geneva timeline cannot draw *at all* - the ones
+/// [`source_of`] drops with a warning. A node of one of these kinds
+/// renders as nothing: not degraded, absent, so a card built on one is
+/// an empty frame the render still calls success (A6-01).
+///
+/// The other inexpressibles (a shadow, a gradient, an animated colour)
+/// still draw the node and only lose the flourish, and a comp bake
+/// already refuses them through [`ensure_geneva_expressible`]; this
+/// list is what a *reel* or a staged sequence refuses on, because those
+/// render through the sidecar alone and have no native engine to trade
+/// for the loss.
+fn undrawable_kind(kind: &NodeKind) -> Option<&'static str> {
+    match kind {
+        NodeKind::Camera { .. } => Some("a 3D camera"),
+        NodeKind::Rig { .. } => Some("a bone rig"),
+        NodeKind::Audio { .. } => Some("an audio reaction"),
+        NodeKind::Path { .. } => Some("a vector path"),
+        NodeKind::Adjustment => Some("an adjustment layer"),
+        NodeKind::Lottie { .. } => Some("a Lottie animation"),
+        NodeKind::Scene3D { .. } => Some("a 3D scene"),
+        _ => None,
+    }
+}
+
+/// Refuse a comp that carries a node a Geneva timeline would drop whole,
+/// naming the nodes. This is [`ensure_geneva_expressible`] extended to
+/// the renderers that stage comps through [`Geneva::timeline`] rather
+/// than `bake` - a reel's scenes, a sequence's plan: those warn-and-drop
+/// in [`source_of`] today, which renders the card empty while the
+/// render reports success. A refusal before the render is the honest
+/// answer: the author learns which node cannot fly before a frame is
+/// spent on it (A6-01).
+pub fn ensure_nodes_drawable(comp: &Comp) -> Result<(), MotionError> {
+    let mut dropped = Vec::new();
+    collect_undrawable(comp, "", &mut dropped);
+    if dropped.is_empty() {
+        return Ok(());
+    }
+    Err(MotionError::Unsupported {
+        node: comp.id.clone(),
+        what: format!(
+            "content Geneva cannot draw at all (it renders as an empty frame): {}",
+            dropped.join(", ")
+        ),
+        engine: EngineKind::Geneva,
+    })
+}
+
+/// The walk behind [`ensure_nodes_drawable`]: every node the timeline
+/// drops, id and kind named, sub-comps scoped the way the flattened
+/// document names them.
+fn collect_undrawable(comp: &Comp, scope: &str, dropped: &mut Vec<String>) {
+    for node in &comp.nodes {
+        if let Some(what) = undrawable_kind(&node.kind) {
+            dropped.push(format!("{scope}{} ({what})", node.id));
+        }
+    }
+    for (name, sub) in &comp.comps {
+        collect_undrawable(sub, &format!("{scope}{name}::"), dropped);
+    }
+}
+
 /// Why a version cannot be trusted, when its major is not the one this crate
 /// was written for. Optional fields may arrive within a major; a different
 /// major is a different format, and is never silently baked with.

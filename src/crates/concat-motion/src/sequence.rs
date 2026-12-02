@@ -1630,6 +1630,22 @@ fn plan_with_chain(
                 diagnostics: problems,
             });
         }
+        // A6-01: refuse before the render, not after it. A sequence
+        // renders through the Geneva sidecar alone - the native engine
+        // has no sequence door - so a node the timeline cannot draw at
+        // all (a 3D scene, a camera, a rig, a Lottie, a path) was
+        // warn-and-dropped by the mapper and the reel rendered its card
+        // empty while the render reported success. The plan is the last
+        // door before the render; it refuses here, naming the nodes,
+        // the same refusal a bake gives a comp it cannot draw.
+        crate::geneva::ensure_nodes_drawable(&comp).map_err(|error| match error {
+            MotionError::Unsupported { node, what, engine } => MotionError::Unsupported {
+                node: format!("scene {index} ({node})"),
+                what,
+                engine,
+            },
+            other => other,
+        })?;
         // The placement: an authored `at` is the author's; otherwise the
         // scene follows the one before it, less the window its entering cut
         // shares with that scene - the temporal overlap without which a
@@ -4332,6 +4348,39 @@ mod tests {
         sequence.push(scene);
         let error = plan(&geneva(), &sequence).expect_err("a cycle is refused");
         assert!(error.to_string().contains("places itself"), "{error}");
+    }
+
+    /// A6-01: a scene whose comp carries a node Geneva cannot draw at all
+    /// - a 3D scene, a camera, a rig, a Lottie, a path - is refused by
+    /// the plan, not warn-and-dropped into an empty card by the timeline
+    /// mapper while the render reports success.
+    #[test]
+    fn a_scene_geneva_cannot_draw_is_refused_before_the_render() {
+        let mut comp = presets::build("funcut.sting.wordmark").expect("a preset");
+        comp.nodes.push(crate::comp::Node {
+            id: "card".into(),
+            parent: None,
+            start: 0.0,
+            duration: 0.0,
+            transform: crate::comp::Transform::default(),
+            opacity: 1.0,
+            blend: Blend::Normal,
+            mask: None,
+            matte: None,
+            effects: Vec::new(),
+            motion_blur: None,
+            tracks: BTreeMap::new(),
+            kind: crate::comp::NodeKind::Scene3D {
+                scene: crate::scene3d::Scene::showcase(1920, 1080),
+            },
+        });
+        let error = plan(&geneva(), &reel(vec![Scene::new(comp)]))
+            .expect_err("a 3D card is refused, not dropped");
+        let said = error.to_string();
+        assert!(said.contains("cannot draw"), "{said}");
+        assert!(said.contains("a 3D scene"), "{said}");
+        assert!(said.contains("scene 0"), "{said}");
+        assert!(said.contains("card"), "{said}");
     }
 
     /// The farm: `--parts N` rides on the engine call as the parallel

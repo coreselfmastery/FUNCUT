@@ -16361,9 +16361,16 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // is: a subject in the lower third lifts the
                             // band, one in the upper third lowers it, and a
                             // moment no measured clip covers keeps the band
-                            // the aspect gave it.
+                            // the aspect gave it. The lower arm's portrait
+                            // floor is the platform reserve: a 9:16 reel
+                            // carries UI along its bottom edge, so the band
+                            // never sits inside the bottom 18% however low
+                            // the subject reads (A8-16) - the old 0.10 arm
+                            // put the block's centre at 60% of the frame
+                            // with the block's own half below it, inside the
+                            // reserve every platform draws there.
                             match visual_focus_at(log, at).as_deref() {
-                                Some("lower") => offset_y = if portrait { 0.10 } else { 0.16 },
+                                Some("lower") => offset_y = if portrait { 0.18 } else { 0.16 },
                                 Some("upper") => offset_y = if portrait { 0.34 } else { 0.48 },
                                 _ => {}
                             }
@@ -28731,6 +28738,102 @@ mod tests {
         assert_eq!(groups[1].words[0].at, 0);
         assert_eq!(groups[1].words[1].text, "four");
         assert_eq!(groups[1].words[1].at, 6);
+    }
+
+    /// The portrait caption band never sits inside the platform reserve:
+    /// a subject in the lower third lowers the band only to the safe-area
+    /// floor (0.18 of the frame), never into the bottom 18% a 9:16
+    /// platform's own UI covers (A8-16) - while the wide frame keeps the
+    /// lower arm it always had, and a centred subject keeps the band the
+    /// aspect gave it.
+    #[test]
+    fn the_portrait_caption_band_never_sits_inside_the_platform_reserve() {
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        // A caption over a measured clip whose subject reads low: the
+        // saliency the band placement follows, for both frames.
+        let band_for = |portrait: bool, focus: &str| {
+            let mut program = auto_edit_program(&source);
+            let ProgramStep::Derived(captions) = program
+                .steps
+                .iter_mut()
+                .find(|step| step.stage().label() == "captions")
+                .expect("the program has a captions stage")
+            else {
+                panic!("the captions stage is derived");
+            };
+            let (width, height) = if portrait {
+                (1080.0, 1920.0)
+            } else {
+                (1920.0, 1080.0)
+            };
+            let view = json!({
+                "project": { "name": "Reel", "width": width, "height": height },
+                "timeline": { "id": "t1", "clips": [{
+                    "id": "c1", "kind": "video", "media": "m1", "start": 0.0,
+                    "duration": 4.0, "sourceStart": 0.0, "speed": 1.0
+                }]},
+                "media": [{ "id": "m1", "path": "/edits/Reel/stock/the-shot.mp4" }],
+            });
+            let transcript = json!({
+                "segments": [{
+                    "start": 0.5, "end": 1.5, "text": "hello there",
+                    "words": [
+                        { "text": "hello", "start": 0.5, "end": 0.9 },
+                        { "text": "there", "start": 0.95, "end": 1.5 },
+                    ],
+                }],
+            });
+            let mut log = vec![
+                view,
+                json!({
+                    "path": take,
+                    "output": transcript.to_string(),
+                }),
+                // The picture's own read of the clip under the caption:
+                // the subject's focus is what moves the band.
+                json!({
+                    "clips": [{
+                        "path": "/edits/Reel/stock/the-shot.mp4",
+                        "saliency": { "focus": focus },
+                    }],
+                }),
+            ];
+            let call = captions_edit_after_readings(captions, &mut log);
+            call.arguments["command"]["commands"][0]["offsetY"]
+                .as_f64()
+                .expect("a band")
+        };
+        assert_eq!(
+            band_for(true, "lower"),
+            0.18,
+            "the portrait lower arm stops at the platform reserve's floor"
+        );
+        assert_eq!(
+            band_for(false, "lower"),
+            0.16,
+            "the wide frame keeps the lower arm it always had"
+        );
+        assert_eq!(
+            band_for(true, "center"),
+            0.22,
+            "a centred subject keeps the band the portrait aspect gave it"
+        );
     }
 
     /// The accent pass styles the words the delivery actually stressed -

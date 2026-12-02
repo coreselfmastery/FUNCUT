@@ -7515,6 +7515,64 @@ fn first_words(text: &str, count: usize) -> String {
     format!("{}…", words[..count].join(" "))
 }
 
+/// Section changes are cuts: each interior section start snapped to the
+/// nearest segment boundary inside half a second, the previous section's
+/// end moving with it so the skeleton stays contiguous. A start with no
+/// boundary near it keeps its own place - the story keeps its shape when
+/// the cut is nowhere near it - and the guard keeps the sections ordered,
+/// so a boundary that would collapse one section onto its neighbour is
+/// left where the ratios drew it.
+fn snap_sections_to_cuts(sections: Value, boundaries: &[f64]) -> Value {
+    let Some(mut list) = sections.as_array().cloned() else {
+        return sections;
+    };
+    for index in 1..list.len() {
+        let Some(start) = list[index].get("start").and_then(Value::as_f64) else {
+            continue;
+        };
+        // The neighbours' own starts are the snap's rails: a boundary
+        // outside them would invert the order the skeleton promised.
+        let floor = list[index - 1]
+            .get("start")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+            + 0.05;
+        let ceiling = list
+            .get(index + 1)
+            .and_then(|section| section.get("start"))
+            .and_then(Value::as_f64)
+            .filter(|next| *next > start)
+            .map(|next| next - 0.05);
+        let snapped = boundaries
+            .iter()
+            .copied()
+            .filter(|boundary| (*boundary - start).abs() <= 0.5)
+            .filter(|boundary| *boundary >= floor)
+            .filter(|boundary| ceiling.is_none_or(|ceiling| *boundary <= ceiling))
+            .min_by(|left, right| {
+                (left - start)
+                    .abs()
+                    .total_cmp(&(right - start).abs())
+            });
+        if let Some(boundary) = snapped
+            && (boundary - start).abs() > f64::EPSILON
+        {
+            let moved = round3(boundary);
+            if let Some(section) = list.get_mut(index)
+                && let Some(at) = section.get_mut("start")
+            {
+                *at = json!(moved);
+            }
+            if let Some(previous) = list.get_mut(index - 1)
+                && let Some(at) = previous.get_mut("end")
+            {
+                *at = json!(moved);
+            }
+        }
+    }
+    Value::Array(list)
+}
+
 /// A brief field as text; the empty string when the run left it absent.
 fn brief_text(brief: &serde_json::Map<String, Value>, key: &str) -> String {
     brief
@@ -8870,6 +8928,19 @@ fn auto_plan(
         .fold(0.0_f64, f64::max)
         .clamp(runtime * 0.75, runtime);
     let sections = story_sections(runtime, mode, turn_at, payoff_at);
+    // A section change is a cut: the skeleton the ratios drew lands its
+    // boundaries wherever the arithmetic put them, and the cut the viewer
+    // can see is the one the segments measured. Each interior start moves
+    // to the nearest cut inside half a second - the same medicine the
+    // beat snap gave the picture lane's own boundaries - so the hook
+    // ends where a clip ends and the payoff opens on an entrance, not
+    // a third of the way into one.
+    let cut_times: Vec<f64> = segments
+        .iter()
+        .skip(1)
+        .filter_map(|segment| segment.get("start").and_then(Value::as_f64))
+        .collect();
+    let sections = snap_sections_to_cuts(sections, &cut_times);
     // The brief, only where the narration answers it: the opening line is
     // the claim, the closing line its payoff, the ordered emotions the
     // arc. The GOAL is the button's own - a one-click edit is a retention
@@ -9145,7 +9216,7 @@ fn auto_plan(
             "decision": "pacing",
             "signals": signals,
             "note": format!(
-                "the retention pass found {}; the plan's pattern breaks moved to those stretches",
+                "the retention pass found {}; the plan's pattern breaks moved to those stretches - consulted clip-skills references/05 节奏与结构",
                 retention_findings["summary"].as_str().unwrap_or("no retention risk")
             ),
         }));
@@ -9165,7 +9236,7 @@ fn auto_plan(
             "decision": "motion",
             "signals": signals,
             "note": format!(
-                "the {} direction rotates {} shot scales, {} entrances and {} B-roll categories; no two neighbours repeat",
+                "the {} direction rotates {} shot scales, {} entrances and {} B-roll categories; no two neighbours repeat - consulted maestro motion-principles and clip-skills references/07 关键帧与运动控制",
                 direction.label(),
                 variety["shotScales"].as_array().map(Vec::len).unwrap_or(0),
                 variety["entrances"].as_array().map(Vec::len).unwrap_or(0),
@@ -9262,13 +9333,13 @@ fn auto_plan(
             "decision": "caption",
             "signals": signals,
             "note": if measured_font {
-                "captions sit on the measured words, in the family the script's own read names"
+                "captions sit on the measured words, in the family the script's own read names - consulted clip-skills references/13 字幕与文字设计"
             } else if measured_sentence {
-                "captions sit on the measured words; a question line holds past its answer"
+                "captions sit on the measured words; a question line holds past its answer - consulted clip-skills references/13 字幕与文字设计"
             } else if measured_emphasis {
-                "captions sit on the measured words; a stressed word takes the accent"
+                "captions sit on the measured words; a stressed word takes the accent - consulted clip-skills references/13 字幕与文字设计"
             } else {
-                "captions sit on the measured words"
+                "captions sit on the measured words - consulted clip-skills references/13 字幕与文字设计"
             },
         }));
     }
@@ -12388,12 +12459,17 @@ fn spoken_repair_chain(take: &TakePaths, log: &[Value]) -> Vec<ToolCall> {
     // what the take is - a synthesized voice, its engine's licence, the
     // uses the run's own brief allows - and any later edit to the file
     // breaks it, by design. The verify command the reply carries is the
-    // receipt's own door back onto the proof.
+    // receipt's own door back onto the proof. The seal is written with
+    // `overwrite: true` because the voice it seals is the one this run
+    // shipped: the repair lane rewrites the take in place, and a re-run
+    // over the same project would meet yesterday's seal and refuse to
+    // write the one today's audio actually earned.
     lane.push(call(
         "sense_captions",
         json!({
             "action": "seal_voice",
             "audio": take.take,
+            "overwrite": true,
             "policy": {
                 "allowedUses": [
                     "editing in this project",
@@ -25966,6 +26042,80 @@ mod tests {
         for role in ["hook", "curiosity", "progression", "payoff", "ending"] {
             assert!(short.contains(&role), "a reel carries a {role} section");
         }
+    }
+
+    /// A section change is a cut: an interior start with a boundary near it
+    /// moves onto the boundary (and drags the previous section's end with
+    /// it, so the skeleton stays contiguous), a start with no boundary
+    /// near it keeps its own place, and a boundary that would invert the
+    /// order is refused.
+    #[test]
+    fn section_changes_snap_to_the_cuts_the_segments_measured() {
+        let sections = story_sections(30.0, "reel", 16.5, 27.0);
+        let drawn: Vec<(f64, f64)> = sections
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|section| {
+                (
+                    section["start"].as_f64().unwrap(),
+                    section["end"].as_f64().unwrap(),
+                )
+            })
+            .collect();
+        // The curiosity start (3.0) has a boundary 0.2 s away: it moves
+        // onto the cut, and the hook's end moves with it.
+        let snapped = snap_sections_to_cuts(sections, &[2.8, 14.9]);
+        let list = snapped.as_array().unwrap();
+        assert_eq!(list[1]["start"], json!(2.8));
+        assert_eq!(list[0]["end"], json!(2.8));
+        assert_eq!(list[0]["start"], json!(0.0), "the hook opens the plan");
+        assert_eq!(
+            list.last().unwrap()["end"].as_f64().unwrap(),
+            30.0,
+            "the ending closes the plan"
+        );
+        for pair in list.windows(2) {
+            let left = pair[0]["end"].as_f64().unwrap();
+            let right = pair[1]["start"].as_f64().unwrap();
+            assert!(
+                (left - right).abs() < 0.06,
+                "the snap keeps the skeleton contiguous"
+            );
+            assert!(right > pair[0]["start"].as_f64().unwrap() + 0.04, "ordered");
+        }
+        // A boundary nowhere near the start changes nothing: the cut the
+        // viewer can see is the one the segments measured, and a cut two
+        // seconds away from a section change is not that.
+        let unmoved = snap_sections_to_cuts(
+            story_sections(30.0, "reel", 16.5, 27.0),
+            &[12.0, 22.0],
+        );
+        let after: Vec<(f64, f64)> = unmoved
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|section| {
+                (
+                    section["start"].as_f64().unwrap(),
+                    section["end"].as_f64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(drawn, after, "no boundary near the starts: no moves");
+        // A boundary that would invert the order is refused even inside
+        // the window: the progression's start never moves behind the
+        // curiosity's own start.
+        let guarded = snap_sections_to_cuts(
+            story_sections(30.0, "reel", 16.5, 27.0),
+            &[0.0, 2.6, 3.4],
+        );
+        let guarded_list = guarded.as_array().unwrap();
+        assert!(
+            guarded_list[1]["start"].as_f64().unwrap()
+                > guarded_list[0]["start"].as_f64().unwrap() + 0.04,
+            "the snap never collapses one section onto its neighbour"
+        );
     }
 
     /// The retention pass names the three failure modes the button is

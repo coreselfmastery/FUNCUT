@@ -20536,7 +20536,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // The mix the measure just read: a file that
                         // missed the platform target gets one measured
                         // normalize pass - the door's own rule, one
-                        // gain, never a stack - landing the
+                        // gain, never a stack, plus the door's own
+                        // corrective micro-pass when the encode pushes
+                        // the true peak back over the ceiling (the .18
+                        // acceptance landed exactly there: -13.5 LUFS,
+                        // band missed on the peak half) - landing the
                         // platform-ready master beside the export, its
                         // video stream copied untouched. The master then
                         // becomes the file every proof below reads: the
@@ -20583,7 +20587,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // A pass that wrote nothing leaves the export as
                         // its own master and the stage walks on - the
                         // level the mix measured is the one the record
-                        // keeps, honestly.
+                        // keeps, honestly. The measure below is the
+                        // last one the receipt's loudness gate reads:
+                        // the door has already corrected what one
+                        // corrective micro-pass can, and whatever the
+                        // measure still says is the verdict that stands
+                        // - the spine stacks no second pass of its own.
                         if let Some(file) = log
                             .last()
                             .and_then(|reply| reply.get("file"))

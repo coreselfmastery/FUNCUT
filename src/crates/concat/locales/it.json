@@ -576,6 +576,7 @@
   "meters.peak": "Picco: il livello più alto raggiunto nell’ultimo istante, in dB sotto il fondo scala.",
   "modal.copied": "Copiato",
   "monitor.previewFailed": "Anteprima fallita: {0}",
+  "monitor.softwarePreview": "L'anteprima viene disegnata via software invece che sulla GPU, quindi la qualità dell'anteprima è stata abbassata per mantenerla fluida.",
   "motion.add": "Aggiungi",
   "motion.empty": "Ancora nessuna composizione motion in questo progetto. Il regista della pagina Forge e gli strumenti motion le scrivono mentre lavorano.",
   "motion.motion": "Motion",

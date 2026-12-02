@@ -22,9 +22,20 @@ use crate::host::{on_ui, spawn};
 use crate::i18n::{self, t, tf};
 use crate::panes::Msg;
 use crate::platform;
-use crate::studio::{AUDIO_BPS, EXPORT_CRF, EXPORT_SHORT_SIDES, RATES, Studio, home_folder};
+use crate::studio::{AUDIO_BPS, EXPORT_SHORT_SIDES, RATES, Studio, home_folder};
 use crate::ui::{ExportData, ExportPhase};
 use slint::{ModelRc, SharedString, VecModel};
+
+/// The quality the sheet's own default export starts at: CRF 18, the
+/// professional rung - CRF 20 is the consumer file the API falls back on
+/// when nobody says, and a master a person exports by hand deserves the
+/// better one (audit 5, A5-5/A5-6).
+const EXPORT_CRF: u8 = 18;
+/// The x264 preset the sheet's own default export renders at: slow,
+/// which buys 5-10% a bit over medium and every psy tuning x264 carries;
+/// veryfast spent 10-15% of the file on nothing, and stays where it
+/// belongs - the proxy writer's preset (audit 5, A5-5).
+const EXPORT_PRESET: &str = "slow";
 
 /// Everything that can happen to the export sheet.
 #[derive(Clone, Debug)]
@@ -461,14 +472,15 @@ impl ExportPane {
         Self::frame_for(timeline, short)
     }
 
-    /// The bitrate the file is written at, in kbps: the typed one, or the
-    /// one YouTube asks uploads at for the frame - 5 Mbps at 720p, 8 at
-    /// 1080p, 16 at 1440p and 40 at 4K, half again above 30 fps - which
-    /// every other platform takes too, less for HEVC and AV1, which spend
-    /// fewer bits on the same picture, and a quarter more at ten bits.
-    /// Rounded to half a megabit, as a person would say it. The
-    /// recommended one follows the frame, the rate and the codec until a
-    /// bitrate is typed.
+    /// The bitrate the file is written at when one is asked for, in kbps:
+    /// the typed one, or the one YouTube asks uploads at for the frame -
+    /// 5 Mbps at 720p, 8 at 1080p, 16 at 1440p and 40 at 4K, half again
+    /// above 30 fps - which every other platform takes too, less for HEVC
+    /// and AV1, which spend fewer bits on the same picture, and a quarter
+    /// more at ten bits. Rounded to half a megabit, as a person would say
+    /// it. The recommended one follows the frame, the rate and the codec
+    /// until a bitrate is typed; the sheet's own default export asks for
+    /// none, its CRF carrying the quality instead.
     pub fn target_kbps(&self, timeline: &Timeline) -> u32 {
         if self.custom {
             return self.bitrate;
@@ -489,8 +501,11 @@ impl ExportPane {
         ((kbps / 500.0).round() * 500.0).max(500.0) as u32
     }
 
-    /// The file's size, in bytes: the bitrate is an average the encoder
-    /// keeps to, so this is what is written, give or take.
+    /// The file's size, in bytes, at the bitrate the field shows: what the
+    /// file will weigh were the person to type that average - the
+    /// size-first choice, one keystroke away. The sheet's own default
+    /// export, quality first at its CRF, weighs what the render weighs;
+    /// this is the estimate, not a promise.
     pub fn size_bytes(&self, timeline: &Timeline) -> f32 {
         let video = self.target_kbps(timeline) as f32 * 1000.0;
         (video + AUDIO_BPS) * timeline.duration().max(1.0) as f32 / 8.0
@@ -529,6 +544,19 @@ impl ExportPane {
     /// switch asks and the codec can be written that deep here.
     pub fn deep(&self, timeline: &Timeline) -> bool {
         self.hdr(timeline) || (self.ten_bit && self.codec(timeline).ten_bit_available())
+    }
+
+    /// The rate mode this export starts at: quality first, the CRF
+    /// carrying the file - unless a bitrate was typed, when the typed
+    /// bitrate is the average the encoder keeps to. An average was the
+    /// sheet's own default before, a consumer choice in a professional
+    /// tool; a typed bitrate keeps it one keystroke away (audit 5, A5-5).
+    fn rate_mode(&self) -> concat_media::RateMode {
+        if self.custom {
+            concat_media::RateMode::Average
+        } else {
+            concat_media::RateMode::Vbr
+        }
     }
 
     /// The copy into the Downloads folder, on a worker - an export can
@@ -613,13 +641,16 @@ impl ExportPane {
         let timeline_name = timeline.name.clone();
         let spec = ExportSpec {
             output: output.clone(),
-            // Unused at an average bitrate; the quality the encoder falls
-            // back on were it ever not given one.
+            // The professional dial: quality first, at the CRF and the
+            // preset a master deserves rather than the consumer average
+            // and veryfast the sheet used to ship (audit 5, A5-5/A5-6).
+            // The CRF carries the file unless a bitrate was typed; see
+            // [`ExportPane::rate_mode`].
             crf: EXPORT_CRF,
-            preset: "veryfast".into(),
+            preset: EXPORT_PRESET.into(),
             codec: self.codec(timeline),
             ten_bit: self.deep(timeline),
-            rate_mode: concat_media::RateMode::Average,
+            rate_mode: self.rate_mode(),
             bitrate_kbps: self.target_kbps(timeline),
             // Video range, what every player and every platform expects.
             color_range: ColorRange::Limited,
@@ -1074,6 +1105,28 @@ mod tests {
         ] {
             assert_eq!(file_name(bad), None, "{bad:?}");
         }
+    }
+
+    /// The sheet's own default is the professional dial: quality first at
+    /// CRF 18 preset slow, the CRF carrying the file - and a typed
+    /// bitrate is the average the encoder keeps to, the person's way back
+    /// to a size-first file (audit 5, A5-5/A5-6).
+    #[test]
+    fn the_default_export_is_quality_first_at_the_professional_dial() {
+        assert_eq!(EXPORT_CRF, 18);
+        assert_eq!(EXPORT_PRESET, "slow");
+        let mut pane = ExportPane::default();
+        assert_eq!(
+            pane.rate_mode(),
+            concat_media::RateMode::Vbr,
+            "the untouched sheet renders at its CRF, not an average"
+        );
+        pane.custom = true;
+        assert_eq!(
+            pane.rate_mode(),
+            concat_media::RateMode::Average,
+            "a typed bitrate is the average the field promised"
+        );
     }
 
     /// The timeline's rate leads the list and is not offered twice; the

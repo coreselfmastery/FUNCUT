@@ -10324,6 +10324,63 @@ impl Studio {
         editor.set_scroll_left(self.lanes.scroll_left);
     }
 
+    /// The tray's and the brushes' readouts, and nothing else: what a
+    /// callback that turned one preference or view flag over changes.
+    /// Each of those paid the lanes' full publish - every clip row, every
+    /// wave key, the keyframe panel - for the sake of one scalar, and a
+    /// stream of them, like the lanes' vertical scroll, paid it per
+    /// pointer event (A2-5); these are the scalars they were paying
+    /// for.
+    pub fn publish_tray(&self, app: &App, _models: &Models) {
+        let editor = app.global::<Editor>();
+        editor.set_tool(self.lanes.tool);
+        editor.set_snap(self.lanes.snap);
+        editor.set_magnetic(self.prefs.magnetic());
+        editor.set_linkage(self.timeline().linkage);
+        editor.set_trim_follow(self.prefs.trim_follow);
+        editor.set_meters_shown(self.prefs.meters_shown());
+        editor.set_preview_axis(self.prefs.preview_axis);
+        editor.set_preview_axis_audio(self.prefs.preview_axis_audio);
+        editor.set_pan_mode(self.lanes.pan_mode);
+        editor.set_track_scroll(self.lanes.track_scroll);
+        editor.set_brush_tool(self.brush as i32);
+        editor.set_brush_size(self.brush_size as f32);
+    }
+
+    /// The font picker's families and the matches its search box holds:
+    /// what a letter typed into that box changes. The families and the
+    /// query are hashed into a stamp, so a publish that changes neither
+    /// leaves the picker's lists alone - and, with the search routed
+    /// here (A2-5), a keystroke no longer rebuilds the lanes and the
+    /// chrome to change one list.
+    pub fn publish_fonts(&self, _app: &App, models: &Models) {
+        let fonts = Some(self.fonts_fingerprint());
+        let searched = Some({
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            (fonts, &self.font_query).hash(&mut hasher);
+            hasher.finish()
+        });
+        if self.fonts_published.get() != fonts || self.font_search_published.get() != searched {
+            self.fonts_published.set(fonts);
+            self.font_search_published.set(searched);
+            let families = self.font_families();
+            let query = self.font_query.trim().to_lowercase();
+            sync(
+                &models.font_matches,
+                families
+                    .iter()
+                    .filter(|family| query.is_empty() || family.to_lowercase().contains(&query))
+                    .map(SharedString::from)
+                    .collect(),
+            );
+            sync(
+                &models.font_families,
+                families.into_iter().map(SharedString::from).collect(),
+            );
+        }
+    }
+
     /// The timeline and the readouts that follow it: what runs on every
     /// event of a scrub, a drag, a trim or a knob.
     pub fn publish_lanes(&self, app: &App, models: &Models) {
@@ -10529,31 +10586,7 @@ impl Studio {
         let rows = self.key_rows();
         keys.set_available(!rows.is_empty());
         sync(&models.key_rows, rows);
-        let fonts = Some(self.fonts_fingerprint());
-        let searched = Some({
-            use std::hash::{Hash, Hasher};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            (fonts, &self.font_query).hash(&mut hasher);
-            hasher.finish()
-        });
-        if self.fonts_published.get() != fonts || self.font_search_published.get() != searched {
-            self.fonts_published.set(fonts);
-            self.font_search_published.set(searched);
-            let families = self.font_families();
-            let query = self.font_query.trim().to_lowercase();
-            sync(
-                &models.font_matches,
-                families
-                    .iter()
-                    .filter(|family| query.is_empty() || family.to_lowercase().contains(&query))
-                    .map(SharedString::from)
-                    .collect(),
-            );
-            sync(
-                &models.font_families,
-                families.into_iter().map(SharedString::from).collect(),
-            );
-        }
+        self.publish_fonts(app, models);
         editor.set_inspector_jump_token(self.inspector_jump.0);
         editor.set_library_audition(self.audition_of().unwrap_or("").into());
         editor.set_inspector_jump_tab(self.inspector_jump.1.into());

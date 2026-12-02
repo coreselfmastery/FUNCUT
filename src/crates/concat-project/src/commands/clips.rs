@@ -1471,6 +1471,18 @@ pub fn why_not_merge(timeline: &Timeline, clip_ids: &[String]) -> Option<String>
     {
         return Some("Merged clips must play the same audio track.".to_owned());
     }
+    // The merge keeps only the first piece's id, so a piece whose sound is
+    // detached would orphan it: the sound's link would name a clip that is
+    // gone, and neither side of the reattach would find the other.
+    // consolidation_clips refuses exactly this; the merge agrees.
+    let selected: HashSet<&str> = clip_ids.iter().map(String::as_str).collect();
+    if timeline.clips.iter().any(|clip| {
+        clip.detached_from
+            .as_deref()
+            .is_some_and(|source| selected.contains(source))
+    }) {
+        return Some("Reattach detached audio before merging its video clips.".to_owned());
+    }
 
     let mut ordered = clips.clone();
     ordered.sort_by(|left, right| left.start.total_cmp(&right.start));

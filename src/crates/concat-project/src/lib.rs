@@ -3746,6 +3746,44 @@ mod tests {
         );
     }
 
+    /// A merge whose pieces carry detached sound is refused, the same way
+    /// consolidation refuses it: the merge keeps only the first piece's
+    /// id, so a later piece's sound would be left pointing at a clip that
+    /// is gone, with no side left to reattach from (audit Deep Dive 4,
+    /// Bug 4 / A4-4).
+    #[test]
+    fn pieces_with_detached_audio_refuse_to_merge() {
+        let (mut editor, _, clip_id) = fixture();
+        editor
+            .apply(Command::SplitClips {
+                clip_ids: vec![clip_id.clone()],
+                time: 4.0,
+            })
+            .expect("splits");
+        let tail = editor.project().active().clips[1].id.clone();
+        editor
+            .apply(Command::DetachAudio {
+                clip_id: tail.clone(),
+            })
+            .expect("detaches the tail's sound");
+        let refused = editor.apply(Command::MergeClips {
+            clip_ids: vec![clip_id, tail],
+        });
+        assert!(
+            refused
+                .unwrap_err()
+                .to_string()
+                .contains("Reattach detached audio before merging"),
+            "the two merge validators agree"
+        );
+        let timeline = editor.project().active();
+        assert_eq!(
+            timeline.clips.len(),
+            3,
+            "the pieces and the sound are all still there"
+        );
+    }
+
     #[test]
     fn a_head_trim_moves_the_in_point_with_speed() {
         let (mut editor, _, clip_id) = fixture();

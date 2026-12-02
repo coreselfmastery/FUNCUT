@@ -1066,7 +1066,7 @@ fn bed_order(tracks: &[Value], runtime: f64, seed: u64, worn: &[String]) -> Vec<
         right
             .0
             .total_cmp(&left.0)
-            .then_with(|| worn_cover(&right.1).cmp(&worn_cover(&left.1)))
+            .then_with(|| worn_cover(&left.1).cmp(&worn_cover(&right.1)))
     });
     fresh
         .into_iter()

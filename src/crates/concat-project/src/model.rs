@@ -2892,6 +2892,43 @@ impl VideoSettings {
         self.rate_num as f64 / self.rate_den.max(1) as f64
     }
 
+    /// How long one frame lasts, in seconds: the step a frame-keyed nudge
+    /// moves by - one whole frame at a time, counted at this rate, exact
+    /// where the frame arithmetic can be (Phase 6; audit Deep Dive 4,
+    /// sketches 2 and 8).
+    pub fn frame_step(self) -> f64 {
+        concat_core::time::FrameRate::checked(self.rate_num, self.rate_den)
+            .map_or(1.0 / self.rate(), |rate| rate.time_of_frame(1).as_f64())
+    }
+
+    /// `seconds` moved to the nearest whole-frame boundary at this rate:
+    /// where a frame-aligned cut sits. Exact through the frame arithmetic,
+    /// so a 29.97 timeline's grid lands on its own frames and not on the
+    /// float nearest to them; the rate's plain number stands in for a rate
+    /// whose terms the arithmetic refuses (Phase 6; audit Deep Dive 4,
+    /// sketch 8's `t.round_to_frame()`).
+    pub fn round_to_frame(self, seconds: f64) -> f64 {
+        if !seconds.is_finite() {
+            return 0.0;
+        }
+        let Some(rate) = concat_core::time::FrameRate::checked(self.rate_num, self.rate_den) else {
+            let fps = self.rate();
+            return (seconds * fps).round() / fps;
+        };
+        let Some(time) = concat_core::time::Rational::approximate(seconds) else {
+            return 0.0;
+        };
+        // The frame on screen at `seconds` and the one after it: whichever
+        // boundary is nearer. On a boundary, the one it is.
+        let below = rate.time_of_frame(rate.frame_at(time)).as_f64();
+        let above = rate.time_of_frame(rate.frame_at(time) + 1).as_f64();
+        if (above - seconds).abs() < (seconds - below).abs() {
+            above
+        } else {
+            below
+        }
+    }
+
     /// This frame with every zero, negative or oversize field taken from
     /// `fallback` instead, and the rate as a pair when it is not one a video
     /// has (see [`FrameRate::checked`](concat_core::time::FrameRate::checked)):
@@ -3203,6 +3240,20 @@ impl Timeline {
     /// the way it meets the cut (audit Deep Dive 4, sketch 1).
     pub fn marker_times(&self) -> Vec<f64> {
         self.markers.iter().map(|marker| marker.at).collect()
+    }
+
+    /// How long one frame of this timeline lasts, in seconds - the step a
+    /// frame-keyed nudge moves by; see [`VideoSettings::frame_step`].
+    pub fn frame_step(&self) -> f64 {
+        self.video.frame_step()
+    }
+
+    /// `seconds` moved to the nearest whole-frame boundary of this
+    /// timeline's own rate - the grid a frame-snap preference pulls a
+    /// dropped clip onto and quantises a released trim to; see
+    /// [`VideoSettings::round_to_frame`].
+    pub fn round_to_frame(&self, seconds: f64) -> f64 {
+        self.video.round_to_frame(seconds)
     }
 
     /// The nearest marker strictly beyond `at` - forward or back - so a jump

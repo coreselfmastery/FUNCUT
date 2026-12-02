@@ -3282,6 +3282,74 @@ mod tests {
         assert_eq!(restored.project().active().markers[0].at, 0.0);
     }
 
+    // ── the frame grid: Phase 6 (audit Deep Dive 4, sketch 8) ──
+
+    #[test]
+    fn a_time_rounds_to_the_nearest_whole_frame() {
+        use crate::model::VideoSettings;
+        let thirty = VideoSettings {
+            rate_num: 30,
+            rate_den: 1,
+            ..VideoSettings::default()
+        };
+        assert_eq!(thirty.round_to_frame(0.0), 0.0);
+        assert_eq!(thirty.round_to_frame(1.0), 1.0);
+        // 0.016 s is 0.48 of a frame: nearer the start; 0.017 s is 0.51:
+        // nearer the first boundary.
+        assert_eq!(thirty.round_to_frame(0.016), 0.0);
+        assert_eq!(thirty.round_to_frame(0.017), 1.0 / 30.0);
+        assert_eq!(thirty.round_to_frame(9.999), 10.0);
+        assert_eq!(thirty.frame_step(), 1.0 / 30.0);
+        // Drop-frame arithmetic stays exact at NTSC's 30000/1001: a second
+        // is 29.97 frames, so the nearest grid to 1.0 s is frame 30's own
+        // 1.001 s, not whatever 1.0 * 29.97 lands on.
+        let ntsc = VideoSettings {
+            rate_num: 30_000,
+            rate_den: 1001,
+            ..VideoSettings::default()
+        };
+        assert_eq!(ntsc.round_to_frame(1.0), 30.0 * 1001.0 / 30_000.0);
+        assert_eq!(ntsc.round_to_frame(0.5), 15.0 * 1001.0 / 30_000.0);
+        assert_eq!(ntsc.frame_step(), 1001.0 / 30_000.0);
+        // A timeline forwards to its own rate.
+        let (editor, _, _) = fixture();
+        assert_eq!(editor.project().active().round_to_frame(9.999), 10.0);
+        assert_eq!(editor.project().active().frame_step(), 1.0 / 30.0);
+    }
+
+    #[test]
+    fn a_frame_snapped_drop_lands_on_the_grid_when_the_grid_is_free() {
+        let (mut editor, media_id, _first) = fixture();
+        let video = editor.project().active().tracks[0].id.clone();
+        let sound_lane = editor.project().active().tracks[1].id.clone();
+        let later = lane(&mut editor, &media_id, &video, &[20.0]);
+        let timeline = editor.project().active().clone();
+        // 10.05 lands on 10.0 with the grid on, and stays where it was
+        // dropped with it off.
+        let landed = timeline.nearest_free_start_frame(&video, 10.05, 5.0, &[], true);
+        assert_eq!(landed, 10.0, "the grid slot is free");
+        let raw = timeline.nearest_free_start_frame(&video, 10.05, 5.0, &[], false);
+        assert_eq!(raw, 10.05, "the place it was dropped");
+        // A clip holds [4.0, 9.31) on the sound lane: the grid slot under a
+        // drop at 4.02 is 4.0333, which it also holds, so the drop goes to
+        // the gap behind the clip - and stays off the grid, because 9.3,
+        // the grid nearest to 9.31, would cover the clip it just moved
+        // aside for.
+        let held = lane(&mut editor, &media_id, &sound_lane, &[4.0]);
+        editor
+            .project_mut()
+            .active_mut()
+            .clip_mut(&held[0])
+            .expect("there")
+            .duration = 5.31;
+        let timeline = editor.project().active().clone();
+        let landed = timeline.nearest_free_start_frame(&sound_lane, 4.02, 5.0, &[], true);
+        assert!((landed - 9.31).abs() < 1e-9, "{landed}");
+        let raw = timeline.nearest_free_start_frame(&sound_lane, 4.02, 5.0, &[], false);
+        assert_eq!(raw, 9.31, "grid off: the same gap, unsnapped");
+        drop(later);
+    }
+
     #[test]
     fn a_gesture_is_one_undo_step() {
         let (mut editor, _, clip_id) = fixture();

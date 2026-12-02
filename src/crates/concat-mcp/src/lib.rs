@@ -25,6 +25,7 @@
 pub mod acceptance;
 pub mod auto_edit;
 pub mod backend;
+pub mod creative;
 pub mod director;
 pub mod director_program;
 pub mod llm;

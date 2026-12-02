@@ -46,9 +46,25 @@
 
 ---
 
-## What's new in `0.2.8-funcut.18` — 30 November 2026
+## What's new in `0.2.8-funcut.18` — 1 December 2026
 
-`.18` is `.17` with a first draft that looks **edited rather than assembled** — the creative re-tune, plus the optional **intelligence layer**.
+`.18` is the **Creative Cut**: the first draft a one-click run ships stops being the measured default and becomes a *directed* one. Four new powers, each spent only where the brief asked — a brief that carries none of them runs the edit it always ran.
+
+### Per-sentence visual direction (`director.treatments`)
+
+An author — or any AI agent acting for one — now has a seat inside the fixed spine. Write `director` rows into the same creative brief (`{start, end, kind, words?, query?, note?}`) and a treatment **outranks the measured reading on its span** while obeying the same spacing floor and proof ladder: the engine's own card vocabulary — `stat`, `count`, `chart`, `map`, `timeline`, `scene3d`, `quote`, `chapter`, `chip`, `sting`, `cta`, `question`, `lower-third`, `headline`, `compare`, `leaderboard`, `device`, `terminal`, `broll` — is the whole menu, so a treatment can add a card and can never break one. A `broll` row's `query` steers that span's stock search; malformed rows drop, never fail. The server's own instructions and the Director skill's new **Phase 1b** teach the contract to every agent that connects.
+
+### Word-class caption colouring
+
+The captions the delivery stresses already took the accent colour; now the **words' own shape** earns paint too — numbers (digits, currency, percent, magnitude words) in gold, named entities in cyan, both a notch under the delivery's own accents, with brand-kit overrides (`/palette/number`, `/palette/entity`). A word the voice stressed keeps its stronger paint and never wears two.
+
+### The visual-change law
+
+`visual_change_gaps` measures the first change and the **longest stretch between visual events** on the certified timeline. A stretch past six seconds earns exactly one **pattern interrupt** — a punch-in aimed at the gap's own midpoint — in the revise stage. Retention engineering stops being a critique the run writes and becomes an edit the run makes.
+
+### The platform pack (`aspects`)
+
+`"aspects": ["9:16", "1:1"]` in the brief ships companion exports beside the master: the finished project is **copied per companion** (each its own editable project), the copy's frame is set, its picture clips re-filled, the render landed beside the master, and the original project re-opened. The certified master is never touched.
 
 ### Sentence-level visual storytelling
 
@@ -82,7 +98,7 @@ Three environment variables (`FUNCUT_LLM_BASE_URL` / `FUNCUT_LLM_API_KEY` / `FUN
 
 The critique's journal is read at **plan time**: low `rhythm` tightens the cut cadence to 2.6 s, low `design` raises the card and burst layers, low `hook` forces the opening's own interrupt, low shot choice earns the drift variety remedy — every adaptation named in the signal log. `auto_edit` grows four agent-facing dials: `voice`, `captionStyle` (`auto`/`pop`/`classic`), `creative` (`max`/`balanced`/`safe`) and `noExport` — all clamped. **[docs/INSTABOX.md](docs/INSTABOX.md)** is the machine-to-published-video recipe.
 
-Read the full note: [`docs/RELEASE-LETTER-0.2.8-funcut.18.md`](docs/RELEASE-LETTER-0.2.8-funcut.18.md). For what `.16` and `.17` shipped, read [their letters](docs/RELEASE-LETTER-0.2.8-funcut.17.md).
+Read the full note: [`docs/RELEASE-LETTER-0.2.8-funcut.18.md`](docs/RELEASE-LETTER-0.2.8-funcut.18.md). For what `.17` shipped, read [its letter](docs/RELEASE-LETTER-0.2.8-funcut.17.md).
 
 ---
 
@@ -332,6 +348,7 @@ Read-only flags, a per-tool allowlist, per-tool timeouts, project locks between 
 | [`docs/FEATURES.md`](docs/FEATURES.md) | The canonical inventory: every tool, page, engine and model, with exact counts |
 | [`docs/FUNCUT-CHANGES.md`](docs/FUNCUT-CHANGES.md) | The fork’s change ledger, newest first |
 | [`docs/RELEASE-LETTER-0.2.8-funcut.18.md`](docs/RELEASE-LETTER-0.2.8-funcut.18.md) | The `.18` release note |
+| [`docs/RELEASE-LETTER-0.2.8-funcut.17.md`](docs/RELEASE-LETTER-0.2.8-funcut.17.md) | The `.17` release note |
 | [`docs/MCP.md`](docs/MCP.md) | Connecting an agent; every tool area |
 | [`docs/SANDBOX.md`](docs/SANDBOX.md) | Install and run headless in a sandbox |
 | [`docs/MOTION.md`](docs/MOTION.md) | The Geneva comp document, its ops, presets, storyboard, farm |

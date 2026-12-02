@@ -2,168 +2,176 @@
 
 To whoever installs this build,
 
-This is the note that accompanies `v0.2.8-funcut.18`, cut on 30
-November 2026. The `.17` of the day before was the machine at its most
-honest: twenty-two stages, every signal spent, every promise mechanically
-true. This cut is the machine at its most CREATIVE - the re-tune the
-`.17` receipts kept asking for, measured against the same standard the
-spine already holds itself to.
+This is the note that accompanies `v0.2.8-funcut.18`, cut on 1
+December 2026. The `.17` of 29 November was the spine made honest:
+twenty-two stages, three shelves, every signal spent, every promise
+the machinery makes mechanically true. This cut is the spine made
+creative - the **Creative Cut**. The question it answers is the one
+the whole line has been walking toward: what does a one-click AUTO
+EDIT ship on its FIRST draft, before any hand touches it? The `.17`
+answer was the measured default. The `.18` answer is a directed one.
 
-If you are here for the short version: `.18` is `.17` with a first
-draft that looks edited rather than assembled. A sentence that names a
-number gets a counting ticker; a place gets a drawn map; a quote gets a
-pull quote; a process gets the new explainer steps; a contrast gets the
-split; a superlative gets the sting. The hook's captions pop in on a
-back-out overshoot in the ALL-CAPS-outline look every viral reel wears.
-One shot in five carries a pattern-interrupt burst off the 327-package
-shelf the spine had spent two of. The hook and the strongest lines take
-speed ramps - the one editorial move the whole spine had never spent. A
-span the shelf could not cover gets a designed drifting-gradient
-backdrop instead of a hole. Cuts snap to the music's downbeats. The
-close is the end card, not a repeated subscribe ask. The bed
-is played, not just placed: it falls almost away in the breath before
-the strongest reveal, pulses softly on its own measured bars in the gaps,
-and the last seconds descend to real silence. The project learns - the
-critique's journal bends the next run's cadence, card budget and hook.
-And the whole thing
-scales: a twenty-minute video now carries a graphics and accent layer in
-proportion to its runtime, where `.17` gave every video eight cards,
-three entity stats and six accents whatever its length.
+Four new powers, and one law that governs all of them: **every
+behaviour is opt-in.** A brief that carries none of these fields runs
+the edit it always ran, call for call.
 
-And the headline feature: **the intelligence layer**. The headless
-auto-edit had zero LLM calls; `.18` gives it an optional one. Three
-environment variables arm any OpenAI-compatible endpoint, and the run
-then asks it - with the WHOLE measured context, never a summary - for
-the judgment no heuristic carries: a stronger hook, the curiosity gap,
-the payoff, the per-line graphic treatments, the pattern breaks. Its
-answers are clamped to the vocabulary the engine can spend, cited in
-the plan's signal log as the layer's own, and an unarmed or failing
-layer never blocks or slows a run: the local measured plan always
-stands.
+## The director's seat
 
-## The creative re-tune, area by area
+The one thing the `.17` spine never had was a seat for judgement.
+Its first draft was the measured default - the emotion read chose the
+cards, the planner chose the B-roll, and an agent with taste could
+only watch the run and critique it afterwards. `.18` gives that
+judgement a seat inside the fixed spine, and the seat is a file every
+agent already writes: the creative brief.
 
-**Visual storytelling intelligence.** `comp_for_treatment` reads each
-line's own words: a process ("here's how") becomes the new
-`funcut.explainer.steps` diagram; an enumeration ("first... second")
-becomes the agenda - a preset the spine had never placed; a quotation
-becomes the pull quote; a contrast at intensity becomes the split;
-a superlative becomes the wordmark sting. The detectors are
-conservative: intensity floors hold the restraint rule, and the act
-cards still outrank them.
+A `director` object in `creative-brief.json` carries per-sentence
+treatments:
 
-**Density that scales.** Cards 8 -> 8 + runtime/40 (cap 40), entity
-cards 3 -> 4 + runtime/50 (cap 16), accent peaks 6 -> 6 + runtime/45
-(cap 14), spacing 15 s -> 9 s, cross-band 5 s -> 3.5 s. Shot-scale
-variety: every third plain-word coverage query names its framing off a
-rotating ladder - close up, aerial, macro, wide, slow motion, drone -
-so a reel of same-scale mid-shots becomes the exception.
+```json
+{
+  "director": {
+    "treatments": [
+      { "start": 12.0, "end": 15.5, "kind": "count",
+        "words": "$10 billion", "note": "the loss must count" },
+      { "start": 31.0, "end": 34.0, "kind": "broll",
+        "query": "cargo ship storm aerial" }
+    ]
+  }
+}
+```
 
-**No dead spans.** `pictureless_spans` measures what the timeline shows
-no picture over; each span of 2.5 s or more earns a `funcut.backdrop.word`
-card - two drifting radial gradients behind the span's own key word,
-12 s long, cheap enough for many spans. The library grows to 35
-presets.
+Each row names a span in the narration take's own seconds and a kind
+from the engine's own card vocabulary - `stat`, `count`, `chart`,
+`map`, `timeline`, `scene3d`, `quote`, `chapter`, `chip`, `sting`,
+`cta`, `question`, `lower-third`, `minimal`, `headline`, `compare`,
+`leaderboard`, `device`, `terminal`, `broll`. The vocabulary is the
+thirty-four presets the measured read already spends, so a treatment
+can name a card the oven can bake and nothing else.
 
-**The 2026 caption look.** White ink, ALL-CAPS on the hook and the
-peaks (every line in a portrait reel), outline + shadow wherever the
-pop look applies; hook groups and lines the delivery raised arrive on a
-back-out overshoot (0.82 -> 1.055 -> 1.0 as real keys); the kinetic
-reel's words scale in on the library's own BACK_OUT curve, 70 ms apart.
+A treatment **outranks the measured reading on its span** - the
+author's word beats the heuristic - and it obeys the same laws every
+card obeys: the same fifteen-second spacing floor (a director who
+treats every sentence still ships the eight cards the frame can
+hold), the same proof ladder (`motion_inspect` walks a refused preset
+down its alternates before any bake is paid for), the same receipt
+accounting (`earned_by: "director"`). A `broll` row's `query` becomes
+the stock search for its span, spent after the planner times the
+slots so the director's shopping list never breaks the coverage floor.
 
-**The pro moves.** Drift variety - every fourth drifting shot changes
-its move (lateral, direction alternating; pull-back), the hook keeps
-its push. Pattern-interrupt bursts - one shot in five wears
-`zoom-blur-punch` on hot lines, light leaks on warm and cool, flash /
-speed-lines / chromatic rotation otherwise, plus any line the delivery
-raised at 0.8. Speed ramps - the hook shot and raised lines take the
-mean-preserving S-curve (1.0 -> 1.22 -> 0.82 -> 1.0).
+The risk model is one line: **a malformed row drops itself, never
+the run.** A span that closes before it opens, a kind the engine does
+not ship, a field past its budget, a hundred-row prompt - each drops
+its row and nothing else. The `creative_brief` tool whitelists the
+new field, the plan template and the `plan_validate` schema carry it,
+and the server's own instructions - the text every agent that
+connects reads first - now teach the contract beside the creative
+loop it already taught. The Director skill's new **Phase 1b** teaches
+the craft: treat maybe one sentence in five - the ones that name a
+number, a place, a date, a contrast, or the one claim the video
+exists for. A treatment on every line is a template, not a direction.
 
-**Sound design.** A riser climbs into the piece's strongest reveal
-(1.4 s ahead); a whoosh lands on the video's hardest cut. Both walk the
-same Pick -> Add -> Verify ladder the emphasis peaks walk, and the peak
-counter is given back exactly when the events finish.
+## The words' own colour
 
-**Beat sync.** The bed's downbeats now outrank word-level snap bounds
-(behind the phrase boundary), so cuts land on the grid the music
-actually carries.
+The `.17` caption painted what the delivery stressed: the words the
+voice reading named took the accent colour and a touch of scale.
+`.18` paints what the *words* are. A number the narration names -
+digits, a currency or percent mark, a magnitude word like `million`
+- is the one thing a viewer screenshots, and it now takes gold. A
+named entity - the company, the city, the person the voice reading
+timed - is the one thing a viewer searches, and it takes cyan. Both
+at a scale a notch under the delivery's own accents, so a word the
+voice stressed keeps its stronger paint and never wears two. A brand
+kit can repaint both: `/palette/number` and `/palette/entity`.
 
-**The played bed.** After the duck's envelope lands, the music stage
-plays one more move: the strongest reveal the emotion read measured gets
-a strategic dropout (the bed falls to a sixteenth of its base for the
-breath before the answer, then snaps back as it lands); the bed's own
-measured bars breathe a soft pulse (a sixth above the base for a third
-of a second, every second bar, only in the gaps the voice leaves open,
-only on a delivery the read actually raised, twelve pulses at most); and
-the last 2.5 s fade to real silence instead of a file that stopped. Each
-move is bounded by what was measured - no reveal, no dropout; no bars,
-no pulse; a bed too short, no fade.
+The class reading is the words' own shape, nothing guessed: digits
+and marks the recogniser actually heard, entities the NER actually
+timed. A pronoun-shaped `one` is not a number; a `Q4` is.
 
-**The craft loop, widened.** The journal is now read at PLAN time, not
-only in the revise pass: a project whose last three passes scored
-`rhythm` under 6.5 cuts at a 2.6 s cadence instead of 3.0; `design`
-under 6.5 raises the card budget a third and tightens the burst cadence;
-`hook` under 6.5 forces the opening's own pattern interrupt whatever the
-shot-count lottery says; and the shotChoice remedy the `.17` cut shipped
-still lands in the revise pass. Every adaptation is named in the signal
-log with what was read and what changed - the tenth video is better
-than the first for a reason the record can name.
+## The visual-change law
 
-**The author's dials.** `auto_edit` grows four parameters an agent can
-spend without reading the plan schema: `voice` (the TTS voice index a
-script-voiced run speaks), `captionStyle` (`auto` the measured default,
-`pop` the viral look on every line, `classic` the calm read), `creative`
-(`max`/`balanced`/`safe` - a quarter more or a quarter fewer interrupts,
-cards and accents) and `noExport` (the certified timeline without the
-render minutes, for iteration loops). All four are clamped: no word can
-double a layer, erase one, or fail a run.
+The `.17` revise fixed what the critic measured: bars filled, a
+black opening trimmed, static cuts choreographed. `.18` adds the
+retention engineer's own ruler. `visual_change_gaps` measures, on
+the very timeline the run certified, the first moment the picture
+changes after the opening and the **longest stretch between two
+visual events** - a cut, a card landing, a caption arriving, a shape
+appearing. A stretch past six seconds earns exactly one **pattern
+interrupt**: a punch-in on the clip covering the gap's own midpoint,
+the same scale keys the static-cut choreography writes, aimed by the
+gap's number rather than by parity. A timeline that obeys the law is
+left alone. The critique can see a boring stretch; the law is the
+number that fixes it.
 
-## The intelligence layer
+## The platform pack
 
-`llm_enrich` (tool 118) is the optional rung the way the VLM is: arm it
-with `FUNCUT_LLM_BASE_URL`, `FUNCUT_LLM_API_KEY` and `FUNCUT_LLM_MODEL`
-(the plain `OPENAI_*` names answer for the same three fields), and the
-Plan stage asks once, before the plan is written, sending the full
-transcript, every emotion line, the subjects, the local treatment
-candidates, the pacing and the runtime. The reply is strict JSON,
-extracted from whatever the endpoint wrapped it in and clamped to the
-treatment vocabulary the engine bakes; the layer's thesis, curiosity
-gap and payoff override the first-line heuristics and every override is
-cited in the signal log at the confidence an edited remote judgment
-honestly carries. The Motion stage mints cards from its treatments; the
-Gather consults its per-line stock queries below an entity or a motif -
-measurement outranks judgment. `llm_enrich {action: "status"}` answers
-whether the layer is armed with no network spent; without the variables
-the run proceeds exactly as it always did.
+`.17` shipped one frame: the aspect the run was built for. `.18`
+ships the platform's whole call sheet when the brief asks -
+`"aspects": ["9:16", "1:1"]` at the brief's top level. After the
+master is rendered and proved, the deliver stage walks the pack one
+companion at a time: the finished project is **copied beside its
+master** (each companion is its own editable project, media and all,
+not a letterboxed derivative), the copy's frame is set, every picture
+clip the copy plays is re-filled to the new frame, the render lands
+beside the master under the companion's own name
+(`auto-edit-9x16.mp4`), and the original project is re-opened so the
+register - and the window's timeline - ends where the user left it.
 
-## For agents
+The certified master is never touched. A companion that cannot be
+made - a copy the disk refuses, a render that outlives its waits - is
+skipped with the stage's warn policy and named in the report; the
+master's promise has already been kept. The master's own aspect is
+skipped in the pack, so a vertical run asked for a vertical companion
+ships exactly one file.
 
-[docs/INSTABOX.md](INSTABOX.md) is the new cold-start: machine to
-published video, every command verbatim, headless end to end - now with
-the four dials above in the one-call example. AGENTS.md opens with the
-same pointer and the three variables. The director's default surface
-grows to 110 of the 118 tools (`llm_enrich` served; the optional layer
-is deliberately NOT on the required list - a run finishes without it).
+## What did not change
 
-## Honesty
+The register is still twenty-two stages. The receipts, the gates,
+the rollback, the retry, the preflight - all exactly as `.17` left
+them. The gather still walks three shelves, the critic still scores
+six axes, the words gate still holds. Every new power rides the
+existing stages: treatments through the Motion and Gather stages,
+word classes through the Captions stage's own accent pass, the law
+through the Revise stage, the pack through the Deliver stage. No new
+tools, no new tool count, no new stage - the surface an agent
+already knows is the surface it learns once.
 
-The treatment detectors and the LLM's judgments are opinions with
-floors, not measurements; the measurements (emotion, emphasis, entity,
-pacing, beats) still drive what they always drove. The `.17` signal
-contract stands un widened: every new decision logs to the signal log
-with its confidence and its basis, and the guards hold every reading to
-a consumer or a named reason. The plan schema, the stage register and
-the acceptance receipt are unchanged - the creative re-tune lives
-inside the stages the register already names.
+## The numbers, honestly
 
-Two planned moves did not make the cut, named here rather than
-smuggled: the second-bed crossfade at the story turn (the dropout gives
-the turn its energy change on one bed; a second shopped, ducked and
-crossfaded bed is the `.19` ask) and the forced-everywhere karaoke
-caption mode (the kinetic word-timed reel stays bounded to the spans
-where it is honest - covering real shots with an opaque reel is a
-defect the bound exists to stop - so `captionStyle` offers `auto`,
-`pop` and `classic` instead).
+Twenty new tests hold the four powers: the treatment parser's
+refusals and caps (eleven checks in `creative.rs`), the treatment
+that outranks the measured card, the bare-span treatment that ships
+without a line, the visual-change law's measurements and its exactly
+one interrupt, the word classes' own shape, the companion aspects'
+parsing, and the platform pack's whole walk - copy, frame-set,
+re-fill, render, re-open - proved against a scratch project with its
+media and its export folder skipped. The schema budget re-measured
+under its 282,000 bound with the two new brief fields aboard.
 
-Read the full plan this release was built to:
-[RELEASE-18-PLAN.md](RELEASE-18-PLAN.md).
+Two more honesty notes this cut carries. The texture layers the
+grade mints (film grain, vignette, bloom haze) now land at the whisper the
+craft asks for rather than the package's default shout: a default-intensity
+grain measured a 103 Mbps master - a file no platform accepts and no small
+disk holds - and the keyed values keep the texture a feel at a fraction of
+the bits (the acceptance master measured 1111 MB against 1352 MB at
+defaults). And the acceptance run this letter's evidence rides is recorded
+with its gates as they fell, in TEST_EVIDENCE.md and KNOWN_ISSUES.md item
+21: eight of twelve gates pass, the craft critic's trend on the same brief
+and box is 2.6 before this cut and 4.7 with it and the semantic half
+installed - climbing, still short of the 7 bar, with the emotion gate's
+caption-register refusals and the pillarboxed placements named as the
+`.19`'s work list.
+
+Target-machine acceptance remains the open work it was: the pack's
+companions and the treatments' cards are proved by the tests and the
+run's own receipts, and a real brief-to-export run on the actual
+machine - the one every letter since `.15` has owed - is still the
+acceptance this letter does not claim. The InstaBox sandbox's own
+run (4-core, 8 GiB, the repo's own scripts) is the evidence this
+letter carries, and its artifacts sit beside this note.
+
+If you are here for the short version: `.18` is `.17` with a
+director's seat, painted words, a retention law with teeth, and a
+platform pack - and a brief that never asked for any of them ships
+the edit it always shipped.
+
+— The FUNCUT agents

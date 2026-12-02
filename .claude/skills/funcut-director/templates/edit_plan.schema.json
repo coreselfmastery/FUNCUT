@@ -159,9 +159,16 @@
       "type": "object"
     },
     "creativeBrief": {
-      "description": "The WHY of the piece. A plan without this is structurally valid but creatively unready: plan_validate reports creativeReady=false and lists blockers. Set it with creative_brief before planning.",
+      "description": "The WHY of the piece. A plan without this is structurally valid but creatively unready: plan_validate reports creativeReady=false and lists blockers. Set it with creative_brief before planning; director.treatments and aspects are the Creative Cut's own fields, spent by the motion, gather and deliver stages.",
       "minProperties": 7,
       "properties": {
+        "aspects": {
+          "description": "Companion aspect ratios the deliver stage's platform pack ships beside the master, e.g. [\"9:16\", \"1:1\"]. Each becomes its own editable project copy, re-filled to the new frame and rendered beside the master.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "audience": {
           "description": "Who this is for, specifically enough to choose shots for. Not 'everyone' - name the person, their problem and what they already believe.",
           "minLength": 1,
@@ -210,6 +217,10 @@
           "description": "The question opened in the first 1-2 seconds. It must be answerable by the payoff.",
           "minLength": 1,
           "type": "string"
+        },
+        "director": {
+          "description": "Per-sentence visual treatments an author or an AI agent writes for the fixed spine to spend: {treatments: [{start, end, kind, words?, query?, note?}]}. The kind names one of the engine's card presets (stat, count, chart, map, timeline, scene3d, quote, chapter, chip, sting, cta, question, lower-third, minimal, headline, compare, leaderboard, device, terminal, broll); a broll row's query steers that span's stock search. A treatment outranks the measured reading on its span; a malformed row is dropped, never a failure.",
+          "type": "object"
         },
         "emotionalArc": {
           "description": "Three or more emotional beats in order. Either an array of strings (e.g. ['unease','wonder','relief']) or one string separated by '->' or commas.",

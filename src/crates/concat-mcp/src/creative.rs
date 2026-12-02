@@ -31,6 +31,13 @@
 //! exactly as it always did, and the receipt names nothing it did not
 //! place. That is the whole risk model - the director's word can add
 //! a card or steer a shopping trip, and it can never break an edit.
+//!
+//! The kinds also name the retention editor's interrupt moves - a
+//! `punch`, a `ramp`, a `sticker`, an `accent` - which the revise
+//! stage spends as pattern interrupts rather than cards: they carry
+//! no comp of their own, and a treatment of one of those kinds is
+//! the author's own interrupt, placed on the span it names and
+//! walking the same no-repeat rule the rotation walks.
 
 use serde_json::Value;
 
@@ -96,6 +103,19 @@ pub enum TreatmentKind {
     Terminal,
     /// No card: the span only steers the stock query.
     Broll,
+    /// A push-in on the picture covering the span: the `.18`
+    /// visual-change law's own move, as one interrupt the retention
+    /// editor's rotation can spend on a measured gap.
+    Punch,
+    /// A speed key that bends time inside the clip's own span: the
+    /// engine's own speed-curve op, as one interrupt.
+    Ramp,
+    /// One emoji sticker over the picture: a glyph drawn as a clip
+    /// with no media behind it, as one interrupt.
+    Sticker,
+    /// An accent sound at the span, replayed from the accents the
+    /// run's own shelf already placed, as one interrupt.
+    Accent,
 }
 
 impl TreatmentKind {
@@ -122,8 +142,21 @@ impl TreatmentKind {
             Self::Leaderboard => "funcut.leaderboard.bar-race",
             Self::Device => "funcut.device.phone",
             Self::Terminal => "funcut.code.terminal",
-            Self::Broll => return None,
+            // The interrupt kinds carry no card of their own: they are
+            // the revise stage's moves, spent on a measured gap, not
+            // comps the motion stage bakes.
+            Self::Broll | Self::Punch | Self::Ramp | Self::Sticker | Self::Accent => return None,
         })
+    }
+
+    /// Whether the kind is one of the retention editor's interrupt
+    /// kinds: a move the revise stage's rotation spends on a measured
+    /// gap, rather than a card the motion stage bakes. A treatment of
+    /// one of these kinds never reaches the motion stage - the revise
+    /// stage spends it where the brief named it, as the author's own
+    /// interrupt.
+    pub fn is_interrupt(self) -> bool {
+        matches!(self, Self::Punch | Self::Ramp | Self::Sticker | Self::Accent)
     }
 
     /// The kind a brief's own word names. Unknown words are `None`, and
@@ -152,6 +185,12 @@ impl TreatmentKind {
             "device" | "phone" | "mockup" => Self::Device,
             "terminal" | "code" => Self::Terminal,
             "broll" | "b-roll" | "footage" | "none" => Self::Broll,
+            // The retention editor's interrupt kinds, in the words a
+            // script doctor writes for a span that must not sit still.
+            "punch" | "punch-in" | "push-in" => Self::Punch,
+            "ramp" | "speed-ramp" | "speed" => Self::Ramp,
+            "sticker" | "emoji" => Self::Sticker,
+            "accent" | "sound-accent" | "sfx" => Self::Accent,
             _ => return None,
         })
     }
@@ -311,6 +350,74 @@ mod tests {
         }));
         assert!(notes.is_empty());
         assert!(notes.query_for(0.0, 60.0).is_none());
+    }
+
+    #[test]
+    fn the_interrupt_kinds_answer_a_script_doctors_own_words() {
+        for (word, kind) in [
+            ("punch", TreatmentKind::Punch),
+            ("punch-in", TreatmentKind::Punch),
+            ("push-in", TreatmentKind::Punch),
+            ("ramp", TreatmentKind::Ramp),
+            ("speed-ramp", TreatmentKind::Ramp),
+            ("speed", TreatmentKind::Ramp),
+            ("sticker", TreatmentKind::Sticker),
+            ("emoji", TreatmentKind::Sticker),
+            ("accent", TreatmentKind::Accent),
+            ("sound-accent", TreatmentKind::Accent),
+            ("sfx", TreatmentKind::Accent),
+        ] {
+            assert_eq!(
+                TreatmentKind::of(word),
+                Some(kind),
+                "the word {word} must name {kind:?}"
+            );
+        }
+        for kind in [
+            TreatmentKind::Punch,
+            TreatmentKind::Ramp,
+            TreatmentKind::Sticker,
+            TreatmentKind::Accent,
+        ] {
+            assert!(kind.is_interrupt(), "{kind:?} is the retention editor's move");
+        }
+        for kind in [
+            TreatmentKind::Stat,
+            TreatmentKind::Chip,
+            TreatmentKind::Broll,
+        ] {
+            assert!(!kind.is_interrupt(), "{kind:?} is not an interrupt");
+        }
+    }
+
+    #[test]
+    fn an_interrupt_kind_names_no_card_and_bothers_no_bake() {
+        for kind in [
+            TreatmentKind::Punch,
+            TreatmentKind::Ramp,
+            TreatmentKind::Sticker,
+            TreatmentKind::Accent,
+        ] {
+            assert_eq!(
+                kind.preset(),
+                None,
+                "an interrupt is the revise stage's own move, not a card the motion stage bakes"
+            );
+        }
+        // A sticker row round-trips with its own glyph and its own
+        // reason, the same shape every other row keeps.
+        let notes = DirectorNotes::from_brief(&json!({
+            "director": { "treatments": [
+                { "start": 20.0, "end": 24.0, "kind": "sticker", "words": "🔥",
+                  "note": "the number lands harder with a flame" },
+                { "start": 40.0, "kind": "ramp", "note": "the list must race" }
+            ] }
+        }));
+        assert_eq!(notes.treatments.len(), 2);
+        assert_eq!(notes.treatments[0].kind, TreatmentKind::Sticker);
+        assert_eq!(notes.treatments[0].words.as_deref(), Some("🔥"));
+        assert_eq!(notes.treatments[1].kind, TreatmentKind::Ramp);
+        assert_eq!(notes.treatments[1].end, 43.0, "a span with no end holds the card floor");
     }
 
     #[test]

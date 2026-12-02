@@ -26951,11 +26951,11 @@ mod tests {
 
     /// The journal is the seed's memory across runs: the seed is the
     /// project's own every run, so a re-edit would hear the same order
-    /// - and the same bed - forever without it. A bed the journal names
+    /// (and the same bed) forever without it. A bed the journal names
     /// sinks behind a fresh one of the same fit, the fit still rules
-    /// over the journal in both directions - a worn cover beats a fresh
+    /// over the journal in both directions (a worn cover beats a fresh
     /// bed that leaves the ending silent, and the longest of the short
-    /// ones stays first even when worn - and a shelf with nothing
+    /// ones stays first even when worn), and a shelf with nothing
     /// unworn still answers, with its best used bed: a worn bed beats
     /// no bed (A8-20).
     #[test]

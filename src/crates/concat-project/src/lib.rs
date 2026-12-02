@@ -3940,6 +3940,110 @@ mod tests {
         );
     }
 
+    /// Reattach gives the video back the chain every detached sound
+    /// carries, not only the first one's: the detach handed each stream's
+    /// sound a copy of the video's own chain, a copy that is still
+    /// another's comes back once, and a chain a sound made its own comes
+    /// back after it, in stream order.
+    #[test]
+    fn reattaching_takes_every_streams_chain_back() {
+        use crate::model::AppliedFilter;
+        let mut editor = Editor::new();
+        let media_id = editor
+            .apply(two_track_media("/rec.mkv"))
+            .expect("adds")
+            .created_id
+            .expect("id");
+        let track_id = editor.project().active().tracks[0].id.clone();
+        let clip_id = editor
+            .apply(Command::AddClip {
+                media_id,
+                track_id,
+                start: 0.0,
+                ripple: false,
+            })
+            .expect("adds")
+            .created_id
+            .expect("id");
+        editor
+            .apply(Command::UpdateClip {
+                clip_id: clip_id.clone(),
+                patch: ClipPatch {
+                    filters: Some(vec![AppliedFilter::new("concat.gain")]),
+                    ..Default::default()
+                },
+            })
+            .expect("carries a chain");
+        let sound_id = editor
+            .apply(Command::DetachAudio {
+                clip_id: clip_id.clone(),
+            })
+            .expect("detaches")
+            .created_id
+            .expect("first sound");
+        let second_stream = editor
+            .project()
+            .active()
+            .clips
+            .iter()
+            .find(|clip| clip.kind == ClipKind::Audio && clip.audio_stream == Some(2))
+            .map(|clip| clip.id.clone())
+            .expect("a sound per stream");
+        // The second stream's lane makes its own chain of the copy.
+        editor
+            .apply(Command::UpdateClip {
+                clip_id: second_stream,
+                patch: ClipPatch {
+                    filters: Some(vec![AppliedFilter::new("concat.noise-gate")]),
+                    ..Default::default()
+                },
+            })
+            .expect("edits its copy");
+        editor
+            .apply(Command::ReattachAudio { clip_id: sound_id })
+            .expect("reattaches");
+        let ids: Vec<&str> = editor
+            .project()
+            .active()
+            .clip(&clip_id)
+            .expect("video")
+            .filters
+            .iter()
+            .map(|filter| filter.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            ["concat.gain", "concat.noise-gate"],
+            "the first stream's copy and the second stream's own"
+        );
+
+        // A chain the sounds still share comes back once, not once each.
+        let again = editor
+            .apply(Command::DetachAudio {
+                clip_id: clip_id.clone(),
+            })
+            .expect("detaches")
+            .created_id
+            .expect("first sound");
+        editor
+            .apply(Command::ReattachAudio { clip_id: again })
+            .expect("reattaches");
+        let ids: Vec<&str> = editor
+            .project()
+            .active()
+            .clip(&clip_id)
+            .expect("video")
+            .filters
+            .iter()
+            .map(|filter| filter.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            ["concat.gain", "concat.noise-gate"],
+            "a copy that is still another's is the same chain"
+        );
+    }
+
     #[test]
     fn timelines_add_switch_and_delete_with_a_floor_of_one() {
         let mut editor = Editor::new();

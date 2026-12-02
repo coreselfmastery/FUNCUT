@@ -22978,13 +22978,14 @@ mod tests {
                 "deliver",
             ]
         );
-        // Stage::ALL is the complete register. Every stage the run
-        // schedules is in it; the export - which the register lists
-        // before the verify and the watch - runs last in the program,
-        // after the watch has scored the open timeline, so the encode is
-        // spent on the cut that was looked at.
+        // Stage::ALL is the complete register, in the program's own
+        // order: the export runs last - after the verify certified and
+        // the watch scored the open timeline - so the encode is spent
+        // on the cut that was looked at, and a resumed run reports its
+        // stages in the order the run actually walked them.
         let register: Vec<&str> = Stage::ALL.iter().map(|stage| stage.label()).collect();
         assert!(order.iter().all(|stage| register.contains(stage)));
+        assert_eq!(register.last(), Some(&"deliver"));
         assert!(order.contains(&"export"));
         // The warn-policy stages, and only them: a take that cannot be
         // repaired ships as recorded, an emotional read that cannot be

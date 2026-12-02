@@ -2525,6 +2525,13 @@ fn label_of(id: &str) -> String {
         .join(" ")
 }
 
+fn publish_stamp_changed<T: Clone + PartialEq>(
+    published: &std::cell::Cell<Option<T>>,
+    stamp: T,
+) -> bool {
+    published.replace(Some(stamp.clone())) != Some(stamp)
+}
+
 impl Studio {
     /// A window with nothing open: the launch screen, with the recents list
     /// read off disk.
@@ -10573,8 +10580,7 @@ impl Studio {
             frame,
             self.prefs.locale.clone(),
         );
-        if self.key_editor_published.get() != stamp {
-            self.key_editor_published.set(stamp);
+        if publish_stamp_changed(&self.key_editor_published, stamp) {
             models.key_editor_rows.set_vec(self.key_editor_rows());
         }
         app.global::<KeyEditor>().set_at(
@@ -14017,9 +14023,23 @@ fn edit_point(spans: &[(f64, f64)], playhead: f32, rate: f32, forward: bool) -> 
 mod tests {
     use super::{
         Command, Footprint, Studio, adjust_key_names, chain_colours, chain_rows, custom_frame,
-        custom_rate, fps_of, grading_rows, home_folder, key_commands, packed, place_in, shown,
-        wheel_partners, write_keyable,
+        custom_rate, fps_of, grading_rows, home_folder, key_commands, packed, place_in,
+        publish_stamp_changed, shown, wheel_partners, write_keyable,
     };
+
+    #[test]
+    fn key_editor_publish_stamp_compares_non_copy_values() {
+        let published = std::cell::Cell::new(None);
+        let first = (Some("clip".to_owned()), 7_u64, 30_i64, Some("en".to_owned()));
+        assert!(publish_stamp_changed(&published, first.clone()));
+        assert!(!publish_stamp_changed(&published, first));
+
+        let next_frame = (Some("clip".to_owned()), 7_u64, 31_i64, Some("en".to_owned()));
+        assert!(publish_stamp_changed(&published, next_frame));
+
+        let next_locale = (Some("clip".to_owned()), 7_u64, 31_i64, Some("bn".to_owned()));
+        assert!(publish_stamp_changed(&published, next_locale));
+    }
 
     /// Up and Down walk the cuts on every lane in order, a playhead a
     /// hair off a cut by rounding counts as on it, and past the last cut

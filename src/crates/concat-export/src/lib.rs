@@ -1337,6 +1337,106 @@ fn run_is_live(directory: &Path, run: &str) -> bool {
     }
 }
 
+/// What every render path holds a request to: an effect timeline offset
+/// that is a time, a clip to render, and a frame rate a video can have.
+/// The picture's own ceilings - the frame size, the frame count - are the
+/// picture's; the mix's path holds a request to none of them and reads
+/// nothing of them.
+fn checked_front(request: &ExportRequest) -> Result<FrameRate, String> {
+    if !request.effect_time_offset.is_finite()
+        || request.effect_time_offset.abs() > concat_project::model::ranges::MAX_TIME
+    {
+        return Err("the effect timeline offset is not a valid time".into());
+    }
+    if request.clips.is_empty() {
+        return Err("there is nothing on the timeline to export".to_owned());
+    }
+    FrameRate::checked(request.rate_num, request.rate_den).ok_or_else(|| {
+        format!(
+            "{}/{} is not a frame rate a video can have",
+            request.rate_num, request.rate_den
+        )
+    })
+}
+
+/// The clips that feed the mix, resolved as a render resolves them: every
+/// unmuted audio clip, and every unmuted video clip - a video clip carries
+/// its own sound, so an unmuted video track contributes to the mix as
+/// well as to the picture.
+///
+/// An unmuted clip can still have no audio stream - a screen recording, a
+/// silent render. FFmpeg refuses a filtergraph that names `[N:a]` on such
+/// an input rather than treating it as silence, so membership in the mix
+/// needs the file's truth. The document learnt it at import and the UI
+/// sends it along; a request that omits it falls back to probing, once
+/// per unique path.
+fn the_sound(resolved: &[ExportClip]) -> Vec<&ExportClip> {
+    let mut sound: Vec<&ExportClip> = resolved
+        .iter()
+        .filter(|clip| clip.kind == ClipKind::Audio && !clip.muted)
+        .collect();
+    sound.extend(
+        resolved
+            .iter()
+            .filter(|clip| clip.kind == ClipKind::Video && !clip.muted),
+    );
+    let mut probed: HashMap<&str, bool> = HashMap::new();
+    sound.retain(|clip| {
+        clip.has_audio.unwrap_or_else(|| {
+            *probed.entry(clip.path.as_str()).or_insert_with(|| {
+                concat_media::probe(&clip.path).is_ok_and(|info| info.audio.is_some())
+            })
+        })
+    });
+    sound
+}
+
+/// The output's folder, its leftovers swept and this run's name claimed
+/// under its lock: the front every render path shares, whatever temps it
+/// goes on to fill.
+///
+/// The folder the file goes in is made when it is not there - a phone's
+/// Movies folder under the app's own files does not exist until the first
+/// export, and every phone's first export stopped at "no such file or
+/// directory" before a frame was drawn (#280, #147). A crash's leftovers
+/// for the output's stem go before this run's first temp is made: an
+/// export killed part-way - power loss, kill -9 - leaves its hidden temps
+/// behind, and the next export of the same file into the same folder is
+/// the one that knows their names again (audit 2026-11-04, #14). See
+/// [`sweep_temps`].
+///
+/// The run's name - this process and a counter - is taken fresh until one
+/// is this run's own: a name is the run's only when its lock is, and the
+/// one name in a billion that is not (a process id reused after a reboot,
+/// with the same counter, into the same folder and stem) costs a retry
+/// and not an export. A folder that takes no lock at all still gets its
+/// export, its leftovers swept by age like the older builds'.
+fn claim_run(output: &Path) -> Result<(PathBuf, String, Temps), String> {
+    let stem = output
+        .file_stem()
+        .map_or_else(|| "concat".into(), |s| s.to_string_lossy());
+    let directory = output.parent().unwrap_or(Path::new(".")).to_path_buf();
+    if let Err(error) = std::fs::create_dir_all(&directory) {
+        return Err(format!(
+            "could not create the folder {}: {error}",
+            directory.display()
+        ));
+    }
+    sweep_temps(&directory, &stem);
+    let mut nonce = NEXT_EXPORT.fetch_add(1, Ordering::Relaxed);
+    let mut run = format!(".{stem}.{}.{nonce}", std::process::id());
+    let mut temps = Temps::claim(&directory, &run);
+    for _ in 0..3 {
+        if temps.is_locked() {
+            break;
+        }
+        nonce = NEXT_EXPORT.fetch_add(1, Ordering::Relaxed);
+        run = format!(".{stem}.{}.{nonce}", std::process::id());
+        temps = Temps::claim(&directory, &run);
+    }
+    Ok((directory, run, temps))
+}
+
 /// Renders `request` and returns the path written, drawing on a device of
 /// its own; [`render_on`] draws on one the caller lends.
 pub fn render(request: &ExportRequest, reporter: Reporter<'_>) -> Result<String, String> {
@@ -1360,21 +1460,7 @@ pub fn render_on(
     compositor: Option<WgpuCompositor>,
     mut reporter: Reporter<'_>,
 ) -> Result<String, String> {
-    if !request.effect_time_offset.is_finite()
-        || request.effect_time_offset.abs() > concat_project::model::ranges::MAX_TIME
-    {
-        return Err("the effect timeline offset is not a valid time".into());
-    }
-    if request.clips.is_empty() {
-        return Err("there is nothing on the timeline to export".to_owned());
-    }
-
-    let rate = FrameRate::checked(request.rate_num, request.rate_den).ok_or_else(|| {
-        format!(
-            "{}/{} is not a frame rate a video can have",
-            request.rate_num, request.rate_den
-        )
-    })?;
+    let rate = checked_front(request)?;
     // A frame past what one texture can hold would panic the GPU device at
     // its first allocation, on this thread; the document and the API hold
     // their callers to the same ceiling, and the command line reaches here
@@ -1402,34 +1488,7 @@ pub fn render_on(
         .iter()
         .filter(|clip| (clip.kind.is_visual() || clip.kind == ClipKind::Layer) && !clip.hidden)
         .collect();
-    let audible: Vec<&ExportClip> = resolved
-        .iter()
-        .filter(|clip| clip.kind == ClipKind::Audio && !clip.muted)
-        .collect();
-
-    // A video clip carries its own sound, so an unmuted video track
-    // contributes to the mix as well as to the picture.
-    let mut sound: Vec<&ExportClip> = audible;
-    sound.extend(
-        resolved
-            .iter()
-            .filter(|clip| clip.kind == ClipKind::Video && !clip.muted),
-    );
-
-    // An unmuted clip can still have no audio stream - a screen recording, a
-    // silent render. FFmpeg refuses a filtergraph that names `[N:a]` on such
-    // an input rather than treating it as silence, so membership in the mix
-    // needs the file's truth. The document learnt it at import and the UI
-    // sends it along; a request that omits it falls back to probing, once
-    // per unique path.
-    let mut probed: HashMap<&str, bool> = HashMap::new();
-    sound.retain(|clip| {
-        clip.has_audio.unwrap_or_else(|| {
-            *probed.entry(clip.path.as_str()).or_insert_with(|| {
-                concat_media::probe(&clip.path).is_ok_and(|info| info.audio.is_some())
-            })
-        })
-    });
+    let sound = the_sound(&resolved);
 
     let (timeline_end, total_frames) = timeline_extent(&resolved, rate, request.effect_time_offset);
     if total_frames <= 0 {
@@ -1449,56 +1508,17 @@ pub fn render_on(
     }
 
     // Render into siblings of the output so the move at the end stays on one
-    // filesystem, then clean up whatever we made. The siblings' names are
-    // this run's own - the process and a counter - so two exports into one
-    // folder, two windows' or two processes', never write one another's
-    // bytes: each finishes into its own temps and the one rename at the
-    // end hands whoever runs it a whole file, never two writers'
-    // interleaved (audit 2026-11-04, #15).
-    let stem = output
-        .file_stem()
-        .map_or_else(|| "concat".into(), |s| s.to_string_lossy());
-    let directory = output.parent().unwrap_or(Path::new("."));
-    // The folder the file goes in is made when it is not there. A phone's
-    // Movies folder under the app's own files does not exist until the
-    // first export, and every phone's first export stopped at "no such
-    // file or directory" before a frame was drawn (#280, #147).
-    if let Err(error) = std::fs::create_dir_all(directory) {
-        return Err(format!(
-            "could not create the folder {}: {error}",
-            directory.display()
-        ));
-    }
-    // A crash's leftovers for this stem go before this run's first temp
-    // is made: an export killed part-way - power loss, kill -9 - leaves
-    // its hidden temps behind, and the next export of the same file into
-    // the same folder is the one that knows their names again (audit
-    // 2026-11-04, #14). See [`sweep_temps`].
-    sweep_temps(directory, &stem);
-    // The run's name - this process and a counter - is taken fresh until
-    // one is this run's own: a name is the run's only when its lock is,
-    // and the one name in a billion that is not (a process id reused
-    // after a reboot, with the same counter, into the same folder and
-    // stem) costs a retry and not an export. A folder that takes no lock
-    // at all still gets its export, its leftovers swept by age like the
-    // older builds'.
-    let nonce = NEXT_EXPORT.fetch_add(1, Ordering::Relaxed);
-    let mut run = format!(".{stem}.{}.{nonce}", std::process::id());
-    let mut temps = Temps::claim(directory, &run);
-    for _ in 0..3 {
-        if temps.is_locked() {
-            break;
-        }
-        let nonce = NEXT_EXPORT.fetch_add(1, Ordering::Relaxed);
-        run = format!(".{stem}.{}.{nonce}", std::process::id());
-        temps = Temps::claim(directory, &run);
-    }
+    // filesystem, then clean up whatever we made. The folder is made where it
+    // is not there, a crash's leftovers are swept, and a name is taken under
+    // its lock - the front every render path shares, whatever temps it goes
+    // on to fill; see [`claim_run`].
+    let (directory, run, mut temps) = claim_run(&output)?;
     // Whatever the lock, the temps are this run's names now, and this
     // run's own guard removes them on every way out.
     temps.files = vec![
-        silent_of(directory, &run),
-        mixed_of(directory, &run),
-        muxed_of(directory, &run),
+        silent_of(&directory, &run),
+        mixed_of(&directory, &run),
+        muxed_of(&directory, &run),
     ];
 
     // The output path is touched once, by the rename at the end, whichever
@@ -1571,6 +1591,75 @@ pub fn render_on(
     result.map(|()| output.to_string_lossy().into_owned())
 }
 
+/// Renders only the sound of `request` and returns the path written: the
+/// mix a full render of the same clip list makes - the same clips
+/// resolved the same way, the same filters, the same fades, the same end
+/// - as one audio file, with no picture decoded and no frame drawn.
+///
+/// That is the loudness probe: measuring a mix's LUFS off a full render
+/// spends the whole picture on a number the picture never moves, and a
+/// probe spends the mix alone. The caller names the destination - a
+/// `.wav` lands as PCM, anything else as AAC, the files
+/// `concat_media::audio::mix_to_file` has always written - so what the
+/// probe measures is the export's own mix, not a smaller promise of it.
+pub fn render_audio_only(
+    request: &ExportRequest,
+    mut reporter: Reporter<'_>,
+) -> Result<String, String> {
+    let rate = checked_front(request)?;
+    let output = PathBuf::from(&request.output);
+
+    // Transitions reach the sound as the fades and the overlaps they
+    // leave on the clips - the sound rides the picture's cut - so they
+    // resolve here as before any render; the spans they return are the
+    // compositor's, and no compositor runs.
+    let mut resolved = request.clips.clone();
+    let _ = resolve_transitions_at(&mut resolved, rate, request.effect_time_offset);
+    let sound = the_sound(&resolved);
+    if sound.is_empty() {
+        return Err("there is no sound on the timeline to export".to_owned());
+    }
+    let (timeline_end, total_frames) = timeline_extent(&resolved, rate, request.effect_time_offset);
+    if total_frames <= 0 {
+        return Err("the timeline is empty".to_owned());
+    }
+
+    let (directory, run, mut temps) = claim_run(&output)?;
+    // The mix alone: this run's one temp, the same hidden sibling a full
+    // render's sound is mixed into.
+    temps.files = vec![mixed_of(&directory, &run)];
+
+    // The output path is touched once, by the rename at the end, as every
+    // render does.
+    let result = (|| -> Result<(), String> {
+        reporter.cancelled()?;
+        reporter.emit(0, total_frames, "mixing audio");
+        let mix: Vec<AudioClip> = sound.iter().flat_map(|clip| audio_pieces(clip)).collect();
+        // The mix takes the export's own stop flag, so a cancellation
+        // lands at the next frame the graph is fed rather than at the
+        // timeline's end (audit 2026-11-04, #12).
+        audio::mix_to_file(
+            &mix,
+            timeline_end.as_f64(),
+            &temps.files[0],
+            Some(reporter.cancel),
+        )
+        .map_err(said_cancelled)?;
+
+        std::fs::rename(&temps.files[0], &output)
+            .map_err(|error| format!("could not write {}: {error}", output.display()))?;
+        // The file is whole and in place; the last act is reading it
+        // back, held to the sound it was asked for alone.
+        reporter.cancelled()?;
+        reporter.emit(total_frames, total_frames, "verifying");
+        verify_audio_output(&output, timeline_end.as_f64())
+    })();
+
+    drop(temps);
+
+    result.map(|()| output.to_string_lossy().into_owned())
+}
+
 /// The export's own proof: the file that was written is the file a
 /// reader can open.
 ///
@@ -1602,6 +1691,43 @@ fn verify_output(output: &Path, expected: f64, sound: bool) -> Result<(), String
     // the video's length alone, and a broken half of the export was
     // reported done.
     if sound && info.audio.is_none() {
+        return Err(format!(
+            "the export wrote {} without the audio stream its timeline mixed; \
+             the file was left in place for inspection",
+            output.display()
+        ));
+    }
+    if let Some(duration) = info.duration {
+        let got = duration.as_f64();
+        if (got - expected).abs() > 0.5 {
+            return Err(format!(
+                "the export wrote {}s where the timeline is {expected:.3}s; \
+                 the file was left in place for inspection",
+                got
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The audio-only export's own proof, the twin of [`verify_output`]'s: the
+/// file that was written is the file a reader can open, held to the sound
+/// it was asked for alone rather than the picture it was asked to leave
+/// out. It must open, it must carry an audio stream, and - where the
+/// container states a duration, which a finished mix always does - it
+/// must be the timeline's own length within half a second, the slack a
+/// container's rounding is owed. Anything else is an error with both
+/// numbers in it, and the file is left where it is: a verification
+/// failure is a thing to look at, not a thing to delete.
+fn verify_audio_output(output: &Path, expected: f64) -> Result<(), String> {
+    let info = concat_media::probe(output).map_err(|error| {
+        format!(
+            "the export wrote {} but it cannot be read back: {error}; \
+             the file was left in place for inspection",
+            output.display()
+        )
+    })?;
+    if info.audio.is_none() {
         return Err(format!(
             "the export wrote {} without the audio stream its timeline mixed; \
              the file was left in place for inspection",
@@ -4029,6 +4155,255 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_file(&source);
+    }
+
+    /// A 440 Hz tone at half scale, stereo 16-bit, as a WAV of `seconds` -
+    /// the same file `concat-media`'s own mix tests write, so a machine
+    /// that mixes here mixes there.
+    fn tone_wav(path: &Path, seconds: f64) {
+        let count = (seconds * f64::from(concat_media::MIX_RATE)) as usize;
+        let mut data = Vec::with_capacity(count * 4);
+        for index in 0..count {
+            let t = index as f64 / f64::from(concat_media::MIX_RATE);
+            let value = (0.5 * (2.0 * std::f64::consts::PI * 440.0 * t).sin() * 32767.0) as i16;
+            data.extend_from_slice(&value.to_le_bytes());
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        let mut bytes = Vec::with_capacity(44 + data.len());
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&concat_media::MIX_RATE.to_le_bytes());
+        bytes.extend_from_slice(&(concat_media::MIX_RATE * 4).to_le_bytes());
+        bytes.extend_from_slice(&4u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&data);
+        std::fs::write(path, bytes).expect("writes the wav");
+    }
+
+    /// The audio-only render writes the mix and no picture: the file a
+    /// loudness probe measures opens, carries sound, carries no picture,
+    /// and is the timeline's own length - reported through the mix's own
+    /// stages, so a caller waiting on the job sees the render it got.
+    #[test]
+    fn an_audio_only_render_writes_the_mix_and_no_picture() {
+        let root = std::env::temp_dir().join(format!(
+            "concat-export-audio-only-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos())
+        ));
+        std::fs::create_dir_all(&root).expect("the folder");
+        let tone = root.join("tone.wav");
+        tone_wav(&tone, 0.2);
+        // The libav this build runs on: a machine without it has nothing
+        // to mix with.
+        if concat_media::probe(&tone).is_err() {
+            return; // no ffmpeg here
+        }
+        let mut piece = clip("audio", 0, 0.0, 0.2, 0.0);
+        piece.path = tone.to_string_lossy().into_owned();
+        let out = root.join("probe.m4a");
+        let request = ExportRequest {
+            output: out.to_string_lossy().into_owned(),
+            rate_num: 30,
+            rate_den: 1,
+            clips: vec![piece],
+            ..ExportRequest::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let mut stages = Vec::new();
+        let mut progress = |_: i64, _: i64, stage: &'static str| {
+            stages.push(stage);
+        };
+        let reporter = Reporter {
+            progress: &mut progress,
+            cancel: &cancel,
+        };
+        let written = render_audio_only(&request, reporter).expect("mixes");
+        assert_eq!(
+            written,
+            out.to_string_lossy().into_owned(),
+            "the path written"
+        );
+        let info = concat_media::probe(&out).expect("the mix reads back");
+        assert!(info.audio.is_some(), "the mix carries sound");
+        assert!(info.video.is_none(), "the mix carries no picture");
+        assert!(
+            stages.contains(&"mixing audio") && stages.contains(&"verifying"),
+            "the mix's own stages: {stages:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The audio-only render refuses a timeline with no sound in words,
+    /// and leaves nothing behind - no file, no temps - because nothing
+    /// was ever mixed.
+    #[test]
+    fn an_audio_only_render_refuses_a_timeline_with_no_sound() {
+        let root = std::env::temp_dir().join(format!(
+            "concat-export-no-sound-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos())
+        ));
+        std::fs::create_dir_all(&root).expect("the folder");
+        // A still carries no sound, and a muted video clip is silent even
+        // where its file would speak: neither feeds a mix.
+        let mut picture = clip("image", 0, 0.0, 1.0, 0.0);
+        picture.has_audio = Some(false);
+        let mut quiet = clip("video", 1, 0.0, 1.0, 0.0);
+        quiet.has_audio = Some(true);
+        quiet.muted = true;
+        let out = root.join("probe.m4a");
+        let request = ExportRequest {
+            output: out.to_string_lossy().into_owned(),
+            rate_num: 30,
+            rate_den: 1,
+            clips: vec![picture, quiet],
+            ..ExportRequest::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let mut progress = |_: i64, _: i64, _: &'static str| {};
+        let reporter = Reporter {
+            progress: &mut progress,
+            cancel: &cancel,
+        };
+        let refused = render_audio_only(&request, reporter).expect_err("nothing to mix");
+        assert!(
+            refused.contains("no sound"),
+            "the refusal names what is missing: {refused}"
+        );
+        assert!(!out.exists(), "no file was left");
+        let leftovers: Vec<String> = std::fs::read_dir(&root)
+            .expect("reads the folder")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".concat-"))
+            .collect();
+        assert_eq!(leftovers, Vec::<String>::new(), "no temps were made");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The audio-only export's read-back holds the file to its sound: the
+    /// mix the render verified end to end passes again as itself, a
+    /// duration the file does not carry is refused with the numbers in
+    /// the message, and a file with no sound at all - the full render's
+    /// own silent picture - is not a mix a probe can measure.
+    #[test]
+    fn the_audio_only_read_back_holds_the_file_to_its_sound() {
+        use concat_core::frame::Frame;
+        use concat_media::{EncodeOptions, Encoder, FrameSink};
+
+        let root = std::env::temp_dir().join(format!(
+            "concat-export-audio-verify-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos())
+        ));
+        std::fs::create_dir_all(&root).expect("the folder");
+        let tone = root.join("tone.wav");
+        tone_wav(&tone, 0.2);
+        if concat_media::probe(&tone).is_err() {
+            return; // no ffmpeg here
+        }
+        let silent = root.join("silent.mp4");
+        let Ok(mut encoder) = Encoder::create(
+            &silent,
+            64,
+            64,
+            FrameRate::THIRTY,
+            &EncodeOptions::default(),
+        ) else {
+            return; // no ffmpeg here
+        };
+        for _ in 0..6 {
+            encoder.write_frame(&Frame::black(64, 64)).expect("writes");
+        }
+        encoder.finish().expect("finishes");
+
+        let mix = root.join("mix.m4a");
+        let mut piece = clip("audio", 0, 0.0, 0.2, 0.0);
+        piece.path = tone.to_string_lossy().into_owned();
+        let request = ExportRequest {
+            output: mix.to_string_lossy().into_owned(),
+            rate_num: 30,
+            rate_den: 1,
+            clips: vec![piece],
+            ..ExportRequest::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let mut progress = |_: i64, _: i64, _: &'static str| {};
+        let reporter = Reporter {
+            progress: &mut progress,
+            cancel: &cancel,
+        };
+        render_audio_only(&request, reporter).expect("mixes");
+
+        // The helper agrees with itself on the file it just wrote.
+        verify_audio_output(&mix, 0.2).expect("the mix's own output verifies");
+        // And refuses a duration the file does not carry: the numbers
+        // are the error's own words.
+        let wrong = verify_audio_output(&mix, 999.0).expect_err("a wrong timeline is refused");
+        assert!(
+            wrong.contains("999"),
+            "the expected number is said: {wrong}"
+        );
+        assert!(wrong.contains("left in place"), "the file stays: {wrong}");
+        // A picture without sound is not a mix, however playable it is.
+        let refused = verify_audio_output(&silent, 0.2).expect_err("a silent picture is not a mix");
+        assert!(
+            refused.contains("without the audio stream"),
+            "the refusal names the missing stream: {refused}"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A probe stopped before it starts is cancelled in the same words a
+    /// full render's stop is, whatever the stage it lands in - the mix
+    /// takes the same flag the frame loop does.
+    #[test]
+    fn a_stopped_audio_only_render_is_cancelled_in_the_same_words() {
+        let root = std::env::temp_dir().join(format!(
+            "concat-export-audio-stopped-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos())
+        ));
+        std::fs::create_dir_all(&root).expect("the folder");
+        let tone = root.join("tone.wav");
+        tone_wav(&tone, 0.2);
+        let mut piece = clip("audio", 0, 0.0, 0.2, 0.0);
+        piece.path = tone.to_string_lossy().into_owned();
+        piece.has_audio = Some(true);
+        let out = root.join("probe.m4a");
+        let request = ExportRequest {
+            output: out.to_string_lossy().into_owned(),
+            rate_num: 30,
+            rate_den: 1,
+            clips: vec![piece],
+            ..ExportRequest::default()
+        };
+        let cancel = AtomicBool::new(true);
+        let mut progress = |_: i64, _: i64, _: &'static str| {};
+        let reporter = Reporter {
+            progress: &mut progress,
+            cancel: &cancel,
+        };
+        let stopped = render_audio_only(&request, reporter).expect_err("stopped");
+        assert_eq!(stopped, "export cancelled", "the same words");
+        assert!(!out.exists(), "a stopped mix leaves no file");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// An export's hidden siblings are this run's own names, they go on

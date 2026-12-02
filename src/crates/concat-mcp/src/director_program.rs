@@ -11915,7 +11915,7 @@ fn delivery_speaker_of(brand: &Option<Value>) -> Result<i32, String> {
 
 /// The word one section is spoken with: the arc's first word for the
 /// hook, its last for the close, and the interior words walked in order
-/// - and repeated when the story is longer than the arc names - over
+/// (and repeated when the story is longer than the arc names) over
 /// every section between them. A lone section is neither hook nor close,
 /// so it wears the story's own word. The house arc over any script
 /// length reads exactly the arc the stage always spoke.

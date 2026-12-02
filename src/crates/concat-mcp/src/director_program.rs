@@ -25180,6 +25180,8 @@ mod tests {
             orientation: None,
             frame_rate: None,
             monetized: false,
+            voice: None,
+            no_export: false,
         };
         let mut program = auto_edit_program(&source);
         let handoff_at = program
@@ -26641,7 +26643,10 @@ mod tests {
                 orientation: None,
                 frame_rate: None,
                 monetized: true,
+                voice: None,
+                no_export: false,
             },
+            None,
         )
         .expect("a plan from the read");
         assert_eq!(
@@ -29231,7 +29236,7 @@ mod tests {
             }),
             view,
         ];
-        let commands = revise_commands(&log);
+        let commands = revise_commands(&log, None);
 
         // The keyed clip is re-framed: the ride is cleared and the fill
         // takes the frame, where the old fix refused to touch it.
@@ -30130,6 +30135,8 @@ mod tests {
             orientation: None,
             frame_rate: None,
             monetized: true,
+            voice: None,
+            no_export: false,
         };
         let mut program = auto_edit_program(&source);
         let ProgramStep::Derived(music) = program
@@ -30207,6 +30214,8 @@ mod tests {
             orientation: None,
             frame_rate: None,
             monetized: false,
+            voice: None,
+            no_export: false,
         };
         let mut program = auto_edit_program(&source);
         let ProgramStep::Derived(music) = program

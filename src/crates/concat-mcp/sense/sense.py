@@ -1655,6 +1655,47 @@ FLAG_SCHEMA = {
 }
 
 
+def _repair_truncated_json(text):
+    """A reply the endpoint cut at its own token cap, closed again: the
+    truncation always lands mid-value, so the repair strips the partial
+    tail back to the last whole element, closes the string the cut left
+    open, and closes the braces and brackets the text still owes - a
+    bounded walk that gives up rather than inventing content."""
+    for _ in range(32):
+        body = re.sub(r"[,:\s]+$", "", text.rstrip())
+        if not body.startswith("{"):
+            return None
+        opens, in_str, esc = [], False, False
+        for ch in body:
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch in "{[":
+                opens.append(ch)
+            elif ch in "}]" and opens:
+                opens.pop()
+        closers = ('"' if in_str else "") + "".join(
+            "}" if c == "{" else "]" for c in reversed(opens)
+        )
+        try:
+            return json.loads(body + closers)
+        except json.JSONDecodeError:
+            # a partial scalar or a bare key rides the tail: cut back to
+            # the last whole element boundary and try again
+            cut = max(body.rfind("}"), body.rfind("]"), body.rfind(","))
+            if cut <= 0:
+                return None
+            text = body[:cut]
+    return None
+
+
 def _parse_model_json(text, schema_name):
     """Extract one JSON object and validate its shape before trusting it."""
     if not text or not text.strip():
@@ -1666,7 +1707,16 @@ def _parse_model_json(text, schema_name):
     match = re.search(r"\{[\s\S]*\}", cleaned)
     if not match:
         raise ValueError(f"no JSON object in {schema_name} response")
-    parsed = json.loads(match.group(0))
+    try:
+        parsed = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        # the endpoint cut the reply at its own token cap: the object
+        # that would have parsed, closed at the cut, is worth more than
+        # the exception - the caller clamps every field it reads anyway
+        repaired = _repair_truncated_json(match.group(0))
+        if repaired is None:
+            raise
+        parsed = repaired
     if not isinstance(parsed, dict):
         raise ValueError(f"{schema_name} response is not an object")
     return parsed
@@ -1845,7 +1895,7 @@ def critique(spec):
             facts=json.dumps(facts, ensure_ascii=False)[:3000],
         )
         try:
-            text = local_vlm.ask(prompt, [png_b64], endpoint=ep, json_schema=SCORE_SCHEMA, max_tokens=500)
+            text = local_vlm.ask(prompt, [png_b64], endpoint=ep, json_schema=SCORE_SCHEMA, max_tokens=2000)
             parsed = _parse_model_json(text, "score")
             scores = _model_scores(parsed)
             tried.append(f"vlm(strong):answered ({ep.get('model', 'local-vlm')})")
@@ -1876,10 +1926,26 @@ def critique(spec):
 
     # Bundled 0.5B path: it flags visible defects, it does NOT grade craft.
     try:
-        text = local_vlm.ask(FLAG_PROMPT, [png_b64], endpoint=ep, json_schema=FLAG_SCHEMA, max_tokens=180)
+        text = local_vlm.ask(FLAG_PROMPT, [png_b64], endpoint=ep, json_schema=FLAG_SCHEMA, max_tokens=320)
         flags = _parse_model_json(text, "flag")
-        if not all(isinstance(flags.get(k), bool) for k in ("blackFrames", "bars", "readableText")):
+        # the booleans arrive as booleans, as "true"/"false" strings, or
+        # not at all: a missing field is no defect claimed, never a
+        # refused reply - the tier only dies when NONE of the three the
+        # schema asks for answered
+        def _as_bool(value):
+            if isinstance(value, bool):
+                return value
+            if isinstance(value, str):
+                return value.strip().lower() in ("true", "yes", "1")
+            if isinstance(value, (int, float)):
+                return bool(value)
+            return None
+        read = {key: _as_bool(flags.get(key)) for key in ("blackFrames", "bars", "readableText")}
+        if all(read[key] is None for key in read):
             raise ValueError("flag response is missing boolean fields")
+        for key in read:
+            if read[key] is not None:
+                flags[key] = read[key]
         tried.append(f"vlm-flags:answered ({ep.get('model', 'local-vlm')})")
         adjusted, reasons = _flag_adjustments(flags, base["scores"])
         revisions = list(base["revisions"])

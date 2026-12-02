@@ -517,6 +517,80 @@ fn art_cache_dir(project: &str) -> std::path::PathBuf {
     std::path::Path::new(project).join("cache").join("art")
 }
 
+/// Cached artwork for one media item, decoded - the shape a worker hands
+/// pictures back in: a frame crosses a thread, an image does not. See
+/// [`cached_media_art`], this reading's synchronous twin for the window's
+/// own thread.
+pub struct CachedArt {
+    /// The media id the art belongs to.
+    pub id: String,
+    /// The cached thumbnail, decoded.
+    pub thumbnail: Option<concat_core::frame::Frame>,
+    /// The cached filmstrip, decoded, and how many frames it holds.
+    pub strip: Option<(concat_core::frame::Frame, u32)>,
+}
+
+/// The JPEG at `path`, decoded: read and decoded on the caller's thread,
+/// for cached artwork a worker is restoring.
+fn frame_at(path: &std::path::Path) -> Option<concat_core::frame::Frame> {
+    if !path.is_file() {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let decoded = image::load_from_memory(&bytes).ok()?;
+    let rgba = decoded.to_rgba8();
+    concat_core::frame::Frame::from_rgba(rgba.width(), rgba.height(), rgba.into_raw())
+}
+
+/// Cached artwork restored and decoded, for a worker: the same cache
+/// [`cached_media_art`] reads, with the JPEG decode off the window's
+/// thread - a bin's worth of cached thumbnails and filmstrips at a project
+/// open was the open's longest stall on it (audit A2-8).
+pub fn cached_art(
+    project: &str,
+    id: &str,
+    path: &str,
+    kind: concat_project::model::MediaKind,
+) -> CachedArt {
+    use concat_project::model::MediaKind;
+
+    if kind == MediaKind::Audio {
+        return CachedArt {
+            id: id.to_owned(),
+            thumbnail: None,
+            strip: None,
+        };
+    }
+
+    let dir = art_cache_dir(project);
+    let stem = art_cache_stem(id, path);
+
+    let thumbnail = frame_at(&dir.join(format!("{stem}.thumb.jpg")));
+
+    let strip = std::fs::read_dir(&dir).ok().and_then(|entries| {
+        let prefix = format!("{stem}.strip.");
+        entries.filter_map(Result::ok).find_map(|entry| {
+            let name = entry.file_name();
+            let name = name.to_str()?;
+            let rest = name.strip_prefix(&prefix)?.strip_suffix(".jpg")?;
+            let mut parts = rest.split('.');
+            let frames: u32 = parts.next()?.parse().ok()?;
+            parts.next()?.parse::<u32>().ok()?;
+            parts.next()?.parse::<u32>().ok()?;
+            if parts.next().is_some() {
+                return None;
+            }
+            Some((frame_at(&entry.path())?, frames))
+        })
+    });
+
+    CachedArt {
+        id: id.to_owned(),
+        thumbnail,
+        strip,
+    }
+}
+
 fn art_cache_stem(id: &str, path: &str) -> String {
     format!("{}-{}", clean_cache_part(id), source_stamp(path))
 }

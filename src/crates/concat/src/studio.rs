@@ -60,7 +60,7 @@ use crate::format::{
 };
 use crate::grading;
 use crate::host::{
-    CachedStrip, Host, MediaArt, MediaPoster, WindowArt, cached_media_art, cached_window_art,
+    CachedArt, CachedStrip, Host, MediaArt, MediaPoster, WindowArt, cached_art, cached_window_art,
     image_at, image_of, media_peaks, media_poster, media_strip, on_ui_in_project, spawn, spawn_art,
     spawn_in_project, spawn_poster, spawn_strip, spawn_wave, strip_window, window_art, window_span,
     window_start,
@@ -4024,16 +4024,39 @@ impl Studio {
             // Restore pictures from the project's JPEG artwork cache before
             // starting a decoder. Peaks already have their own disk cache in
             // concat-media; thumbnails and filmstrips are what used to be
-            // recreated on every project open.
+            // recreated on every project open. The cache's JPEGs are
+            // decoded on the scheduler's artwork lane, not here: a bin's
+            // worth of them was the open's longest stall on the window's
+            // thread (audit A2-8). The keys are held pending while the
+            // restore is out, so the decoders below wait for what the cache
+            // has before any of them is started - and the pending count
+            // the art stamp watches brings the next pass back for whatever
+            // the cache did not have.
             let mut missing = self.missing_art(&id, kind, has_audio);
             if missing.poster || missing.strip {
-                let cached = cached_media_art(&project_path, &id, &path, kind);
-                if let Some(image) = cached.thumbnail {
-                    self.media.thumbs.insert(id.clone(), image);
+                if missing.poster {
+                    self.art_pending.insert(poster_key(&id));
                 }
-                if let Some(strip) = cached.strip {
-                    self.strips.insert(id.clone(), strip.into());
+                if missing.strip {
+                    self.art_pending.insert(strip_key(&id));
                 }
+                let (job_id, job_path, job_project) = (id.clone(), path.clone(), project.clone());
+                spawn_art(
+                    move || cached_art(&job_project, &job_id, &job_path, kind),
+                    |studio, _, _, art: CachedArt| {
+                        studio.art_pending.remove(&poster_key(&art.id));
+                        studio.art_pending.remove(&strip_key(&art.id));
+                        if let Some(frame) = art.thumbnail {
+                            studio.media.thumbs.insert(art.id.clone(), image_of(&frame));
+                        }
+                        if let Some((frame, frames)) = art.strip {
+                            studio.strips.insert(art.id, Strip::of(&frame, frames));
+                        }
+                        // What the cache did not have is started now, not at
+                        // the next event's own scan.
+                        studio.request_media_art();
+                    },
+                );
                 missing = self.missing_art(&id, kind, has_audio);
             }
 

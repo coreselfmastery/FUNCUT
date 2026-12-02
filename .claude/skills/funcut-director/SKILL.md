@@ -436,7 +436,7 @@ is a claim the validator refuses, and a `cut` entry must land on a real
 segment boundary or it did not drive a cut.
 The profile's `decisionPolicy` says which signals each decision reads; a
 plan with a voiceover and no signalLog is NOT creativeReady — the reading
-exists to be consumed, not admired. Before validation, persist the exact canonical plan object (not a wrapper) as `<project>/edit-plan.json`; the acceptance check re-reads and validates this artifact after the save, so a plan that exists only in chat is not verifiable. Then call `plan_validate` on the completed JSON;
+exists to be consumed, not admired. Before validation, persist the exact canonical plan object (not a wrapper) as `<project>/edit-plan.json` with `project_file_write {path, file: "edit-plan.json", content}`; the acceptance check re-reads and validates this artifact after the save, so a plan that exists only in chat is not verifiable. Then call `plan_validate` on the completed JSON;
 fix every reported error AND every `creativeBlockers` entry until BOTH
 `valid: true` and `creativeReady: true` — including `signalLog.driven:
 true`, whose `problems` name any entry that cites a signal the profile does
@@ -889,7 +889,8 @@ hard floor: a peak over it is a fail, corrected the same way.
 **Phase 26 — Save and hand off the timeline (no export).** The deliverable
 is the editable timeline, not a render: the user wants to customize the cut
 after the Director finishes. Do **not** call `export_start` or `export_wait`.
-Call `project_save`; write the canonical `<project>/edit-plan.json`; then
+Call `project_save`; write the canonical `<project>/edit-plan.json` with
+`project_file_write {path, file: "edit-plan.json", content}`; then
 `watch_render {project, audio: true}` the OPEN timeline and
 `craft_critique` its sheet. Confirm with `timeline_read` that the clips,
 captions, comps and audio are on the timeline the user will open. If you

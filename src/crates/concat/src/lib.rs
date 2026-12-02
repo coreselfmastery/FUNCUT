@@ -403,6 +403,8 @@ fn start(
         app: app.as_weak(),
         studio: RefCell::new(studio),
         models: Models::new(),
+        publish_due: std::cell::Cell::new(false),
+        publish_flush: slint::Timer::default(),
     });
     Shell::install(shell.clone());
 

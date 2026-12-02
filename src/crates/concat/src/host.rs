@@ -118,6 +118,13 @@ pub struct Shell {
     pub studio: RefCell<Studio>,
     /// The live models, handed to Slint once and never replaced.
     pub models: Models,
+    /// Whether a full publish is already waiting on the flush below: the
+    /// worker results that land together share it, rather than each
+    /// paying the whole publish by itself (audit A2-9).
+    pub(crate) publish_due: std::cell::Cell<bool>,
+    /// The flush a pending full publish runs on: the end of the turn the
+    /// results landed in (audit A2-9).
+    pub(crate) publish_flush: slint::Timer,
 }
 
 thread_local! {
@@ -268,7 +275,31 @@ fn deliver<T: Send + 'static>(
     result: T,
     then: impl FnOnce(&mut Studio, &App, &Models, T) + Send + 'static,
 ) {
-    deliver_then(epoch, result, then, Studio::publish);
+    deliver_then(epoch, result, then, |_, _, _| publish_soon());
+}
+
+/// A full publish asked for by a worker's result, held for the end of the
+/// turn: a burst of results that land together - an import's posters,
+/// waveforms and filmstrips, twenty files' worth - is one publish and not
+/// one a picture, each of which rebuilt the lanes, the chrome and the
+/// dock whole (audit A2-9).
+fn publish_soon() {
+    Shell::with(|shell, _| {
+        if shell.publish_due.get() {
+            return;
+        }
+        shell.publish_due.set(true);
+        shell.publish_flush.start(
+            slint::TimerMode::SingleShot,
+            std::time::Duration::from_millis(0),
+            || {
+                Shell::with(|shell, app| {
+                    shell.publish_due.set(false);
+                    shell.studio.borrow().publish(&app, &shell.models);
+                });
+            },
+        );
+    });
 }
 
 /// [`deliver`] with the publish after `then` chosen by the caller.

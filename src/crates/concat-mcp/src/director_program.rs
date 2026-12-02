@@ -11795,6 +11795,42 @@ fn delivery_arc_of(brand: &Option<Value>) -> Result<Vec<String>, String> {
     Ok(arc)
 }
 
+/// The speaker the house speaks with when the brand names none: the
+/// af_river voice the stage has always asked for, so a kit-less run
+/// keeps the voice it always had.
+const HOUSE_SPEAKER: i32 = 8;
+
+/// The speaker the run speaks with: the brand's own when its voice
+/// names one (`voice.speaker` - the Kokoro voice number the tts call's
+/// own `voice` argument takes), the house voice when it does not. A
+/// voice the engine cannot speak is refused here, by name, before a
+/// single job is booked - mirroring the speech API's own refusal so a
+/// typo in the kit is one round trip, not a job that starts and fails.
+fn delivery_speaker_of(brand: &Option<Value>) -> Result<i32, String> {
+    let Some(named) = brand.as_ref().and_then(|kit| kit.pointer("/voice/speaker")) else {
+        return Ok(HOUSE_SPEAKER);
+    };
+    // A voice number is the tts call's own shape: a number, or a string
+    // a channel wrote digits into. Anything else - a name, a boolean -
+    // is not a voice the engine can speak.
+    let speaker = match named {
+        Value::Number(number) => number.as_i64(),
+        Value::String(word) => word.trim().parse::<i64>().ok(),
+        _ => None,
+    };
+    match speaker {
+        // The Kokoro family is numbered 0-52, the speech API's own
+        // door refuses the rest, and this one refuses them before a
+        // job is booked on a voice the engine cannot speak.
+        Some(speaker) if (0..=52).contains(&speaker) => Ok(speaker as i32),
+        _ => Err(format!(
+            "the brand kit's voice.speaker names a speaker the speech engine does not speak: \
+             {named} - a Kokoro voice is numbered 0-52; the models_list reply says which voice \
+             models are on disk"
+        )),
+    }
+}
+
 /// The word one section is spoken with: the arc's first word for the
 /// hook, its last for the close, and the interior words walked in order
 /// - and repeated when the story is longer than the arc names - over
@@ -12251,7 +12287,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //     faceless edit that sounds cheap and one that does not. Each
     //     wav is imported into the bin and placed butt-joined on its
     //     own lane; the timeline is read back so every later stage
-    //     resolves the take the run just made.
+    //     resolves the take the run just made. The speaker is the
+    //     channel's own when the kit names one (voice.speaker - the
+    //     Kokoro voice number the tts call itself takes), and the
+    //     house af_river when it does not.
     let script_voice_script = source.script.clone();
     let script_voice_project = project.clone();
     // The channel's own brand kit, read by the speaking stage the way
@@ -12339,6 +12378,18 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         retry_after: None,
                         code: None,
                     })?;
+                    // The speaker the sections are spoken by: the
+                    // brand's own when its voice names one, the house
+                    // af_river when it does not - refused here, by
+                    // name, the same breath the arc is, so a voice the
+                    // engine cannot speak never books a job.
+                    let speaker =
+                        delivery_speaker_of(&script_voice_brand).map_err(|message| ToolError {
+                            message,
+                            retryable: Some(false),
+                            retry_after: None,
+                            code: None,
+                        })?;
                     // A resumed run speaks only the sections it has not
                     // placed: the takes the run's own replies carry count
                     // the sections already landed.
@@ -12361,7 +12412,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 json!({
                                     "project": script_voice_project,
                                     "text": sections[at],
-                                    "voice": 8,
+                                    "voice": speaker,
                                     "delivery": delivery,
                                 }),
                             ))
@@ -12567,7 +12618,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 json!({
                                     "project": script_voice_project,
                                     "text": sections[at],
-                                    "voice": 8,
+                                    "voice": speaker,
                                     "delivery": delivery,
                                 }),
                             ))
@@ -21319,6 +21370,157 @@ mod tests {
         assert!(
             error.message.contains("not a string"),
             "the refusal names the shape it saw: {}",
+            error.message
+        );
+    }
+
+    /// The brand's own speaker flows into every speech call the stage
+    /// makes, and a voice the engine cannot speak is refused by name
+    /// before a single job is booked - the channel's voice, not
+    /// whatever the installed TTS default says.
+    #[test]
+    fn the_brand_kits_own_speaker_flows_into_every_speech_call() {
+        // A kit-less run keeps the house af_river; a kit's own number -
+        // a number or a string of digits - is the voice every call
+        // asks for; a voice the engine cannot speak is refused by name.
+        assert_eq!(
+            delivery_speaker_of(&None).expect("a kit-less run keeps the house voice"),
+            8
+        );
+        for (named, speaker) in [
+            (json!(11), 11),
+            (json!("14"), 14),
+            (json!(0), 0),
+            (json!(52), 52),
+        ] {
+            let kit = Some(json!({ "voice": { "speaker": named } }));
+            assert_eq!(
+                delivery_speaker_of(&kit)
+                    .unwrap_or_else(|error| panic!("a numbered voice is spoken: {error}")),
+                speaker
+            );
+        }
+        for named in [json!(87), json!(-1), json!("eight"), json!(8.5), json!(true)] {
+            let kit = Some(json!({ "voice": { "speaker": named } }));
+            let error =
+                delivery_speaker_of(&kit).expect_err("a voice the engine cannot speak is refused");
+            assert!(
+                error.contains("0-52"),
+                "the refusal names the Kokoro range: {error}"
+            );
+        }
+
+        // The channel's own speaker, worn by every tts call the stage
+        // makes - the hook's first and the close's last.
+        let folder = tempfile::tempdir().expect("a scratch folder");
+        let project = folder.path().join("Reel");
+        std::fs::create_dir_all(&project).expect("the project folder");
+        std::fs::write(
+            project.join("creative-brief.json"),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "brandKit": { "voice": { "speaker": 11, "arc": ["calm", "somber"] } }
+            }))
+            .unwrap(),
+        )
+        .expect("the brief");
+        let source = AutoEditProgramSource {
+            project: project.to_string_lossy().into_owned(),
+            takes: Vec::new(),
+            placements: Vec::new(),
+            export: project
+                .join("export/auto-edit.mp4")
+                .to_string_lossy()
+                .into_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some("The hook.\n\nThe call.".to_owned()),
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(script_voice) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage() == Stage::ScriptVoice)
+            .expect("the script voice stage is in the program")
+        else {
+            panic!("the script voice stage is derived");
+        };
+        let timeline = json!({ "timeline": { "clips": [] }, "media": [] });
+        let hook = (script_voice.next)(std::slice::from_ref(&timeline))
+            .expect("the brand's speaker is spoken, not refused")
+            .expect("the hook is spoken");
+        assert_eq!(hook.tool, "tts_generate");
+        assert_eq!(hook.arguments["voice"], 11, "the channel's own voice");
+        (script_voice.next)(&[
+            timeline.clone(),
+            json!({ "job": "hook", "state": "running" }),
+        ])
+        .expect("the ScriptVoice derivation did not fail");
+        (script_voice.next)(&[
+            timeline.clone(),
+            json!({
+                "job": "hook",
+                "state": "done",
+                "output": "{\"path\":\"/reel/hook.wav\",\"duration\":3.0}"
+            }),
+        ])
+        .expect("the ScriptVoice derivation did not fail")
+        .expect("the hook is probed");
+        (script_voice.next)(&[
+            timeline.clone(),
+            json!({ "file": "/reel/hook.wav", "probe": { "duration": 3.0 } }),
+        ])
+        .expect("the ScriptVoice derivation did not fail")
+        .expect("the hook is imported");
+        (script_voice.next)(&[timeline.clone(), json!({ "createdId": "hook-media" })])
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the lane is minted");
+        (script_voice.next)(&[timeline.clone(), json!({ "createdId": "voice-lane" })])
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the hook is placed");
+        let close = (script_voice.next)(&[
+            timeline.clone(),
+            json!({
+                "createdId": "hook-clip",
+                "timeline": { "clips": [
+                    { "id": "hook-clip", "kind": "audio", "duration": 3.0 }
+                ]},
+            }),
+        ])
+        .expect("the ScriptVoice derivation did not fail")
+        .expect("the close is spoken");
+        assert_eq!(close.tool, "tts_generate");
+        assert_eq!(
+            close.arguments["voice"], 11,
+            "the channel's own voice, on every call the stage makes"
+        );
+
+        // A voice the engine cannot speak never books a job: the
+        // refusal arrives on the stage's first breath.
+        std::fs::write(
+            project.join("creative-brief.json"),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "brandKit": { "voice": { "speaker": 87 } }
+            }))
+            .unwrap(),
+        )
+        .expect("the brief");
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(script_voice) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage() == Stage::ScriptVoice)
+            .expect("the script voice stage is in the program")
+        else {
+            panic!("the script voice stage is derived");
+        };
+        let error = (script_voice.next)(std::slice::from_ref(&timeline))
+            .expect_err("a speaker the engine cannot speak refuses the stage");
+        assert!(
+            error.message.contains("0-52"),
+            "the refusal names the Kokoro range: {}",
             error.message
         );
     }

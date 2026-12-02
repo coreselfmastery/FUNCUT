@@ -26502,6 +26502,168 @@ mod tests {
         assert_eq!(trim.arguments["command"]["clipId"], "bed2");
     }
 
+    /// The non-commercial shelf is a door the licence opens, not the
+    /// run: a monetized project - the headless default - never warms the
+    /// Lo-Fi shelf, never asks it for a page, however ready the
+    /// machine's own status reply says it is, and ships a CC0 bed. The
+    /// Lo-Fi shelf is Moby's MobyGratis, free for non-commercial use
+    /// only, and a default run that laid one under a monetized video
+    /// would be a takedown waiting for the upload (the audit's legal
+    /// blocker, the music half).
+    #[test]
+    fn a_monetized_run_never_shops_the_non_commercial_shelf() {
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: "/edits/Reel/voiceover/enhanced-000-a.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(music) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "music")
+            .expect("the program has a music stage")
+        else {
+            panic!("the music stage is derived");
+        };
+        let mut log = vec![json!({
+            "project": { "name": "Reel" },
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [{ "id": "m1", "path": take }],
+        })];
+        // The generator first, carrying the licence word: TinyMusician's
+        // weights are CC-BY-NC, so the monetized ask is answered with
+        // the licence instead of a file - and the run never pays the
+        // download for a bed it cannot keep.
+        let generate = (music.next)(&log)
+            .expect("the bed is asked for")
+            .expect("the derive owed a call");
+        assert_eq!(generate.tool, "sense_sound_model");
+        assert_eq!(generate.arguments["kind"], json!("bgm"));
+        assert_eq!(generate.arguments["monetized"], json!(true));
+        log.push(
+            json!({ "tool": "generate", "ok": true, "model": "absent", "generated": false,
+                      "reason": "the model is not downloaded" }),
+        );
+        let _ = (music.next)(&log)
+            .expect("the shelf's state")
+            .expect("the derive owed a call");
+        // Both shelves ready on the machine: the licence must keep the
+        // non-commercial one shut anyway - no warm, no poll, no page.
+        log.push(json!({ "freepd": "ready", "lofi": "ready" }));
+        let search = (music.next)(&log)
+            .expect("the CC0 shelf is shopped")
+            .expect("the derive owed a call");
+        assert_eq!(search.tool, "bgm_search");
+        assert_eq!(search.arguments["source"], json!("freepd"));
+        log.push(json!({ "tracks": [{ "id": "freepd-licence", "seconds": 8.0 }] }));
+        // Straight from the CC0 page to the import: a lofi page drawn in
+        // between would be a second bgm_search, and there is none.
+        let import = (music.next)(&log)
+            .expect("the bed is imported")
+            .expect("the derive owed a call");
+        assert_eq!(import.tool, "bgm_import");
+        assert_eq!(import.arguments["ids"], json!(["freepd-licence"]));
+        assert_eq!(import.arguments["monetized"], json!(true));
+    }
+
+    /// The same door, opened by the one word that shut it: a run that
+    /// said `monetized: false` may spend the non-commercial shelf, and
+    /// the walk that never asked a monetized run now draws the Lo-Fi
+    /// page before it judges the two shelves' answers as one candidate
+    /// list. The licence is the only difference between the two runs.
+    #[test]
+    fn a_non_monetized_run_may_shop_the_non_commercial_shelf() {
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: "/edits/Reel/voiceover/enhanced-000-a.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(music) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "music")
+            .expect("the program has a music stage")
+        else {
+            panic!("the music stage is derived");
+        };
+        let mut log = vec![json!({
+            "project": { "name": "Reel" },
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [{ "id": "m1", "path": take }],
+        })];
+        // The generator's own set is fetched for the run the licence
+        // lets spend it, and the wait settles the ask either way.
+        let download = (music.next)(&log)
+            .expect("the generator's set is asked for")
+            .expect("the derive owed a call");
+        assert_eq!(download.tool, "models_download");
+        assert_eq!(download.arguments["id"], json!("bgm"));
+        log.push(json!({ "job": "bgm-download" }));
+        let wait = (music.next)(&log)
+            .expect("the download is waited on")
+            .expect("the derive owed a call");
+        assert_eq!(wait.tool, "analysis_wait");
+        log.push(json!({ "job": "bgm-download", "state": "failed" }));
+        let _ = (music.next)(&log)
+            .expect("the shelf's state")
+            .expect("the derive owed a call");
+        log.push(json!({ "freepd": "ready", "lofi": "ready" }));
+        let search = (music.next)(&log)
+            .expect("the CC0 shelf is shopped")
+            .expect("the derive owed a call");
+        assert_eq!(search.tool, "bgm_search");
+        assert_eq!(search.arguments["source"], json!("freepd"));
+        // The CC0 page is held while the non-commercial one is drawn:
+        // the Lo-Fi search IS the licence door opening.
+        log.push(json!({ "tracks": [{ "id": "freepd-licence", "seconds": 8.0 }] }));
+        let lofi = (music.next)(&log)
+            .expect("the non-commercial page is drawn")
+            .expect("the derive owed a call");
+        assert_eq!(lofi.tool, "bgm_search");
+        assert_eq!(lofi.arguments["source"], json!("lofi"));
+        // The merged candidates: the Lo-Fi track covers nothing here, so
+        // the CC0 bed is the one that ships regardless of which shelf
+        // offered it.
+        log.push(json!({ "tracks": [{ "id": "lofi-moby", "seconds": 1.0 }] }));
+        let import = (music.next)(&log)
+            .expect("the bed is imported")
+            .expect("the derive owed a call");
+        assert_eq!(import.tool, "bgm_import");
+        assert_eq!(import.arguments["ids"], json!(["freepd-licence"]));
+    }
+
     /// The music stage reads only its own replies: the captions stage
     /// leaves a timeline view behind, and reading it as the stage's own
     /// made the run duck a bed that was never shopped - the bed was

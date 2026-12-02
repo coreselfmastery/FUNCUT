@@ -13132,16 +13132,20 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //    the author's wording (misheard words corrected, timings kept)
     //    and its reply carries the alignment verdict beside the words.
     //
-    //    The call carries the words the transcribe stage just landed.
-    //    `voice_signals` has no way back to a job it did not start: it
-    //    reads `lines`, `transcript` or `script` and nothing else, so a
-    //    call naming only the audio was refused with "no lines" - and
-    //    that refusal was fatal, which made a voiceover imported without
-    //    a script (the one-click case the button exists for) die at the
-    //    delivery stage after the transcription had already been paid
-    //    for. A run handed a script keeps it: the alignment reconciles
-    //    the words against the author's wording, and the lines ride
-    //    along as the measured side.
+    //    A run whose takes were carried in and whose script was not is
+    //    read on a FAN, one lane per take: the calls are read-only,
+    //    independent and known at build time, so the readings of a
+    //    five-take voiceover land in the time of the slowest, not the
+    //    sum - the same lane-per-take the transcribe stage already
+    //    spends. `supply_transcript` fills each call's words from the
+    //    analysis registry the transcribe stage just landed, so the read
+    //    is the same words it always was (A1-9).
+    //
+    //    A run handed a script keeps the derived queue: the alignment
+    //    needs the transcript's own timed lines beside the author's
+    //    wording, and those lines are in the log, not the program. A
+    //    spoken run's takes are the same story - placed by the speaking
+    //    stage, resolved from the log.
     //
     //    A take whose transcription landed ZERO usable segments - a
     //    silent take, a music-only one, a badly hallucinated one - and
@@ -13150,60 +13154,80 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //    every such take as the run's own standing warning and the run
     //    goes on measured everywhere else, the same warn-tools honesty
     //    every other producer stage already carries (A3-1).
-    let signals_source = takes.clone();
-    let signals_script = script.clone();
-    steps.push(
-        DerivedStep::react(
-            Stage::VoiceSignals,
-            Box::new({
-                let mut next = 0usize;
-                move |log| {
-                    // The takes this reading walks: the source's own, or
-                    // the ones the script-voice stage placed - a spoken
-                    // script is measured exactly as a recorded take is.
-                    let spoken = run_takes(&signals_source, log);
-                    loop {
-                        let take = spoken.get(next)?;
-                        next += 1;
-                        let worded = worded_lines(log, &take.take);
-                        let lines = if worded.is_empty() {
-                            spoken_lines(log, &take.take)
-                        } else {
-                            worded
-                        };
-                        // A take with no lines and no script to fall back
-                        // on is the take the reading refuses: the call
-                        // would burn its retries on "no lines" and, on
-                        // this stage's old strict policy, kill the run
-                        // after the repair and the transcription were
-                        // already paid for. The warning step below names
-                        // it; the reading walks on to the takes it can
-                        // measure (A3-1).
-                        if lines.is_empty() && signals_script.is_none() {
-                            continue;
+    if !takes.is_empty() && script.is_none() {
+        // The fan: one lane per carried take, the audio and the one
+        // silence rule. `voice_signals` reads the words from the
+        // registry itself when the call carries none.
+        let groups: Vec<Vec<ToolCall>> = takes
+            .iter()
+            .map(|take| {
+                vec![call(
+                    "voice_signals",
+                    json!({
+                        "audio": take.take,
+                        "thresholdDb": SILENCE_THRESHOLD_DB,
+                        "minSilenceMs": SILENCE_MIN_MS,
+                    }),
+                )]
+            })
+            .collect();
+        steps.push(FanStep::fan(Stage::VoiceSignals, groups).warn().into());
+    } else {
+        let signals_source = takes.clone();
+        let signals_script = script.clone();
+        steps.push(
+            DerivedStep::react(
+                Stage::VoiceSignals,
+                Box::new({
+                    let mut next = 0usize;
+                    move |log| {
+                        // The takes this reading walks: the source's own, or
+                        // the ones the script-voice stage placed - a spoken
+                        // script is measured exactly as a recorded take is.
+                        let spoken = run_takes(&signals_source, log);
+                        loop {
+                            let take = spoken.get(next)?;
+                            next += 1;
+                            let worded = worded_lines(log, &take.take);
+                            let lines = if worded.is_empty() {
+                                spoken_lines(log, &take.take)
+                            } else {
+                                worded
+                            };
+                            // A take with no lines and no script to fall back
+                            // on is the take the reading refuses: the call
+                            // would burn its retries on "no lines" and, on
+                            // this stage's old strict policy, kill the run
+                            // after the repair and the transcription were
+                            // already paid for. The warning step below names
+                            // it; the reading walks on to the takes it can
+                            // measure (A3-1).
+                            if lines.is_empty() && signals_script.is_none() {
+                                continue;
+                            }
+                            let mut arguments = json!({ "audio": take.take });
+                            // The one silence rule: the profile's pause map
+                            // measures under the same threshold and the same
+                            // minimum the survey's silence map just did, so the
+                            // two maps of the same take agree about what a
+                            // silence is (A3-14).
+                            arguments["thresholdDb"] = json!(SILENCE_THRESHOLD_DB);
+                            arguments["minSilenceMs"] = json!(SILENCE_MIN_MS);
+                            if !lines.is_empty() {
+                                arguments["lines"] = json!(lines);
+                            }
+                            if let Some(script) = signals_script.as_deref() {
+                                arguments["script"] = json!(script);
+                            }
+                            return Some(call("voice_signals", arguments));
                         }
-                        let mut arguments = json!({ "audio": take.take });
-                        // The one silence rule: the profile's pause map
-                        // measures under the same threshold and the same
-                        // minimum the survey's silence map just did, so the
-                        // two maps of the same take agree about what a
-                        // silence is (A3-14).
-                        arguments["thresholdDb"] = json!(SILENCE_THRESHOLD_DB);
-                        arguments["minSilenceMs"] = json!(SILENCE_MIN_MS);
-                        if !lines.is_empty() {
-                            arguments["lines"] = json!(lines);
-                        }
-                        if let Some(script) = signals_script.as_deref() {
-                            arguments["script"] = json!(script);
-                        }
-                        return Some(call("voice_signals", arguments));
                     }
-                }
-            }),
-        )
-        .warn()
-        .into(),
-    );
+                }),
+            )
+            .warn()
+            .into(),
+        );
+    }
     // 5a. The take the reading could not read, named as the run's own
     //     standing warning instead of the run's end: the reading above
     //     skips a take whose transcript holds nothing and whose run
@@ -13242,48 +13266,85 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //     whose slots keep the word-gap boundaries they always had - the
     //     survey sharpens a run that can see, it never gates one that
     //     cannot.
-    let survey_source = takes.clone();
-    steps.push(
-        DerivedStep::react(
-            Stage::Survey,
-            Box::new({
-                let mut queue: Option<Vec<ToolCall>> = None;
-                move |log| {
-                    let queue = queue.get_or_insert_with(|| {
-                        let mut calls: Vec<ToolCall> = Vec::new();
-                        let spoken = run_takes(&survey_source, log);
-                        for take in spoken.iter() {
-                            calls.push(call(
-                                "analyze_silence",
-                                json!({
-                                    "path": take.take,
-                                    "thresholdDb": SILENCE_THRESHOLD_DB,
-                                    "minSilenceMs": SILENCE_MIN_MS,
-                                }),
-                            ));
-                            // A talking-head's carried video is surveyed
-                            // for the scene boundaries its camera made:
-                            // the a-roll the handoff extracted the take
-                            // from, where one exists.
-                            if let Some(aroll) = take.aroll.as_deref() {
+    //
+    //     A carried-take run is surveyed on a FAN, one lane per take: the
+    //     calls are read-only, independent and known at build time, so
+    //     the silence and scene maps of a five-take voiceover land in the
+    //     time of the slowest, not the sum (A1-9). A spoken run keeps the
+    //     derived queue - its takes are placed by the speaking stage and
+    //     resolved from the log.
+    if script_spoken {
+        let survey_source = takes.clone();
+        steps.push(
+            DerivedStep::react(
+                Stage::Survey,
+                Box::new({
+                    let mut queue: Option<Vec<ToolCall>> = None;
+                    move |log| {
+                        let queue = queue.get_or_insert_with(|| {
+                            let mut calls: Vec<ToolCall> = Vec::new();
+                            let spoken = run_takes(&survey_source, log);
+                            for take in spoken.iter() {
                                 calls.push(call(
-                                    "analyze_scenes",
-                                    json!({ "path": aroll, "threshold": 3.5 }),
+                                    "analyze_silence",
+                                    json!({
+                                        "path": take.take,
+                                        "thresholdDb": SILENCE_THRESHOLD_DB,
+                                        "minSilenceMs": SILENCE_MIN_MS,
+                                    }),
                                 ));
+                                // A talking-head's carried video is surveyed
+                                // for the scene boundaries its camera made:
+                                // the a-roll the handoff extracted the take
+                                // from, where one exists.
+                                if let Some(aroll) = take.aroll.as_deref() {
+                                    calls.push(call(
+                                        "analyze_scenes",
+                                        json!({ "path": aroll, "threshold": 3.5 }),
+                                    ));
+                                }
                             }
+                            calls
+                        });
+                        if queue.is_empty() {
+                            return None;
                         }
-                        calls
-                    });
-                    if queue.is_empty() {
-                        return None;
+                        Some(queue.remove(0))
                     }
-                    Some(queue.remove(0))
+                }),
+            )
+            .warn()
+            .into(),
+        );
+    } else {
+        // The fan: one lane per carried take - its silence map first,
+        // then the scene map of the a-roll it was cut from, where one
+        // exists. Both calls are the take's own, so one lane holds them.
+        let groups: Vec<Vec<ToolCall>> = takes
+            .iter()
+            .map(|take| {
+                let mut lane = vec![call(
+                    "analyze_silence",
+                    json!({
+                        "path": take.take,
+                        "thresholdDb": SILENCE_THRESHOLD_DB,
+                        "minSilenceMs": SILENCE_MIN_MS,
+                    }),
+                )];
+                // A talking-head's carried video is surveyed for the
+                // scene boundaries its camera made: the a-roll the
+                // handoff extracted the take from, where one exists.
+                if let Some(aroll) = take.aroll.as_deref() {
+                    lane.push(call(
+                        "analyze_scenes",
+                        json!({ "path": aroll, "threshold": 3.5 }),
+                    ));
                 }
-            }),
-        )
-        .warn()
-        .into(),
-    );
+                lane
+            })
+            .collect();
+        steps.push(FanStep::fan(Stage::Survey, groups).warn().into());
+    }
     // 6. The understanding: the music gate (a take that already carries
     //    music gets no bed stacked under it) and the emotional read of
     //    every take that has words - the arc, the acts, the colour
@@ -31265,32 +31326,46 @@ mod tests {
                 ],
             }).to_string(),
         })];
-        // No script: the transcript's own words are the lines.
-        let mut program = auto_edit_program(&build(None));
+        // No script: the carried takes are read on a FAN, one lane per
+        // take - the calls are read-only, independent and known at build
+        // time, so the readings land in the time of the slowest (A1-9).
+        // The words ride in from the analysis registry the transcribe
+        // stage landed (`supply_transcript`), so the call names the audio
+        // and the one silence rule and nothing else.
+        let program = auto_edit_program(&build(None));
         let signals_at = program
             .steps
             .iter()
             .position(|step| step.stage() == Stage::VoiceSignals)
             .expect("the program has a voice-signals stage");
-        let ProgramStep::Derived(signals) = &mut program.steps[signals_at] else {
-            panic!("the delivery read is derived");
+        let ProgramStep::Fanned(fan) = &program.steps[signals_at] else {
+            panic!("a carried-take run reads its takes on a fan");
         };
-        let mut asked: Vec<ToolCall> = Vec::new();
-        while let Ok(Some(next)) = (signals.next)(&log) {
-            asked.push(next);
-        }
-        // One read, for the take that has words: the take whose transcript
-        // holds nothing is never asked at all, because the call it would
-        // draw is the refusal the warning step below names it with (A3-1).
-        assert_eq!(asked.len(), 1, "one read per take that has lines");
-        assert!(asked.iter().all(|call| call.tool == "voice_signals"));
-        let lines = asked[0].arguments["lines"]
-            .as_array()
-            .expect("the transcribed take is read with its words");
-        assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0]["text"], "we found it");
-        assert_eq!(lines[1]["end"], 3.0);
-        assert!(asked[0].arguments.get("script").is_none());
+        assert_eq!(fan.groups.len(), 2, "one lane per take");
+        assert!(
+            fan.groups
+                .iter()
+                .flatten()
+                .all(|call| call.tool == "voice_signals")
+        );
+        assert_eq!(
+            fan.groups[0][0].arguments["audio"],
+            "/edits/Reel/voiceover/a.wav"
+        );
+        assert_eq!(
+            fan.groups[1][0].arguments["audio"],
+            "/edits/Reel/voiceover/b.wav"
+        );
+        assert_eq!(fan.groups[0][0].arguments["thresholdDb"], 35);
+        assert_eq!(fan.groups[0][0].arguments["minSilenceMs"], 350);
+        assert!(
+            fan.groups[0][0].arguments.get("lines").is_none(),
+            "the words ride in from the registry, not the call"
+        );
+        assert!(
+            fan.groups[0][0].arguments.get("script").is_none(),
+            "a run that carried no script passes none"
+        );
         // The take that transcribed to nothing is the warning's to name,
         // never the run's to die on: the reading skips it and the standing
         // warning names the take, the refusal it would have drawn, and the

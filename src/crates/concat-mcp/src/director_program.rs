@@ -28790,7 +28790,9 @@ mod tests {
         let transcript = json!({
             "segments": [
                 { "start": 0.0, "end": 2.0, "text": "the city skyline at dusk tonight" },
-                { "start": 4.0, "end": 6.0, "text": "the crowds crossing" },
+                // Adjacent speech keeps this regression focused on one slot's
+                // video-to-photo fallback, not a second slot created by a pause.
+                { "start": 2.0, "end": 4.0, "text": "the crowds crossing" },
             ],
         });
         let mut log = vec![

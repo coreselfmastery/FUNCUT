@@ -2446,11 +2446,13 @@ def _absent_profile(spec):
         "status": "absent",
         # The reason row: the machine-readable why, so a gate can name
         # the cause (a take that transcribed to nothing) without parsing
-        # prose or killing the run on it.
+        # prose or killing the run on it. No ear ran, so there is no
+        # degradation to warn on - only the absence itself.
         "reason": {
             "cause": "no usable lines to read",
             "detail": detail,
         },
+        "warnings": [],
         "audio": {"path": audio, "durationSec": None},
         "lines": [],
         "pauses": [],
@@ -2750,7 +2752,21 @@ def extract(spec):
     # ask needs are owed an answer, and an ear the ask never needed is
     # not a degradation - the note says what ran and what the filter
     # skipped, and the status is the asked-for signals' own.
+    # A3-6 (FUNCUT audit #3): a degraded profile never surfaced mid-run -
+    # the run continued on defaults and the user learned what was missing
+    # only from the end-of-run receipt. Each degradation is also a
+    # machine-readable warning row - which profile fields it touches, what
+    # the consumer fell back to, why - so a stage warning or a UI can name
+    # them without parsing the prose strings. The `degradations` strings
+    # stay exactly what they were; the rows ride beside them.
     degradations = []
+    warnings = []
+
+    def degraded(message, fields, fallback, why):
+        degradations.append(message)
+        warnings.append({"degradation": message, "fields": fields,
+                         "fallback": fallback, "why": why})
+
     if wanted is not None:
         for name in sorted(wanted):
             family = CATALOGUE_BY_NAME[name]["family"]
@@ -2759,7 +2775,10 @@ def extract(spec):
                     "Forensics": "forensic", "Speakers": "speaker",
                     "Entities": "entities"}.get(family)
             if owed and not sources.get(owed):
-                degradations.append(f"{name}: the {owed} ear did not answer")
+                degraded(f"{name}: the {owed} ear did not answer",
+                         [name],
+                         "the reading is absent from the requested block",
+                         f"the {owed} ear did not answer for {name}")
     else:
         if rust is None:
             # The note names the real cause - a binary that is not
@@ -2771,15 +2790,36 @@ def extract(spec):
             # the "voice-signals binary absent" prefix; the cause rides
             # behind it.
             cause = " ".join((rust_note or "the binary was not found").split())
-            degradations.append(
+            degraded(
                 "voice-signals binary absent: prosody/forensics/speakers/NER "
-                "missing - " + cause[:160])
+                "missing - " + cause[:160],
+                ["lines[].prosody", "lines[].forensic", "lines[].speaker",
+                 "speaker", "entities", "entitiesAvailable"],
+                "null readings; entities answered by the regex complement "
+                "alone; consumers run their defaults (duck share, caption "
+                "budget, bed depth)",
+                cause[:160])
         if wx_words is None:
-            degradations.append("whisperx words absent: word timings estimated")
+            degraded("whisperx words absent: word timings estimated",
+                     ["lines[].words.confidence", "sources.wordConfidence"],
+                     "whisper token timestamps; confidence by the measured "
+                     "gate (timing, silence overlap, energy)",
+                     "whisperx is not installed or did not answer")
         if not sources.get("loudness"):
-            degradations.append("ffmpeg absent: loudness unmeasured")
+            degraded("ffmpeg absent: loudness unmeasured",
+                     ["wholeTake.loudness", "lines[].loudness"],
+                     "unmeasured: the level gain step corrects nothing and "
+                     "the per-line loudness entry is a flat 0.0 with the "
+                     "no-audio note",
+                     "no loudness source answered (no ffmpeg on PATH, or no "
+                     "audio the decoder could read)")
         if not sources.get("pauses"):
-            degradations.append("silencedetect absent: pauses unclassified")
+            degraded("silencedetect absent: pauses unclassified",
+                     ["pauses"],
+                     "no classified pauses; the bed ducks on the binary span "
+                     "fallback",
+                     "no pause source answered (no ffmpeg on PATH, or no "
+                     "audio the detector could read)")
 
     # DEG-01: "no entities found" and "the NER ear missing" are different
     # facts, and an empty list could not tell them apart. The flag says
@@ -2792,14 +2832,17 @@ def extract(spec):
     # the reading's honesty) never counts.
     entities_available = bool((rust or {}).get("sources", {}).get("entities"))
     if wanted is None and not entities_available:
-        degradations.append(
-            "NER absent: entities answered by the regex complement alone")
+        degraded("NER absent: entities answered by the regex complement alone",
+                 ["entities", "entitiesAvailable"],
+                 "regex complement (python) answers instead of anno",
+                 "the anno NER ear did not answer")
 
     out = {
         "ok": True,
         "schema": SCHEMA,
         "status": "degraded" if degradations else "ok",
         "degradations": degradations,
+        "warnings": warnings,
         "audio": {"path": audio, "durationSec": round(duration, 3) if duration else None},
         "language": language,
         "lines": lines_out,
@@ -3137,6 +3180,22 @@ def selftest():
                 failures.append(
                     "entitiesAvailable must be True when the NER ear answered: "
                     f"{result.get('entitiesAvailable')}")
+        # A3-6 (FUNCUT audit #3): every degradation is also a
+        # machine-readable warning row - fields, fallback, why - so a
+        # mid-run warning can name it without parsing the prose strings.
+        rows = result.get("warnings")
+        named = result.get("degradations") or []
+        if not isinstance(rows, list):
+            failures.append(f"the reply carries no warnings array: {rows}")
+        elif len(rows) != len(named):
+            failures.append(f"the warnings rows ({len(rows)}) do not match the "
+                            f"degradations ({len(named)})")
+        else:
+            for row in rows:
+                if not row.get("degradation") or row["degradation"] not in named \
+                        or not row.get("fields") or not row.get("fallback") \
+                        or not row.get("why"):
+                    failures.append(f"a warning row is not machine-readable: {row}")
         # Language detection and hints.
         if result["language"]["detected"] != "en" or not result["language"]["matchesHint"]:
             failures.append(f"language read {result['language']}")

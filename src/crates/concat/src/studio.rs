@@ -1302,6 +1302,18 @@ pub struct Studio {
     /// The families and the query the search's matches were last
     /// published from, hashed.
     font_search_published: std::cell::Cell<Option<u64>>,
+    /// The families the machine has, as last built, and the fingerprint
+    /// they were built for: families are static between loads, and the
+    /// list is not rebuilt per publish (audit A2-25).
+    font_list: RefCell<Option<(u64, Rc<Vec<String>>)>>,
+    /// The query the search's debounce was last armed for: the flush waits
+    /// for the box to settle, armed once per query, so the publishes a
+    /// scrub or a playback makes between keystrokes do not push it back
+    /// (audit A2-25).
+    font_query_seen: RefCell<String>,
+    /// The flush that filters the search's matches once the box settles
+    /// - a word typed is one filtering, not one a letter (audit A2-25).
+    font_search_flush: slint::Timer,
     /// The speed curve the ramp's path was last laid down from: the
     /// string is built and the property written only when the curve moved,
     /// whatever the publish was for (audit A2-19).
@@ -2754,6 +2766,9 @@ impl Studio {
             fonts_published: std::cell::Cell::new(None),
             font_query: String::new(),
             font_search_published: std::cell::Cell::new(None),
+            font_list: RefCell::new(None),
+            font_query_seen: RefCell::new(String::new()),
+            font_search_flush: slint::Timer::default(),
             ramp_published: RefCell::new(Vec::new()),
             languages,
             brush: 0,
@@ -6445,6 +6460,46 @@ impl Studio {
         }
         self.system_fonts.hash(&mut hasher);
         hasher.finish()
+    }
+
+    /// The families a title can be set in, kept per fingerprint: built
+    /// once per load of fonts, and read back by every publish between -
+    /// the search included, which rebuilt the whole list per keystroke
+    /// before (audit A2-25).
+    fn font_families_cached(&self) -> Rc<Vec<String>> {
+        let fingerprint = self.fonts_fingerprint();
+        if let Some((at, families)) = self.font_list.borrow().as_ref()
+            && *at == fingerprint
+        {
+            return Rc::clone(families);
+        }
+        let families = Rc::new(self.font_families());
+        *self.font_list.borrow_mut() = Some((fingerprint, Rc::clone(&families)));
+        families
+    }
+
+    /// The search box has settled: the matches are filtered now, once,
+    /// from the kept list (audit A2-25).
+    pub(crate) fn fonts_settled(&self, models: &Models) {
+        let fonts = Some(self.fonts_fingerprint());
+        let searched = Some({
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            (fonts, &self.font_query).hash(&mut hasher);
+            hasher.finish()
+        });
+        self.fonts_published.set(fonts);
+        self.font_search_published.set(searched);
+        let families = self.font_families_cached();
+        let query = self.font_query.trim().to_lowercase();
+        sync(
+            &models.font_matches,
+            families
+                .iter()
+                .filter(|family| query.is_empty() || family.to_lowercase().contains(&query))
+                .map(SharedString::from)
+                .collect(),
+        );
     }
 
     /// The machine's families have been read; see `system_fonts`.
@@ -10742,10 +10797,17 @@ impl Studio {
             (fonts, &self.font_query).hash(&mut hasher);
             hasher.finish()
         });
-        if self.fonts_published.get() != fonts || self.font_search_published.get() != searched {
+        if self.fonts_published.get() != fonts {
+            // A load of fonts: the list itself is rebuilt - kept per
+            // fingerprint - and the matches re-filtered from it at once
+            // (audit A2-25).
             self.fonts_published.set(fonts);
             self.font_search_published.set(searched);
-            let families = self.font_families();
+            let families = self.font_families_cached();
+            sync(
+                &models.font_families,
+                families.iter().map(SharedString::from).collect(),
+            );
             let query = self.font_query.trim().to_lowercase();
             sync(
                 &models.font_matches,
@@ -10755,10 +10817,25 @@ impl Studio {
                     .map(SharedString::from)
                     .collect(),
             );
-            sync(
-                &models.font_families,
-                families.into_iter().map(SharedString::from).collect(),
-            );
+        } else if self.font_search_published.get() != searched {
+            // Only the query moved: the matches are filtered 120 ms after
+            // it settles, not per keystroke - and the flush is armed once
+            // per query, so the publishes a scrub or a playback makes
+            // between keystrokes do not push the wait back (audit A2-25).
+            let mut seen = self.font_query_seen.borrow_mut();
+            if *seen != self.font_query {
+                *seen = self.font_query.clone();
+                drop(seen);
+                self.font_search_flush.start(
+                    slint::TimerMode::SingleShot,
+                    std::time::Duration::from_millis(120),
+                    || {
+                        crate::host::Shell::with(|shell, _| {
+                            shell.studio.borrow().fonts_settled(&shell.models);
+                        });
+                    },
+                );
+            }
         }
         editor.set_inspector_jump_token(self.inspector_jump.0);
         editor.set_library_audition(self.audition_of().unwrap_or("").into());

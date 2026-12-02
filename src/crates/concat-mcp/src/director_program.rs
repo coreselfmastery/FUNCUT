@@ -8451,6 +8451,68 @@ fn enrich_arguments(
 /// heuristics for the fields it carried - a layer that sees the whole
 /// transcript names the gap the opening line buries - and every override
 /// is cited in the signal log as the layer's own.
+/// Spend the optional intelligence layer's retention judgment: its
+/// pattern-break times join the measured interruption ladder, and its
+/// risk note is kept in the same signal log a reviewer reads after export.
+/// Invalid or out-of-runtime times are ignored rather than steering a cut.
+fn apply_llm_retention(
+    enriched: Option<&Value>,
+    runtime: f64,
+    pattern_breaks: &mut Vec<f64>,
+    signal_log: &mut Vec<Value>,
+) {
+    let Some(enriched) = enriched else {
+        return;
+    };
+    if let Some(breaks) = enriched.get("patternBreaks").and_then(Value::as_array) {
+        for item in breaks {
+            let Some(at) = item.get("at").and_then(Value::as_f64) else {
+                continue;
+            };
+            if !at.is_finite() || at <= 0.0 || at >= runtime {
+                continue;
+            }
+            let at = round3(at);
+            pattern_breaks.push(at);
+            let why = item
+                .get("why")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|why| !why.is_empty())
+                .unwrap_or("a model-suggested interruption");
+            let note = format!("LLM pattern break: {why}")
+                .chars()
+                .take(240)
+                .collect::<String>();
+            signal_log.push(json!({
+                "at": at,
+                "decision": "pacing",
+                "signals": ["llmJudgment"],
+                "confidence": 0.7,
+                "note": note,
+            }));
+        }
+    }
+    if let Some(notes) = enriched
+        .get("retentionNotes")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|notes| !notes.is_empty())
+    {
+        let note = format!("LLM retention read: {notes}")
+            .chars()
+            .take(240)
+            .collect::<String>();
+        signal_log.push(json!({
+            "at": 0.0,
+            "decision": "plan",
+            "signals": ["llmJudgment"],
+            "confidence": 0.7,
+            "note": note,
+        }));
+    }
+}
+
 fn auto_plan(
     log: &[Value],
     takes: &[TakePaths],
@@ -10221,6 +10283,7 @@ fn auto_plan(
     {
         pattern_breaks.push(round3(risk));
     }
+    apply_llm_retention(enriched, runtime, &mut pattern_breaks, &mut signal_log);
     pattern_breaks.retain(|at| *at > 0.0 && *at < runtime);
     pattern_breaks.sort_by(|left, right| left.total_cmp(right));
     pattern_breaks.dedup_by(|left, right| (*left - *right).abs() < 0.25);
@@ -24633,6 +24696,32 @@ mod tests {
     /// The retention pass names the three failure modes the button is
     /// meant to catch: long low-energy stretches, repeated explanations
     /// and cuts that keep the same act and mood.
+    #[test]
+    fn llm_retention_judgment_spends_breaks_and_keeps_its_risk_note() {
+        let enriched = serde_json::json!({
+            "patternBreaks": [
+                { "at": 4.25, "why": "interrupt the repeated list" },
+                { "at": 0.0, "why": "before the runtime" },
+                { "at": 12.0, "why": "after the runtime" },
+                { "at": "not-a-time", "why": "invalid" }
+            ],
+            "retentionNotes": "The middle repeats the premise. Show the counterexample sooner."
+        });
+        let mut breaks = vec![2.0];
+        let mut signal_log = Vec::new();
+
+        apply_llm_retention(Some(&enriched), 10.0, &mut breaks, &mut signal_log);
+
+        assert_eq!(breaks, vec![2.0, 4.25]);
+        assert_eq!(signal_log.len(), 2);
+        assert!(signal_log[0]["note"]
+            .as_str()
+            .is_some_and(|note| note.contains("interrupt the repeated list")));
+        assert!(signal_log[1]["note"]
+            .as_str()
+            .is_some_and(|note| note.contains("counterexample sooner")));
+    }
+
     #[test]
     fn the_retention_pass_names_repeats_and_boring_stretches() {
         let spoken = vec!["the ocean holds salt and the ocean holds salt".to_owned()];

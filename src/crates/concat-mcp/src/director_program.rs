@@ -14049,7 +14049,30 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             queue = Vec::new();
                             for take in takes_from_log(log) {
                                 let segments = segments_of(log, &take.take);
-                                if !segments.is_empty() {
+                                // A sentence kept short by the script
+                                // itself carries no verdict to ask for:
+                                // the quality door's own statistics need
+                                // ten timed words to speak (pitch range
+                                // over voiced frames, gap regularity,
+                                // pause placement, the emphasis spread),
+                                // and a two-word take - "Not yet." - is
+                                // a pacing fact, not a synthesis-quality
+                                // one. Asking it there errored the whole
+                                // transcribe stage (the v7 seam: the
+                                // full-length script's short sentences
+                                // failed a run the words had already
+                                // measured). The door is asked only
+                                // where its own floor says it can answer.
+                                let timed_words = segments
+                                    .iter()
+                                    .flat_map(|segment| {
+                                        segment["words"].as_array().cloned().into_iter().flatten()
+                                    })
+                                    .filter(|word| {
+                                        word["start"].is_number() && word["end"].is_number()
+                                    })
+                                    .count();
+                                if timed_words >= 10 {
                                     queue.push(call(
                                         "sense_captions",
                                         json!({
@@ -23515,18 +23538,27 @@ mod tests {
             panic!("the spoken transcription is derived");
         };
         let take = "/edits/Scripted/audio/speech-af_river-1770000000.wav";
+        // Ten timed words - the quality door's own floor: the statistics
+        // it computes (pitch range, gap regularity, pause placement, the
+        // emphasis spread) all need that many words to speak.
         let segments = json!([
-            { "start": 0.0, "end": 1.5, "text": "The hook that opens.",
+            { "start": 0.0, "end": 3.9, "text": "The hook that opens the story.",
               "words": [
                 { "word": "The", "start": 0.0, "end": 0.2 },
                 { "word": "hook", "start": 0.2, "end": 0.5 },
                 { "word": "that", "start": 0.5, "end": 0.7 },
-                { "word": "opens.", "start": 0.7, "end": 1.4 },
+                { "word": "opens", "start": 0.7, "end": 1.0 },
+                { "word": "the", "start": 1.0, "end": 1.2 },
+                { "word": "story.", "start": 1.2, "end": 1.6 },
               ] },
-            { "start": 2.0, "end": 3.25, "text": "The body.",
+            { "start": 2.0, "end": 4.4, "text": "The body the cut keeps moving.",
               "words": [
                 { "word": "The", "start": 2.0, "end": 2.2 },
-                { "word": "body.", "start": 2.2, "end": 2.6 },
+                { "word": "body", "start": 2.2, "end": 2.5 },
+                { "word": "the", "start": 2.5, "end": 2.7 },
+                { "word": "cut", "start": 2.7, "end": 2.9 },
+                { "word": "keeps", "start": 2.9, "end": 3.2 },
+                { "word": "moving.", "start": 3.2, "end": 3.6 },
               ] },
         ]);
         let log = vec![
@@ -23568,11 +23600,82 @@ mod tests {
             .as_array()
             .expect("the transcript the run measured rides along");
         assert_eq!(asked_segments.len(), 2);
-        assert_eq!(asked_segments[0]["words"].as_array().unwrap().len(), 4);
+        assert_eq!(asked_segments[0]["words"].as_array().unwrap().len(), 6);
         assert_eq!(
             (words.next)(&log),
             Ok(None),
             "the spoken lane ends at the score"
+        );
+    }
+
+    /// A sentence the script itself kept short carries no verdict to ask
+    /// for: the quality door's own floor is ten timed words, and a
+    /// two-word take - "Not yet." - is a pacing fact, not a
+    /// synthesis-quality one. Asking it there errored the whole
+    /// transcribe stage on the full-length run (the v7 seam); the fixed
+    /// spine asks only where the door can answer.
+    #[test]
+    fn a_short_sentence_is_never_asked_for_the_verdict_it_cannot_carry() {
+        let spoken_source = AutoEditProgramSource {
+            project: "/edits/Scripted".to_owned(),
+            takes: Vec::new(),
+            placements: Vec::new(),
+            export: "/edits/Scripted/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some("Not yet.".to_owned()),
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+            voice: None,
+            no_export: false,
+        };
+        let mut program = auto_edit_program(&spoken_source);
+        let words_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::Transcribe)
+            .expect("the program has a transcribe stage");
+        let ProgramStep::Derived(words) = &mut program.steps[words_at] else {
+            panic!("the spoken transcription is derived");
+        };
+        let take = "/edits/Scripted/audio/speech-af_river-1770000000.wav";
+        // Two timed words, honestly measured: the whole transcript the
+        // take has to offer.
+        let segments = json!([
+            { "start": 0.0, "end": 0.8, "text": "Not yet.",
+              "words": [
+                { "word": "Not", "start": 0.0, "end": 0.4 },
+                { "word": "yet.", "start": 0.4, "end": 0.8 },
+              ] },
+        ]);
+        let log = vec![
+            json!({
+                "timeline": { "clips": [
+                    { "kind": "audio", "media": "m1", "start": 0.0, "duration": 0.8,
+                      "sourceStart": 0.0, "speed": 1.0 },
+                ] },
+                "media": [{ "id": "m1", "path": take }],
+            }),
+            json!({
+                "path": take,
+                "output": json!({ "segments": segments }).to_string(),
+                "state": "done",
+            }),
+        ];
+        // The transcription lane: read, then its two waits.
+        let read = (words.next)(&log)
+            .expect("the take is read")
+            .expect("the derive owed a call");
+        assert_eq!(read.tool, "transcribe");
+        let _ = (words.next)(&log).expect("the first wait").expect("the derive owed a call");
+        let _ = (words.next)(&log).expect("the second wait").expect("the derive owed a call");
+        // No score follows: two timed words cannot carry the verdict, so
+        // the spine never asks for it - the lane ends here, honestly.
+        assert_eq!(
+            (words.next)(&log),
+            Ok(None),
+            "a short take is never asked for the verdict it cannot carry"
         );
     }
 

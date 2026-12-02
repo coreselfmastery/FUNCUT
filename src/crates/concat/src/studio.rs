@@ -1186,6 +1186,10 @@ pub struct Studio {
         (u32, u32),
         std::sync::Arc<Vec<concat_export::ExportClip>>,
     )>,
+    /// The timeline's length, as measured for the revisions named: the
+    /// transport's 8 ms tick folded every clip for it, playing or not
+    /// (audit A2-24).
+    duration_of: std::cell::Cell<Option<(u64, u64, f32)>>,
     /// An inspector commit waiting to land: a knob being dragged commits
     /// on every move, and each commit was a command, an undo of the last,
     /// a rebuild of the mix and a full publish. The commit is held until
@@ -2714,6 +2718,7 @@ impl Studio {
             echo_revision: 0,
             flat: None,
             flat_echo: None,
+            duration_of: std::cell::Cell::new(None),
             commit_pending: false,
             commit_targets: Vec::new(),
             words: None,
@@ -3018,10 +3023,22 @@ impl Studio {
     }
 
     /// Seconds the project runs to, for Fit and for the scroll floor.
+    /// The fold runs once per change, not once per caller: the answer is
+    /// kept for the revisions it was measured at - the document's, and the
+    /// echo's, which is the one a drag moves - and the 8 ms transport tick
+    /// and every publish between read it back (audit A2-24).
     pub fn duration(&self) -> f32 {
-        self.timeline().clips.iter().fold(0.0_f64, |longest, clip| {
+        let stamp = (self.revision, self.echo_revision);
+        if let Some((at, total)) = self.duration_of.get()
+            && at == stamp
+        {
+            return total;
+        }
+        let total = self.timeline().clips.iter().fold(0.0_f64, |longest, clip| {
             longest.max(clip.start + clip.duration)
-        }) as f32
+        }) as f32;
+        self.duration_of.set(Some((stamp.0, stamp.1, total)));
+        total
     }
 
     /// The edit point next to the playhead - the nearest clip start or end

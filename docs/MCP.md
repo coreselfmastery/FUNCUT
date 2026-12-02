@@ -878,6 +878,17 @@ Edits autosave as they happen - the document is written after every applied edit
 
 MCP over stdio, newline-delimited JSON-RPC 2.0. Both protocol eras are served: the `initialize` handshake (2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05) and the per-request `_meta` of 2026-07-28 with `server/discover`. `ping`, `tools/list`, `tools/call`, progress notifications for `export_wait`, and `notifications/cancelled` are supported. Standard output carries only protocol; the server logs to standard error.
 
+### The legacy era
+
+A client that opened with `initialize` - any of the handshake-era versions - is served whole: every tool, every switch, every era-consistent reply. What it does not get are the modern era's per-request additions, because they ride the `_meta` a legacy client never sends:
+
+- no reply carries `resultType` (`"complete"`), so a caller cannot branch on completion shape;
+- no reply carries the server's `_meta` (`serverInfo` on every result);
+- no `ttlMs`/`cacheScope` caching hints on the cacheable results;
+- `server/discover` is the modern era's way of asking what this server is; a legacy client learns it from `initialize` only.
+
+Nothing is withheld as a penalty - the additions simply belong to the other era, and a legacy client is none the worse for never reading them. To move up: stop the handshake and carry `2026-07-28` in every request's `params._meta` with the client capabilities (the two eras mix freely on one connection - nothing is remembered per connection), or test it once with `initialize` carrying `protocolVersion: "2026-07-28"`, which the server answers with the version asked for rather than a downgrade.
+
 For scripts that do not speak MCP, the same API is served as JSON-RPC lines on a socket from Settings > Automation; see [the developer docs](https://concatenate.pages.dev/docs).
 
 ## The safety net: read-only, the allowlist, and per-tool timeouts

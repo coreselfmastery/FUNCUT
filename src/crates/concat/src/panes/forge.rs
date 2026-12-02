@@ -39,6 +39,13 @@ use crate::studio::Studio;
 /// a very long run must not grow a model without end.
 const LOG_KEPT: usize = 150;
 
+/// How long after the last keystroke in a provider's key field the
+/// settings file is written. The typed key is the preference in memory
+/// from its first keystroke, so nothing reads a half-typed key - only
+/// the file's write waits, and a key typed is not a disk write per
+/// letter (audit A7-2).
+const KEY_SAVE_QUIET: Duration = Duration::from_millis(600);
+
 /// The voices the page's select offers, in its order: Kokoro's names, as
 /// Settings > Speech shows them.
 const VOICES: [&str; 5] = ["af_bella", "af_river", "am_adam", "am_fenrir", "am_onyx"];
@@ -127,6 +134,10 @@ pub enum ForgeMsg {
     /// A provider's key was edited: kept in the settings file, injected
     /// into the harness's environment when a run starts.
     KeyEdited { provider: String, key: String },
+    /// The quiet moment after a run of keystrokes in a key field: the
+    /// typing has settled, and the settings file is written now rather
+    /// than a letter at a time while the typing was still going.
+    KeySettled,
     /// AUTO EDIT: run the unattended edit - the open project's voiceover
     /// to a measured, verified export, deterministically, with no agent.
     /// The runner (`concat-director`, through the
@@ -226,6 +237,11 @@ pub struct ForgePane {
     /// the run's document. The follow itself lives on the studio; this is
     /// only the pane's way of saying "look again" while the run writes.
     live_kill: Option<Arc<AtomicBool>>,
+    /// A key field's save, held off: each keystroke restarts it, and the
+    /// quiet after the last one writes the settings file. The typed key
+    /// is the preference in memory from its first keystroke, so no run
+    /// and no read waits on this - only the file's write does.
+    key_save: Option<slint::Timer>,
 }
 
 /// One stage the run has named, as the checklist reads it: the run's
@@ -532,6 +548,12 @@ impl ForgePane {
         match msg {
             ForgeMsg::Shown(on) => {
                 self.shown = on;
+                // Leaving the page settles a key field's typing: what was
+                // typed is written out before the page goes, rather than
+                // held for a quiet that nothing watches any more.
+                if !on {
+                    self.save_keys(studio);
+                }
                 // The first look probes the setup quietly: whether the
                 // harness is there and wired, and whether the skill is.
                 // A probe already in flight answers this look too.
@@ -759,8 +781,21 @@ impl ForgePane {
                     "hf" => forge.hf = key,
                     _ => return,
                 }
-                studio.prefs.save(&studio.host.dirs);
+                // The typed key is already the preference in memory - a
+                // run reads it there, so nothing waits on a save - and
+                // the file is written once the typing goes quiet, not a
+                // disk write per keystroke (audit A7-2: the save rides the
+                // field's way out, the settling a password field waits
+                // for).
+                let timer = slint::Timer::default();
+                timer.start(slint::TimerMode::SingleShot, KEY_SAVE_QUIET, || {
+                    crate::host::on_ui(|studio, _, _| {
+                        studio.handle(Msg::Forge(ForgeMsg::KeySettled));
+                    });
+                });
+                self.key_save = Some(timer);
             }
+            ForgeMsg::KeySettled => self.save_keys(studio),
             ForgeMsg::AutoEditStart(script, orientation) => {
                 self.auto_edit_start(script, orientation, studio)
             }
@@ -815,6 +850,17 @@ impl ForgePane {
             }
             ForgeMsg::SignalExtract(row) => self.signal_extract(row, studio),
             ForgeMsg::SignalRead(reading) => self.signal_read(reading),
+        }
+    }
+
+    /// Writes a key field's typing out now, at a settled moment: the quiet
+    /// after the last keystroke, or the page left. The quiet timer, if
+    /// one is still running, is stopped with the write done - dropping it
+    /// cancels its moment - and its slot is cleared, so the next
+    /// keystroke arms a fresh one.
+    fn save_keys(&mut self, studio: &Studio) {
+        if self.key_save.take().is_some() {
+            studio.prefs.save(&studio.host.dirs);
         }
     }
 

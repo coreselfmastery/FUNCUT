@@ -5645,9 +5645,17 @@ impl Studio {
                 let threshold = 8.0 * self.lanes.seconds_per_pixel;
                 let speed = self.clip(&id).map_or(1.0, |clip| clip.speed as f32);
                 // A plain trim stops at the neighbours, as the command will;
-                // a magnetic one moves them, so the lane is all its room.
+                // a magnetic one moves them, so the lane is all its room - all
+                // but the head's floor, that is: a magnetic head-extend pins
+                // the clip's start and grows it in the source, so the echo
+                // never shows the head sliding left over the neighbour, an
+                // overlap the model never allows (A4-6).
                 let (floor, ceiling) = if self.prefs.magnetic {
-                    (0.0, f32::INFINITY)
+                    let before = self
+                        .timeline()
+                        .room_around(&id)
+                        .map_or(0.0, |(before, _)| before as f32);
+                    (before, f32::INFINITY)
                 } else {
                     self.timeline()
                         .room_around(&id)

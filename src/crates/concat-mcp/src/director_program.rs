@@ -33065,26 +33065,26 @@ mod tests {
             .expect("the derive owed a call");
         assert_eq!(mint.tool, "edit_apply");
         log.push(json!({ "createdId": "t-sfx" }));
-        for _ in 0..2 {
+        // The generator is asked once per run. Its absent reply is
+        // remembered, so the second peak goes straight to the shelf.
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the generator is asked")
+                .expect("the derive owed a call")
+                .tool,
+            "sense_sound_model"
+        );
+        log.push(json!({ "tool": "generate", "ok": true, "model": "absent",
+                         "generated": false }));
+        for _ in 0..6 {
             assert_eq!(
                 (sfx.next)(&log)
-                    .expect("the generator is asked")
+                    .expect("the shelf is asked")
                     .expect("the derive owed a call")
                     .tool,
-                "sense_sound_model"
+                "sounds_search"
             );
-            log.push(json!({ "tool": "generate", "ok": true, "model": "absent",
-                             "generated": false }));
-            for _ in 0..3 {
-                assert_eq!(
-                    (sfx.next)(&log)
-                        .expect("the shelf is asked")
-                        .expect("the derive owed a call")
-                        .tool,
-                    "sounds_search"
-                );
-                log.push(json!({ "sounds": [], "total": 0 }));
-            }
+            log.push(json!({ "sounds": [], "total": 0 }));
         }
         // The accents are spent; the sticker pass asks the shelf's own
         // state, and the shelf this machine holds is ready.

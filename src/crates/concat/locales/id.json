@@ -576,6 +576,7 @@
   "meters.peak": "Puncak: tingkat paling keras yang dicapai sesaat terakhir, dalam dB di bawah skala penuh.",
   "modal.copied": "Disalin",
   "monitor.previewFailed": "Pratinjau gagal: {0}",
+  "monitor.softwarePreview": "Pratinjau digambar dengan perangkat lunak alih-alih di GPU, sehingga kualitas pratinjau diturunkan agar tetap mulus.",
   "motion.add": "Tambah",
   "motion.empty": "Belum ada komposisi motion di proyek ini. Sutradara halaman Forge dan alat motion menulisnya sambil bekerja.",
   "motion.motion": "Motion",

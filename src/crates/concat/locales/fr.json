@@ -575,6 +575,7 @@
   "meters.peak": "Crête : le niveau le plus fort du dernier instant, en dB sous la pleine échelle.",
   "modal.copied": "Copié",
   "monitor.previewFailed": "L'aperçu a échoué : {0}",
+  "monitor.softwarePreview": "L'aperçu est dessiné en logiciel plutôt que sur le GPU, donc sa qualité est abaissée pour le garder fluide.",
   "motion.add": "Ajouter",
   "motion.empty": "Pas encore de comps motion dans ce projet. Le directeur de la page Forge et les outils motion les écrivent pendant qu'ils travaillent.",
   "motion.motion": "Motion",

@@ -756,6 +756,20 @@ impl Transcriber {
             .unwrap_or(4);
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         params.set_n_threads(threads as i32);
+        // Whisper's own decode-quality gate can refuse a window: an
+        // avg_logprobs under -1.0 with speech present is a window it
+        // reads as too uncertain to answer. Its documented fallback is
+        // a temperature ladder - the same window re-decoded at 0.2, 0.4
+        // ... up to 1.0, where a hotter sample keeps its words. A
+        // binding that leaves the increment at zero arms no ladder, so
+        // the first refusal ends the take's transcription outright (the
+        // v7 seam: one long synthetic take refused at temperature 0.00,
+        // its transcript came back without the word timings every
+        // caption and slot downstream is built on, and the whole
+        // auto-edit failed at the transcribe stage). The increment is
+        // armed explicitly here: whisper.cpp's own documented climb,
+        // spent the moment its gate says a window needs it.
+        params.set_temperature_inc(0.2);
         let language = whisper_language(context.is_multilingual(), language_hint)?;
         params.set_language(Some(&language));
         // The glossary, when the caller gave one: whisper starts its run

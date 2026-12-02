@@ -576,6 +576,7 @@
   "meters.peak": "Piek: het luidste dat het laatste moment bereikte, in dB onder volle schaal.",
   "modal.copied": "Gekopieerd",
   "monitor.previewFailed": "Voorvertoning mislukt: {0}",
+  "monitor.softwarePreview": "De voorvertoning wordt in software getekend in plaats van op de GPU, dus de voorvertoningskwaliteit is verlaagd om hem vloeiend te houden.",
   "motion.add": "Toevoegen",
   "motion.empty": "Nog geen motion-comps in dit project. De regisseur van de Forge-pagina en de motion-tools schrijven ze terwijl ze werken.",
   "motion.motion": "Motion",

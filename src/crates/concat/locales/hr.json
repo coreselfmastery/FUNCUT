@@ -575,6 +575,7 @@
   "meters.peak": "Vrh: najglasnije što je zadnji trenutak dosegnuo, u dB ispod pune skale.",
   "modal.copied": "Kopirano",
   "monitor.previewFailed": "Pregled nije uspio: {0}",
+  "monitor.softwarePreview": "Pregled se crta softverski umjesto na GPU-u, pa je kvaliteta pregleda snižena kako bi ostao gladak.",
   "motion.add": "Dodaj",
   "motion.empty": "Još nema motion kompozicija u ovom projektu. Redatelj Forge stranice i motion alati pišu ih dok rade.",
   "motion.motion": "Motion",

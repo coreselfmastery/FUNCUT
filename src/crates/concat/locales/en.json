@@ -575,6 +575,7 @@
   "meters.peak": "Peak: the loudest the last moment reached, in dB below full scale.",
   "modal.copied": "Copied",
   "monitor.previewFailed": "Preview failed: {0}",
+  "monitor.softwarePreview": "The preview draws in software rather than on the GPU, so preview quality is lowered to keep it smooth.",
   "motion.add": "Add",
   "motion.empty": "No motion comps in this project yet. The Forge page's director and the motion tools write them as they work.",
   "motion.motion": "Motion",

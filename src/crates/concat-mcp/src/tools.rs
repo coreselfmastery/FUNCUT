@@ -801,7 +801,10 @@ pub fn catalogue() -> Vec<Tool> {
         method(
             "export_start",
             "Start an export",
-            "Start rendering the timeline to a movie; a job whose progress export_status reports.",
+            "Start rendering the timeline to a movie; a job whose progress export_status reports. \
+             With audioOnly true, writes the timeline's mix alone (.m4a, or .wav as PCM) - the loudness \
+             probe measure_loudness reads, at the cost of the mix and not the whole picture; the \
+             picture's knobs are refused.",
             "export.run",
             Raw,
         ),
@@ -6047,6 +6050,30 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    /// The probe rides the export's own schema: `audioOnly` is the one word
+    /// a loudness check adds to a full export's call, and nothing here pins
+    /// the export's arguments - the schema is cut from the API's own
+    /// ExportSpec - so the call `export_start {audioOnly: true}` fits the
+    /// contract both sides were shown and reads as the request the API
+    /// branches on.
+    #[test]
+    fn export_start_offers_the_audio_only_probe_the_api_accepts() {
+        let toolbox = Toolbox::new();
+        let (_, schema) = toolbox.find("export_start").expect("the tool is listed");
+        assert_eq!(
+            schema["properties"]["audioOnly"]["type"], "boolean",
+            "the probe's word is the schema's own: {schema}"
+        );
+        let probe = json!({ "path": "/tmp/Cut", "output": "/tmp/probe.m4a", "audioOnly": true });
+        check(schema, &probe, schema, "export_start")
+            .expect("a probe call fits the export's schema");
+        let built = request("export.run", probe).expect("the probe call reads");
+        let Request::ExportRun { spec, .. } = built else {
+            panic!("the export's request");
+        };
+        assert_eq!(spec.audio_only, Some(true), "the word arrives");
     }
 
     /// The round trip: what each tool's schema accepts is what its Rust

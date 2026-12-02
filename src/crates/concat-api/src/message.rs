@@ -763,7 +763,9 @@ pub enum Request {
     /// frame loop and the mix. Returns at once with the job's name; the
     /// render runs on its own thread and reports through [`Event`]s, ending
     /// in [`Event::ExportDone`] or [`Event::ExportFailed`]. One export runs
-    /// at a time; a second is refused as [`ErrorCode::Busy`].
+    /// at a time; a second is refused as [`ErrorCode::Busy`]. The spec's
+    /// `audioOnly` is the probe's own small export: the timeline's mix
+    /// alone, with none of the picture's work run.
     #[serde(rename = "export.run")]
     ExportRun {
         /// The project folder.
@@ -1030,6 +1032,15 @@ pub struct ExportSpec {
     /// SDR timeline.
     #[serde(default)]
     pub hdr: Option<bool>,
+    /// Write the timeline's sound alone, as one audio file - the mix a
+    /// full render would make, with no picture decoded and no frame
+    /// drawn - for a loudness probe before the real export. A `.wav`
+    /// output lands as PCM, anything else as AAC. The picture's knobs
+    /// (codec, preset, crf, tenBit, hdr, colorRange, width, height) are
+    /// not read and are refused by name; the frame rate still sets the
+    /// grid the mix is cut on.
+    #[serde(default)]
+    pub audio_only: Option<bool>,
 }
 
 /// What a request hands back. Serialised as the payload alone: the variant

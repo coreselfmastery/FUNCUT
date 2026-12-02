@@ -17560,15 +17560,29 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // licence lets spend it: whether the Lo-Fi shelf is
                 // loaded, the polls its one-time census has drawn, the
                 // freepd page a door holds while the Lo-Fi one is drawn,
-                // and whether that second ask is in flight. The Lo-Fi
-                // shelf is warmed only after the CC0 one is ready - the
-                // bed the run needs comes first - and a search naming a
-                // shelf that is not loaded is refused, a refusal that
-                // would end the stage and cost the run its bed.
+                // whether that second ask is in flight, and whether the
+                // lazy warm-up has been paid. The Lo-Fi shelf is warmed
+                // only BEHIND the CC0 one's miss - never before the bed
+                // the run needs is known to need it (A8-18) - and a
+                // search naming a shelf that is not loaded is refused,
+                // a refusal that would end the stage and cost the run
+                // its bed.
                 let mut lofi_ready = false;
                 let mut lofi_polls = 0u32;
                 let mut lofi_asked = false;
                 let mut freepd_page: Option<Vec<Value>> = None;
+                // Whether the lazy Lo-Fi warm is in flight: the CC0
+                // door missed on a cold machine, and the census - a
+                // first-run cost of real minutes - is being paid only
+                // now, behind the miss. Bounded by the same poll
+                // budget the CC0 shelf's own warm honours; a budget it
+                // outlasts simply leaves the door shut, the CC0 shelf
+                // still answering.
+                let mut lofi_warming = false;
+                // Whether the lazy warm has been paid once: a warm that
+                // failed is not paid again on the next door's miss -
+                // the budget was spent, and the CC0 shelf answers on.
+                let mut lofi_warmed = false;
                 move |log| {
                     // The gate's own answer first: music already in the
                     // take means no bed, ever. The reading's own forensic
@@ -18031,24 +18045,43 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // poll the loading one, shop the ready one.
                         return match last["freepd"].as_str() {
                             Some("ready") => {
-                                // The non-commercial shelf is warmed the
-                                // same way, on the runs the licence lets
-                                // spend it, once the CC0 one is ready: the
-                                // Lo-Fi pack's catalog is a few MB and a
-                                // one-time census, kept on disk, so the
-                                // first non-monetized run pays it and every
-                                // later one finds it ready. The warm-up is
+                                // The Lo-Fi shelf's own word, read without
+                                // warming anything: a shelf the census
+                                // already finished (kept on disk by an
+                                // earlier run) joins the walk below; a cold
+                                // one is NOT warmed here - the census is a
+                                // first-run cost of real minutes, and the
+                                // CC0 shelf has not yet been asked whether
+                                // it can answer this run's mood at all
+                                // (A8-18). The warm is paid lazily, behind
+                                // the CC0 miss, in the tracks branch below
+                                // - the shelf order the stage already
+                                // walks.
+                                if !music_settings.monetized
+                                    && last["lofi"].as_str() == Some("ready")
+                                {
+                                    lofi_ready = true;
+                                }
+                                // The lazy warm's own poll, while it is in
+                                // flight: the CC0 door has already missed,
+                                // and the census runs behind the miss -
                                 // bounded by its own poll budget, and a
                                 // budget it outlasts simply leaves the door
-                                // shut - the CC0 shelf still answers, and a
-                                // bonus shelf is never a bed the run dies
-                                // for. A failed Lo-Fi shelf is skipped for
-                                // the same reason: the refusal that names it
+                                // shut, the CC0 shelf still answering. A
+                                // failed Lo-Fi shelf is skipped for the
+                                // same reason: the refusal that names it
                                 // would end the stage, and the FreePD bed
-                                // must not pay for a shelf it never needed.
-                                if !music_settings.monetized {
+                                // must not pay for a shelf it never
+                                // needed. When the census lands ready the
+                                // arm falls through to the door's own
+                                // search again - the Lo-Fi shelf joins the
+                                // walk the next ask, behind the CC0 one.
+                                if lofi_warming {
                                     match last["lofi"].as_str() {
-                                        Some("ready") => lofi_ready = true,
+                                        Some("ready") => {
+                                            lofi_ready = true;
+                                            lofi_warming = false;
+                                        }
                                         Some("missing") => {
                                             lofi_polls += 1;
                                             if lofi_polls <= 200 {
@@ -18057,6 +18090,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                                     json!({ "source": "lofi" }),
                                                 ));
                                             }
+                                            lofi_warming = false;
                                         }
                                         Some(word) if word.starts_with("loading") => {
                                             lofi_polls += 1;
@@ -18067,8 +18101,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                                 std::thread::sleep(Duration::from_millis(3000));
                                                 return Some(call("bgm_status", json!({})));
                                             }
+                                            lofi_warming = false;
                                         }
-                                        _ => {}
+                                        _ => lofi_warming = false,
                                     }
                                 }
                                 // The bed's words: the emotional read's
@@ -18192,6 +18227,27 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 arguments["query"] = json!(query);
                             }
                             return Some(call("bgm_search", arguments));
+                        }
+                        // The lazy warm, behind the CC0 miss (A8-18): the
+                        // door's own page came back empty on a machine the
+                        // Lo-Fi census never ran on, so the non-commercial
+                        // shelf is warmed NOW - the run has already paid for
+                        // the CC0 shelf to fail this mood, and that is the
+                        // moment the bonus shelf's minutes are worth
+                        // spending. A warm already paid - ready, or failed,
+                        // or budgeted out - never starts again: the CC0
+                        // shelf walks the next door, and the browse after
+                        // the last of them, exactly as a machine with no
+                        // Lo-Fi shelf always did.
+                        if !music_settings.monetized
+                            && !lofi_ready
+                            && !lofi_asked
+                            && !lofi_warmed
+                            && page.is_empty()
+                        {
+                            lofi_warmed = true;
+                            lofi_warming = true;
+                            return Some(call("bgm_status", json!({})));
                         }
                         let mut tracks = freepd_page.take().unwrap_or_default();
                         tracks.extend(page);
@@ -27380,6 +27436,106 @@ mod tests {
             .expect("the derive owed a call");
         assert_eq!(import.tool, "bgm_import");
         assert_eq!(import.arguments["ids"], json!(["freepd-licence"]));
+    }
+
+    /// The Lo-Fi census is paid lazily, behind the CC0 miss (A8-18): a
+    /// non-monetized run on a machine the census never ran on goes
+    /// straight from the CC0 shelf's ready state to the CC0 search - no
+    /// minutes of warming a shelf the mood has not been shopped from
+    /// yet - and only when the CC0 page comes back empty does the warm
+    /// start, land, and join the same door's walk behind the CC0 one.
+    #[test]
+    fn the_lofi_census_is_paid_behind_the_cc0_miss() {
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: "/edits/Reel/voiceover/enhanced-000-a.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(music) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "music")
+            .expect("the program has a music stage")
+        else {
+            panic!("the music stage is derived");
+        };
+        let mut log = vec![json!({
+            "project": { "name": "Reel" },
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [{ "id": "m1", "path": take }],
+        })];
+        // The generator's own set, asked for and refused, exactly the way
+        // the walk above finds it.
+        let download = (music.next)(&log)
+            .expect("the generator's set is asked for")
+            .expect("the derive owed a call");
+        assert_eq!(download.tool, "models_download");
+        log.push(json!({ "job": "bgm-download" }));
+        let wait = (music.next)(&log)
+            .expect("the download is waited on")
+            .expect("the derive owed a call");
+        assert_eq!(wait.tool, "analysis_wait");
+        log.push(json!({ "job": "bgm-download", "state": "failed" }));
+        let _ = (music.next)(&log)
+            .expect("the shelf's state")
+            .expect("the derive owed a call");
+        // The CC0 shelf is ready and the Lo-Fi one is cold: the CC0
+        // search is the very next ask - no census, no prepare, nothing
+        // warmed ahead of the mood being shopped at all.
+        log.push(json!({ "freepd": "ready", "lofi": "missing" }));
+        let search = (music.next)(&log)
+            .expect("the CC0 shelf is shopped")
+            .expect("the derive owed a call");
+        assert_eq!(
+            search.tool, "bgm_search",
+            "a cold Lo-Fi shelf is not warmed ahead of the CC0 search"
+        );
+        assert_eq!(search.arguments["source"], json!("freepd"));
+        // The CC0 page comes back empty: the warm starts here, behind
+        // the miss - the first status the census has ever cost this run.
+        log.push(json!({ "tracks": [] }));
+        let warm = (music.next)(&log)
+            .expect("the lazy warm starts behind the miss")
+            .expect("the derive owed a call");
+        assert_eq!(warm.tool, "bgm_status");
+        // The census lands ready: the same door is asked again, and the
+        // Lo-Fi shelf now walks behind the CC0 one.
+        log.push(json!({ "freepd": "ready", "lofi": "ready" }));
+        let again = (music.next)(&log)
+            .expect("the same door is asked again")
+            .expect("the derive owed a call");
+        assert_eq!(again.tool, "bgm_search");
+        assert_eq!(again.arguments["source"], json!("freepd"));
+        log.push(json!({ "tracks": [{ "id": "freepd-late", "seconds": 8.0 }] }));
+        let lofi = (music.next)(&log)
+            .expect("the non-commercial page is drawn")
+            .expect("the derive owed a call");
+        assert_eq!(lofi.tool, "bgm_search");
+        assert_eq!(lofi.arguments["source"], json!("lofi"));
+        // The merged page: the CC0 cover ships, the same door the miss
+        // walked answered at last.
+        log.push(json!({ "tracks": [{ "id": "lofi-moby", "seconds": 1.0 }] }));
+        let import = (music.next)(&log)
+            .expect("the bed is imported")
+            .expect("the derive owed a call");
+        assert_eq!(import.tool, "bgm_import");
+        assert_eq!(import.arguments["ids"], json!(["freepd-late"]));
     }
 
     /// The bed's order is the project's own: the same seed hears the

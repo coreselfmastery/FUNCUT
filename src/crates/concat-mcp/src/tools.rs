@@ -1701,6 +1701,12 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
                     },
                     "description": "Hard filter: clip ids already used in this edit are never returned, each a number or a numeric string. (excludeIds accepted.)",
                 },
+                "exclude_sources": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": { "type": "string", "minLength": 1 },
+                    "description": "Hard filter: clips from these named sources are never returned, whatever the page finds - the likeness shelf (celebv) is kept off a faceless edit this way. (excludeSources accepted.)",
+                },
             },
             "required": ["description"],
             "additionalProperties": false,

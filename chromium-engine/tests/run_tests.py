@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+"""
+The chromium engine's own conformance suite.
+
+Checks the geneva CLI protocol contract end to end, on the same timeline
+shapes concat-motion emits. Run from anywhere:
+
+    python3 tests/run_tests.py
+
+Every check prints PASS/FAIL; the exit code is nonzero when any failed.
+"""
+
+import json
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ENGINE = HERE.parent / "geneva-chromium"
+
+FAILURES = []
+
+
+def check(name, ok, detail=""):
+    print("%-58s %s%s" % (name, "PASS" if ok else "FAIL", (" - " + detail) if detail and not ok else ""))
+    if not ok:
+        FAILURES.append(name)
+
+
+def run(*args, cwd=None):
+    """Run the engine once; a child killed by a signal gets one retry -
+    sandbox and CI environments sometimes reap rapid process churn, and a
+    reaped child says nothing about the engine itself."""
+    for attempt in (1, 2):
+        proc = subprocess.run([str(ENGINE)] + list(args), capture_output=True, text=True,
+                              cwd=str(cwd) if cwd else None, timeout=600)
+        if proc.returncode >= 0:
+            return proc
+        print("     (child killed by signal %d, retrying)" % -proc.returncode)
+    return proc
+
+
+def report_ok(proc):
+    try:
+        return json.loads(proc.stdout.strip()).get("ok", False)
+    except Exception:
+        return False
+
+
+def png_color_type(path):
+    data = Path(path).read_bytes()
+    return struct.unpack(">B", data[25:26])[0]
+
+
+def main():
+    work = Path(tempfile.mkdtemp(prefix="gc-tests-"))
+    timeline = json.loads((HERE / "timeline_protocol.json").read_text())
+
+    # --version: first digit token must start with major 1
+    proc = run("--version")
+    tokens = proc.stdout.split()
+    version = next((t for t in tokens if t[0].isdigit()), "")
+    check("version reports a major-1 semver", version.startswith("1."), proc.stdout)
+
+    # validate with probe
+    proc = run("--format", "json", "validate", "timeline_protocol.json", "--probe", cwd=HERE)
+    check("validate --probe passes", report_ok(proc) and proc.returncode == 0, proc.stdout[:200])
+
+    # validate catches a broken timeline
+    broken = work / "broken.json"
+    broken.write_text(json.dumps({"geneva": "1.1", "output": {"width": 10}}))
+    proc = run("--format", "json", "validate", "broken.json", cwd=work)
+    check("validate refuses a broken document", not report_ok(proc), proc.stdout[:200])
+
+    # full PNG sequence: 90 frames, 1-based names, RGBA
+    out = work / "seq"
+    proc = run("--format", "json", "render", "timeline_protocol.json", "-o", str(out / "%04d.png"), cwd=HERE)
+    frames = sorted(out.glob("*.png")) if out.is_dir() else []
+    check("render writes a 1-based png sequence", len(frames) == 90 and frames[0].name == "0001.png",
+          "%d frames" % len(frames))
+    check("frames carry an alpha channel", frames and png_color_type(frames[0]) == 6,
+          "color type %s" % (png_color_type(frames[0]) if frames else "?"))
+
+    # partial range render (the incremental seam's --frames a..b)
+    part = work / "part"
+    proc = run("--format", "json", "render", "timeline_protocol.json", "-o", str(part / "%04d.png"),
+               "--frames", "10..20", cwd=HERE)
+    pframes = sorted(part.glob("*.png")) if part.is_dir() else []
+    check("partial --frames honors the range", len(pframes) == 10 and pframes[0].name == "0011.png",
+          "%d frames, first %s" % (len(pframes), pframes[0].name if pframes else "-"))
+
+    # frame verb matches the sequence at the same t (same-history determinism)
+    fresh = work / "fresh.png"
+    run("--format", "json", "frame", "timeline_protocol.json", "-o", str(fresh), "--at", "1s", cwd=HERE)
+    check("frame verb answers at a time", fresh.is_file() and fresh.stat().st_size > 1000)
+    # determinism: the same fresh render twice is byte-identical
+    fresh2 = work / "fresh2.png"
+    run("--format", "json", "frame", "timeline_protocol.json", "-o", str(fresh2), "--at", "1s", cwd=HERE)
+    check("same-history renders are byte-identical", fresh.read_bytes() == fresh2.read_bytes())
+
+    # plan verb: parts with 0-based exclusive ranges, every part >= 2s, audio only when beds exist
+    proc = run("--format", "json", "plan", "timeline_protocol.json", "--parts", "3", "--output", "reel.mp4", cwd=HERE)
+    plan = json.loads(proc.stdout or "{}")
+    parts = plan.get("parts", [])
+    ok = (plan.get("ok") and parts and parts[0]["frames"][0] == 0
+          and parts[-1]["frames"][1] == 90
+          and all(p["frames"][1] - p["frames"][0] >= 60 for p in parts)
+          and "audio" not in plan)
+    check("plan splits into 2s-minimum parts", ok, proc.stdout[:200])
+
+    # reel timeline with audio: render a video part, an audio part, and join
+    reel = json.loads(json.dumps(timeline))
+    reel["output"]["duration"] = "2s"
+    reel["output"]["encode"] = {"container": "mp4", "video": {"codec": "h264", "crf": 20}}
+    reel["assets"] = {"score": {"src": "assets/score.wav", "kind": "audio"}}
+    reel["audio"] = [{"id": "bed.score", "clips": [{"asset": "score", "start": "0s", "duration": "2s",
+                                                    "gain_db": -6, "fade_in": "0.2s", "fade_out": "0.3s"}]}]
+    reel_dir = work / "reel"
+    (reel_dir / "assets").mkdir(parents=True)
+    (reel_dir / "timeline.json").write_text(json.dumps(reel))
+    # a 2s 440hz tone as the bed asset
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                    "sine=frequency=440:duration=2", "-c:a", "pcm_s16le", str(reel_dir / "assets/score.wav")],
+                   check=True, capture_output=True)
+    proc = run("--format", "json", "plan", "timeline.json", "--parts", "2", "--output", "reel.mp4", cwd=reel_dir)
+    plan = json.loads(proc.stdout or "{}")
+    check("plan names the audio part when beds exist", plan.get("audio", {}).get("output") == "audio.mp4", proc.stdout[:200])
+    p1, p2 = work / "p1.mp4", work / "p2.mp4"
+    r1 = run("--format", "json", "render", "timeline.json", "-o", str(p1), "--frames", "0..30", cwd=reel_dir)
+    r2 = run("--format", "json", "render", "timeline.json", "-o", str(p2), "--frames", "30..60", cwd=reel_dir)
+    check("farm video parts render", p1.is_file() and p2.is_file() and report_ok(r1) and report_ok(r2),
+          (r1.stderr or "")[-200:])
+    audio = work / "audio.mp4"
+    ra = run("--format", "json", "render", "timeline.json", "-o", str(audio), "--audio-only", cwd=reel_dir)
+    check("audio-only part renders", audio.is_file() and report_ok(ra), (ra.stderr or "")[-200:])
+    joined = work / "joined.mp4"
+    rj = run("--format", "json", "join", "timeline.json", str(p1), str(p2), "--audio", str(audio),
+             "-o", str(joined), cwd=reel_dir)
+    check("join stitches parts with audio", joined.is_file() and report_ok(rj), (rj.stderr or "")[-200:])
+    probe = subprocess.run(["ffprobe", "-v", "quiet", "-print_format", "json", "-show_streams", str(joined)],
+                           capture_output=True, text=True)
+    if probe.returncode == 0:
+        streams = json.loads(probe.stdout or "{}").get("streams", [])
+        kinds = sorted(s.get("codec_type") for s in streams)
+        check("joined file has video and audio streams", kinds == ["audio", "video"], str(kinds))
+    else:
+        # ffprobe is not everywhere; ask ffmpeg itself what the file holds.
+        info = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(joined)], capture_output=True, text=True)
+        text = info.stderr
+        has_video = "Video:" in text
+        has_audio = "Audio:" in text
+        check("joined file has video and audio streams", has_video and has_audio, text[-300:])
+
+    # full reel render (video+audio in one go)
+    full = work / "full.mp4"
+    rf = run("--format", "json", "render", "timeline.json", "-o", str(full), cwd=reel_dir)
+    check("full reel render muxes audio", full.is_file() and report_ok(rf), (rf.stderr or "")[-200:])
+
+    # scene system
+    proc = run("scene", "list")
+    catalog = json.loads(proc.stdout or "{}").get("templates", [])
+    check("scene catalog lists templates", len(catalog) >= 20, "%d templates" % len(catalog))
+    demo = work / "demo.json"
+    run("scene", "demo", "-o", str(demo))
+    # a compact 4s slice of the demo keeps the suite fast on slow machines
+    demo_doc = json.loads(demo.read_text())
+    demo_doc["duration"] = 4
+    demo_doc["width"], demo_doc["height"] = 1280, 720
+    demo_doc["tracks"] = [t for t in demo_doc["tracks"] if (t["at"] or 0) < 4]
+    demo.write_text(json.dumps(demo_doc))
+    scene_video = work / "demo.mp4"
+    rs = run("scene", "render", str(demo), "-o", str(scene_video))
+    check("scene demo renders to video", scene_video.is_file() and report_ok(rs), (rs.stderr or "")[-300:])
+
+    # explain + guide
+    check("explain answers a code", "keyframe" in run("explain", "E303").stdout)
+    check("guide answers a topic", "keyframes" in run("guide", "keyframes").stdout)
+
+    print()
+    if FAILURES:
+        print("FAILED:", len(FAILURES))
+        for name in FAILURES:
+            print("  -", name)
+        return 1
+    print("all checks passed")
+    shutil.rmtree(work, ignore_errors=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

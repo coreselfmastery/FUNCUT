@@ -1,0 +1,7 @@
+# runtime pieces, never committed
+chrome-headless-shell-*/
+fonts/*.ttf
+tests/.gc-shell.html
+tests/out-*/
+tests/*.png
+tests/*.mp4

@@ -1,0 +1,65 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+#
+# Installs the chromium engine's runtime pieces:
+#   - chrome-headless-shell (the headless-only chromium Remotion uses)
+#   - a curated OFL display-font set for identical renders everywhere
+# Works on PCs, containers and Kaggle (no root needed for the shell).
+
+set -e
+HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+OS="$(uname -s)"
+ARCH="$(uname -m)"
+[ "$ARCH" = "x86_64" ] && SYS="linux64"
+[ "$ARCH" = "aarch64" ] && SYS="linux-arm64"
+
+# ---------------------------------------------------------------- chromium
+have_chromium() {
+  if [ -n "$GC_CHROMIUM" ] && [ -x "$GC_CHROMIUM" ]; then return 0; fi
+  for b in chromium chromium-browser google-chrome google-chrome-stable chrome-headless-shell; do
+    command -v "$b" >/dev/null 2>&1 && return 0
+  done
+  [ -x "$HERE/chrome-headless-shell-$SYS/chrome-headless-shell" ] && return 0
+  return 1
+}
+
+if ! have_chromium; then
+  echo "fetching chrome-headless-shell..."
+  VER="$(curl -sS https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json \
+    | sed -n 's/.*"Stable": *{"version": *"\([^"]*\)".*/\1/p' | head -1)"
+  if [ -z "$VER" ]; then
+    echo "could not resolve a stable chromium version; install chromium via apt and re-run" >&2
+    exit 1
+  fi
+  curl -sSL -o /tmp/gc-chs.zip \
+    "https://storage.googleapis.com/chrome-for-testing-public/${VER}/${SYS}/chrome-headless-shell-${SYS}.zip"
+  unzip -oq /tmp/gc-chs.zip -d "$HERE"
+  rm -f /tmp/gc-chs.zip
+  chmod +x "$HERE/chrome-headless-shell-$SYS/chrome-headless-shell"
+  echo "installed chrome-headless-shell $VER"
+else
+  echo "chromium: found"
+fi
+
+# ------------------------------------------------------------------ fonts
+# OFL fonts so a render on a laptop, a container and Kaggle looks the same.
+FONTS_DIR="$HERE/fonts"
+mkdir -p "$FONTS_DIR"
+fetch_font() {
+  name="$1"; url="$2"
+  if [ ! -s "$FONTS_DIR/$name" ]; then
+    curl -sSL -o "$FONTS_DIR/$name" "$url" || { rm -f "$FONTS_DIR/$name"; return 1; }
+    echo "font: $name"
+  fi
+}
+BASE="https://github.com/google/fonts/raw/main/ofl"
+fetch_font Inter.ttf "$BASE/inter/Inter%5Bopsz%2Cwght%5D.ttf" || true
+fetch_font Montserrat.ttf "$BASE/montserrat/Montserrat%5Bwght%5D.ttf" || true
+fetch_font BebasNeue.ttf "$BASE/bebasneue/BebasNeue-Regular.ttf" || true
+fetch_font PlayfairDisplay.ttf "$BASE/playfairdisplay/PlayfairDisplay%5Bwght%5D.ttf" || true
+fetch_font JetBrainsMono.ttf "$BASE/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf" || true
+fetch_font ArchivoBlack.ttf "$BASE/archivoblack/ArchivoBlack-Regular.ttf" || true
+fetch_font SpaceGrotesk.ttf "$BASE/spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf" || true
+
+echo "done. verify with: $HERE/geneva-chromium --version"

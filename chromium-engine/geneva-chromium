@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+#
+# geneva-chromium — drop-in Chromium motion engine for FUNCUT.
+# Point CONCAT_GENEVA_BIN at this file and every motion bake, frame,
+# preview, reel and farm render runs through headless Chromium.
+#
+# Env: GC_CHROMIUM (binary), GC_WORKERS (parallel pages), GC_LOG.
+
+set -e
+HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+PYTHON="${FUNCUT_PYTHON:-python3}"
+exec "$PYTHON" "$HERE/chromium_motion.py" "$@"

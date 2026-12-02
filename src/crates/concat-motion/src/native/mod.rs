@@ -1015,6 +1015,106 @@ mod tests {
         assert!(spread.alpha() > 0, "{spread:?}");
     }
 
+    /// A6-03: the layer each node draws into is a window of its own
+    /// box now, not the frame. The ink must not move with it: a card
+    /// clipped at the frame's edge keeps exactly the clip it had - the
+    /// window clips at the frame and nowhere else.
+    #[test]
+    fn a_windowed_layer_lands_where_the_full_frame_did() {
+        let mut clipped = node(
+            "clipped",
+            NodeKind::Rect {
+                width: Length::Px(32.0),
+                height: Length::Px(24.0),
+                fill: Some(Paint::Solid {
+                    color: Rgba::new(1.0, 0.0, 0.0, 1.0),
+                }),
+                radius: 0.0,
+            },
+        );
+        // The box's centre (its default anchor) at (-8, 6): the box
+        // spans (-24, -6)..(8, 18), and the frame keeps (0, 0)..(8, 18).
+        clipped.transform.position = Some(Point { x: -8.0, y: 6.0 });
+        let comp = comp_of("window", vec![clipped]);
+        let (_, frame) = first_frame(&comp);
+        // Inside the kept corner, red at both of its edges.
+        for (x, y) in [(0u32, 0u32), (7, 17), (0, 17), (7, 0)] {
+            let kept = frame.pixel(x, y).unwrap();
+            assert_eq!(kept.alpha(), 255, "({x}, {y}) is inside the card: {kept:?}");
+            assert!(
+                kept.red() > 250 && kept.green() < 5,
+                "({x}, {y}) is the card's red: {kept:?}"
+            );
+        }
+        // Past the clip: nothing, and the frame's centre stays empty.
+        for (x, y) in [(8u32, 17u32), (8, 18), (32, 24), (63, 47)] {
+            let past = frame.pixel(x, y).unwrap();
+            assert_eq!(past.alpha(), 0, "({x}, {y}) is outside the card: {past:?}");
+        }
+    }
+
+    /// A6-03: a window that folds to nothing - a node drawn wholly
+    /// outside the frame - draws an empty layer, which composites
+    /// nothing: exactly what the full-frame transparent layer did.
+    #[test]
+    fn a_node_drawn_wholly_outside_the_frame_is_wholly_invisible() {
+        let mut outside = node(
+            "outside",
+            NodeKind::Rect {
+                width: Length::Px(8.0),
+                height: Length::Px(8.0),
+                fill: Some(Paint::Solid {
+                    color: Rgba::new(1.0, 0.0, 0.0, 1.0),
+                }),
+                radius: 0.0,
+            },
+        );
+        outside.transform.position = Some(Point {
+            x: -400.0,
+            y: -400.0,
+        });
+        let comp = comp_of("outside", vec![outside]);
+        let (_, frame) = first_frame(&comp);
+        let mut ink = 0;
+        for y in 0..frame.height() {
+            for x in 0..frame.width() {
+                if frame.pixel(x, y).unwrap().alpha() > 0 {
+                    ink += 1;
+                }
+            }
+        }
+        assert_eq!(ink, 0, "{ink} pixels of ink from a card off the frame");
+    }
+
+    /// A6-03: the window is padded by the reach of every effect, so a
+    /// blur's halo lands where the full-frame layer put it - the window
+    /// must not become the blur's own frame.
+    #[test]
+    fn a_windowed_blur_halo_reaches_past_the_windowed_box() {
+        let mut card = node(
+            "card",
+            NodeKind::Rect {
+                width: Length::Px(4.0),
+                height: Length::Px(4.0),
+                fill: Some(Paint::Solid {
+                    color: Rgba::new(1.0, 0.0, 0.0, 1.0),
+                }),
+                radius: 0.0,
+            },
+        );
+        card.transform.position = Some(Point { x: 32.0, y: 24.0 });
+        card.effects.push(Effect::Blur { radius: 4.0 });
+        let comp = comp_of("halo", vec![card]);
+        let (_, frame) = first_frame(&comp);
+        // A 4x4 box at the centre, blurred by 4 twice over: the pixel
+        // six past its edge is no longer empty, exactly as the
+        // full-frame layer left it.
+        for (x, y) in [(40u32, 24u32), (24, 24), (32, 30), (32, 18)] {
+            let spread = frame.pixel(x, y).unwrap();
+            assert!(spread.alpha() > 0, "({x}, {y}) is the halo: {spread:?}");
+        }
+    }
+
     #[test]
     fn a_blend_multiplies_what_is_under_it() {
         let mut red = node(

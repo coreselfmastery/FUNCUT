@@ -68,6 +68,35 @@ pub(crate) struct Scene<'a> {
 /// for everything the builders draw and the bounds' corner for a path.
 type NodeBox = ((f64, f64), (f64, f64));
 
+/// A node's layer window: the rectangle of the *target* its own ink
+/// can land in, `(x0, y0, x1, y1)` in whole target pixels, top-left
+/// inclusive and bottom-right exclusive, or `None` for the full frame
+/// (A6-03).
+///
+/// The layer pipeline draws a node into a pixmap of its window instead
+/// of the frame it sits on - a caption card is a few hundred thousand
+/// pixels, not the two million a full frame is, and a bake pays for
+/// every node of every frame. The window is the node's own box through
+/// its world transform, padded by everything that throws ink past the
+/// box (a blur, a shadow, a glow, the lens), and never larger than the
+/// frame: ink outside the frame was invisible before and stays that
+/// way, byte for byte, because the window is whole-pixel aligned and
+/// every placement rides the same shifted world the full-frame layer
+/// rode.
+///
+/// `None` is the honest frame for every node whose ink a box cannot
+/// bound: a group's or a rig's children, a path's stroke, taper and
+/// boolean second outline, a Lottie's or an HTML comp's own frame, and
+/// anything whose ink rides its own clock (a motion-blur sample
+/// renders its own content, a `morph` or `size` track redraws past the
+/// box the walk measured). Every *target* stays frame-coordinated -
+/// only leaf content is windowed - so a window's origin in frame
+/// pixels is the rect's own origin, which is what a matte stencil
+/// reads (see [`apply_matte`]). A window that folds to nothing is a
+/// node drawn outside the frame: an empty layer that composites no
+/// pixels, exactly what the full-frame transparent layer did before.
+type Window = Option<(f64, f64, f64, f64)>;
+
 /// A stroke as the content carries it: colour, width in local pixels,
 /// and the dash `(pattern, offset)` when it draws on.
 type Pen = (Rgba, f64, Option<(Vec<f64>, f64)>);
@@ -266,14 +295,21 @@ impl Scene<'_> {
                         &HashMap::new(),
                         &mut rendered,
                         0,
+                        // A matte stencil is drawn full-frame: the frame's
+                        // own pixels are the language every matted layer
+                        // reads it in, whatever window the layer itself
+                        // draws into (A6-03).
+                        None,
                     ) {
                         // A matte source's own 3D turns its stencil with
                         // it, hinged at its anchor the same way its own
                         // placement is; the consumer's chain is applied
-                        // when the matted layer is placed.
+                        // when the matted layer is placed. The stencil is
+                        // full-frame (A6-03), so its warp needs no window.
                         if let Some(own) = self.bracket_3d(node, at) {
                             let hinge = hinge_of(&world, node, box_of);
-                            stencil = warp_pixmap(&stencil, &(hinge * own * hinge.inverse()));
+                            stencil =
+                                warp_pixmap(&stencil, &(hinge * own * hinge.inverse()), (0.0, 0.0));
                         }
                         stencils.insert(node.id.clone(), stencil);
                     }
@@ -418,6 +454,20 @@ impl Scene<'_> {
                 raster::blur(layer, radius);
             }
         };
+        // A6-03: the window this node's layer draws into - its own box
+        // through its world, padded by everything that throws ink
+        // past it, or the full frame for every node a box cannot bound
+        // (a motion-blurred node among them: its samples render their
+        // own content on their own clock, and the window the walk
+        // measured at `at` would clip the smear they draw).
+        let window = self.window_of(
+            node,
+            at,
+            parent_world,
+            box_of,
+            defocus_radius.unwrap_or(0.0),
+        );
+        let window_offset = window.map_or((0.0, 0.0), |rect| (rect.0, rect.1));
         // Motion blur wraps everything else the node does: the whole
         // subtree, sampled across the shutter and averaged. An adaptive
         // blur spends the samples where the motion is: the node's anchor
@@ -472,6 +522,7 @@ impl Scene<'_> {
                     stencils,
                     rendered,
                     depth,
+                    window,
                 ) else {
                     continue;
                 };
@@ -482,7 +533,7 @@ impl Scene<'_> {
                 // saves.
                 let layer = match &warp {
                     Some(matrix) if !near_identity(&homography_of(matrix)) => {
-                        warp_pixmap(&layer, matrix)
+                        warp_pixmap(&layer, matrix, window_offset)
                     }
                     _ => layer,
                 };
@@ -522,20 +573,45 @@ impl Scene<'_> {
             stencils,
             rendered,
             depth,
+            window,
         ) {
             let opacity = node_opacity(node, at, self.comp.duration);
             defocus(&mut layer);
             match warp.as_ref() {
                 Some(matrix) if !near_identity(&homography_of(matrix)) => {
-                    raster::warp(
-                        target,
-                        &layer,
-                        &homography_of(matrix),
-                        node.blend,
-                        opacity as f32,
-                    );
+                    // A6-03: the homography maps full-frame layer pixels
+                    // onto the target; a windowed layer is the same map
+                    // read from its own origin - the homography composed
+                    // with the window's translation.
+                    let homography = match window_offset {
+                        (0.0, 0.0) => homography_of(matrix),
+                        offset => mul3(&homography_of(matrix), &translate3(offset.0, offset.1)),
+                    };
+                    raster::warp(target, &layer, &homography, node.blend, opacity as f32);
                 }
-                _ => raster::composite(target, &layer, node.blend, opacity as f32),
+                _ => {
+                    // A6-03: the windowed layer lands at its own offset;
+                    // the full-frame layer over the full-frame target
+                    // keeps the same-size composite the walk always took
+                    // (the transparent fast path lives there).
+                    if window_offset == (0.0, 0.0)
+                        && layer.width() == target.width()
+                        && layer.height() == target.height()
+                    {
+                        raster::composite(target, &layer, node.blend, opacity as f32);
+                    } else {
+                        raster::blit(
+                            target,
+                            &layer,
+                            Transform::from_translate(
+                                window_offset.0 as f32,
+                                window_offset.1 as f32,
+                            ),
+                            node.blend,
+                            opacity as f32,
+                        );
+                    }
+                }
             }
         }
     }
@@ -545,6 +621,8 @@ impl Scene<'_> {
     /// blur sample is, and the body of [`Scene::place`]. The content
     /// arrives rendered when the walk already had it, and is drawn
     /// once - a text node's passes cost two renders a frame, not four.
+    /// `window` is the layer's own window (A6-03); `None` draws the
+    /// full frame the walk always drew.
     #[allow(clippy::too_many_arguments)]
     fn node_layer_at(
         &mut self,
@@ -556,6 +634,7 @@ impl Scene<'_> {
         stencils: &HashMap<String, Pixmap>,
         rendered: &mut HashMap<String, Content>,
         depth: usize,
+        window: Window,
     ) -> Option<Pixmap> {
         if depth > 8 {
             return None;
@@ -574,11 +653,17 @@ impl Scene<'_> {
             },
         };
         let world = parent_world.pre_concat(self.local_transform(node, at, reference, box_of));
-        self.layer_from(node, at, world, box_of, content, stencils, rendered, depth)
+        self.layer_from(
+            node, at, world, box_of, content, stencils, rendered, depth, window,
+        )
     }
 
     /// The drawn, masked, matted and effected layer, from a world
     /// transform, the node's box, and the content already rendered.
+    /// `window` is the layer's own window (A6-03): the drawing world is
+    /// shifted by the window's origin, so every placement below - the
+    /// shapes, the children, the mask, the effects - lands in the window
+    /// exactly where the full-frame layer landed in the frame.
     #[allow(clippy::too_many_arguments)]
     fn layer_from(
         &mut self,
@@ -590,9 +675,25 @@ impl Scene<'_> {
         stencils: &HashMap<String, Pixmap>,
         rendered: &mut HashMap<String, Content>,
         depth: usize,
+        window: Window,
     ) -> Option<Pixmap> {
         let box_size = box_of.0;
-        let mut layer = Pixmap::new(self.frame.0 as u32, self.frame.1 as u32)?;
+        // A6-03: the layer is the node's own window, not the frame - a
+        // full-frame pixmap per node per frame was the audit's core
+        // perf trap. A window that folded to nothing (the node sits
+        // entirely outside the frame) draws an empty layer: `None`,
+        // and nothing is composited, exactly what a transparent
+        // full-frame layer would have done.
+        let (width, height) = match window {
+            Some((x0, y0, x1, y1)) => ((x1 - x0) as u32, (y1 - y0) as u32),
+            None => (self.frame.0 as u32, self.frame.1 as u32),
+        };
+        let offset = window.map_or((0.0, 0.0), |rect| (rect.0, rect.1));
+        let mut layer = Pixmap::new(width, height)?;
+        let world = world.pre_concat(Transform::from_translate(
+            -offset.0 as f32,
+            -offset.1 as f32,
+        ));
         match content {
             Content::Shape {
                 path,
@@ -801,14 +902,17 @@ impl Scene<'_> {
         }
         // A mask in the node's own box: built under the same world.
         if let Some(mask) = &node.mask
-            && let Some(stencil) = self.mask_stencil(node, mask, &world, box_of)
+            && let Some(stencil) =
+                self.mask_stencil(node, mask, &world, box_of, (layer.width(), layer.height()))
         {
             apply_stencil(&mut layer, &stencil);
         }
         // A track matte: the source's pixels, read as alpha or luma.
+        // The stencil is full-frame, so the windowed layer reads it
+        // through its own origin (A6-03).
         if let Some(matte) = &node.matte {
             match stencils.get(matte.source.as_str()) {
-                Some(source) => apply_matte(&mut layer, source, matte.mode),
+                Some(source) => apply_matte(&mut layer, source, matte.mode, offset),
                 None => self.warnings.push(format!(
                     "node {:?}: its track matte source {:?} is not on the comp, so the node \
                      draws unmatted",
@@ -1475,6 +1579,169 @@ impl Scene<'_> {
         }
     }
 
+    /// The layer window a node draws into (A6-03): its own box through
+    /// its world transform, padded by everything that throws ink past
+    /// the box - the blur and shadow and glow reaches, a text's own
+    /// shadow and plate, the lens' defocus - and never larger than the
+    /// frame. `None` is the full frame, for the nodes whose ink a box
+    /// cannot bound and for the ones whose ink rides its own clock: a
+    /// motion-blur sample renders its own content, and a `morph` or
+    /// `size` track redraws past the box the walk measured.
+    fn window_of(
+        &self,
+        node: &Node,
+        at: f64,
+        parent_world: Transform,
+        box_of: NodeBox,
+        defocus: f64,
+    ) -> Window {
+        if node.motion_blur.is_some()
+            || node.tracks.contains_key("morph")
+            || node.tracks.contains_key("size")
+            || node.effects.iter().any(frame_anchored)
+        {
+            return None;
+        }
+        match &node.kind {
+            // The kinds whose ink sits inside the box the walk measured:
+            // a rectangle, an ellipse, a text's block, a sub-comp's own
+            // frame. Everything else - a group's children, a rig's bones
+            // and the nodes hanging off them, a path's stroke and taper
+            // and boolean second outline, a picture, a Lottie, a 3D
+            // scene, an HTML comp - keeps the frame.
+            NodeKind::Rect { .. }
+            | NodeKind::Ellipse { .. }
+            | NodeKind::Text(_)
+            | NodeKind::Composition { .. } => {}
+            _ => return None,
+        }
+        let (size, origin) = box_of;
+        if !size.0.is_finite()
+            || !size.1.is_finite()
+            || size.0 <= 0.0
+            || size.1 <= 0.0
+            || !origin.0.is_finite()
+            || !origin.1.is_finite()
+        {
+            return None;
+        }
+        let reach = self.ink_reach(node, at, defocus);
+        let reference = node_transform_reference(self, node);
+        let world = parent_world.pre_concat(self.local_transform(node, at, reference, box_of));
+        let corners = [
+            (origin.0, origin.1),
+            (origin.0 + size.0, origin.1),
+            (origin.0, origin.1 + size.1),
+            (origin.0 + size.0, origin.1 + size.1),
+        ]
+        .map(|(x, y)| {
+            let mut point = tiny_skia::Point {
+                x: x as f32,
+                y: y as f32,
+            };
+            world.map_point(&mut point);
+            (f64::from(point.x), f64::from(point.y))
+        });
+        if corners
+            .iter()
+            .any(|corner| !corner.0.is_finite() || !corner.1.is_finite())
+        {
+            return None;
+        }
+        let x0 = corners
+            .iter()
+            .map(|corner| corner.0)
+            .fold(f64::MAX, f64::min)
+            - reach;
+        let x1 = corners
+            .iter()
+            .map(|corner| corner.0)
+            .fold(f64::MIN, f64::max)
+            + reach;
+        let y0 = corners
+            .iter()
+            .map(|corner| corner.1)
+            .fold(f64::MAX, f64::min)
+            - reach;
+        let y1 = corners
+            .iter()
+            .map(|corner| corner.1)
+            .fold(f64::MIN, f64::max)
+            + reach;
+        // Whole pixels, so the windowed layer lands exactly where the
+        // full-frame one did: a fractional window would resample its own
+        // composite, and the frame has always been whole pixels.
+        let x0 = x0.floor().max(0.0);
+        let y0 = y0.floor().max(0.0);
+        let x1 = x1.ceil().min(self.frame.0);
+        let y1 = y1.ceil().min(self.frame.1);
+        if x1 <= x0 || y1 <= y0 {
+            // Entirely outside the frame: an empty window, an empty
+            // layer, and nothing composited - what a transparent
+            // full-frame layer would have drawn.
+            return Some((0.0, 0.0, 0.0, 0.0));
+        }
+        Some((x0, y0, x1, y1))
+    }
+
+    /// How far past its own box a node can put ink, in output pixels:
+    /// the effects that spread (a blur runs its box twice, so a radius
+    /// `r` reaches `2r`), a text's shadow and plates, and the lens'
+    /// defocus. The `blur` effect's radius is track-driven, so the track
+    /// is read the same way the effect itself reads it.
+    fn ink_reach(&self, node: &Node, at: f64, defocus: f64) -> f64 {
+        // Antialiasing spills a pixel past every edge, and the window is
+        // worth a pixel of margin of its own.
+        let mut reach = 2.0 + 2.0 * defocus;
+        for effect in &node.effects {
+            let spread = match effect {
+                Effect::Blur { radius } => {
+                    let tracked = node.property(
+                        "blur",
+                        at,
+                        self.comp.duration,
+                        Value::Number { value: *radius },
+                    );
+                    match tracked {
+                        Value::Number { value } => value,
+                        _ => *radius,
+                    }
+                    *2.0 * self.scale
+                }
+                Effect::Shadow { x, y, blur, .. } => (x.abs() + y.abs() + blur * 2.0) * self.scale,
+                Effect::Glow { radius, .. } => radius * 2.0 * self.scale,
+                // Aberration displaces about an explicit centre the
+                // world already carries, so a window keeps it honest.
+                Effect::Aberration { amount } => amount * self.scale,
+                Effect::Scanlines { .. } | Effect::Shader { .. } => 0.0,
+                // The frame-anchored effects never reach this code -
+                // `window_of` refuses a window for them first - and the
+                // match stays exhaustive so a new effect must pick a
+                // side.
+                Effect::Ripple { .. }
+                | Effect::Wave { .. }
+                | Effect::Bulge { .. }
+                | Effect::Pixelate { .. }
+                | Effect::Tracking { .. }
+                | Effect::Kaleidoscope { .. } => 0.0,
+            };
+            reach = reach.max(spread);
+        }
+        if let NodeKind::Text(text) = &node.kind {
+            // A text's own shadow and plates sit past its block: the
+            // shadow by twice its blur and its offset, a span's
+            // backplate by the touch of blur it is softened with, and
+            // the whole thing by the padding a plate draws with.
+            let mut spread = (text.padding * 2.0 + text.size * 0.2) * self.scale;
+            if let Some(shadow) = &text.shadow {
+                spread =
+                    spread.max((shadow.blur * 2.0 + shadow.x.abs() + shadow.y.abs()) * self.scale);
+            }
+            reach = reach.max(spread);
+        }
+        reach
+    }
+
     /// The frame a node's lengths and position resolve against: its
     /// nearest box ancestor's box, the comp's frame otherwise. In comp
     /// pixels.
@@ -1681,9 +1948,13 @@ impl Scene<'_> {
         mask: &Mask,
         world: &Transform,
         box_of: NodeBox,
+        // The layer's own size, which the stencil is drawn to match:
+        // a windowed layer takes a windowed stencil, under the same
+        // shifted world (A6-03).
+        layer: (u32, u32),
     ) -> Option<Pixmap> {
         let box_size = box_of.0;
-        let mut stencil = Pixmap::new(self.frame.0 as u32, self.frame.1 as u32)?;
+        let mut stencil = Pixmap::new(layer.0, layer.1)?;
         let mut paint = tiny_skia::Paint::default();
         paint.set_color(tiny_skia::Color::from_rgba8(255, 255, 255, 255));
         paint.anti_alias = true;
@@ -1717,7 +1988,7 @@ impl Scene<'_> {
             .fill_path(&shape, &paint, tiny_skia::FillRule::Winding, world, None);
         if mask.expansion < -0.01 {
             // Shrink: a stroke around the shape, taken away from it.
-            let mut grown = Pixmap::new(self.frame.0 as u32, self.frame.1 as u32)?;
+            let mut grown = Pixmap::new(layer.0, layer.1)?;
             let pen = tiny_skia::Stroke {
                 width: (-mask.expansion * 2.0 * self.scale) as f32,
                 line_cap: tiny_skia::LineCap::Round,
@@ -2048,24 +2319,57 @@ fn luma_of(r: u8, g: u8, b: u8, a: u8) -> f64 {
 }
 
 /// Multiplies a layer's alpha by a matte source, read as the mode says.
-fn apply_matte(layer: &mut Pixmap, source: &Pixmap, mode: MatteMode) {
+/// The source is the full-frame stencil the first walk drew; `origin` is
+/// the frame pixel this layer's `(0, 0)` is - the window's own origin -
+/// so a windowed layer reads the stencil through it (A6-03). Reading
+/// past the stencil reads transparency: the keep an inverted mode gives
+/// a transparent source pixel, and the plain modes' zero.
+fn apply_matte(layer: &mut Pixmap, source: &Pixmap, mode: MatteMode, origin: (f64, f64)) {
+    let (width, height) = (layer.width() as usize, layer.height() as usize);
+    let (source_w, source_h) = (source.width() as isize, source.height() as isize);
+    let (ox, oy) = (origin.0.round() as isize, origin.1.round() as isize);
+    let from = source.data();
     let into = layer.data_mut();
-    for (below, from) in into.chunks_exact_mut(4).zip(source.data().chunks_exact(4)) {
-        let keep = match mode {
-            MatteMode::Alpha => u16::from(from[3]),
-            MatteMode::AlphaInverted => 255 - u16::from(from[3]),
-            MatteMode::Luma => {
-                (luma_of(from[0], from[1], from[2], from[3]).clamp(0.0, 1.0) * 255.0) as u16
-            }
-            MatteMode::LumaInverted => {
-                ((1.0 - luma_of(from[0], from[1], from[2], from[3]).clamp(0.0, 1.0)) * 255.0) as u16
-            }
+    for y in 0..height {
+        let row = y as isize + oy;
+        let source_row = if row >= 0 && row < source_h {
+            Some(row as usize * source_w as usize * 4)
+        } else {
+            None
         };
-        let masked = (u16::from(below[3]) * keep + 127) / 255;
-        below[0] = ((u16::from(below[0]) * masked + 127) / 255) as u8;
-        below[1] = ((u16::from(below[1]) * masked + 127) / 255) as u8;
-        below[2] = ((u16::from(below[2]) * masked + 127) / 255) as u8;
-        below[3] = masked.clamp(0, 255) as u8;
+        for x in 0..width {
+            let column = x as isize + ox;
+            let at = (y * width + x) * 4;
+            let keep = match source_row
+                .filter(|_| column >= 0 && column < source_w)
+                .map(|row| row + column as usize * 4)
+            {
+                Some(byte) => match mode {
+                    MatteMode::Alpha => u16::from(from[byte + 3]),
+                    MatteMode::AlphaInverted => 255 - u16::from(from[byte + 3]),
+                    MatteMode::Luma => {
+                        (luma_of(from[byte], from[byte + 1], from[byte + 2], from[byte + 3])
+                            .clamp(0.0, 1.0)
+                            * 255.0) as u16
+                    }
+                    MatteMode::LumaInverted => {
+                        ((1.0
+                            - luma_of(from[byte], from[byte + 1], from[byte + 2], from[byte + 3])
+                                .clamp(0.0, 1.0))
+                            * 255.0) as u16
+                    }
+                },
+                None => match mode {
+                    MatteMode::AlphaInverted | MatteMode::LumaInverted => 255,
+                    MatteMode::Alpha | MatteMode::Luma => 0,
+                },
+            };
+            let masked = (u16::from(into[at + 3]) * keep + 127) / 255;
+            into[at] = ((u16::from(into[at]) * masked + 127) / 255) as u8;
+            into[at + 1] = ((u16::from(into[at + 1]) * masked + 127) / 255) as u8;
+            into[at + 2] = ((u16::from(into[at + 2]) * masked + 127) / 255) as u8;
+            into[at + 3] = masked.clamp(0, 255) as u8;
+        }
     }
 }
 
@@ -2135,18 +2439,44 @@ fn near_identity(homography: &[f64; 9]) -> bool {
 
 /// A layer warped by a 4x4 onto a cleared canvas of its own size: what
 /// a motion-blur sample and a matte stencil are turned through before
-/// they meet what is under them.
-fn warp_pixmap(source: &Pixmap, matrix: &DMat4) -> Pixmap {
+/// they meet what is under them. `offset` is the layer's window origin
+/// (A6-03): the matrix speaks the full frame's pixels, so a windowed
+/// layer is conjugated through it - the same warp, read from the
+/// window's own origin and written back to it.
+fn warp_pixmap(source: &Pixmap, matrix: &DMat4, offset: (f64, f64)) -> Pixmap {
     let mut warped = Pixmap::new(source.width(), source.height())
         .unwrap_or_else(|| Pixmap::new(1, 1).expect("a 1x1 pixmap always allocates"));
-    raster::warp(
-        &mut warped,
-        source,
-        &homography_of(matrix),
-        Blend::Normal,
-        1.0,
-    );
+    let mut homography = homography_of(matrix);
+    if offset != (0.0, 0.0) {
+        homography = mul3(
+            &translate3(-offset.0, -offset.1),
+            &mul3(&homography, &translate3(offset.0, offset.1)),
+        );
+    }
+    raster::warp(&mut warped, source, &homography, Blend::Normal, 1.0);
     warped
+}
+
+/// A 3x3 matrix product, the book the window conjugations (A6-03) are
+/// kept in: homographies are 3x3s here, and multiplying them through
+/// `DMat4`s would round-trip the z row for nothing.
+fn mul3(a: &[f64; 9], b: &[f64; 9]) -> [f64; 9] {
+    let at = |m: &[f64; 9], row: usize, column: usize| m[column * 3 + row];
+    let mut out = [0.0; 9];
+    for row in 0..3 {
+        for column in 0..3 {
+            out[column * 3 + row] = at(a, row, 0) * at(b, 0, column)
+                + at(a, row, 1) * at(b, 1, column)
+                + at(a, row, 2) * at(b, 2, column);
+        }
+    }
+    out
+}
+
+/// A translation as a 3x3 homography: the window conjugation's (A6-03)
+/// other bookend.
+fn translate3(x: f64, y: f64) -> [f64; 9] {
+    [1.0, 0.0, x, 0.0, 1.0, y, 0.0, 0.0, 1.0]
 }
 
 /// Whether a node's own transform speaks the third axis.
@@ -2162,6 +2492,25 @@ fn speaks_z(node: &Node) -> bool {
 /// Whether a track name drives one of the 3D fields.
 fn is_3d_track(name: &str) -> bool {
     matches!(name, "rotate-x" | "rotate-y" | "z" | "perspective")
+}
+
+/// Whether an effect reads the layer's own geometry - its centre, its
+/// grid, its phase - rather than spreading ink by an amount about a
+/// point the world names. A window moves the geometry with it (a lens
+/// bulges about the window's centre, not the frame's), so a node
+/// wearing one of these keeps the full frame the effect was written
+/// against (A6-03).
+fn frame_anchored(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::Ripple { .. }
+            | Effect::Wave { .. }
+            | Effect::Bulge { .. }
+            | Effect::Pixelate { .. }
+            | Effect::Scanlines { .. }
+            | Effect::Tracking { .. }
+            | Effect::Kaleidoscope { .. }
+    )
 }
 
 /// A node's anchor point in output pixels: the box's origin plus the

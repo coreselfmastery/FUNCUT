@@ -20546,9 +20546,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 latest_view(log),
                             )
                         });
-                        let Some((at, word, emotion)) = targets.get(sticker_at).cloned() else {
-                            return None;
-                        };
+                        let (at, word, emotion) = targets.get(sticker_at).cloned()?;
                         let mut queries = sticker_queries_for(&word, &emotion);
                         let query = queries.remove(0);
                         sticker_pending = Some(StickerPending::Search { at, queries });

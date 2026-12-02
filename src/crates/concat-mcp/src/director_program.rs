@@ -6764,12 +6764,16 @@ fn texture_for_look(look: &str) -> Option<&'static str> {
 /// (grain at 12 of 40, haze at 70 of 100) the feel is a noise storm -
 /// a 108-second vertical at crf 20 measured 103 Mbps, a file a tenth
 /// of a gigabyte per ten seconds that no platform accepts and no disk
-/// on a small machine holds. The keyed values keep the texture
-/// readable at a fraction of the default: grain you feel, not grain
-/// you watch.
+/// on a small machine holds. Grain keyed down to 5 of 40 still
+/// measured 1111 MB - the noise was per-pixel white noise, which no
+/// encoder compresses at any key - so the package's grain is banded
+/// now (one hashed value every four pixels, a plate that steps to a
+/// new placement once a frame instead of a new number at every
+/// pixel) and the key is the dial's own floor, 2 of 40 (A5-2): grain
+/// you feel, not grain you watch, in a master that measures like one.
 fn texture_param(texture: &str) -> (&'static str, f64) {
     match texture {
-        "concat.film-grain" => ("amount", 5.0),
+        "concat.film-grain" => ("amount", 2.0),
         "concat.vignette" => ("strength", 25.0),
         "concat.bloom-haze" => ("amount", 30.0),
         _ => ("amount", 30.0),
@@ -6792,6 +6796,23 @@ fn grade_textures_are_only_added_for_their_supported_looks() {
         Some("concat.bloom-haze")
     );
     assert_eq!(texture_for_look("unknown-look"), None);
+}
+
+/// The grain the texture layer wears is keyed at the dial's own floor:
+/// the package's default 12 of 40 shipped a 103 Mbps master and the
+/// 5-of-40 whisper still shipped an 1111 MB one - per-pixel white
+/// noise, which no encoder compresses at any key (A5-2). The package's
+/// grain is banded now, and the key is the least grain the dial
+/// offers - never above its floor of 2 of 40, or the master balloons
+/// again.
+#[test]
+fn the_grain_the_texture_layer_wears_is_at_the_dials_floor() {
+    let (key, at) = texture_param("concat.film-grain");
+    assert_eq!(key, "amount");
+    assert!(
+        at <= 2.0,
+        "grain keyed at {at} of 40 - above the dial's floor, the master balloons (A5-2)"
+    );
 }
 
 /// The grade package's own intensity parameter, as the plan's `grade`

@@ -979,6 +979,11 @@ pub struct Studio {
     /// Envelopes, keyed by the things they are computed from. A move
     /// changes none of them, and a publish happens on every frame of one.
     waves: RefCell<HashMap<String, SharedString>>,
+    /// The snap targets of the gesture in flight - every edge of every
+    /// clip that is not moving - and the moving ids and document revision
+    /// they were gathered for: a drag asks on every pointer move, and
+    /// between the moves only the moving clips change (audit A2-12).
+    snap_targets: RefCell<Option<(u64, Vec<String>, Vec<f32>)>>,
 
     // ── the view ──
     /// The timeline's view: scroll, zoom, tool, and what the lanes know
@@ -2579,6 +2584,7 @@ impl Studio {
             proxied: HashSet::new(),
             window_pending: HashSet::new(),
             waves: RefCell::new(HashMap::new()),
+            snap_targets: RefCell::new(None),
             lanes: crate::panes::timeline::TimelinePane::default(),
             timeline_views: crate::panes::timeline::TimelineViews::default(),
             selection: Vec::new(),
@@ -2965,25 +2971,47 @@ impl Studio {
         if !self.lanes.snap {
             return 0.0;
         }
+        let scan = |targets: &[f32]| {
+            let mut best = 0.0;
+            let mut best_distance = threshold;
+            for &edge in edges {
+                for &target in targets {
+                    let distance = (target - edge).abs();
+                    if distance < best_distance {
+                        best = target - edge;
+                        best_distance = distance;
+                    }
+                }
+            }
+            best
+        };
+        // Gathered once per gesture and reused per move: the ids a drag is
+        // moving name the same clips on every move, and between them only
+        // those clips change - so the moving set is held as a set for the
+        // one walk, and the walk itself is not walked again (audit A2-12).
+        let held = self.snap_targets.borrow();
+        if let Some((at, ids, targets)) = held.as_ref()
+            && *at == self.revision
+            && ids.iter().map(String::as_str).eq(moving.iter().copied())
+        {
+            return scan(targets);
+        }
+        drop(held);
+        let moving: HashSet<&str> = moving.iter().copied().collect();
         let mut targets = vec![0.0, self.playhead];
         for clip in &self.timeline().clips {
-            if moving.contains(&clip.id.as_str()) {
+            if moving.contains(clip.id.as_str()) {
                 continue;
             }
             targets.push(clip.start as f32);
             targets.push((clip.start + clip.duration) as f32);
         }
-        let mut best = 0.0;
-        let mut best_distance = threshold;
-        for &edge in edges {
-            for &target in &targets {
-                let distance = (target - edge).abs();
-                if distance < best_distance {
-                    best = target - edge;
-                    best_distance = distance;
-                }
-            }
-        }
+        let best = scan(&targets);
+        *self.snap_targets.borrow_mut() = Some((
+            self.revision,
+            moving.iter().map(|id| id.to_string()).collect(),
+            targets,
+        ));
         best
     }
 

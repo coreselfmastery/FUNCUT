@@ -1447,6 +1447,151 @@ pub fn trim_clips(
     }
 }
 
+/// Roll trim: the cut between two touching clips, dragged as one edge -
+/// what an edge grab becomes in roll mode, the audit's "one `Batch` of
+/// `TrimClip{End, +d}` on the left clip and `TrimClip{Start, +d}` on the
+/// right" (Deep Dive 4, sketch 4 / Phase 6). `edge` names the edge of
+/// `clip_id` the person grabbed; the clip the cut's other side belongs to
+/// is found on the same lane, touching it - a roll rolls a cut, and a cut
+/// needs both its sides.
+///
+/// The cut moves by the same delta on both sides, held to what *both*
+/// clips can take: it stops where either would go under
+/// [`MIN_CLIP_DURATION`], or where the right clip's source begins - the
+/// same bound a head trim of it alone meets. A roll never ripples: the
+/// lane's whole length does not change, so nothing behind moves. The two
+/// trims go in one [`Command::Batch`] - one undo step - the shortening
+/// side first, so the lengthening side has the room a lane's one rule
+/// demands. [`Command::TrimClip`] reaches the A/V link, so a linked pair's
+/// cut rolls with the picture's: each side of the pair trims as a plain
+/// trim on its own lane, exactly as a trim of one side of it would.
+/// None when there is no cut there - no clip touching the grabbed edge -
+/// or the cut cannot move at all.
+pub fn roll_trim(
+    timeline: &Timeline,
+    clip_id: &str,
+    edge: TrimEdge,
+    delta: f64,
+) -> Option<Command> {
+    let clip = timeline.clip(clip_id)?;
+    let end = clip.start + clip.duration;
+    let on_lane = |other: &Clip| other.track_id == clip.track_id && other.id != clip.id;
+    // The clip the grabbed tail meets where it starts, and the clip whose
+    // end meets the grabbed head: a roll rolls a cut, and a cut needs both
+    // its sides touching on one lane.
+    let after = |at: f64| {
+        timeline
+            .clips
+            .iter()
+            .filter(|other| on_lane(other) && (other.start - at).abs() <= crate::placement::TOUCH)
+            .min_by(|a, b| (a.start - at).abs().total_cmp(&(b.start - at).abs()))
+            .map(|found| found.as_ref())
+    };
+    let before = |at: f64| {
+        timeline
+            .clips
+            .iter()
+            .filter(|other| {
+                on_lane(other)
+                    && (other.start + other.duration - at).abs() <= crate::placement::TOUCH
+            })
+            .min_by(|a, b| {
+                (a.start + a.duration - at)
+                    .abs()
+                    .total_cmp(&(b.start + b.duration - at).abs())
+            })
+            .map(|found| found.as_ref())
+    };
+    let (left, right) = match edge {
+        TrimEdge::End => (clip, after(end)?),
+        TrimEdge::Start => (before(clip.start)?, clip),
+    };
+    // What both sides can take: the cut stops where either clip would go
+    // under the minimum, or where the right clip's source begins - the
+    // head's own floor, counted at the rate the clip starts at.
+    let lead = right
+        .speed_curve
+        .as_deref()
+        .and_then(crate::speed::curve_of)
+        .map_or(right.speed, |curve| curve.speed_at(0.0));
+    let delta = delta
+        .max(MIN_CLIP_DURATION - left.duration)
+        .max(-right.source_start / lead)
+        .min(right.duration - MIN_CLIP_DURATION);
+    if delta == 0.0 {
+        return None;
+    }
+    // The shortening trim goes first, so the lengthening one has the room
+    // the first freed; both trims move the cut by the same delta either
+    // way, so the clips stay touching.
+    let left_trim = Command::TrimClip {
+        clip_id: left.id.clone(),
+        edge: TrimEdge::End,
+        delta,
+        ripple: false,
+    };
+    let right_trim = Command::TrimClip {
+        clip_id: right.id.clone(),
+        edge: TrimEdge::Start,
+        delta,
+        ripple: false,
+    };
+    let commands = if delta > 0.0 {
+        vec![right_trim, left_trim]
+    } else {
+        vec![left_trim, right_trim]
+    };
+    Some(Command::Batch { commands })
+}
+
+/// Slip trim: the clip's window onto its source, moved within the same
+/// span - the clip neither moves on the lane nor changes length, only the
+/// frames it shows do. The audit's "slip is `SetClipSource` with no
+/// gesture" (Deep Dive 4, sketch 4 / Phase 6): a drag's timeline delta is
+/// carried into the source at the clip's own rate - the same mean rate
+/// [`Command::SetClipSource`]'s own limit counts at - and the command's
+/// own clamp holds the in-point to the file: a slip off either end of the
+/// source stops where the file does. A still has no source to move, and
+/// a slip of one changes nothing. None when the clip is not there.
+pub fn slip_clip(timeline: &Timeline, clip_id: &str, delta: f64) -> Option<Command> {
+    let clip = timeline.clip(clip_id)?;
+    Some(Command::SetClipSource {
+        clip_id: clip_id.to_owned(),
+        source_start: clip.source_start + delta * clip.speed,
+    })
+}
+
+/// Slide trim: the clip moved within the gap its neighbours leave, the
+/// two cuts around it staying put - the audit's "`MoveClips` already
+/// constrained to the gap" (Deep Dive 4, sketch 4 / Phase 6), landed as
+/// the gesture: a drag's delta lands the clip between the clip before it
+/// and the clip after it, never on either side of that gap and never past
+/// either cut. A clip with nothing beside it on its lane slides anywhere
+/// up to the timeline's own line. None when there is no clip to move, or
+/// the gap holds it exactly where it already is - or cannot hold it at
+/// all, which only a hand-edited document's stack can leave.
+pub fn slide_clip(timeline: &Timeline, clip_id: &str, delta: f64) -> Option<Command> {
+    let clip = timeline.clip(clip_id)?;
+    let (floor, ceiling) = timeline.room_around(clip_id)?;
+    let room = ceiling - clip.duration;
+    // A gap that cannot hold the clip - which only a hand-edited document's
+    // stack can leave - is nowhere to slide in.
+    if room < floor {
+        return None;
+    }
+    let start = (clip.start + delta).clamp(floor, room);
+    if start == clip.start {
+        return None;
+    }
+    Some(Command::MoveClips {
+        moves: vec![ClipMove {
+            clip_id: clip_id.to_owned(),
+            start,
+            track_id: clip.track_id.clone(),
+        }],
+    })
+}
+
 /// Where each piece of a clip cut at `offset` begins in the source: the
 /// head keeps its in-point and the tail starts `offset × speed` later, so
 /// the two pieces together show exactly what the whole did.

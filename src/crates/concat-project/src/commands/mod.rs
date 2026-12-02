@@ -21,7 +21,10 @@ use crate::model::{
 
 mod audio;
 mod clips;
-pub use clips::{PlayheadSide, consolidation_clips, delete_to_playhead, trim_clips, why_not_merge};
+pub use clips::{
+    PlayheadSide, consolidation_clips, delete_to_playhead, roll_trim, slide_clip, slip_clip,
+    trim_clips, why_not_merge,
+};
 mod companions;
 mod media;
 mod properties;

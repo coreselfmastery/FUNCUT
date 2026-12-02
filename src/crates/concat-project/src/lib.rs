@@ -32,7 +32,7 @@ pub mod srt;
 
 pub use commands::{
     Command, CommandError, NewMedia, Outcome, PlayheadSide, consolidation_clips,
-    delete_to_playhead, trim_clips, why_not_merge,
+    delete_to_playhead, roll_trim, slide_clip, slip_clip, trim_clips, why_not_merge,
 };
 pub use doc::{DOCUMENT_VERSION, DocumentSettings, document_version, from_document, to_document};
 pub use editor::{Editor, RetiredFields};
@@ -3723,6 +3723,303 @@ mod tests {
                 false
             )
             .is_none()
+        );
+    }
+
+    // ── roll / slip / slide (audit Deep Dive 4, sketch 4 / Phase 6) ──
+
+    /// Two touching clips on the first lane: the fixture's own [0, 10)
+    /// and a new [10, 20).
+    fn touching_lane(editor: &mut Editor, media_id: &str, first: &str) -> (String, String) {
+        let video = editor.project().active().tracks[0].id.clone();
+        let right = lane(editor, media_id, &video, &[10.0]).remove(0);
+        (first.to_owned(), right)
+    }
+
+    #[test]
+    fn a_roll_moves_one_cut_and_neither_clip_lets_go_of_it() {
+        let (mut editor, media_id, first) = fixture();
+        let (left, right) = touching_lane(&mut editor, &media_id, &first);
+        // The cut at ten rolls right by two: the left grows by what the
+        // right gives, and nothing else on the lane moves.
+        let command =
+            crate::roll_trim(editor.project().active(), &left, TrimEdge::End, 2.0).expect("a roll");
+        assert!(
+            matches!(&command, Command::Batch { commands } if commands.len() == 2),
+            "one trim per side of the cut, one edit for the roll"
+        );
+        editor.apply(command).expect("rolls");
+        let timeline = editor.project().active();
+        let (rolled_left, rolled_right) = (
+            timeline.clip(&left).expect("there"),
+            timeline.clip(&right).expect("there"),
+        );
+        assert_eq!(
+            (rolled_left.start, rolled_left.duration),
+            (0.0, 12.0),
+            "the left grows"
+        );
+        assert_eq!(
+            (rolled_right.start, rolled_right.duration),
+            (12.0, 8.0),
+            "the right gives what the left took"
+        );
+        assert_eq!(
+            timeline.duration(),
+            20.0,
+            "a roll changes no lane length, so nothing ripples"
+        );
+        // One step: undo puts the cut back where it was.
+        assert!(editor.undo());
+        let timeline = editor.project().active();
+        let (back_left, back_right) = (
+            timeline.clip(&left).expect("there"),
+            timeline.clip(&right).expect("there"),
+        );
+        assert_eq!((back_left.start, back_left.duration), (0.0, 10.0));
+        assert_eq!((back_right.start, back_right.duration), (10.0, 10.0));
+        // The other edge of the same cut: the grabbed head of the right
+        // clip rolls the same cut the grabbed tail of the left does.
+        editor
+            .apply(
+                crate::roll_trim(editor.project().active(), &right, TrimEdge::Start, 1.0)
+                    .expect("a roll"),
+            )
+            .expect("rolls");
+        let timeline = editor.project().active();
+        assert_eq!(timeline.clip(&left).expect("there").duration, 11.0);
+        assert_eq!(timeline.clip(&right).expect("there").start, 11.0);
+    }
+
+    #[test]
+    fn a_roll_stops_where_either_side_of_the_cut_runs_out() {
+        let (mut editor, media_id, first) = fixture();
+        let (left, right) = touching_lane(&mut editor, &media_id, &first);
+        // Far left: the right clip's source begins at zero, so the cut
+        // cannot move left at all - the head trim's own floor.
+        assert!(
+            crate::roll_trim(editor.project().active(), &left, TrimEdge::End, -1.0).is_none(),
+            "the cut will not move left past the right clip's first frame"
+        );
+        // Far right: the right clip gives only down to its minimum, and
+        // the pair stays touching - the left takes what is left.
+        editor
+            .apply(
+                crate::roll_trim(editor.project().active(), &left, TrimEdge::End, 100.0)
+                    .expect("a roll"),
+            )
+            .expect("rolls");
+        let timeline = editor.project().active();
+        let (far_left, far_right) = (
+            timeline.clip(&left).expect("there"),
+            timeline.clip(&right).expect("there"),
+        );
+        let least = 1.0 / 60.0;
+        assert!(
+            (far_right.duration - least).abs() < 1e-9,
+            "the cut stops where the right clip's minimum is"
+        );
+        assert!((far_right.start - (20.0 - least)).abs() < 1e-9);
+        assert!(
+            (far_left.duration - (20.0 - least)).abs() < 1e-9,
+            "the left grows by exactly what the right gave"
+        );
+        // A right clip with source behind it rolls left - a split's tail
+        // has five seconds of source before it - and stops where the
+        // LEFT clip's own minimum is.
+        let (mut editor, _, head) = fixture();
+        let tail = editor
+            .apply(Command::SplitClips {
+                clip_ids: vec![head.clone()],
+                time: 5.0,
+            })
+            .expect("splits")
+            .created_id
+            .expect("the tail");
+        editor
+            .apply(
+                crate::roll_trim(editor.project().active(), &head, TrimEdge::End, -100.0)
+                    .expect("a roll"),
+            )
+            .expect("rolls");
+        let timeline = editor.project().active();
+        let (rolled_head, rolled_tail) = (
+            timeline.clip(&head).expect("there"),
+            timeline.clip(&tail).expect("there"),
+        );
+        let least = 1.0 / 60.0;
+        assert!(
+            (rolled_head.duration - least).abs() < 1e-9,
+            "the left of the cut stops at its own minimum"
+        );
+        assert!(
+            (rolled_tail.start - least).abs() < 1e-9,
+            "the cut moved and the pair stayed touching"
+        );
+    }
+
+    #[test]
+    fn a_roll_reaches_the_linked_pair_and_needs_a_cut_to_roll() {
+        let (mut editor, media_id, first) = fixture();
+        let (left, _right) = touching_lane(&mut editor, &media_id, &first);
+        let sound = editor
+            .apply(Command::DetachAudio {
+                clip_id: left.clone(),
+            })
+            .expect("detaches")
+            .created_id
+            .expect("the sound");
+        editor
+            .apply(Command::LinkClips {
+                clip_ids: vec![left.clone(), sound.clone()],
+            })
+            .expect("links");
+        // The roll of the picture's cut rolls the sound's pair with it,
+        // the way a trim of one side of a pair reaches the other.
+        editor
+            .apply(
+                crate::roll_trim(editor.project().active(), &left, TrimEdge::End, 2.0)
+                    .expect("a roll"),
+            )
+            .expect("rolls");
+        assert_eq!(
+            editor
+                .project()
+                .active()
+                .clip(&sound)
+                .expect("there")
+                .duration,
+            12.0,
+            "the link carries the roll to the pair"
+        );
+        // An edge with no clip touching it is no cut, and there is
+        // nothing to roll: nothing touches the first clip's head.
+        assert!(
+            crate::roll_trim(editor.project().active(), &left, TrimEdge::Start, 1.0).is_none(),
+            "nothing touches the first clip's head"
+        );
+        let tracks = editor.project().active().tracks.clone();
+        let alone = lane(&mut editor, &media_id, &tracks[1].id, &[30.0]);
+        assert!(
+            crate::roll_trim(editor.project().active(), &alone[0], TrimEdge::End, 1.0).is_none(),
+            "a gap is not a cut"
+        );
+    }
+
+    #[test]
+    fn a_slip_moves_the_window_not_the_clip() {
+        let (mut editor, _, _) = fixture();
+        // A clip five seconds long, with twenty seconds behind it to
+        // slip into, on a lane of its own.
+        let long = editor
+            .apply(media("/long.mp4", 25.0, true))
+            .expect("adds")
+            .created_id
+            .expect("id");
+        let clip = editor
+            .apply(Command::AddClip {
+                media_id: long,
+                track_id: editor.project().active().tracks[1].id.clone(),
+                start: 0.0,
+                ripple: false,
+            })
+            .expect("adds")
+            .created_id
+            .expect("id");
+        editor
+            .apply(Command::TrimClip {
+                clip_id: clip.clone(),
+                edge: TrimEdge::End,
+                delta: -20.0,
+                ripple: false,
+            })
+            .expect("trims");
+        // Slip forward: the clip shows five other seconds of the same
+        // file, from the same place on the timeline.
+        editor
+            .apply(crate::slip_clip(editor.project().active(), &clip, 4.0).expect("a slip"))
+            .expect("slips");
+        let slipped = editor.project().active().clip(&clip).expect("there");
+        assert_eq!(
+            (slipped.start, slipped.duration),
+            (0.0, 5.0),
+            "the clip stays"
+        );
+        assert_eq!(slipped.source_start, 4.0, "only the window moves");
+        // The clip's own rate carries the drag: a slow clip slips deeper
+        // into its source for the same timeline drag.
+        editor
+            .apply(Command::SetClipSpeed {
+                clip_id: clip.clone(),
+                speed: 2.0,
+                ripple: false,
+            })
+            .expect("slows");
+        editor
+            .apply(crate::slip_clip(editor.project().active(), &clip, 1.0).expect("a slip"))
+            .expect("slips");
+        let slow = editor.project().active().clip(&clip).expect("there");
+        assert_eq!(
+            (slow.start, slow.duration),
+            (0.0, 2.5),
+            "the slow clip stays put too"
+        );
+        assert_eq!(
+            slow.source_start, 6.0,
+            "a timeline drag of one moved the window two source seconds"
+        );
+        // A slip past the file's end stops where the file does.
+        editor
+            .apply(crate::slip_clip(editor.project().active(), &clip, 100.0).expect("a slip"))
+            .expect("slips");
+        assert_eq!(
+            editor
+                .project()
+                .active()
+                .clip(&clip)
+                .expect("there")
+                .source_start,
+            20.0,
+            "the last frame on the timeline is the last frame in the file"
+        );
+    }
+
+    #[test]
+    fn a_slide_moves_the_clip_within_its_gap_and_no_further() {
+        let (mut editor, media_id, _first) = fixture();
+        let video = editor.project().active().tracks[0].id.clone();
+        // [0, 10), [15, 25), [30, 40): the middle clip's gap is 10..30.
+        let rest = lane(&mut editor, &media_id, &video, &[15.0, 30.0]);
+        // A slide of four lands at 19, still inside the gap, and the cuts
+        // at 10 and 30 stay where they were.
+        editor
+            .apply(crate::slide_clip(editor.project().active(), &rest[0], 4.0).expect("a slide"))
+            .expect("slides");
+        assert_eq!(start_of(&editor, &rest[0]), 19.0);
+        assert_eq!(start_of(&editor, &rest[1]), 30.0, "the cut after holds");
+        // A slide past either neighbour clamps to the gap's edge rather
+        // than landing on the clip beside it: the clip after starts at
+        // 30, and the clip is ten long.
+        editor
+            .apply(crate::slide_clip(editor.project().active(), &rest[0], 100.0).expect("a slide"))
+            .expect("slides");
+        assert_eq!(
+            start_of(&editor, &rest[0]),
+            20.0,
+            "the clip after holds the slide at the gap"
+        );
+        // Undo is one step per slide, and the lane's shape survives.
+        assert!(editor.undo());
+        assert_eq!(start_of(&editor, &rest[0]), 19.0);
+        // The clip before holds a slide the other way: the slide stops
+        // at its end, not at zero.
+        editor
+            .apply(crate::slide_clip(editor.project().active(), &rest[1], -100.0).expect("a slide"))
+            .expect("slides");
+        assert_eq!(
+            start_of(&editor, &rest[1]),
+            29.0,
+            "held by the clip before it"
         );
     }
 

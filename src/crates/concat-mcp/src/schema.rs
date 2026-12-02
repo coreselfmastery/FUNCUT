@@ -591,7 +591,13 @@ mod tests {
         // the "vlm" word in the download's kind description - so the
         // one preflight call a cold machine makes names every family
         // it fetches.
-        assert!(total < 282_000, "{total}: {sizes:?}");
+        // 282,000 -> 286,000: two sibling growths land together - the
+        // read-back keys ride timeline_read's schema (A9-6, 281,850
+        // measured with them) and the watched run opens two doors of
+        // its own (auto_edit_status, job_cancel, 284,112 measured with
+        // the pair) - function, not prose, and the room holds both on
+        // the tree they will share.
+        assert!(total < 286_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
         }
@@ -692,8 +698,13 @@ mod tests {
         // may name. The words a director must spell to direct are
         // function, not prose; 269,075 measured with the teaching at
         // its terse form.
+        // 270,000 -> 275,000: the same two sibling growths ride the
+        // surface together - the keys the timeline already placed,
+        // readable (270,153 measured with them), and the two doors a
+        // watched run needs on the surface that serves it - function,
+        // not prose.
         assert!(
-            director < 270_000,
+            director < 275_000,
             "the director's default surface is {director} characters - too much for an agent to hold"
         );
     }

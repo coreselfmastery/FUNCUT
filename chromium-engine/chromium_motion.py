@@ -455,10 +455,11 @@ def pick_encoder(crf, codec="h264"):
             "-threads", str(threads)]
 
 
-def encode_frames(frames_dir, out, fps, crf=18, codec="h264"):
+def encode_frames(frames_dir, out, fps, crf=18, codec="h264", start_number=1):
     ff = ffmpeg_binary()
     pattern = str(Path(frames_dir) / "%04d.png")
-    cmd = [ff, "-y", "-framerate", "%g" % fps, "-i", pattern,
+    cmd = [ff, "-y", "-framerate", "%g" % fps, "-start_number", str(start_number),
+           "-i", pattern,
            "-pix_fmt", "yuv420p"] + pick_encoder(crf, codec) + \
           ["-movflags", "+faststart", str(out)]
     proc = subprocess.run(cmd, capture_output=True, text=True)
@@ -708,7 +709,10 @@ def render_video(timeline, stage_dir, out_path, frames_range=None, audio_only=Fa
                         page.build_timeline(timeline)
                         page.wait_ready()
                         for i in range(lo, hi):
-                            page.render_frame_png(i / fps, frames_dir / ("%04d.png" % (i + 1)))
+                            # Absolute time, part-relative name: frame i shows
+                            # the timeline's own t=i/fps, while the file starts
+                            # at 0001 so the image2 demuxer finds it.
+                            page.render_frame_png(i / fps, frames_dir / ("%04d.png" % (i - start + 1)))
                         page.close()
                     except Exception as exc:
                         with lock:
@@ -731,7 +735,10 @@ def render_video(timeline, stage_dir, out_path, frames_range=None, audio_only=Fa
                 audio = build_audio(timeline, stage_dir, Path(tmp) / "audio.m4a", duration) if not frames_range else None
                 tmp_out = Path(tmp) / "out.mp4"
                 mux(silent, audio, tmp_out)
-            tmp_out.replace(out_path)
+            # shutil.move, not Path.replace: TMPDIR can sit on another
+            # filesystem than the destination, and rename(2) refuses to
+            # cross devices.
+            shutil.move(str(tmp_out), str(out_path))
     finally:
         if browser:
             browser.close()

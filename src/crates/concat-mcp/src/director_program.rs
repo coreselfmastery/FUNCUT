@@ -12226,12 +12226,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //     surfacing only as a blander edit nobody can account for. A
     //     machine with a ready door never hears a word of it.
     steps.push(
-        DerivedStep::try_react(
-            Stage::HandoffVoiceover,
-            Box::new(move |log| census_door_warning(log)),
-        )
-        .warn()
-        .into(),
+        DerivedStep::try_react(Stage::HandoffVoiceover, Box::new(census_door_warning))
+            .warn()
+            .into(),
     );
     // 2b. The script's voice: a run that was handed a script and no take
     //     speaks the words here, one wav per section, and places them on

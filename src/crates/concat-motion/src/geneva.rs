@@ -1746,10 +1746,22 @@ fn layer_of(comp: &Comp, node: &Node, scope: &str, warnings: &mut Vec<String>) -
     if opacity != json!(1.0) {
         clip.insert("opacity".into(), opacity);
     }
-    if node.blend != Blend::Normal
-        && let Some(name) = blend_name(node.blend)
-    {
-        clip.insert("blend".into(), Json::String(name.into()));
+    if node.blend != Blend::Normal {
+        match blend_name(node.blend) {
+            Some(name) => {
+                clip.insert("blend".into(), Json::String(name.into()));
+            }
+            // A blend CSS cannot spell - pin-light, vivid-light - is
+            // drawn as straight over, said out loud: the warn-and-draw
+            // path every other approximation here takes, never a silent
+            // stand-in.
+            None => warnings.push(format!(
+                "node {:?}: its {} blend is drawn by the native engine only; \
+                 geneva has no CSS name for it and draws the node normal-blended",
+                node.id,
+                blend_word(node.blend)
+            )),
+        }
     }
     if let Some(mask) = &node.mask
         && let Some(mask) = mask_json(mask, warnings, &node.id)
@@ -2210,7 +2222,10 @@ fn mask_json(mask: &Mask, warnings: &mut Vec<String>, node: &str) -> Option<Json
     }))
 }
 
-/// A blend mode as Geneva names it.
+/// A blend mode as Geneva names it - the CSS `mix-blend-mode` spelling,
+/// because a browserless HTML engine is the one that reads it. `None` for
+/// the modes CSS cannot spell, which the caller must say out loud rather
+/// than draw a silent stand-in for.
 fn blend_name(blend: Blend) -> Option<&'static str> {
     Some(match blend {
         Blend::Normal => return None,
@@ -2222,7 +2237,30 @@ fn blend_name(blend: Blend) -> Option<&'static str> {
         Blend::Difference => "difference",
         Blend::SoftLight => "soft-light",
         Blend::Add => "add",
+        Blend::HardLight => "hard-light",
+        Blend::ColorDodge => "color-dodge",
+        Blend::ColorBurn => "color-burn",
+        Blend::Exclusion => "exclusion",
+        Blend::Hue => "hue",
+        Blend::Saturation => "saturation",
+        Blend::Color => "color",
+        Blend::Luminosity => "luminosity",
+        // CSS has no pin-light and no vivid-light; the comp carries them
+        // and the native engine draws them, so the timeline refuses to
+        // guess a stand-in.
+        Blend::PinLight | Blend::VividLight => return None,
     })
+}
+
+/// The blend as the document names it, for the warnings that must say
+/// which one a comp carried: the serde spelling, arrived at the way the
+/// timeline arrives at it - one formatter, not a second table to keep in
+/// step.
+fn blend_word(blend: Blend) -> String {
+    serde_json::to_value(blend)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_else(|| format!("{blend:?}"))
 }
 
 /// A warning from the mapper: logged, never fatal, because half a comp drawn

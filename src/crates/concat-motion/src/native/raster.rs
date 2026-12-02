@@ -129,13 +129,7 @@ fn blend_straight(blend: Blend, backdrop: f32, source: f32) -> f32 {
         Blend::Normal => source,
         Blend::Multiply => backdrop * source,
         Blend::Screen => backdrop + source - backdrop * source,
-        Blend::Overlay => {
-            if backdrop <= 0.5 {
-                2.0 * backdrop * source
-            } else {
-                1.0 - 2.0 * (1.0 - backdrop) * (1.0 - source)
-            }
-        }
+        Blend::Overlay => overlay(backdrop, source),
         Blend::Darken => backdrop.min(source),
         Blend::Lighten => backdrop.max(source),
         Blend::Difference => (backdrop - source).abs(),
@@ -155,6 +149,63 @@ fn blend_straight(blend: Blend, backdrop: f32, source: f32) -> f32 {
             }
         }
         Blend::Add => backdrop + source,
+        // Overlay with the roles swapped: the source picks the arm.
+        Blend::HardLight => overlay(source, backdrop),
+        // b / (1 - s): a source of 1 burns the print straight to paper,
+        // a source of 0 leaves it untouched.
+        Blend::ColorDodge => {
+            if source >= 1.0 {
+                1.0
+            } else {
+                (backdrop / (1.0 - source)).min(1.0)
+            }
+        }
+        // 1 - (1 - b) / s: the mirror of the dodge, guarded at the same
+        // edge.
+        Blend::ColorBurn => {
+            if source <= 0.0 {
+                0.0
+            } else {
+                (1.0 - (1.0 - backdrop) / source).max(0.0)
+            }
+        }
+        Blend::Exclusion => backdrop + source - 2.0 * backdrop * source,
+        Blend::PinLight => {
+            if source <= 0.5 {
+                backdrop.min(2.0 * source)
+            } else {
+                backdrop.max(2.0 * source - 1.0)
+            }
+        }
+        // A dodge over a burn, switched by the source's own side of the
+        // half - ColorDodge/ColorBurn with the roles their guard reads.
+        Blend::VividLight => {
+            if source <= 0.5 {
+                if (0.5 - source) <= 0.0 {
+                    0.0
+                } else {
+                    (1.0 - (1.0 - backdrop) / (2.0 * (0.5 - source))).max(0.0)
+                }
+            } else if (1.0 - source) <= 0.0 {
+                1.0
+            } else {
+                (backdrop / (2.0 * (1.0 - source))).min(1.0)
+            }
+        }
+        // The non-separable four never reach here - they are mixed whole
+        // in [`blend_color`] - and their arms say so rather than guessing
+        // a per-channel stand-in.
+        Blend::Hue | Blend::Saturation | Blend::Color | Blend::Luminosity => source,
+    }
+}
+
+/// Overlay's two arms, named once: hard-light is the same shape with the
+/// operands swapped.
+fn overlay(backdrop: f32, source: f32) -> f32 {
+    if backdrop <= 0.5 {
+        2.0 * backdrop * source
+    } else {
+        1.0 - 2.0 * (1.0 - backdrop) * (1.0 - source)
     }
 }
 
@@ -168,20 +219,110 @@ fn composite_pixel(blend: Blend, backdrop: Linear, source: Linear, opacity: f32)
         ..source
     };
     let (ab, as_) = (backdrop.a, source.a);
-    let mixed = |channel: fn(&Linear) -> f32| {
-        blend_straight(blend, channel(&backdrop), channel(&source)) * ab * as_
-            + channel(&source) * as_ * (1.0 - ab)
-            + channel(&backdrop) * ab * (1.0 - as_)
+    // The blend itself: channel by channel for the separable modes, the
+    // whole colour at once for the four that read it whole - hue,
+    // saturation, colour and luminosity cannot be mixed one channel at a
+    // time, because what they carry is the relation *between* the
+    // channels.
+    let blended = if blend.separable() {
+        [
+            blend_straight(blend, backdrop.r, source.r),
+            blend_straight(blend, backdrop.g, source.g),
+            blend_straight(blend, backdrop.b, source.b),
+        ]
+    } else {
+        blend_color(blend, &backdrop, &source)
+    };
+    // The compositing arithmetic is the same for every blend: the blended
+    // colour where both are present, the source where the backdrop is
+    // clear, the backdrop where the source is.
+    let mixed = |blended: f32, source: f32, backdrop: f32| {
+        blended * ab * as_ + source * as_ * (1.0 - ab) + backdrop * ab * (1.0 - as_)
     };
     let alpha = as_ + ab * (1.0 - as_);
     if alpha <= 0.0 {
         return Linear::CLEAR;
     }
     Linear {
-        r: mixed(|c| c.r) / alpha,
-        g: mixed(|c| c.g) / alpha,
-        b: mixed(|c| c.b) / alpha,
+        r: mixed(blended[0], source.r, backdrop.r) / alpha,
+        g: mixed(blended[1], source.g, backdrop.g) / alpha,
+        b: mixed(blended[2], source.b, backdrop.b) / alpha,
         a: alpha,
+    }
+}
+
+/// The non-separable blends: hue, saturation, colour and luminosity mix
+/// whole colours rather than channels - W3C compositing level 1's
+/// luminance, saturation and clip operators, run in the same straight
+/// linear space the separable blends run in.
+fn blend_color(blend: Blend, backdrop: &Linear, source: &Linear) -> [f32; 3] {
+    let cb = [backdrop.r, backdrop.g, backdrop.b];
+    let cs = [source.r, source.g, source.b];
+    match blend {
+        // The source's hue over the backdrop's saturation and light.
+        Blend::Hue => set_lum(&set_sat(&cs, sat(&cb)), lum(&cb)),
+        // The source's saturation over the backdrop's hue and light.
+        Blend::Saturation => set_lum(&set_sat(&cb, sat(&cs)), lum(&cb)),
+        // The source's hue and saturation over the backdrop's light.
+        Blend::Color => set_lum(&cs, lum(&cb)),
+        // The source's light over the backdrop's hue and saturation.
+        Blend::Luminosity => set_lum(&cb, lum(&cs)),
+        // Everything else is separable and never arrives here.
+        _ => cs,
+    }
+}
+
+/// The lightness of a straight colour - the spec's own weights.
+fn lum(color: &[f32; 3]) -> f32 {
+    0.3 * color[0] + 0.59 * color[1] + 0.11 * color[2]
+}
+
+/// The saturation of a straight colour: the spread between its smallest
+/// and largest channel.
+fn sat(color: &[f32; 3]) -> f32 {
+    color.iter().copied().fold(f32::MIN, f32::max) - color.iter().copied().fold(f32::MAX, f32::min)
+}
+
+/// The colour with its lightness moved to `to`: every channel shifts by
+/// the same distance, then the out-of-gamut result is clipped back - the
+/// spec's `SetLum`, which is `ClipColor` over a shift.
+fn set_lum(color: &[f32; 3], to: f32) -> [f32; 3] {
+    let shift = to - lum(color);
+    clip_color([color[0] + shift, color[1] + shift, color[2] + shift])
+}
+
+/// The colour with its saturation moved to `to`, hue and light kept: the
+/// smallest channel goes to zero, the largest to `to`, and the one between
+/// keeps its share of the spread - the spec's `SetSat`. A colour with no
+/// spread has no hue to keep, and goes flat.
+fn set_sat(color: &[f32; 3], to: f32) -> [f32; 3] {
+    let mut ordered = [(color[0], 0_usize), (color[1], 1), (color[2], 2)];
+    ordered.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut mixed = [0.0_f32; 3];
+    let ((low, low_at), (_, mid_at), (high, high_at)) = (ordered[0], ordered[1], ordered[2]);
+    if high > low {
+        mixed[mid_at] = to * (ordered[1].0 - low) / (high - low);
+        mixed[high_at] = to;
+        mixed[low_at] = 0.0;
+    }
+    mixed
+}
+
+/// A colour whose lightness no longer sits inside its own channels,
+/// scaled back toward it: the spec's `ClipColor`, which keeps the hue and
+/// the saturation while the out-of-gamut shift is paid down.
+fn clip_color(color: [f32; 3]) -> [f32; 3] {
+    let light = lum(&color);
+    let low = color.iter().copied().fold(f32::MAX, f32::min);
+    let high = color.iter().copied().fold(f32::MIN, f32::max);
+    if low < 0.0 && light > low {
+        let scale = light / (light - low);
+        color.map(|channel| light + (channel - light) * scale)
+    } else if high > 1.0 && high > light {
+        let scale = (1.0 - light) / (high - light);
+        color.map(|channel| light + (channel - light) * scale)
+    } else {
+        color
     }
 }
 
@@ -1076,6 +1217,101 @@ mod tests {
         // A white source takes the light arm to D(Cb).
         let whitened = blend_straight(Blend::SoftLight, 0.75, 1.0);
         assert!((whitened - 0.75_f32.sqrt()).abs() < 1e-4, "{whitened}");
+    }
+
+    /// The separables the standard NLE set adds: hard-light is overlay
+    /// with the operands swapped, a dodge divides and a burn divides the
+    /// inverse, exclusion cancels where an add would double, and the two
+    /// lights switch arms at the source's own half.
+    #[test]
+    fn the_new_separables_follow_the_w3c_table() {
+        // Hard-light: the source picks the arm, where overlay lets the
+        // backdrop pick it.
+        assert!(
+            (blend_straight(Blend::HardLight, 0.75, 0.25)
+                - blend_straight(Blend::Overlay, 0.25, 0.75))
+            .abs()
+                < 1e-6
+        );
+        // A dodge: a quarter-grey source over three-quarters grey is
+        // 0.75 / 0.75 = paper; a source of zero leaves the print.
+        assert!(
+            (blend_straight(Blend::ColorDodge, 0.75, 0.25) - 1.0).abs() < 1e-4,
+            "dodged to paper"
+        );
+        assert!((blend_straight(Blend::ColorDodge, 0.75, 0.0) - 0.75).abs() < 1e-6);
+        // A burn: the mirror, guarded at its own edge.
+        assert!((blend_straight(Blend::ColorBurn, 0.75, 1.0) - 0.75).abs() < 1e-6);
+        assert!(blend_straight(Blend::ColorBurn, 0.75, 0.25) <= 0.0 + 1e-6);
+        // Exclusion: a half-grey source cancels to the half itself, and
+        // two different greys keep the difference.
+        assert!((blend_straight(Blend::Exclusion, 0.6, 0.5) - 0.5).abs() < 1e-6);
+        assert!((blend_straight(Blend::Exclusion, 0.6, 0.4) - 0.52).abs() < 1e-6);
+        // Pin light: the source's dark half holds the shadows, its light
+        // half the highlights.
+        assert!((blend_straight(Blend::PinLight, 0.3, 0.2) - 0.3).abs() < 1e-6);
+        assert!((blend_straight(Blend::PinLight, 0.3, 0.8) - 0.6).abs() < 1e-6);
+        // Vivid light: a burn under the half, a dodge over it.
+        assert!((blend_straight(Blend::VividLight, 0.75, 0.25) - 0.5).abs() < 1e-6);
+        assert!(
+            (blend_straight(Blend::VividLight, 0.75, 0.75) - 1.0).abs() < 1e-6,
+            "dodged to paper"
+        );
+    }
+
+    /// The non-separable four: they read the whole colour at once, so a
+    /// red source over a blue backdrop gives each one its own reading -
+    /// the light, the tint, the hue and the saturation, none of them a
+    /// per-channel mix.
+    #[test]
+    fn the_colour_blends_read_the_whole_colour() {
+        let backdrop = Linear {
+            r: 0.2,
+            g: 0.5,
+            b: 0.8,
+            a: 1.0,
+        };
+        let source = Linear {
+            r: 1.0,
+            g: 0.0,
+            b: 0.0,
+            a: 1.0,
+        };
+        // The backdrop's own light: 0.3*0.2 + 0.59*0.5 + 0.11*0.8.
+        let light_of_blue = 0.443_f32;
+        // Luminosity: the backdrop's hue and saturation under the
+        // source's light - red reads at 0.3.
+        let light = blend_color(Blend::Luminosity, &backdrop, &source);
+        assert!(
+            (light[0] - (0.2 + 0.3 - light_of_blue)).abs() < 1e-2,
+            "{light:?}"
+        );
+        assert!(
+            (light[1] - (0.5 + 0.3 - light_of_blue)).abs() < 1e-2,
+            "{light:?}"
+        );
+        // Colour: the source's hue and saturation under the backdrop's
+        // light - a red the blue's own lightness, clipped into gamut.
+        let tint = blend_color(Blend::Color, &backdrop, &source);
+        assert!((tint[0] - 1.0).abs() < 1e-2, "{tint:?}");
+        assert!((tint[1] - light_of_blue).abs() < 1e-2, "{tint:?}");
+        assert!((tint[2] - light_of_blue).abs() < 1e-2, "{tint:?}");
+        // Hue: the source's hue, the backdrop's saturation and light - a
+        // red held to the blue's spread.
+        let hue = blend_color(Blend::Hue, &backdrop, &source);
+        assert!(hue[0] > hue[1] && hue[1] >= hue[2] - 1e-6, "{hue:?}");
+        assert!((lum(&hue) - light_of_blue).abs() < 1e-2, "{hue:?}");
+        assert!((sat(&hue) - sat(&[0.2, 0.5, 0.8])).abs() < 1e-2, "{hue:?}");
+        // Saturation: the source's full spread over the backdrop's hue
+        // and light - the blue's lightness kept, not its calm.
+        let spread = blend_color(Blend::Saturation, &backdrop, &source);
+        assert!((lum(&spread) - light_of_blue).abs() < 1e-2, "{spread:?}");
+        assert!((sat(&spread) - 1.0).abs() < 1e-2, "{spread:?}");
+        // And compositing carries them whole: over an opaque backdrop,
+        // the pixel is the blend itself.
+        let over = composite_pixel(Blend::Luminosity, backdrop, source, 1.0);
+        assert!((over.r - light[0]).abs() < 1e-2, "{over:?}");
+        assert!((over.b - light[2]).abs() < 1e-2, "{over:?}");
     }
 
     #[test]

@@ -1786,7 +1786,8 @@ pub fn voice_signals_catalog() -> Result<Value, ApiError> {
 /// fillers from the Python side; prosody, forensics, speakers and
 /// entities from the Rust `voice-signals` binary when it is built; the
 /// emotion read's arc passed through when the caller gives it. The budget
-/// scales with the lines and the audio length: the Rust ears analyse
+/// scales with the lines and the audio length - 240 s of base plus ~8 s
+/// per line, uncapped (A3-11, FUNCUT audit #3): the Rust ears analyse
 /// every line and window, and a WhisperX alignment (when installed) is
 /// real work on top.
 ///
@@ -1837,6 +1838,18 @@ pub fn voice_signals(arguments: Value, backend: &mut dyn Backend) -> Result<Outc
             spec[key] = value.clone();
         }
     }
+    // A3-11 (FUNCUT audit #3): the budget scales with the lines, uncapped.
+    // A line costs up to ~8 s of real work - the Rust ears analyse every
+    // line and every window (prosody frames, forensic formants, speaker
+    // voice-prints per 2 s window), and a WhisperX alignment, when
+    // installed, walks the whole take again - and the base covers the
+    // fixed passes that run whatever the line count: the ffmpeg decode,
+    // silencedetect and ebur128, and the sidecar's cold start. The old
+    // 120 s base plus a hard 480 s ceiling could Fail-kill a long,
+    // line-heavy take through the VoiceSignals step's strict policy
+    // minutes after the repair and transcription were already paid; the
+    // ceiling is gone and the base is 240 s, so a 100-line take gets
+    // 1040 s of honest headroom instead of a mid-extract kill.
     let budget = if action == "extract" {
         let scripted = fields
             .get("script")
@@ -1854,13 +1867,13 @@ pub fn voice_signals(arguments: Value, backend: &mut dyn Backend) -> Result<Outc
                 .map_or(0, Vec::len),
             _ => 0,
         };
-        120 + 8 * scripted.max(lined).max(segments) as u64
+        240 + 8 * scripted.max(lined).max(segments) as u64
     } else {
         // The catalogue is a static table and the selftest a synthetic
         // take: neither owes the extract's per-line headroom.
         60
     };
-    let result = run("voice", &spec, Duration::from_secs(budget.min(480)))?;
+    let result = run("voice", &spec, Duration::from_secs(budget))?;
     Ok(Outcome::json(result))
 }
 

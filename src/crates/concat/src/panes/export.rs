@@ -25,6 +25,8 @@ use crate::platform;
 use crate::studio::{AUDIO_BPS, EXPORT_SHORT_SIDES, RATES, Studio, home_folder};
 use crate::ui::{ExportData, ExportPhase};
 use slint::{ModelRc, SharedString, VecModel};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The quality the sheet's own default export starts at: CRF 18, the
 /// professional rung - CRF 20 is the consumer file the API falls back on
@@ -67,7 +69,15 @@ pub enum ExportMsg {
     Reveal,
     /// Copy the finished file into the Downloads folder.
     Download,
-    /// The copy's worker, done: where the copy landed, or why it did not.
+    /// The copy's worker reporting where it is, for the footer's own
+    /// bar and clock: a multi-gigabyte export is minutes of copying on
+    /// a slow disk, and a wait with no word looks broken.
+    DownloadProgress(f32),
+    /// The copy was stopped from the footer: the partial file is taken
+    /// away, and the finished export is where it was.
+    DownloadStopped,
+    /// The copy's worker, done: where the copy landed, or why it did
+    /// not.
     Downloaded(Result<String, String>),
     Start,
     /// Start over a file already there: the confirmation sheet's answer.
@@ -138,6 +148,24 @@ pub struct ExportPane {
     pub queue: ExportQueue,
     /// When the running job started, for a real ETA.
     started_at: Option<std::time::Instant>,
+    /// The bytes each job asked the disk for, by the job's own id, kept
+    /// while the job is queued or running: a queue of renders is one
+    /// claim on the disk, and the next one's room check counts them all.
+    estimates: Vec<(u64, f32)>,
+    /// The copy into the Downloads folder while one runs, with the stop
+    /// flag its worker watches. The footer follows it as it follows a
+    /// render - stage, bar, and the same rough clock.
+    downloading: Option<Downloading>,
+}
+
+/// A copy under way, as the footer reports it.
+struct Downloading {
+    /// Of the file, `0..=1`.
+    fraction: f32,
+    /// When the copy began, for its ETA.
+    started_at: std::time::Instant,
+    /// Set by the footer's cancel, watched by the worker.
+    stop: Arc<AtomicBool>,
 }
 
 impl Default for ExportPane {
@@ -162,6 +190,8 @@ impl Default for ExportPane {
             written: String::new(),
             queue: ExportQueue::new(),
             started_at: None,
+            downloading: None,
+            estimates: Vec::new(),
         }
     }
 }
@@ -286,12 +316,18 @@ impl ExportPane {
             ExportMsg::Start => self.begin(studio, false),
             ExportMsg::Overwrite => self.begin(studio, true),
             // The footer's cancel stops the running job; the queued ones
-            // stay, each with its own cancel on its row.
+            // stay, each with its own cancel on its row. A copy rather
+            // than a render under way - the footer's one cancel stops
+            // whichever of the two is going - is stopped the same way:
+            // the export stays where it was written, the half-copied
+            // file in Downloads goes away.
             ExportMsg::Cancel => {
                 if let Some(id) = self.queue.running().map(|job| job.id)
                     && self.queue.cancel(id) == concat_host::export::Cancelled::Stopping
                 {
                     studio.host.exporter.cancel();
+                } else if let Some(copy) = self.downloading.take() {
+                    copy.stop.store(true, Ordering::Relaxed);
                 }
             }
             // A row's own cancel: a waiting job is gone outright, the
@@ -360,10 +396,33 @@ impl ExportPane {
                 let folder = platform::published_folder().unwrap_or_default();
                 studio.notify(&tf("export.couldNotPublish", &[&folder, &error]), true);
             }
+            ExportMsg::DownloadProgress(fraction) => {
+                if let Some(copy) = self.downloading.as_mut() {
+                    // A late report cannot move the bar back.
+                    copy.fraction = copy.fraction.max(fraction);
+                    self.progress = copy.fraction;
+                }
+            }
+            ExportMsg::DownloadStopped => {
+                self.downloading = None;
+                self.phase = ExportPhase::Done;
+                self.progress = 1.0;
+                self.stage.clear();
+            }
             ExportMsg::Downloaded(Ok(path)) => {
+                self.downloading = None;
+                // Back where the button was found: the copy is not the
+                // export, and the sheet's result rows stand.
+                self.phase = ExportPhase::Done;
+                self.progress = 1.0;
+                self.stage.clear();
                 studio.notify(&tf("export.downloadedTo", &[&path]), false);
             }
             ExportMsg::Downloaded(Err(error)) => {
+                self.downloading = None;
+                self.phase = ExportPhase::Done;
+                self.progress = 1.0;
+                self.stage.clear();
                 studio.notify(&tf("export.couldNotDownload", &[&error]), true);
             }
         }
@@ -562,15 +621,41 @@ impl ExportPane {
     /// The copy into the Downloads folder, on a worker - an export can
     /// weigh gigabytes, and the sheet that reports the copy must not
     /// freeze waiting on it. Its result comes back as a message, the same
-    /// road every other export outcome takes.
+    /// road every other export outcome takes, and its progress rides the
+    /// same road while it goes, so the footer's bar and clock follow the
+    /// copy as they follow a render.
     fn download(&mut self) {
         if self.written.is_empty() {
             return;
         }
         let from = self.written.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        self.downloading = Some(Downloading {
+            fraction: 0.0,
+            started_at: std::time::Instant::now(),
+            stop: Arc::clone(&stop),
+        });
+        // The footer's running rows - stage, percentage, bar, clock -
+        // carry the copy while it goes, and carry it back to the
+        // finished file when the worker answers.
+        self.phase = ExportPhase::Running;
+        self.progress = 0.0;
+        self.stage = t("export.copying");
         spawn(
-            move || download_copy(&from),
-            |studio, _, _, result| studio.handle(Msg::Export(ExportMsg::Downloaded(result))),
+            move || {
+                download_copy(&from, &stop, &mut |fraction| {
+                    on_ui(move |studio, _, _| {
+                        studio.handle(Msg::Export(ExportMsg::DownloadProgress(fraction)));
+                    });
+                })
+            },
+            |studio, _, _, outcome| {
+                studio.handle(Msg::Export(match outcome {
+                    Copied::Landed(path) => ExportMsg::Downloaded(Ok(path)),
+                    Copied::Stopped => ExportMsg::DownloadStopped,
+                    Copied::Failed(error) => ExportMsg::Downloaded(Err(error)),
+                }));
+            },
         );
     }
 
@@ -620,6 +705,28 @@ impl ExportPane {
             self.message = t("export.nameNeedsToBeAFileName");
             return;
         };
+        // The disk has room for the file before the render is paid for.
+        // The estimate is the bitrate the encoder keeps to over the
+        // length - what `size_bytes` has always said beside the button -
+        // and the claim is twice it, because the engine renders its
+        // streams beside the file and muxes over at the end: the disk
+        // briefly holds both. The jobs already queued or running have
+        // claimed theirs too, so three renders of a gigabyte each on a
+        // disk with room for two of them are refused at the first, not
+        // when the third dies at its mux with no space left (audit Deep
+        // Dive 7, finding A7-7).
+        let estimate = self.size_bytes(timeline);
+        let claimed = 2.0 * (estimate + self.promised());
+        if let Some(free) = free_bytes(&self.folder)
+            && free < claimed as u64
+        {
+            self.phase = ExportPhase::Failed;
+            self.message = tf(
+                "export.noRoomOnDisk",
+                &[&bytes(claimed), &bytes(free as f32)],
+            );
+            return;
+        }
         let output = format!("{}/{name}.mp4", self.folder.trim_end_matches('/'));
         // A file already there is replaced once the person has said so:
         // the confirmation sheet asks, and its answer comes back as
@@ -682,9 +789,27 @@ impl ExportPane {
         request.rate_den = den;
 
         let file = format!("{name}.mp4");
-        self.queue.push(timeline_name, file, request);
+        let id = self.queue.push(timeline_name, file, request);
+        // The job's claim on the disk, for the next one's room check.
+        self.estimates.push((id, estimate));
         studio.notify(&t("export.addedToQueue"), false);
         self.pump(studio);
+    }
+
+    /// The bytes the queued and running jobs have already claimed on
+    /// the disk, so a queue is refused as one claim on it rather than each
+    /// job alone. The claims of jobs that have ended are dropped on the
+    /// way past; a job whose disk went away while it waited is checked
+    /// against what is left when its turn comes, not what was.
+    fn promised(&mut self) -> f32 {
+        let jobs = &self.queue;
+        self.estimates.retain(|(id, _)| {
+            jobs.jobs().iter().any(|job| {
+                job.id == *id
+                    && matches!(job.state, QueueState::Queued | QueueState::Running { .. })
+            })
+        });
+        self.estimates.iter().map(|(_, bytes)| bytes).sum()
     }
 
     /// Starts the next job when the render slot is free: the queue says
@@ -985,7 +1110,17 @@ impl ExportPane {
             progress,
             stage: stage.as_str().into(),
             eta: if phase == ExportPhase::Running && progress > 0.02 {
-                self.started_at
+                // The clock the ETA times from: the job's while one runs
+                // - the queue's bar is the one showing - else the copy's.
+                let started = if self.queue.running().is_some() {
+                    self.started_at
+                } else {
+                    self.downloading
+                        .as_ref()
+                        .map(|copy| copy.started_at)
+                        .or(self.started_at)
+                };
+                started
                     .map(|started| {
                         let elapsed = started.elapsed().as_secs_f32();
                         eta(elapsed / progress * (1.0 - progress)).into()
@@ -1002,28 +1137,60 @@ impl ExportPane {
 }
 
 /// The finished export copied into the person's Downloads folder - made
-/// if it is not there yet - and the path it landed at.
-fn download_copy(from: &str) -> Result<String, String> {
+/// if it is not there yet - and the path it landed at: the copy watches
+/// `stop` and reports its fraction while it goes, so the footer carries
+/// it as it carries a render.
+fn download_copy(from: &str, stop: &AtomicBool, report: &mut dyn FnMut(f32)) -> Copied {
     let folder = home_folder("Downloads");
     if folder.is_empty() {
-        return Err("the Downloads folder could not be found".into());
+        return Copied::Failed("the Downloads folder could not be found".into());
     }
-    download_into(&folder, from)
+    download_into(&folder, from, stop, report)
+}
+
+/// How much the copy reads and writes at a time: big enough that a
+/// report is not sent for every cluster of the disk, small enough that a
+/// stop is noticed at once.
+const COPY_CHUNK: usize = 4 * 1024 * 1024;
+
+/// How a copy ended.
+#[derive(Debug)]
+enum Copied {
+    /// The path the copy landed at.
+    Landed(String),
+    /// Stopped from the footer: the partial copy was taken away.
+    Stopped,
+    /// Why the copy did not happen.
+    Failed(String),
 }
 
 /// [`download_copy`] with the folder given: a copy, never a move - the
 /// export stays where it was written, Reveal still finds it, and Again
 /// still starts over beside it. A file of the same name already there is
 /// never replaced: the copy lands as `name (2).mp4`, `name (3).mp4`, ...,
-/// the way a browser numbers its own downloads.
-fn download_into(folder: &str, from: &str) -> Result<String, String> {
-    std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+/// the way a browser numbers its own downloads. A report a whole percent
+/// at a time reaches the sheet without flooding it; a copy that stops or
+/// fails partway leaves nothing behind, because a half file in Downloads
+/// looks finished to a person and to a player both.
+fn download_into(
+    folder: &str,
+    from: &str,
+    stop: &AtomicBool,
+    report: &mut dyn FnMut(f32),
+) -> Copied {
+    use std::io::{Read, Write};
+    if let Err(error) = std::fs::create_dir_all(folder) {
+        return Copied::Failed(error.to_string());
+    }
     let source = std::path::Path::new(from);
-    let file = source
+    let file = match source
         .file_name()
         .and_then(|name| name.to_str())
-        .ok_or("the finished file has no name")?
-        .to_owned();
+        .map(str::to_owned)
+    {
+        Some(file) => file,
+        None => return Copied::Failed("the finished file has no name".into()),
+    };
     let stem = source
         .file_stem()
         .and_then(|name| name.to_str())
@@ -1041,8 +1208,58 @@ fn download_into(folder: &str, from: &str) -> Result<String, String> {
         }
         target = std::path::PathBuf::from(folder).join(format!("{stem} ({counter}){suffix}"));
     }
-    std::fs::copy(source, &target).map_err(|error| error.to_string())?;
-    Ok(target.to_string_lossy().into_owned())
+    // The copy itself, a chunk at a time: the folder's own `copy` cannot
+    // be watched or stopped, and both are the point of the walk.
+    let mut reading = match std::fs::File::open(source) {
+        Ok(reading) => reading,
+        Err(error) => return Copied::Failed(error.to_string()),
+    };
+    let total = reading.metadata().map(|facts| facts.len()).unwrap_or(0);
+    let mut writing = match std::fs::File::create(&target) {
+        Ok(writing) => writing,
+        Err(error) => return Copied::Failed(error.to_string()),
+    };
+    let mut buffer = vec![0_u8; COPY_CHUNK];
+    let (mut done, mut told) = (0_u64, 0.0_f32);
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            drop(writing);
+            let _ = std::fs::remove_file(&target);
+            return Copied::Stopped;
+        }
+        let read = match reading.read(&mut buffer) {
+            Ok(read) => read,
+            Err(error) => {
+                drop(writing);
+                let _ = std::fs::remove_file(&target);
+                return Copied::Failed(error.to_string());
+            }
+        };
+        if read == 0 {
+            break;
+        }
+        if let Err(error) = writing.write_all(&buffer[..read]) {
+            drop(writing);
+            let _ = std::fs::remove_file(&target);
+            return Copied::Failed(error.to_string());
+        }
+        done += read as u64;
+        let fraction = if total > 0 {
+            (done as f32 / total as f32).min(1.0)
+        } else {
+            0.0
+        };
+        // A report a whole percent at a time, so the sheet hears the copy
+        // without being flooded by it.
+        if fraction * 100.0 >= told + 1.0 {
+            told = fraction * 100.0;
+            report(fraction);
+        }
+    }
+    // The last word the copy says is that it is done, so the bar
+    // reaches its end before the sheet says the file has landed.
+    report(1.0);
+    Copied::Landed(target.to_string_lossy().into_owned())
 }
 
 /// The typed name as the file's, or `None` for one that cannot be: empty
@@ -1058,6 +1275,33 @@ fn file_name(typed: &str) -> Option<String> {
     }
     let refused = |c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c);
     (!name.chars().any(refused)).then(|| name.to_owned())
+}
+
+/// The bytes the disk still has under `path`, for the room a render
+/// needs, asked of the disk itself rather than of a guess about it: the
+/// space the account writing the file can use, not the whole free
+/// including the slice root keeps. `None` where the stat cannot be made -
+/// a folder that is not there yet, a platform with no call for it - and
+/// the room check is skipped rather than a number invented.
+fn free_bytes(path: &str) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        let path = std::ffi::CString::new(path).ok()?;
+        let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+        // SAFETY: `stats` is an aligned, writable statvfs for the call to
+        // fill, and `path` is a valid C string for its length.
+        if unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) } != 0 {
+            return None;
+        }
+        // SAFETY: the call succeeded, so the struct holds what it filled.
+        let stats = unsafe { stats.assume_init() };
+        Some(stats.f_bavail as u64 * stats.f_frsize as u64)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
 }
 
 #[cfg(test)]
@@ -1080,9 +1324,27 @@ mod tests {
         std::fs::write(&from, b"bytes").unwrap();
 
         let folder = root.join("Downloads");
-        let first = download_into(&folder.to_string_lossy(), &from.to_string_lossy()).unwrap();
-        let second = download_into(&folder.to_string_lossy(), &from.to_string_lossy()).unwrap();
-        let third = download_into(&folder.to_string_lossy(), &from.to_string_lossy()).unwrap();
+        let stop = AtomicBool::new(false);
+        let copy = |folder: &std::path::Path| {
+            download_into(
+                &folder.to_string_lossy(),
+                &from.to_string_lossy(),
+                &stop,
+                &mut |_| {},
+            )
+        };
+        let first = match copy(&folder) {
+            Copied::Landed(path) => path,
+            other => panic!("the first copy lands: {other:?}"),
+        };
+        let second = match copy(&folder) {
+            Copied::Landed(path) => path,
+            other => panic!("the second copy lands: {other:?}"),
+        };
+        let third = match copy(&folder) {
+            Copied::Landed(path) => path,
+            other => panic!("the third copy lands: {other:?}"),
+        };
 
         assert_eq!(std::fs::read(&first).unwrap(), b"bytes".to_vec());
         assert!(first.ends_with("My cut.mp4"), "{first}");
@@ -1090,6 +1352,85 @@ mod tests {
         assert!(third.ends_with("My cut (3).mp4"), "{third}");
         // A copy, never a move: the export stays where it was written.
         assert!(from.exists());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A stopped copy leaves nothing behind: a half file in Downloads
+    /// looks finished to a person and to a player both, which is worse
+    /// than no file at all. The copy reports its way there a whole
+    /// percent at a time, and the last word it says is the whole file.
+    #[test]
+    fn a_stopped_copy_leaves_nothing_behind_and_a_full_one_reports_it() {
+        let root = std::env::temp_dir().join(format!(
+            "funcut-download-stop-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let source = root.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        let from = source.join("My cut.mp4");
+        std::fs::write(&from, vec![b'x'; COPY_CHUNK + 1024]).unwrap();
+
+        let folder = root.join("Downloads");
+        let mut reported = Vec::new();
+        let stopped = download_into(
+            &folder.to_string_lossy(),
+            &from.to_string_lossy(),
+            &AtomicBool::new(true),
+            &mut |fraction| reported.push(fraction),
+        );
+        assert!(matches!(&stopped, Copied::Stopped), "{stopped:?}");
+        assert!(
+            !folder.join("My cut.mp4").exists(),
+            "the stopped copy is not in Downloads"
+        );
+        assert!(from.exists(), "the export stays where it was written");
+
+        std::fs::remove_dir_all(&folder).unwrap();
+        reported.clear();
+        let landed = download_into(
+            &folder.to_string_lossy(),
+            &from.to_string_lossy(),
+            &AtomicBool::new(false),
+            &mut |fraction| reported.push(fraction),
+        );
+        assert!(matches!(&landed, Copied::Landed(_)), "{landed:?}");
+        assert_eq!(reported.last(), Some(&1.0), "the last report is the end");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A claim on the disk lasts while its job does: the jobs queued or
+    /// running count together - a queue is one claim - and the ones that
+    /// ended have had their bytes and hold no more.
+    #[test]
+    fn a_disk_claim_lasts_while_its_job_does() {
+        let mut pane = ExportPane::default();
+        let job = pane
+            .queue
+            .push("Cut", "cut.mp4", concat_export::ExportRequest::default());
+        pane.estimates.push((job, 1_000_000.0));
+        pane.estimates.push((99, 5_000_000.0));
+        assert_eq!(pane.promised(), 1_000_000.0);
+        let _ = pane.queue.start_next();
+        assert_eq!(
+            pane.promised(),
+            1_000_000.0,
+            "a running job keeps its claim"
+        );
+        pane.queue.finish(job, Ok("somewhere".into()));
+        assert_eq!(pane.promised(), 0.0, "an ended job claims nothing");
+    }
+
+    /// The disk answers for a folder it has, and not for one it does not:
+    /// the second is the room check stepped aside rather than failed.
+    #[test]
+    fn the_disk_answers_for_a_folder_it_has() {
+        let root =
+            std::env::temp_dir().join(format!("funcut-disk-{}-{}", std::process::id(), line!()));
+        std::fs::create_dir_all(&root).unwrap();
+        let free = free_bytes(&root.to_string_lossy()).expect("the temp folder's disk answers");
+        assert!(free > 0);
+        assert!(free_bytes("/a folder that is not on any disk").is_none());
         std::fs::remove_dir_all(&root).ok();
     }
 

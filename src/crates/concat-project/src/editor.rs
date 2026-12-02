@@ -260,6 +260,11 @@ impl Editor {
     /// began. Commands that set absolute values (every inspector knob) are
     /// the ones this is for. `None` is a step of its own, and ends any
     /// gesture in progress.
+    ///
+    /// A fold makes no snapshot of its own: the step it folds into already
+    /// holds one, and the clone a step of its own pays was paid per commit
+    /// while the gesture ran - a knob dragged at the pointer's cadence -
+    /// for a snapshot the fold then threw away (audit A2-13).
     pub fn apply_within(
         &mut self,
         gesture: Option<&str>,
@@ -268,24 +273,34 @@ impl Editor {
         if command.is_view_state() {
             return apply(&mut self.project, &mut self.mint, command);
         }
-        let before = self.project.clone();
+        let folds = matches!((gesture, self.undo.back()),
+            (Some(gesture), Some(last)) if last.gesture.as_deref() == Some(gesture));
+        let snapshot = (!folds).then(|| self.project.clone());
         let outcome = apply(&mut self.project, &mut self.mint, command)?;
         if !outcome.applied {
             return Ok(outcome);
         }
-        self.tidy_touched(&before);
-        self.follow_first_hdr(&before);
-        let continues = match (gesture, self.undo.back()) {
-            (Some(gesture), Some(last)) => last.gesture.as_deref() == Some(gesture),
-            _ => false,
-        };
-        if !continues {
-            self.undo.push_back(Snapshot {
-                before,
-                gesture: gesture.map(str::to_owned),
-            });
-            if self.undo.len() > UNDO_DEPTH {
-                self.undo.pop_front();
+        match snapshot {
+            Some(before) => {
+                tidy_touched(&mut self.project, &before);
+                follow_first_hdr(&mut self.project, &before);
+                self.undo.push_back(Snapshot {
+                    before,
+                    gesture: gesture.map(str::to_owned),
+                });
+                if self.undo.len() > UNDO_DEPTH {
+                    self.undo.pop_front();
+                }
+            }
+            None => {
+                let Some(last) = self.undo.back() else {
+                    unreachable!("a fold continues an open gesture's own step");
+                };
+                // Tidied and followed against the gesture's own start: tidy
+                // is idempotent, and the step's snapshot is the state undo
+                // restores either way.
+                tidy_touched(&mut self.project, &last.before);
+                follow_first_hdr(&mut self.project, &last.before);
             }
         }
         self.redo.clear();
@@ -297,7 +312,7 @@ impl Editor {
     /// after a save and a reopen (audit 2026-09-23, #13). Only a clip
     /// whose `Arc` the command replaced is looked at: the rest are still
     /// the snapshot's, and were tidy already.
-    fn tidy_touched(&mut self, before: &Project) {
+    fn tidy_touched(project: &mut Project, before: &Project) {
         use std::collections::HashSet;
         use std::sync::Arc;
         let previous: std::collections::HashMap<&str, &Arc<crate::model::Timeline>> = before
@@ -305,7 +320,7 @@ impl Editor {
             .iter()
             .map(|timeline| (timeline.id.as_str(), timeline))
             .collect();
-        for timeline in &mut self.project.timelines {
+        for timeline in &mut project.timelines {
             let old = previous.get(timeline.id.as_str()).copied();
             if old.is_some_and(|old| Arc::ptr_eq(old, timeline)) {
                 continue;
@@ -332,7 +347,7 @@ impl Editor {
     /// back to SDR with HDR clips already on it stays SDR (decided 26 Sept:
     /// the Modify sheet can change it back), and only a timeline the
     /// command wrote, and did not make, is looked at.
-    fn follow_first_hdr(&mut self, before: &Project) {
+    fn follow_first_hdr(project: &mut Project, before: &Project) {
         use std::collections::HashSet;
         use std::sync::Arc;
         let hdr = |project: &Project| -> HashSet<String> {
@@ -343,7 +358,7 @@ impl Editor {
                 .map(|media| media.id.clone())
                 .collect()
         };
-        let now = hdr(&self.project);
+        let now = hdr(project);
         if now.is_empty() {
             return;
         }
@@ -353,7 +368,7 @@ impl Editor {
             .iter()
             .map(|timeline| (timeline.id.as_str(), timeline))
             .collect();
-        for timeline in &mut self.project.timelines {
+        for timeline in &mut project.timelines {
             if timeline.video.color_space.is_hdr() {
                 continue;
             }

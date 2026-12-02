@@ -3349,7 +3349,6 @@ impl Timeline {
                     time < at - crate::placement::TOUCH
                 }
             })
-            .copied()
             .min_by(|a, b| {
                 let reach = |time: f64| (time - at).abs();
                 reach(a).total_cmp(&reach(b))

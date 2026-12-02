@@ -992,6 +992,94 @@ fn bed_query_chain(log: &[Value], takes: &[TakePaths]) -> Vec<Option<String>> {
     chain
 }
 
+/// The bed the music stage shopped for and never placed, said as the
+/// run's own standing warning instead of a silence it never accounted
+/// for: the shelves can answer every door of the query chain with an
+/// empty page and the chain can end with no cover at all, and an empty
+/// answer under the warn policy is not an error - so the stage used to
+/// end with no bed and no word, and a cut that shipped without a music
+/// bed looked exactly like one that never wanted one (A3-8). This
+/// warning mirrors the shopping's own gates, in the shopping's own
+/// order - a run whose measurements said no bed (music already present,
+/// the profile's own skip, a floor that says the take is wet, a beat the
+/// forensic ear heard) never hears it, a run that never shopped (no
+/// search page ever answered) never hears it, and a run whose bed landed
+/// (the shelf's import, the plan's early bed, the generator's written
+/// file - all of them land in the project's own `bgm` folder) never
+/// hears it. The warning says "no bed was placed" exactly when the
+/// shopping did: a run that asked every door and was answered with
+/// nothing.
+fn no_bed_warning(log: &[Value], takes: &[TakePaths]) -> Result<Option<ToolCall>, ToolError> {
+    // The gates the shopping itself stands behind, in the shopping's own
+    // order: a run that wanted no bed is not a run that failed to place
+    // one.
+    if log
+        .iter()
+        .any(|reply| reply.get("musicPresent") == Some(&json!(true)))
+    {
+        return Ok(None);
+    }
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
+    let reads = voice_reads(log, takes);
+    if reads
+        .iter()
+        .any(|read| read.take_wide.bgm_decision == Some("skip".to_owned()))
+    {
+        return Ok(None);
+    }
+    if reads.iter().any(|read| read.wants_bed() == Some(false)) {
+        return Ok(None);
+    }
+    if reads.iter().any(|read| {
+        matches!(
+            read.take_wide.bgm_decision.as_deref(),
+            Some("skip") | Some("duck_only")
+        )
+    }) {
+        return Ok(None);
+    }
+    if reads
+        .iter()
+        .any(|read| read.take_wide.music_likelihood.is_some_and(|l| l >= 0.6))
+    {
+        return Ok(None);
+    }
+    // The shopping itself: at least one search page answered somewhere in
+    // the run. A run that never shopped never failed to place a bed.
+    if !log.iter().any(|reply| reply.get("tracks").is_some()) {
+        return Ok(None);
+    }
+    // The landing: the same reading the stage's own existing-bed gate
+    // spends - a timeline view carrying a clip the project's own `bgm`
+    // folder serves.
+    let bed_landed = log.iter().any(|reply| {
+        reply.pointer("/timeline/clips").is_some_and(|clips| {
+            let media = media_paths(reply);
+            clips.as_array().is_some_and(|rows| {
+                rows.iter().any(|clip| {
+                    clip["media"]
+                        .as_str()
+                        .and_then(|id| media.iter().find(|(mid, _)| mid == id))
+                        .is_some_and(|(_, path)| path.contains("/bgm/"))
+                })
+            })
+        })
+    });
+    if bed_landed {
+        return Ok(None);
+    }
+    Err(ToolError {
+        message: "no bed was placed: every shelf the music stage shopped answered every \
+                  door with an empty page - the cut ships without a music bed"
+            .to_owned(),
+        // An empty shelf is not a state a retry can change.
+        retryable: Some(false),
+        retry_after: None,
+        code: None,
+    })
+}
+
 /// The bed that fits the cut, from the page the shelf answered with:
 /// among the tracks long enough to cover the runtime, the project's own
 /// pick; when none covers, the longest (most coverage). A track whose
@@ -18795,6 +18883,27 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
         .warn()
         .into(),
     );
+    // 10b. The bed the music stage shopped for and never placed, named as
+    //      the run's own standing warning: the shelves can answer every
+    //      door of the query chain with an empty page and the chain can
+    //      end with no cover at all, and an empty answer under the warn
+    //      policy is not an error - so the stage used to end with no bed
+    //      and no word, and the cut shipped a silence the run itself
+    //      never accounted for. This step is the word: it mirrors the
+    //      shopping's own gates (a run whose measurements said no bed -
+    //      music present, the profile's skip, a wet floor, a beat the
+    //      forensic ear heard - never hears it), asks only whether a
+    //      search page ever answered and no bed ever landed, and says
+    //      "no bed was placed" exactly when the shopping did (A3-8).
+    let no_bed_source = takes.clone();
+    steps.push(
+        DerivedStep::try_react(
+            Stage::Music,
+            Box::new(move |log| no_bed_warning(log, &no_bed_source)),
+        )
+        .warn()
+        .into(),
+    );
     // 11. The accents: the reading's own emphasis peaks, the strongest
     //    six, each with a library sound landed on the moment the peak
     //    measured - shopped one at a time so the search's answer picks
@@ -23136,6 +23245,10 @@ mod tests {
                 "captions",
                 "motion",
                 "music",
+                // The music stage's own second step: the bed it shopped
+                // for and never placed, named as a standing warning
+                // instead of a silence nothing accounted for (A3-8).
+                "music",
                 "sfx",
                 "preview",
                 "revise",
@@ -23186,6 +23299,7 @@ mod tests {
                 "gather",
                 "captions",
                 "motion",
+                "music",
                 "music",
                 "sfx",
                 "preview",
@@ -26816,6 +26930,77 @@ mod tests {
             "a dry take is shopped a bed"
         );
         assert_eq!(bed_for(-30.0), None, "a wet take is not");
+    }
+
+    /// The bed the music stage shopped for and never placed is named as
+    /// a standing warning, and ONLY that bed: a run whose measurements
+    /// said no bed, a run that never shopped, and a run whose bed landed
+    /// all stay quiet - the warning says "no bed was placed" exactly when
+    /// the shopping did and every shelf answered with nothing (A3-8).
+    #[test]
+    fn a_bed_that_was_shopped_for_and_never_placed_is_named() {
+        let takes = vec![TakePaths {
+            take: "/edits/Reel/voiceover/take-000-a.wav".to_owned(),
+            enhanced: String::new(),
+            aroll: None,
+        }];
+        // Shopped and answered with nothing: the standing warning.
+        let shopped = vec![json!({ "freepd": "ready" }), json!({ "tracks": [] })];
+        let warned = super::no_bed_warning(&shopped, &takes)
+            .expect_err("a bed shopped for and never placed is the warning's to name");
+        assert!(
+            warned.message.contains("no bed was placed"),
+            "the warning says the bed: {warned:?}"
+        );
+        // A bed that landed - the project's own bgm folder serves a clip
+        // the timeline plays - is a bed placed, never a warning.
+        let landed = vec![
+            json!({ "tracks": [{ "id": "t1", "duration": 90.0 }] }),
+            json!({
+                "mediaIds": ["m-bed"],
+                "timeline": { "clips": [
+                    { "id": "c-bed", "media": "m-bed", "start": 0.0, "duration": 90.0 }
+                ] },
+                "media": [{ "id": "m-bed", "path": "/edits/Reel/bgm/t1.mp3" }],
+            }),
+        ];
+        assert!(
+            super::no_bed_warning(&landed, &takes)
+                .expect("the warning step walks its log")
+                .is_none(),
+            "a run whose bed landed never hears the warning"
+        );
+        // A run whose measurements said no bed is not a run that failed
+        // to place one: music already present, the profile's own skip, a
+        // floor that says the take is wet.
+        for quiet in [
+            vec![json!({ "musicPresent": true, "tracks": [] })],
+            vec![json!({
+                "audio": { "path": "/edits/Reel/voiceover/take-000-a.wav" },
+                "directorHints": { "bgm": { "recommendation": "skip" } },
+                "tracks": [],
+            })],
+            vec![json!({
+                "audio": { "path": "/edits/Reel/voiceover/take-000-a.wav" },
+                "wholeTake": { "forensic": { "noiseFloorDbfs": -30.0 }, "speechRatio": 0.8 },
+                "tracks": [],
+            })],
+        ] {
+            assert!(
+                super::no_bed_warning(&quiet, &takes)
+                    .expect("the warning step walks its log")
+                    .is_none(),
+                "a run that never wanted a bed never hears the warning: {quiet:?}"
+            );
+        }
+        // A run that never shopped has no bed to miss.
+        let unshopped = vec![json!({ "freepd": "ready" })];
+        assert!(
+            super::no_bed_warning(&unshopped, &takes)
+                .expect("the warning step walks its log")
+                .is_none(),
+            "a run that never shopped never hears the warning"
+        );
     }
 
     /// The profile's own BGM verdict outranks any single field this

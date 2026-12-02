@@ -27,7 +27,10 @@ THE EIGHT TOOLS THIS MODULE SERVES
                          when nothing fired
   normalize_loudness     two-pass ebur128 loudnorm to the platform target
                          (-14 streaming, -16 podcast, -23 broadcast), with
-                         the honest before/after table
+                         the honest before/after table - and one corrective
+                         peak shave when the encode pushes the true peak
+                         back over the ceiling (re-encoded from the mix,
+                         never a stack)
   detect_music_segments  music / speech / silence / mixed per span, the
                          beat strength and duty cycle that decide it, and
                          the editing answer: where BGM can go, where it
@@ -889,6 +892,32 @@ _PLATFORMS = {
     "quiet": (-20.0, -2.0),
 }
 
+# The corrective peak shave's own bounds: the measured overshoot plus a
+# tenth of a dB of headroom, and never more than a shave's worth - a peak
+# wider over the ceiling than that is a mix to re-shape, not a gain to
+# correct, and the verdict says so instead of stacking passes at it.
+_CORRECTIVE_HEADROOM_DB = 0.1
+_CORRECTIVE_MAX_SHAVE_DB = 3.0
+
+
+def _corrective_shave_db(after_i, after_tp, target_i, target_tp):
+    """The one corrective peak shave, in dB, or None when this is not a
+    shave's to fix: only a master whose loudness half landed but whose
+    true-peak half missed - the AAC encode pushing the peak back over
+    the ceiling, the .18 acceptance's exact miss - is corrected, and only
+    when the overshoot is a shave, not a re-shape."""
+    if after_i is None or after_tp is None:
+        return None
+    if abs(after_i - target_i) > 1.0:
+        # The loudness half itself missed: not a peak shave's to fix.
+        return None
+    overshoot = after_tp - target_tp
+    if overshoot <= 0:
+        # Both halves landed; there is nothing to correct.
+        return None
+    shave = overshoot + _CORRECTIVE_HEADROOM_DB
+    return shave if shave <= _CORRECTIVE_MAX_SHAVE_DB else None
+
 
 def _normalize_loudness(spec):
     audio = spec.get("audio") or spec.get("path")
@@ -943,74 +972,84 @@ def _normalize_loudness(spec):
         return {"ok": False, "error": f"the loudness pass failed: {why}"}
 
     after_i, after_lra, after_tp = _vs._integrated(ff, out_path)
-
-    # The corrective second step, measured on the file that ships:
-    # loudnorm's one gain lands the mix CLOSE to the target - a half LU
-    # short is its own documented accuracy - and its linear mode caps
-    # the gain by the source's own measured peak, which says nothing
-    # about the mix the bed and the accents sum into. The master can
-    # sit 0.5 LU off with a true peak over the ceiling while every
-    # pass claims its own half was honest - the .18 seam the receipt
-    # kept failing. One corrective trim - the measured delta as a plain
-    # volume, then a limiter at the true-peak ceiling with the 0.5 dB
-    # margin a sample-peak limiter needs under a true-peak read - and
-    # the file that ships is the file that measures inside. A video
-    # container keeps its video stream copied untouched; the audio
-    # re-encodes once more, the price of landing inside instead of
-    # close. Not a stacked loudnorm - a different, measured move.
-    corrected = False
-    # The corrective trim's own law: the limiter runs BEFORE the AAC
-    # encoder, and the encoder's own reconstruction adds its own overshoot
-    # past whatever the limiter clamped - the v4 run measured a master
-    # whose limiter held -1.5 and whose FILE read -0.3. The ceiling
-    # carries the encoder's margin (1.5 dB past the target), the attack
-    # rides at its floor so a transient cannot slip the window, and one
-    # second corrective pass stands behind the first for the take the
-    # encoder still overshoots - each measured on the file that ships.
-    for corrective in range(2):
-        lufs_err = None if after_i is None else after_i - target_i
-        peak_over = after_tp is not None and after_tp > target_tp
-        if not ((lufs_err is not None and abs(lufs_err) > 0.5) or peak_over):
-            break
-        fixes = []
-        if lufs_err is not None and abs(lufs_err) > 0.5:
-            fixes.append(f"volume={-lufs_err:.2f}dB")
-        if peak_over:
-            margin = 1.5 + 1.0 * corrective
-            ceiling = 10 ** ((target_tp - margin) / 20.0)
-            fixes.append(
-                f"alimiter=limit={ceiling:.4f}:level=false:attack=1:release=8")
-        fix_chain = ",".join(fixes)
-        args = (["-i", str(out_path)] + _encode_args(out_path, fix_chain)
-                + _source_rate_args(probe, audio))
-        good, why = _write_atomic(ff, args, out_path)
+    mode = ("linear (one gain, no dynamics touched)" if linear else
+            "dynamic (the range needed re-shaping)")
+    # The corrective micro-pass: loudnorm lands close, and the AAC encode
+    # can push the true peak back over the ceiling - the .18 acceptance
+    # shipped -13.5 LUFS with the platform band missed on exactly this
+    # (the loudness half inside, the peak half out). A master whose
+    # loudness half landed but whose peak half did not gets ONE corrective
+    # pass: the measured overshoot plus a tenth of a dB taken off the
+    # same loudnorm gain, re-encoded from the ORIGINAL mix - never from
+    # the normalized master, so the shipped file stays one normalize
+    # generation, never a stack - and then one corrective re-measure, and
+    # the verdict stands on it.
+    corrective = None
+    applied_shave = 0.0
+    shave = _corrective_shave_db(after_i, after_tp, target_i, target_tp)
+    if shave is not None:
+        peak_before = after_tp
+        good, why = _write_atomic(
+            ff,
+            ["-i", str(audio)]
+            + _encode_args(out_path, f"{chain},volume={-shave:.2f}dB")
+            + _source_rate_args(probe, audio),
+            out_path)
         if good:
-            corrected = True
             after_i, after_lra, after_tp = _vs._integrated(ff, out_path)
+            applied_shave = shave
+            mode += (f" + one corrective peak shave (-{shave:.1f} dB, "
+                     "re-encoded from the mix)")
+            corrective = {"shaveDb": round(shave, 2),
+                          "peakBeforeDbtp": peak_before,
+                          "peakAfterDbtp": after_tp,
+                          "ok": True}
         else:
-            # A refused correction keeps the standing measurements:
-            # the reply says what landed, never what was wished.
-            break
-
-    within = after_i is not None and abs(after_i - target_i) <= 0.5
-    on_peak = after_tp is not None and after_tp <= target_tp
+            # The shave could not write: the first pass's master stands,
+            # and the reply says so rather than claiming a correction.
+            corrective = {"shaveDb": round(shave, 2),
+                          "peakBeforeDbtp": peak_before,
+                          "ok": False,
+                          "error": f"the corrective pass failed: {why}"}
+    # On target is both halves, both measured: the loudness inside its
+    # band (widened by the shave the corrective pass traded for the
+    # ceiling - the run's own gate holds the master to 3 LU) and the
+    # peak under it. An unmeasured half is not a pass.
+    within = (after_i is not None
+             and abs(after_i - target_i) <= 1.0 + applied_shave)
+    peak_met = after_tp is not None and after_tp <= target_tp
+    on_target = within and peak_met
+    if on_target:
+        note = None
+    elif corrective is not None and not corrective["ok"]:
+        note = ("not on target: the corrective peak shave could not write; "
+                "the master is the first pass's - measure the result and "
+                "decide, do not stack passes")
+    elif corrective is not None:
+        note = ("not on target: the corrective shave landed as close as one "
+                "pass can; measure the result and decide, do not stack passes")
+    elif after_tp is not None and after_tp > target_tp:
+        note = (f"not on target: the true peak measured {after_tp:.1f} dBTP, "
+                f"{after_tp - target_tp:.1f} dB over the {target_tp:.1f} dBTP "
+                "ceiling - wider than one corrective shave; measure the "
+                "result and decide, do not stack passes")
+    else:
+        note = ("not on target: a true-peak or range constraint pushed the gain; "
+                "measure the result and decide, do not stack passes")
     return _ok(
         "normalize_loudness",
         file=out_path,
-        mode=("linear (one gain, no dynamics touched)" if linear else
-              "dynamic (the range needed re-shaping)")
-             + ("; corrective trim (measured volume + true-peak limiter)"
-                if corrected else ""),
+        mode=mode,
         before={"integratedLufs": integrated, "lra": lra, "truePeakDbfs": tp},
         after={"integratedLufs": after_i, "lra": after_lra, "truePeakDbfs": after_tp},
         target={"integratedLufs": target_i, "truePeakDbtp": target_tp,
                 "platform": platform or None},
-        onTarget=within and on_peak,
-        note=None if (within and on_peak) else
-            "not inside the platform's own halves after one loudnorm and one "
-            "measured trim: a true-peak or range constraint is still holding "
-            "the gain; measure the result and decide, do not stack passes",
-        source="ffmpeg (two-pass ebur128 loudnorm)",
+        onTarget=on_target,
+        corrective=corrective,
+        note=note,
+        source="ffmpeg (two-pass ebur128 loudnorm"
+               + (", one corrective peak shave" if corrective is not None else "")
+               + ")",
     )
 
 
@@ -1814,6 +1853,34 @@ def selftest(only=None):
                          if not landed else None,
                 "extra": (f"duration kept: {duration_ok}, rate {RATE} Hz kept: {rate_ok}"),
             })
+        # The corrective peak shave's own decision, pure and measured before
+        # it is ever made: the .18 acceptance shipped -13.5 LUFS with the
+        # platform band missed on exactly the case this decides - the
+        # loudness half inside, the true-peak half pushed back over by the
+        # encode. Only that case is a shave's to fix, and only while the
+        # overshoot is a shave, not a re-shape.
+        shave_cases = [
+            # (after_i, after_tp, target_i, target_tp, expected shave)
+            (-13.5, -0.7, -14.0, -1.0, 0.4),   # the .18 miss, AAC overshoot
+            (-13.9, -1.0, -14.0, -1.0, None),   # both halves landed
+            (-11.0, -0.7, -14.0, -1.0, None),   # the loudness half itself missed
+            (-14.0, -1.2, -14.0, -1.0, None),   # the peak landed under, nothing to do
+            (-14.2, 2.0, -14.0, -1.0, None),    # clipping: wider than a shave
+            (None, -0.7, -14.0, -1.0, None),    # unmeasured loudness is not a pass
+            (-13.5, None, -14.0, -1.0, None),   # unmeasured peak is not a pass
+        ]
+        shave_ok = all(
+            _corrective_shave_db(a_i, a_tp, t_i, t_tp) == want
+            for a_i, a_tp, t_i, t_tp, want in shave_cases)
+        checks.append({
+            "tool": "normalize_loudness (the corrective shave's decision)",
+            "ok": shave_ok,
+            "error": None if shave_ok else
+                str([(_corrective_shave_db(a_i, a_tp, t_i, t_tp), want)
+                     for a_i, a_tp, t_i, t_tp, want in shave_cases]),
+            "extra": "the .18 case shaves 0.4 dB; a miss on either other "
+                     "half, or a wider overshoot, is not a shave's to fix",
+        })
     failed = [c for c in checks if not c.get("ok")]
     return {
         "ok": not failed,

@@ -1203,13 +1203,33 @@ impl SettingsPane {
             .find(|model| model.id == id)
     }
 
+    /// [`Self::model_mut`], read-only: the row for `id`, wherever its list
+    /// holds it.
+    fn model(&self, id: &str) -> Option<&ModelState> {
+        self.transcribers
+            .iter()
+            .chain(self.voices.iter())
+            .chain(self.sounds.iter())
+            .chain(self.visuals.iter())
+            .find(|model| model.id == id)
+    }
+
     /// Starts a download on a worker. Its reports come back as messages.
-    fn download(&mut self, id: &str, studio: &Studio) {
+    fn download(&mut self, id: &str, studio: &mut Studio) {
         // The whole-shelf walk owns the sheet while it runs: a row the
         // walk is on its way to would be fetched twice - once by the
         // row's own worker and once by the walk - so a row asked for
         // by hand waits for the walk the way it waits for itself.
         if self.all_downloading {
+            return;
+        }
+        // The disk is asked before the network is: a fetch the disk
+        // cannot hold fails halfway with a partial file and a worse
+        // sentence than this one.
+        if let Some(model) = self.model(id)
+            && let Err(why) = room_for(model.megabytes, studio)
+        {
+            studio.notify(&why, true);
             return;
         }
         if let Some(set) = sound_set(id) {
@@ -1328,8 +1348,25 @@ impl SettingsPane {
     /// its own button sends, so the rows update themselves as the walk
     /// moves; and the walk's end resets the button, however its rows
     /// ended.
-    fn download_all(&mut self, studio: &Studio) {
+    fn download_all(&mut self, studio: &mut Studio) {
         if self.all_downloading {
+            return;
+        }
+        // The walk's whole bill is asked for before its first byte - every
+        // row it would fetch, from the registry sizes the rows already
+        // carry - because a shelf half-fetched when the disk ran out is
+        // a worse place to be than a walk that never started.
+        let bill: f32 = self
+            .transcribers
+            .iter()
+            .chain(self.voices.iter())
+            .chain(self.sounds.iter())
+            .chain(self.visuals.iter())
+            .filter(|model| !model.installed)
+            .map(|model| model.megabytes)
+            .sum();
+        if let Err(why) = room_for(bill, studio) {
+            studio.notify(&why, true);
             return;
         }
         // A cancelled row leaves its shared flag set. A new whole-shelf
@@ -1628,6 +1665,61 @@ pub fn new_token() -> String {
 fn reset_model_download_cancellation(sound: &AtomicBool, visual: &AtomicBool) {
     sound.store(false, Ordering::Relaxed);
     visual.store(false, Ordering::Relaxed);
+}
+
+/// The bytes free on the volume `path` will land on. The nearest folder
+/// that exists is asked, because the models folder itself can be created
+/// lazily by the download that is about to be checked. `None` when the
+/// volume will not say, and where the platform's answer is not asked for -
+/// both of which callers take as room.
+#[cfg(unix)]
+fn free_bytes(path: &std::path::Path) -> Option<u64> {
+    let mut volume = path.to_path_buf();
+    while !volume.exists() {
+        volume = volume.parent()?.to_path_buf();
+    }
+    let c_path = std::ffi::CString::new(volume.to_string_lossy().as_bytes()).ok()?;
+    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
+    // SAFETY: `c_path` holds its bytes for the call, and `stats` is a
+    // plain struct of scalars the call fills in.
+    let code = unsafe { libc::statvfs(c_path.as_ptr(), stats.as_mut_ptr()) };
+    if code != 0 {
+        return None;
+    }
+    // SAFETY: the call returned 0, so `stats` is filled.
+    let stats = unsafe { stats.assume_init() };
+    Some(stats.f_bavail as u64 * stats.f_frsize as u64)
+}
+
+/// The Unix volume question; see [`free_bytes`].
+#[cfg(not(unix))]
+fn free_bytes(_path: &std::path::Path) -> Option<u64> {
+    None
+}
+
+/// Whether the disk has room for `megabytes` of download. Room for the
+/// download twice over - the archive on its way in and what it unpacks
+/// into before the archive is swept - because a download refused now is
+/// a better end than a download that fills the last of the disk halfway
+/// through, with a partial file and a cleanup to do.
+fn room_for(megabytes: f32, studio: &Studio) -> Result<(), String> {
+    let expected = (megabytes.max(0.0) as u64) * 1_000_000;
+    if expected == 0 {
+        return Ok(());
+    }
+    let Some(free) = free_bytes(&studio.host.dirs.data) else {
+        return Ok(());
+    };
+    if free < 2 * expected {
+        return Err(tf(
+            "settings.downloadNoRoom",
+            &[
+                &format!("{:.0}", megabytes),
+                &format!("{:.0}", free as f32 / 1_000_000.0),
+            ],
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

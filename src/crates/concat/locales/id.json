@@ -706,6 +706,7 @@
   "settings.downloadFailed": "Unduhan gagal.",
   "settings.downloadInBrowser": "Unduh di browser",
   "settings.downloadNoAnswer": "Server unduhan tidak menjawab.",
+  "settings.downloadNoRoom": "Tidak ada cukup ruang di disk untuk mengunduh {0} MB: {1} MB tersisa",
   "settings.downloadOffline": "Komputer ini tidak terhubung ke internet.",
   "settings.downloadProxy": "Concat tidak dapat terhubung lewat proxy {0}. Periksa apakah proxy itu berjalan.",
   "settings.downloadReset": "Koneksi terputus. Jaringan mungkin memblokir server unduhan.",

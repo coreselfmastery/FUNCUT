@@ -706,6 +706,7 @@
   "settings.downloadFailed": "Endirmə alınmadı.",
   "settings.downloadInBrowser": "Brauzerdə endir",
   "settings.downloadNoAnswer": "Endirmə serverləri cavab vermədi.",
+  "settings.downloadNoRoom": "{0} MB endirmək üçün diskdə kifayət qədər yer yoxdur: {1} MB boşdur",
   "settings.downloadOffline": "Bu kompüter internetə qoşulmayıb.",
   "settings.downloadProxy": "Concat {0} proksisi ilə qoşula bilmədi. İşlədiyini yoxlayın.",
   "settings.downloadReset": "Bağlantı kəsildi. Şəbəkə endirmə serverlərini əngəlləyə bilər.",

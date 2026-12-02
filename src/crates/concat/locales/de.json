@@ -706,6 +706,7 @@
   "settings.downloadFailed": "Der Download ist fehlgeschlagen.",
   "settings.downloadInBrowser": "Im Browser herunterladen",
   "settings.downloadNoAnswer": "Die Download-Server haben nicht geantwortet.",
+  "settings.downloadNoRoom": "Nicht genug Platz auf der Festplatte für {0} MB Download: {1} MB frei",
   "settings.downloadOffline": "Dieser Computer ist nicht mit dem Internet verbunden.",
   "settings.downloadProxy": "Concat konnte keine Verbindung über den Proxy {0} herstellen. Prüfe, ob er läuft.",
   "settings.downloadReset": "Die Verbindung wurde getrennt. Das Netzwerk sperrt vielleicht die Download-Server.",

@@ -706,6 +706,7 @@
   "settings.downloadFailed": "ดาวน์โหลดไม่สำเร็จ",
   "settings.downloadInBrowser": "ดาวน์โหลดในเบราว์เซอร์",
   "settings.downloadNoAnswer": "เซิร์ฟเวอร์ดาวน์โหลดไม่ตอบสนอง",
+  "settings.downloadNoRoom": "พื้นที่บนดิสก์ไม่พอสำหรับดาวน์โหลด {0} MB: เหลืออยู่ {1} MB",
   "settings.downloadOffline": "คอมพิวเตอร์เครื่องนี้ไม่ได้เชื่อมต่ออินเทอร์เน็ต",
   "settings.downloadProxy": "Concat เชื่อมต่อผ่านพร็อกซี {0} ไม่ได้ ตรวจสอบว่าพร็อกซีทำงานอยู่",
   "settings.downloadReset": "การเชื่อมต่อถูกตัด เครือข่ายอาจบล็อกเซิร์ฟเวอร์ดาวน์โหลด",

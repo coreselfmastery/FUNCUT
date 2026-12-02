@@ -706,6 +706,7 @@
   "settings.downloadFailed": "İndirme başarısız oldu.",
   "settings.downloadInBrowser": "Tarayıcıda indir",
   "settings.downloadNoAnswer": "İndirme sunucuları yanıt vermedi.",
+  "settings.downloadNoRoom": "{0} MB indirme için diskte yeterli alan yok: {1} MB boş",
   "settings.downloadOffline": "Bu bilgisayar internete bağlı değil.",
   "settings.downloadProxy": "Concat {0} proxy'si üzerinden bağlanamadı. Çalıştığını denetleyin.",
   "settings.downloadReset": "Bağlantı kesildi. Ağ indirme sunucularını engelliyor olabilir.",

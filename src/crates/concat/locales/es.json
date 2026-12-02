@@ -706,6 +706,7 @@
   "settings.downloadFailed": "La descarga falló.",
   "settings.downloadInBrowser": "Descargar en el navegador",
   "settings.downloadNoAnswer": "Los servidores de descarga no respondieron.",
+  "settings.downloadNoRoom": "No hay espacio suficiente en el disco para descargar {0} MB: hay {1} MB libres",
   "settings.downloadOffline": "Este equipo no está conectado a internet.",
   "settings.downloadProxy": "Concat no pudo conectarse a través del proxy {0}. Comprueba que está en marcha.",
   "settings.downloadReset": "La conexión se cortó. Puede que la red esté bloqueando los servidores de descarga.",

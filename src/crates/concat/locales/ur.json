@@ -706,6 +706,7 @@
   "settings.downloadFailed": "ڈاؤن لوڈ ناکام ہو گیا۔",
   "settings.downloadInBrowser": "براؤزر میں ڈاؤن لوڈ کریں",
   "settings.downloadNoAnswer": "ڈاؤن لوڈ سرورز نے جواب نہیں دیا۔",
+  "settings.downloadNoRoom": "{0} MB ڈاؤن لوڈ کے لیے ڈسک میں کافی جگہ نہیں ہے: {1} MB خالی ہے",
   "settings.downloadOffline": "یہ کمپیوٹر انٹرنیٹ سے منسلک نہیں ہے۔",
   "settings.downloadProxy": "Concat پراکسی {0} کے ذریعے منسلک نہیں ہو سکا۔ دیکھیں کہ وہ چل رہی ہے۔",
   "settings.downloadReset": "کنکشن کٹ گیا۔ ہو سکتا ہے نیٹ ورک ڈاؤن لوڈ سرورز کو روک رہا ہو۔",

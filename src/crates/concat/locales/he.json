@@ -706,6 +706,7 @@
   "settings.downloadFailed": "ההורדה נכשלה.",
   "settings.downloadInBrowser": "הורדה בדפדפן",
   "settings.downloadNoAnswer": "שרתי ההורדה לא ענו.",
+  "settings.downloadNoRoom": "אין מספיק מקום בכונן להורדה של {0} MB: ‏{1} MB פנויים",
   "settings.downloadOffline": "המחשב הזה אינו מחובר לאינטרנט.",
   "settings.downloadProxy": "Concat לא הצליח להתחבר דרך ה-proxy {0}. בדקו שהוא פועל.",
   "settings.downloadReset": "החיבור נותק. ייתכן שהרשת חוסמת את שרתי ההורדה.",

@@ -706,6 +706,7 @@
   "settings.downloadFailed": "다운로드에 실패했습니다.",
   "settings.downloadInBrowser": "브라우저에서 다운로드",
   "settings.downloadNoAnswer": "다운로드 서버가 응답하지 않았습니다.",
+  "settings.downloadNoRoom": "{0} MB를 내려받을 디스크 공간이 부족합니다: {1} MB 남음",
   "settings.downloadOffline": "이 컴퓨터가 인터넷에 연결되어 있지 않습니다.",
   "settings.downloadProxy": "프록시 {0}를 통해 연결할 수 없습니다. 프록시가 실행 중인지 확인하세요.",
   "settings.downloadReset": "연결이 끊겼습니다. 네트워크가 다운로드 서버를 차단하고 있을 수 있습니다.",

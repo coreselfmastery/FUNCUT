@@ -706,6 +706,7 @@
   "settings.downloadFailed": "Het downloaden is mislukt.",
   "settings.downloadInBrowser": "Downloaden in browser",
   "settings.downloadNoAnswer": "De downloadservers gaven geen antwoord.",
+  "settings.downloadNoRoom": "Niet genoeg ruimte op de schijf voor {0} MB download: {1} MB vrij",
   "settings.downloadOffline": "Deze computer is niet met internet verbonden.",
   "settings.downloadProxy": "Concat kon geen verbinding maken via de proxy {0}. Controleer of die draait.",
   "settings.downloadReset": "De verbinding werd verbroken. Het netwerk blokkeert misschien de downloadservers.",

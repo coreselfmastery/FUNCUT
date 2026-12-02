@@ -706,6 +706,7 @@
   "settings.downloadFailed": "فشل التنزيل.",
   "settings.downloadInBrowser": "التنزيل في المتصفح",
   "settings.downloadNoAnswer": "لم تستجب خوادم التنزيل.",
+  "settings.downloadNoRoom": "لا توجد مساحة كافية على القرص لتنزيل {0} MB: متاح {1} MB فقط",
   "settings.downloadOffline": "هذا الحاسوب غير متصل بالإنترنت.",
   "settings.downloadProxy": "تعذّر على Concat الاتصال عبر الوكيل {0}. تحقّق من أنه يعمل.",
   "settings.downloadReset": "انقطع الاتصال. ربما تحجب الشبكة خوادم التنزيل.",

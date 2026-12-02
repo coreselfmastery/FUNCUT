@@ -706,6 +706,7 @@
   "settings.downloadFailed": "ডাউনলোড ব্যর্থ হয়েছে।",
   "settings.downloadInBrowser": "ব্রাউজারে ডাউনলোড করুন",
   "settings.downloadNoAnswer": "ডাউনলোড সার্ভার সাড়া দেয়নি।",
+  "settings.downloadNoRoom": "{0} MB ডাউনলোড করার জন্য ডিস্কে পর্যাপ্ত জায়গা নেই: {1} MB খালি আছে",
   "settings.downloadOffline": "এই কম্পিউটার ইন্টারনেটে যুক্ত নয়।",
   "settings.downloadProxy": "Concat প্রক্সি {0} দিয়ে সংযোগ করতে পারেনি। এটি চলছে কিনা দেখুন।",
   "settings.downloadReset": "সংযোগ কেটে গেছে। নেটওয়ার্ক হয়তো ডাউনলোড সার্ভার আটকে রেখেছে।",

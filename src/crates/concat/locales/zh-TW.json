@@ -706,6 +706,7 @@
   "settings.downloadFailed": "下載失敗。",
   "settings.downloadInBrowser": "在瀏覽器中下載",
   "settings.downloadNoAnswer": "下載伺服器沒有回應。",
+  "settings.downloadNoRoom": "磁碟空間不足以下載 {0} MB：僅剩 {1} MB 可用",
   "settings.downloadOffline": "這台電腦沒有連上網際網路。",
   "settings.downloadProxy": "Concat 無法透過代理伺服器 {0} 連線。請確認它正在執行。",
   "settings.downloadReset": "連線被中斷。網路可能封鎖了下載伺服器。",

@@ -706,6 +706,7 @@
   "settings.downloadFailed": "Завантаження не вдалося.",
   "settings.downloadInBrowser": "Завантажити в браузері",
   "settings.downloadNoAnswer": "Сервери завантаження не відповіли.",
+  "settings.downloadNoRoom": "Недостатньо місця на диску для завантаження {0} МБ: вільно {1} МБ",
   "settings.downloadOffline": "Цей комп'ютер не під'єднано до інтернету.",
   "settings.downloadProxy": "Concat не зміг під'єднатися через проксі {0}. Перевірте, чи він запущений.",
   "settings.downloadReset": "З'єднання обірвалося. Можливо, мережа блокує сервери завантаження.",

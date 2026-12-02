@@ -706,6 +706,7 @@
   "settings.downloadFailed": "بارگیری ناموفق بود.",
   "settings.downloadInBrowser": "بارگیری در مرورگر",
   "settings.downloadNoAnswer": "سرورهای بارگیری پاسخ ندادند.",
+  "settings.downloadNoRoom": "فضای کافی روی دیسک برای دانلود {0} مگابایت نیست: {1} مگابایت آزاد است",
   "settings.downloadOffline": "این رایانه به اینترنت وصل نیست.",
   "settings.downloadProxy": "Concat نتوانست از طریق پراکسی {0} وصل شود. بررسی کنید که در حال اجرا باشد.",
   "settings.downloadReset": "اتصال قطع شد. شاید شبکه سرورهای بارگیری را مسدود می‌کند.",

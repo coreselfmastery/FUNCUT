@@ -706,6 +706,7 @@
   "settings.downloadFailed": "ダウンロードに失敗しました。",
   "settings.downloadInBrowser": "ブラウザーでダウンロード",
   "settings.downloadNoAnswer": "ダウンロードサーバーが応答しませんでした。",
+  "settings.downloadNoRoom": "{0} MB のダウンロードに必要なディスク容量が不足しています: 空き {1} MB",
   "settings.downloadOffline": "このコンピューターはインターネットに接続されていません。",
   "settings.downloadProxy": "プロキシ {0} 経由で接続できませんでした。プロキシが動作しているか確認してください。",
   "settings.downloadReset": "接続が切断されました。ネットワークがダウンロードサーバーをブロックしている可能性があります。",

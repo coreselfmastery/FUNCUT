@@ -706,6 +706,7 @@
   "settings.downloadFailed": "Tải xuống thất bại.",
   "settings.downloadInBrowser": "Tải bằng trình duyệt",
   "settings.downloadNoAnswer": "Máy chủ tải xuống không phản hồi.",
+  "settings.downloadNoRoom": "Không đủ chỗ trên đĩa để tải {0} MB: còn trống {1} MB",
   "settings.downloadOffline": "Máy tính này chưa kết nối internet.",
   "settings.downloadProxy": "Concat không thể kết nối qua proxy {0}. Hãy kiểm tra xem nó có đang chạy không.",
   "settings.downloadReset": "Kết nối bị cắt. Có thể mạng đang chặn máy chủ tải xuống.",

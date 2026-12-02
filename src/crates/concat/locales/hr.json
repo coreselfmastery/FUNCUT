@@ -706,6 +706,7 @@
   "settings.downloadFailed": "Preuzimanje nije uspjelo.",
   "settings.downloadInBrowser": "Preuzmi u pregledniku",
   "settings.downloadNoAnswer": "Poslužitelji za preuzimanje nisu odgovorili.",
+  "settings.downloadNoRoom": "Nema dovoljno mjesta na disku za {0} MB preuzimanja: slobodno je {1} MB",
   "settings.downloadOffline": "Ovo računalo nije spojeno na internet.",
   "settings.downloadProxy": "Concat se nije mogao povezati preko proxyja {0}. Provjerite radi li.",
   "settings.downloadReset": "Veza je prekinuta. Mreža možda blokira poslužitelje za preuzimanje.",

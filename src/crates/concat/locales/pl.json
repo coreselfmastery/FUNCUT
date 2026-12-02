@@ -706,6 +706,7 @@
   "settings.downloadFailed": "Pobieranie nie powiodło się.",
   "settings.downloadInBrowser": "Pobierz w przeglądarce",
   "settings.downloadNoAnswer": "Serwery pobierania nie odpowiedziały.",
+  "settings.downloadNoRoom": "Za mało miejsca na dysku na {0} MB pobierania: wolne {1} MB",
   "settings.downloadOffline": "Ten komputer nie jest połączony z internetem.",
   "settings.downloadProxy": "Concat nie mógł połączyć się przez serwer proxy {0}. Sprawdź, czy działa.",
   "settings.downloadReset": "Połączenie zostało przerwane. Sieć może blokować serwery pobierania.",

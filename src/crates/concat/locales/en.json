@@ -706,6 +706,7 @@
   "settings.downloadFailed": "The download failed.",
   "settings.downloadInBrowser": "Download in browser",
   "settings.downloadNoAnswer": "The download servers did not answer.",
+  "settings.downloadNoRoom": "Not enough room on the disk for {0} MB of download: {1} MB free",
   "settings.downloadOffline": "This computer is not connected to the internet.",
   "settings.downloadProxy": "Concat could not connect through the proxy {0}. Check that it is running.",
   "settings.downloadReset": "The connection was cut off. The network may be blocking the download servers.",

@@ -591,7 +591,13 @@ mod tests {
         // the "vlm" word in the download's kind description - so the
         // one preflight call a cold machine makes names every family
         // it fetches.
-        assert!(total < 282_000, "{total}: {sizes:?}");
+        // 282,000 -> 288,000: the semantic pool rides openvid.search's
+        // schema (A8-4) - the field docs that teach a query vector how
+        // to join the first page by cosine - beside the sibling growths
+        // the t-branches carry (the read-back keys, the watched run's
+        // two doors, 284,112 measured with the pair); function, not
+        // prose, and the room holds them together.
+        assert!(total < 288_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
         }
@@ -692,8 +698,13 @@ mod tests {
         // may name. The words a director must spell to direct are
         // function, not prose; 269,075 measured with the teaching at
         // its terse form.
+        // 270,000 -> 277,000: the sibling growths ride the surface
+        // together - the read-back keys the timeline placed (270,153
+        // measured with them), the two doors a watched run needs, and
+        // the semantic pool the openvid shelf serves (A8-4) - function,
+        // not prose.
         assert!(
-            director < 270_000,
+            director < 277_000,
             "the director's default surface is {director} characters - too much for an agent to hold"
         );
     }

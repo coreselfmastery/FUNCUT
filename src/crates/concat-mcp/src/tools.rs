@@ -419,7 +419,7 @@ pub fn catalogue() -> Vec<Tool> {
         method(
             "openvid_search",
             "Search stock clips",
-            "Search 937,957 stock clips by caption words and quality numbers; excludeIds drops clips this edit already used, minMotion floors the motion; a CLIP rerank re-orders the page by what clips SHOW.",
+            "Search 937,957 stock clips by caption words and quality numbers; excludeIds drops used clips; a semantic vector joins nearest captions onto the first page; a CLIP rerank re-orders by SHOW.",
             "openvid.search",
             Raw,
         )

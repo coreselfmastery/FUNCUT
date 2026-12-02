@@ -742,6 +742,7 @@ impl Api {
                 offset,
                 exclude_ids,
                 exclude_sources,
+                semantic,
             } => Ok(Reply::OpenvidFound(self.openvid_search(
                 query,
                 min_aesthetic,
@@ -759,6 +760,7 @@ impl Api {
                 offset,
                 exclude_ids,
                 exclude_sources,
+                semantic,
             )?)),
             Request::OpenvidGet { ids } => Ok(Reply::OpenvidClips(self.openvid_get(&ids)?)),
             Request::OpenvidFetch { id } => Ok(Reply::OpenvidClips(self.openvid_fetch(id)?)),
@@ -1526,6 +1528,7 @@ impl Api {
         offset: Option<u32>,
         exclude_ids: Vec<i64>,
         exclude_sources: Vec<String>,
+        semantic: Option<Vec<f32>>,
     ) -> Result<OpenvidFound, ApiError> {
         self.openvid_ready()?;
         let source = source
@@ -1564,6 +1567,23 @@ impl Api {
                 ))),
             })
             .transpose()?;
+        // The query's meaning, as one vector: bounded in width and honest
+        // in its numbers - the pair writes 512-wide vectors, so 4096 is
+        // generous, and a NaN or an infinity is not a meaning anything
+        // can score.
+        if let Some(vector) = &semantic {
+            if vector.len() > 4096 {
+                return Err(ApiError::failed(format!(
+                    "the query vector may carry at most 4096 numbers, not {}",
+                    vector.len()
+                )));
+            }
+            if vector.iter().any(|value| !value.is_finite()) {
+                return Err(ApiError::failed(
+                    "the query vector must be finite numbers, not NaN or infinity".to_owned(),
+                ));
+            }
+        }
         let sort = match sort.as_deref().map(str::to_ascii_lowercase).as_deref() {
             None | Some("relevance") => Sort::Relevance,
             Some("aesthetic") => Sort::Aesthetic,
@@ -1596,6 +1616,7 @@ impl Api {
             offset: offset.unwrap_or(0),
             exclude_ids,
             exclude_sources,
+            semantic,
         };
         let found = self.library().search(&search).map_err(ApiError::failed)?;
         Ok(OpenvidFound {
@@ -1605,6 +1626,7 @@ impl Api {
                 .map(|clip| OpenvidClip::of(clip, clip.dims, None))
                 .collect(),
             total: found.total,
+            notes: found.notes,
         })
     }
 
@@ -3762,6 +3784,7 @@ mod tests {
         let Request::OpenvidSearch {
             min_motion,
             exclude_ids,
+            semantic,
             ..
         } = request
         else {
@@ -3769,6 +3792,20 @@ mod tests {
         };
         assert_eq!(min_motion, None);
         assert!(exclude_ids.is_empty());
+        assert!(semantic.is_none());
+
+        // The query's meaning rides along as it is: finite numbers, kept
+        // whole, the vector the library's pool will score against.
+        let request: Request = serde_json::from_value(json!({
+            "method": "openvid.search",
+            "query": "ocean",
+            "semantic": [0.25, -0.5, 1.0],
+        }))
+        .expect("the vector deserializes");
+        let Request::OpenvidSearch { semantic, .. } = request else {
+            panic!("the search request");
+        };
+        assert_eq!(semantic, Some(vec![0.25, -0.5, 1.0]));
     }
 
     fn view(reply: Reply) -> EditorView {

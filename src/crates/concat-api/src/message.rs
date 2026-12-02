@@ -277,6 +277,14 @@ pub enum Request {
         /// spelling lands here too.
         #[serde(default, alias = "exclude_ids")]
         exclude_ids: Vec<i64>,
+        /// The query's meaning as one vector, in the mobileclip2-s0 space
+        /// `sense.py embed` writes: the nearest captions by cosine join
+        /// the FIRST page ahead of the keyword matches, when the
+        /// embeddings file beside the index has been built (`sense.py
+        /// embedbuild`). The reply's `notes` say whether the pool joined
+        /// and how many, or why it did not. At most 4096 numbers.
+        #[serde(default)]
+        semantic: Option<Vec<f32>>,
     },
 
     /// Everything about one or more clips by id, including the frame size
@@ -1213,6 +1221,12 @@ pub struct OpenvidFound {
     pub clips: Vec<OpenvidClip>,
     /// How many match in all, this page aside.
     pub total: u64,
+    /// The search's sticky notes, one line each: how the semantic pool
+    /// joined this page, or why it did not - no embeddings file, a query
+    /// vector of another width, a first page it does not join. A search
+    /// that asked for no meaning carries no notes at all.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// One clip of the OpenVid library, as every `openvid` method hands it
@@ -1248,6 +1262,12 @@ pub struct OpenvidClip {
     /// before: `[512, 512]`, or absent when not yet measured.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dims: Option<(u32, u32)>,
+    /// The clip's semantic closeness to the query vector, when the
+    /// search brought one and this clip was scored against it: the
+    /// cosine of the two vectors. `None` is "not scored", never 0
+    /// dressed as one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub semantic: Option<f64>,
     /// Where the clip's MP4 is on this machine, once fetched.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub local_path: Option<String>,
@@ -1281,6 +1301,7 @@ impl OpenvidClip {
             }
             .to_owned(),
             dims,
+            semantic: clip.semantic,
             local_path: local.map(|path| path.to_string_lossy().into_owned()),
         }
     }

@@ -694,6 +694,115 @@ fn copy_project(source: &Path) -> Result<PathBuf, ApiError> {
     Ok(destination)
 }
 
+/// The sibling a variant takes: `<stem>-b`, then `-b2`, `-b3`, ... - the
+/// bake-off's own letter, variant B beside the project that stays
+/// variant A. A caller that names the copy gets that exact folder as it
+/// stands, never a second one beside it: the named spelling is the
+/// idempotent one, so a retry after a dropped reply cannot make a
+/// second copy of what already succeeded.
+fn variant_path(source: &Path, name: Option<&str>) -> Result<PathBuf, String> {
+    let real = source.canonicalize().ok();
+    let parent = match source.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => real
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| Path::new(".").to_path_buf()),
+    };
+    let stem = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .or_else(|| {
+            real.as_deref()
+                .and_then(Path::file_name)
+                .and_then(|name| name.to_str())
+        })
+        .unwrap_or("funcut");
+    match name.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => {
+            // A folder name, not a path: a separator (or a `.`/`..`) in it
+            // would place the copy outside the project's own parent.
+            if name.chars().any(|c| matches!(c, '/' | '\\' | ':')) || name == "." || name == ".." {
+                return Err(format!(
+                    "the copy's name `{name}` is not a folder name beside {}",
+                    parent.display()
+                ));
+            }
+            Ok(parent.join(name))
+        }
+        None => {
+            for attempt in 1..=50 {
+                let name = if attempt == 1 {
+                    format!("{stem}-b")
+                } else {
+                    format!("{stem}-b{attempt}")
+                };
+                let candidate = parent.join(name);
+                if !candidate.exists() {
+                    return Ok(candidate);
+                }
+            }
+            Err(format!(
+                "could not name a variant beside {} after 50 attempts; \
+                 the `-b` names are taken",
+                parent.display()
+            ))
+        }
+    }
+}
+
+/// Duplicate a project folder beside itself: the A/B variant a bake-off
+/// edits while the source stays untouched - the same sibling-copy
+/// machinery an auto-edit run uses, media rewritten to the copy's own
+/// files and the previous run's evidence skipped. The caller that names
+/// the copy gets that exact folder as it stands; the caller that does
+/// not gets the next free `-b` name, so nothing is ever overwritten.
+pub(crate) fn duplicate_project(source: &Path, name: Option<&str>) -> Result<PathBuf, String> {
+    if !source.is_dir() {
+        return Err(format!(
+            "the project folder {} does not exist",
+            source.display()
+        ));
+    }
+    let named = name.map(str::trim).is_some_and(|name| !name.is_empty());
+    let destination = variant_path(source, name)?;
+    if destination.exists() {
+        // The named spelling's idempotence: the copy that already stands
+        // is the answer, not a second one beside it. The unnamed spelling
+        // never names an existing folder, so this arm is the named one's.
+        if named {
+            return Ok(destination);
+        }
+        return Err(format!(
+            "the variant {} was taken mid-copy; name it or try again",
+            destination.display()
+        ));
+    }
+    std::fs::create_dir(&destination).map_err(|error| {
+        format!(
+            "could not reserve the variant {}: {error}",
+            destination.display()
+        )
+    })?;
+    if let Err(error) = copy_tree(source, &destination) {
+        // A half-made copy is not a variant to hand back: take it back,
+        // so the caller's retry starts clean rather than inheriting it.
+        let _ = std::fs::remove_dir_all(&destination);
+        return Err(format!(
+            "could not copy {} to {}: {error}",
+            source.display(),
+            destination.display()
+        ));
+    }
+    if let Err(error) = rewrite_media_paths(&destination, source) {
+        let _ = std::fs::remove_dir_all(&destination);
+        return Err(error.message);
+    }
+    Ok(destination)
+}
+
 /// The sibling a copy-mode run edits, reserved on the filesystem the
 /// moment it is chosen. `sibling_path` names the first name that does not
 /// stand, and the reservation is an exclusive create, so two concurrent
@@ -1017,6 +1126,92 @@ mod tests {
                 .all(|pair| pair[0]["ageSeconds"] <= pair[1]["ageSeconds"]),
             "rows answer newest first, youngest age first"
         );
+    }
+
+    #[test]
+    fn a_variant_takes_the_b_names_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("Reel");
+        std::fs::create_dir_all(&source).unwrap();
+        assert_eq!(
+            variant_path(&source, None).unwrap(),
+            dir.path().join("Reel-b")
+        );
+        std::fs::create_dir_all(dir.path().join("Reel-b")).unwrap();
+        assert_eq!(
+            variant_path(&source, None).unwrap(),
+            dir.path().join("Reel-b2")
+        );
+        // A named variant is exactly the folder named, beside the source.
+        assert_eq!(
+            variant_path(&source, Some("cut-b")).unwrap(),
+            dir.path().join("cut-b")
+        );
+        // A name that is not a folder name is refused, not joined.
+        for escape in ["../out", "sub/copy", ".", ".."] {
+            assert!(variant_path(&source, Some(escape)).is_err(), "{escape}");
+        }
+    }
+
+    #[test]
+    fn a_named_duplicate_is_returned_as_it_stands() {
+        // The named spelling is the idempotent one: the copy that already
+        // stands is the answer, so a retry after a dropped reply cannot
+        // make a second copy of what already succeeded.
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("Reel");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("concat.json"), b"{}").unwrap();
+        std::fs::create_dir_all(dir.path().join("cut-b")).unwrap();
+        let copy = duplicate_project(&source, Some("cut-b")).unwrap();
+        assert_eq!(copy, dir.path().join("cut-b"));
+        assert_eq!(duplicate_project(&source, Some("cut-b")).unwrap(), copy);
+    }
+
+    #[test]
+    fn an_unnamed_duplicate_copies_the_tree_and_rewrites_media() {
+        // The unnamed spelling takes the next free `-b` name, copies the
+        // tree, and rewrites the media the copy's own document names -
+        // the same machinery a copy-mode run edits through.
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("Reel");
+        std::fs::create_dir_all(source.join("media")).unwrap();
+        std::fs::write(source.join("media").join("take.wav"), b"take").unwrap();
+        std::fs::write(source.join("concat.lock"), b"held").unwrap();
+        std::fs::write(
+            source.join("concat.json"),
+            serde_json::to_vec(&json!({
+                "media": [
+                    { "id": "m1", "path": source.join("media").join("take.wav").to_string_lossy() }
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let copy = duplicate_project(&source, None).unwrap();
+        assert_eq!(copy, dir.path().join("Reel-b"));
+        let document: Value =
+            serde_json::from_str(&std::fs::read_to_string(copy.join("concat.json")).unwrap())
+                .unwrap();
+        let copied = document["media"][0]["path"].as_str().unwrap();
+        assert!(
+            Path::new(copied).starts_with(&copy),
+            "the copy names its own: {copied}"
+        );
+        assert!(Path::new(copied).is_file());
+        assert!(
+            !copy.join("concat.lock").exists(),
+            "a source lock is not the copy's"
+        );
+        // A second call takes the next -b name, never overwriting the first.
+        let second = duplicate_project(&source, None).unwrap();
+        assert_eq!(second, dir.path().join("Reel-b2"));
+    }
+
+    #[test]
+    fn a_duplicate_of_a_missing_folder_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(duplicate_project(&dir.path().join("Nowhere"), None).is_err());
     }
 
     #[test]

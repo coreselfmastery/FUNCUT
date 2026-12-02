@@ -594,7 +594,11 @@ mod tests {
         // 282,000 -> 283,000: `jobs_list` rides the catalogue - the
         // agent's one call for "which of my runs is still going", a
         // tool with no arguments at all; function, not prose.
-        assert!(total < 283_000, "{total}: {sizes:?}");
+        // 283,000 -> 284,000: `project_duplicate` rides it too - the
+        // A/B variant beside an open project, one `path`, one optional
+        // `name`, the copy machinery the run already owns; function,
+        // not prose.
+        assert!(total < 284_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
         }
@@ -698,8 +702,11 @@ mod tests {
         // 270,000 -> 271,000: `jobs_list` rides the surface - the
         // director's own runs, listed - a tool with no arguments at
         // all; function, not prose.
+        // 271,000 -> 272,000: `project_duplicate` rides it too - the
+        // A/B variant the bake-off edits, one `path` and one optional
+        // `name`; function, not prose.
         assert!(
-            director < 271_000,
+            director < 272_000,
             "the director's default surface is {director} characters - too much for an agent to hold"
         );
     }

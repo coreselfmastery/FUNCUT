@@ -165,6 +165,9 @@ pub(crate) const DIRECTOR_ALLOWLIST: &[&str] = &[
     "project_get",
     "project_save",
     "project_set_video",
+    // The A/B variant beside an open project: a bake-off edits the copy
+    // while the source stays the one the session holds.
+    "project_duplicate",
     // Reading the timeline and validating the plan.
     "timeline_read",
     "collision_check",
@@ -1740,6 +1743,9 @@ mod tests {
         // deadline - the reason it moved out of the 300 s bucket.
         assert_eq!(limit("motion_reel"), 1200);
         assert_eq!(limit("openvid_search"), 600);
+        // A duplicate is a whole-tree copy - media and all - into the
+        // variant beside the source: the same copy class an import is in.
+        assert_eq!(limit("project_duplicate"), 600);
         assert_eq!(limit("motion_bake"), 300);
         assert_eq!(limit("watch_render"), 300);
         assert_eq!(limit("timeline_read"), 60);

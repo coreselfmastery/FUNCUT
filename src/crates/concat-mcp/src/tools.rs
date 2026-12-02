@@ -14,6 +14,7 @@
 //! them. A tool is added, never renamed; a removed one would be a version
 //! bump of this server.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -182,6 +183,9 @@ pub enum Action {
     ModelsDownload,
     /// The auto-edit jobs this server has run, from the ledger it keeps.
     JobsList,
+    /// Copy a project folder beside itself: the A/B variant a bake-off
+    /// edits while the source stays open.
+    ProjectDuplicate,
 }
 
 /// How a reply is shown to the agent.
@@ -386,6 +390,19 @@ pub fn catalogue() -> Vec<Tool> {
             "project.setVideo",
             Summary,
         ),
+        Tool {
+            name: "project_duplicate",
+            title: "Duplicate a project",
+            description: "Copy a project folder beside itself - `<name>-b`, `-b2`, ... or the `name` you give - for an A/B variant; the source stays open.",
+            read_only: false,
+            destructive: false,
+            // The named spelling is the idempotent one: the copy that
+            // already stands is the answer, never a second beside it. The
+            // unnamed spelling takes the next free name rather than
+            // overwriting, which is its own honest spelling of safe-to-retry.
+            idempotent: true,
+            action: Action::ProjectDuplicate,
+        },
         method(
             "media_probe",
             "Probe a media file",
@@ -1307,6 +1324,9 @@ impl Tool {
             // An import probes and copies the file into the project: a
             // long recording off a slow disk is a copy, not a hang.
             "media_import",
+            // A duplicate copies the whole tree - media and all - into the
+            // variant beside the source: the same copy, not a hang.
+            "project_duplicate",
         ];
         const RENDER: &[&str] = &[
             "motion_bake",
@@ -1589,6 +1609,23 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
         Action::JobsList => Some(json!({
             "type": "object",
             "properties": {},
+            "additionalProperties": false,
+        })),
+        Action::ProjectDuplicate => Some(json!({
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The project folder to duplicate.",
+                },
+                "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The copy's folder name, beside the source. Absent: `<name>-b`, then `-b2`, ...; an existing folder is returned as it is.",
+                },
+            },
+            "required": ["path"],
             "additionalProperties": false,
         })),
         Action::AudioLevelsDb => audio_levels_schema(schemas),
@@ -3002,6 +3039,7 @@ fn run(
         // The ledger is the server's own state, not a request: nothing
         // to call the backend with, nothing an argument names.
         Action::JobsList => Ok(Outcome::json(json!({ "jobs": crate::auto_edit::jobs() }))),
+        Action::ProjectDuplicate => project_duplicate(arguments, backend),
         Action::ExportWait => export_wait(
             tool.name,
             arguments,
@@ -3050,6 +3088,45 @@ fn run(
             Ok(Outcome::json(summary::view(&result)))
         }
     }
+}
+
+/// `project_duplicate`: the A/B variant a bake-off edits beside the
+/// open project. The copy is the sibling-copy machinery an auto-edit run
+/// uses - media rewritten to the copy's own files, the previous run's
+/// evidence skipped - and the source is reopened after, so the session's
+/// open project stays the one the caller had: the variant is the next
+/// run's to open, not this one's to lose.
+fn project_duplicate(arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, ApiError> {
+    let invalid = |why: &str| ApiError::invalid(format!("invalid arguments: {why}"));
+    let path = arguments
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|path| !path.trim().is_empty())
+        .ok_or_else(|| invalid("missing field `path`: the project folder"))?;
+    let name = arguments
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    let copy =
+        crate::auto_edit::duplicate_project(Path::new(path), name).map_err(ApiError::failed)?;
+    let mut result = json!({
+        "project": copy.to_string_lossy(),
+        "source": path,
+    });
+    // Reopen the source: the variant is for the next run to edit, and the
+    // session's open project stays the one the caller had. A reopen that
+    // cannot land is named in the answer - the copy stands either way.
+    match backend.call(request("project.open", json!({ "path": path }))?) {
+        Ok(_) => result["note"] = json!("the source is open; the copy sits beside it, unopened"),
+        Err(error) => {
+            result["note"] = json!(format!(
+                "the copy was made; reopening the source said: {}",
+                error.message
+            ))
+        }
+    }
+    Ok(Outcome::json(result))
 }
 
 /// `clip_mask`: a clip patch with only its mask.
@@ -5770,6 +5847,7 @@ mod tests {
                 json!({ "job": "j1", "timeoutSeconds": 30 }),
             ),
             ("jobs_list", json!({})),
+            ("project_duplicate", json!({ "path": "/tmp/Cut" })),
             (
                 "watch_render",
                 json!({ "project": "/tmp/Cut", "samples": 8 }),
@@ -6064,6 +6142,10 @@ mod tests {
                 // stands: the schema check above is the whole contract,
                 // and there is no request to build.
                 Action::JobsList => continue,
+                // The duplicate is a folder copy plus a reopen, not one
+                // API request: its sample was checked against its schema
+                // above, and its work needs a real project on disk.
+                Action::ProjectDuplicate => continue,
                 Action::ExportWait => {
                     let mut sample = sample.clone();
                     sample

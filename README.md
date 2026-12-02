@@ -24,7 +24,7 @@
 </div>
 
 > [!NOTE]
-> **FUNCUT is a fork of [Concat](https://github.com/jub0t/Concat)** — the native Rust + Slint video editor — tuned for small, low-memory Linux laptops (4–6 GB RAM), and extended with a full agent stack: a built-in MCP server with **118 tools**, a 30-phase director skill, emotion-driven editing, a motion-graphics engine with a **native CPU 3D scene layer**, local stock/music/sound/sticker shelves, and a Forge page that starts a whole faceless video with one click.
+> **FUNCUT is a fork of [Concat](https://github.com/jub0t/Concat)** — the native Rust + Slint video editor — tuned for small, low-memory Linux laptops (4–6 GB RAM), and extended with a full agent stack: a built-in MCP server with **119 tools**, a 30-phase director skill, emotion-driven editing, a motion-graphics engine with a **native CPU 3D scene layer**, local stock/music/sound/sticker shelves, and a Forge page that starts a whole faceless video with one click.
 >
 > It is **Linux-only** (x86_64 and aarch64). No account. No watermark. No upload. Your footage stays on your disk.
 
@@ -182,13 +182,13 @@ Full manual: [`docs/MOTION.md`](docs/MOTION.md).
 
 ## The agent stack
 
-### 118 MCP tools
+### 119 MCP tools
 
-`concat --mcp` serves **118 tools** over stdio, with both protocol eras and schemas generated from the API’s own types. **111** are served to a director by default; the whole catalogue is behind `CONCAT_MCP_ALLOW=all`.
+`concat --mcp` serves **119 tools** over stdio, with both protocol eras and schemas generated from the API’s own types. **112** are served to a director by default; the whole catalogue is behind `CONCAT_MCP_ALLOW=all`.
 
 | Area | Tools |
 |---|---:|
-| Projects, timeline and planning | 13 |
+| Projects, timeline and planning | 14 |
 | AUTO EDIT | 2 |
 | Media | 2 |
 | OpenVid stock and footage planning | 10 |
@@ -206,7 +206,7 @@ Full manual: [`docs/MOTION.md`](docs/MOTION.md).
 | Export | 4 |
 | Perception, emotion and creative | 18 |
 | Motion | 11 |
-| **Total** | **118** |
+| **Total** | **119** |
 
 ### AUTO EDIT
 

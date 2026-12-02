@@ -715,6 +715,9 @@ pub struct Models {
     pub magick_results: Rc<VecModel<crate::ui::MagickCardData>>,
     /// The Forge page's log.
     pub forge_log: Rc<VecModel<SharedString>>,
+    /// The Forge page's auto-edit checklist: the stages the run itself
+    /// has named, one line each.
+    pub forge_stage_rows: Rc<VecModel<SharedString>>,
     /// The Forge page's signal families, as its select is filled.
     pub forge_signal_families: Rc<VecModel<SharedString>>,
     /// The chosen family's signals, as the lab's buttons are filled.
@@ -809,6 +812,7 @@ impl Models {
             music_categories: Rc::new(VecModel::default()),
             magick_results: Rc::new(VecModel::default()),
             forge_log: Rc::new(VecModel::default()),
+            forge_stage_rows: Rc::new(VecModel::default()),
             forge_signal_families: Rc::new(VecModel::default()),
             forge_signal_rows: Rc::new(VecModel::default()),
             motion_comps: Rc::new(VecModel::default()),
@@ -12530,6 +12534,10 @@ impl Studio {
         // The Forge page.
         sync(&models.forge_log, self.forge.log_lines());
         sync(
+            &models.forge_stage_rows,
+            self.forge.auto.stage_rows(),
+        );
+        sync(
             &models.forge_signal_families,
             self.forge.signals.family_rows(),
         );
@@ -12561,6 +12569,8 @@ impl Studio {
             page.set_auto_edit_visible(self.forge.auto.visible);
             page.set_auto_edit_available(available);
             page.set_auto_edit_outcome(self.forge.auto.outcome);
+            page.set_auto_edit_counter(self.forge.auto.count_text().into());
+            page.set_auto_edit_eta(self.forge.auto.eta_text().into());
             // The voice-signal lab's own standing: the catalogue it is
             // built from, the reading a button took, and whether one is
             // being taken.

@@ -520,6 +520,8 @@ fn start(
         app.global::<crate::ui::Forge>()
             .set_log(ModelRc::from(models.forge_log.clone()));
         app.global::<crate::ui::Forge>()
+            .set_auto_edit_stages(ModelRc::from(models.forge_stage_rows.clone()));
+        app.global::<crate::ui::Forge>()
             .set_signal_families(ModelRc::from(models.forge_signal_families.clone()));
         app.global::<crate::ui::Forge>()
             .set_signal_rows(ModelRc::from(models.forge_signal_rows.clone()));

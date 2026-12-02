@@ -15915,7 +15915,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // landing: the span the reel owns, the words it is timed
                 // on, and the statics it retires.
                 let mut kinetic: Option<KineticCaptions> = None;
-                let derive = move |log: &[Value]| -> Option<ToolCall> {
+                let mut derive = move |log: &[Value]| -> Option<ToolCall> {
                     if phase == 8 {
                         return None;
                     }

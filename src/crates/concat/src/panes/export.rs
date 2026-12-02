@@ -137,6 +137,10 @@ pub struct ExportPane {
     pub queue: ExportQueue,
     /// When the running job started, for a real ETA.
     started_at: Option<std::time::Instant>,
+    /// The bytes each job asked the disk for, by the job's own id, kept
+    /// while the job is queued or running: a queue of renders is one
+    /// claim on the disk, and the next one's room check counts them all.
+    estimates: Vec<(u64, f32)>,
     /// The copy into the Downloads folder while one runs, with the stop
     /// flag its worker watches. The footer follows it as it follows a
     /// render - stage, bar, and the same rough clock.
@@ -176,6 +180,7 @@ impl Default for ExportPane {
             queue: ExportQueue::new(),
             started_at: None,
             downloading: None,
+            estimates: Vec::new(),
         }
     }
 }
@@ -672,6 +677,28 @@ impl ExportPane {
             self.message = t("export.nameNeedsToBeAFileName");
             return;
         };
+        // The disk has room for the file before the render is paid for.
+        // The estimate is the bitrate the encoder keeps to over the
+        // length - what `size_bytes` has always said beside the button -
+        // and the claim is twice it, because the engine renders its
+        // streams beside the file and muxes over at the end: the disk
+        // briefly holds both. The jobs already queued or running have
+        // claimed theirs too, so three renders of a gigabyte each on a
+        // disk with room for two of them are refused at the first, not
+        // when the third dies at its mux with no space left (audit Deep
+        // Dive 7, finding A7-7).
+        let estimate = self.size_bytes(timeline);
+        let claimed = 2.0 * (estimate + self.promised());
+        if let Some(free) = free_bytes(&self.folder)
+            && free < claimed as u64
+        {
+            self.phase = ExportPhase::Failed;
+            self.message = tf(
+                "export.noRoomOnDisk",
+                &[&bytes(claimed), &bytes(free as f32)],
+            );
+            return;
+        }
         let output = format!("{}/{name}.mp4", self.folder.trim_end_matches('/'));
         // A file already there is replaced once the person has said so:
         // the confirmation sheet asks, and its answer comes back as
@@ -731,9 +758,27 @@ impl ExportPane {
         request.rate_den = den;
 
         let file = format!("{name}.mp4");
-        self.queue.push(timeline_name, file, request);
+        let id = self.queue.push(timeline_name, file, request);
+        // The job's claim on the disk, for the next one's room check.
+        self.estimates.push((id, estimate));
         studio.notify(&t("export.addedToQueue"), false);
         self.pump(studio);
+    }
+
+    /// The bytes the queued and running jobs have already claimed on
+    /// the disk, so a queue is refused as one claim on it rather than each
+    /// job alone. The claims of jobs that have ended are dropped on the
+    /// way past; a job whose disk went away while it waited is checked
+    /// against what is left when its turn comes, not what was.
+    fn promised(&mut self) -> f32 {
+        let jobs = &self.queue;
+        self.estimates.retain(|(id, _)| {
+            jobs.jobs().iter().any(|job| {
+                job.id == *id
+                    && matches!(job.state, QueueState::Queued | QueueState::Running { .. })
+            })
+        });
+        self.estimates.iter().map(|(_, bytes)| bytes).sum()
     }
 
     /// Starts the next job when the render slot is free: the queue says
@@ -1201,6 +1246,33 @@ fn file_name(typed: &str) -> Option<String> {
     (!name.chars().any(refused)).then(|| name.to_owned())
 }
 
+/// The bytes the disk still has under `path`, for the room a render
+/// needs, asked of the disk itself rather than of a guess about it: the
+/// space the account writing the file can use, not the whole free
+/// including the slice root keeps. `None` where the stat cannot be made -
+/// a folder that is not there yet, a platform with no call for it - and
+/// the room check is skipped rather than a number invented.
+fn free_bytes(path: &str) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        let path = std::ffi::CString::new(path).ok()?;
+        let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+        // SAFETY: `stats` is an aligned, writable statvfs for the call to
+        // fill, and `path` is a valid C string for its length.
+        if unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) } != 0 {
+            return None;
+        }
+        // SAFETY: the call succeeded, so the struct holds what it filled.
+        let stats = unsafe { stats.assume_init() };
+        Some(stats.f_bavail as u64 * stats.f_frsize as u64)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1293,6 +1365,41 @@ mod tests {
         );
         assert!(matches!(&landed, Copied::Landed(_)), "{landed:?}");
         assert_eq!(reported.last(), Some(&1.0), "the last report is the end");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A claim on the disk lasts while its job does: the jobs queued or
+    /// running count together - a queue is one claim - and the ones that
+    /// ended have had their bytes and hold no more.
+    #[test]
+    fn a_disk_claim_lasts_while_its_job_does() {
+        let mut pane = ExportPane::default();
+        let job = pane
+            .queue
+            .push("Cut", "cut.mp4", concat_export::ExportRequest::default());
+        pane.estimates.push((job, 1_000_000.0));
+        pane.estimates.push((99, 5_000_000.0));
+        assert_eq!(pane.promised(), 1_000_000.0);
+        let _ = pane.queue.start_next();
+        assert_eq!(
+            pane.promised(),
+            1_000_000.0,
+            "a running job keeps its claim"
+        );
+        pane.queue.finish(job, Ok("somewhere".into()));
+        assert_eq!(pane.promised(), 0.0, "an ended job claims nothing");
+    }
+
+    /// The disk answers for a folder it has, and not for one it does not:
+    /// the second is the room check stepped aside rather than failed.
+    #[test]
+    fn the_disk_answers_for_a_folder_it_has() {
+        let root =
+            std::env::temp_dir().join(format!("funcut-disk-{}-{}", std::process::id(), line!()));
+        std::fs::create_dir_all(&root).unwrap();
+        let free = free_bytes(&root.to_string_lossy()).expect("the temp folder's disk answers");
+        assert!(free > 0);
+        assert!(free_bytes("/a folder that is not on any disk").is_none());
         std::fs::remove_dir_all(&root).ok();
     }
 

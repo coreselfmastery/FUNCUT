@@ -145,6 +145,11 @@ pub enum Action {
     SenseFamily(&'static str),
     /// Read or write the project's persisted creative brief.
     CreativeBrief,
+    /// One allowlisted file written into the open project's folder: the
+    /// plan the acceptance gate re-reads from disk, the memory the skill
+    /// keeps, the rights the run must honour, and the director's own
+    /// notes - confined the way every other write this layer makes is.
+    ProjectFileWrite,
     /// Composite a transparent motion bake over real footage.
     MotionOverlay,
     /// Motion made elsewhere, read here: a Lottie document become a
@@ -307,6 +312,15 @@ pub fn catalogue() -> Vec<Tool> {
             Raw,
         )
         .idempotent(),
+        Tool {
+            name: "project_file_write",
+            title: "Write a project file",
+            description: "Write one allowlisted file into the open project's folder: edit-plan.json, memory.md, RIGHTS.md or a name under director/. `file` is relative; `..`, absolute and other names are refused.",
+            read_only: false,
+            destructive: false,
+            idempotent: true,
+            action: Action::ProjectFileWrite,
+        },
         method(
             "project_close",
             "Close a project",
@@ -1575,6 +1589,7 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
         Action::TimelineRead => schemas.method("project.get"),
         Action::PlanValidate => plan_validate_schema(),
         Action::AutoEdit => Some(auto_edit_schema()),
+        Action::ProjectFileWrite => Some(project_file_write_schema()),
         Action::AudioLevelsDb => audio_levels_schema(schemas),
         Action::ExportWait => {
             let mut schema = schemas.method("export.status")?;
@@ -2041,6 +2056,23 @@ fn auto_edit_schema() -> Value {
             },
         },
         "required": ["path"],
+        "additionalProperties": false,
+    })
+}
+
+/// `project_file_write`'s inputs: written by hand, because the write is
+/// this layer's own - no API method behind it. Terse by the same budget
+/// every hand-written schema answers to: the allowlist is the function,
+/// the rest is the contract a caller needs.
+fn project_file_write_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "path": { "type": "string", "description": "The open project's folder, as project tools take it." },
+            "file": { "type": "string", "description": "The file to write, relative: edit-plan.json, memory.md, RIGHTS.md or under director/." },
+            "content": { "type": "string", "description": "The whole file." },
+        },
+        "required": ["path", "file", "content"],
         "additionalProperties": false,
     })
 }
@@ -3013,6 +3045,7 @@ fn run(
         Action::Sense(name) => crate::sense::sense_family(name, arguments),
         Action::SenseFamily(family) => crate::sense::sense_family_action(family, arguments),
         Action::CreativeBrief => crate::sense::creative_brief(arguments, backend),
+        Action::ProjectFileWrite => project_file_write(arguments, backend),
         Action::MotionOverlay => crate::sense::motion_overlay(arguments, backend),
         Action::MotionImport => crate::motion::import(arguments),
         Action::MeasureLoudness => crate::sense::measure_loudness(arguments),
@@ -3055,6 +3088,83 @@ fn mask(mut arguments: Value) -> Result<Request, ApiError> {
         "updateClip",
         json!({ "path": path, "clipId": clip, "patch": { "mask": mask } }),
     )
+}
+
+/// The files a `project_file_write` may write: the plan the acceptance
+/// gate re-reads from disk, the memory the skill keeps beside it, the
+/// rights the run must honour, and any name under the director's own
+/// folder. Everything else in the project - the document, the media
+/// bin, the caches - is the application's own or another tool's, and a
+/// prompt-injected agent pointed at it gets the refusal, not the file.
+/// The names are exact: `./edit-plan.json` is not on the list, and
+/// neither is a `director/` rest that climbs.
+fn writable_project_file(file: &str) -> bool {
+    let trimmed = file.trim();
+    if trimmed == "edit-plan.json" || trimmed == "memory.md" || trimmed == "RIGHTS.md" {
+        return true;
+    }
+    std::path::Path::new(trimmed)
+        .strip_prefix("director/")
+        .is_ok_and(|rest| {
+            !rest.as_os_str().is_empty()
+                && rest
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)))
+        })
+}
+
+/// `project_file_write`: one allowlisted file, written into the open
+/// project's folder. The plan the acceptance gate re-reads, the memory,
+/// the rights and the director's own notes are the only files an agent
+/// can put on disk by naming them - and even those are held to the same
+/// line every other write this layer makes is: no `..`, no absolute
+/// routes, no symlinked spelling that leaves the session's roots
+/// ([`crate::sense::write_target`]).
+fn project_file_write(arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, ApiError> {
+    let invalid = |why: &str| ApiError::invalid(format!("invalid arguments: {why}"));
+    let fields = arguments
+        .as_object()
+        .cloned()
+        .ok_or_else(|| invalid("the arguments are an object"))?;
+    let project = fields
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("`path` is the open project's folder"))?;
+    // The folder has to be there: the write is into a project the caller
+    // opened, and a misspelled `path` answers with the refusal rather
+    // than a ghost folder created on its way to the file.
+    if !std::path::Path::new(project).is_dir() {
+        return Err(invalid(
+            "`path` is the open project's folder - open it before writing into it",
+        ));
+    }
+    let file = fields
+        .get("file")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("`file` is the file to write"))?;
+    let content = fields
+        .get("content")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("`content` is the file's whole content"))?;
+    if !writable_project_file(file) {
+        return Err(invalid(&format!(
+            "`{file}` is not one of the files this tool writes (edit-plan.json, memory.md, \
+             RIGHTS.md, director/**)"
+        )));
+    }
+    // The confinement: the same check the sense layer's own writes ride,
+    // with the project's folder as the base, so the file has to land
+    // inside the open project and inside the session's roots.
+    let target = crate::sense::write_target(backend, Some(std::path::Path::new(project)), file)?;
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| ApiError::failed(format!("could not create {}: {e}", parent.display())))?;
+    }
+    std::fs::write(&target, content)
+        .map_err(|e| ApiError::failed(format!("could not write {file}: {e}")))?;
+    Ok(Outcome::json(json!({
+        "written": target.display().to_string(),
+    })))
 }
 
 /// `captions_add`: one batch of titles.
@@ -5428,6 +5538,10 @@ mod tests {
             ),
             ("project_open", json!({ "path": "/tmp/Cut" })),
             ("project_save", json!({ "path": "/tmp/Cut" })),
+            (
+                "project_file_write",
+                json!({ "path": "/tmp/Cut", "file": "edit-plan.json", "content": "{}" }),
+            ),
             ("project_close", json!({ "path": "/tmp/Cut", "save": true })),
             ("timeline_read", json!({ "path": "/tmp/Cut" })),
             ("timeline_seek", json!({ "time": 42.5, "path": "/tmp/Cut" })),
@@ -5923,6 +6037,173 @@ mod tests {
         );
     }
 
+    /// A backend that answers nothing and draws its write line where the
+    /// test says: the shape `project_file_write` reads. The roots are
+    /// the headless session's half of the confinement; the window's
+    /// (empty roots) is the `NoRoots` shape the sense layer's own tests
+    /// hold.
+    struct Confined {
+        roots: Vec<std::path::PathBuf>,
+    }
+
+    impl Backend for Confined {
+        fn call(&mut self, _request: Request) -> Result<Value, ApiError> {
+            Err(ApiError::failed("not used"))
+        }
+        fn describe(&self) -> Value {
+            json!({ "mode": "test" })
+        }
+        fn roots(&self) -> Vec<std::path::PathBuf> {
+            self.roots.clone()
+        }
+    }
+
+    /// The confined write: the allowlisted plan lands under the open
+    /// project, the reply names exactly where, a director note makes
+    /// its own folder - and everything the allowlist does not carry is
+    /// refused by name, an absolute route and a climb included.
+    #[test]
+    fn project_file_write_writes_only_the_files_the_gate_reads() {
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let project = dir.path().join("Cut");
+        std::fs::create_dir_all(&project).expect("the project folder");
+        let mut backend = Confined {
+            roots: vec![dir.path().canonicalize().expect("the real root")],
+        };
+        // The plan the acceptance gate re-reads: the one write this tool
+        // exists for, on the director's own surface.
+        assert!(
+            crate::protocol::DIRECTOR_ALLOWLIST.contains(&"project_file_write"),
+            "the director can persist the plan the gate reads"
+        );
+        let outcome = project_file_write(
+            json!({
+                "path": project.display().to_string(),
+                "file": "edit-plan.json",
+                "content": "{\"aspect\":\"9:16\"}",
+            }),
+            &mut backend,
+        )
+        .expect("the plan is written");
+        assert!(!outcome.is_error);
+        let said = outcome.structured.expect("the reply is JSON");
+        assert_eq!(
+            said["written"],
+            json!(project.join("edit-plan.json").display().to_string()),
+            "{said}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(project.join("edit-plan.json")).expect("on disk"),
+            "{\"aspect\":\"9:16\"}"
+        );
+        // A note under the director's own folder makes the folder.
+        project_file_write(
+            json!({
+                "path": project.display().to_string(),
+                "file": "director/notes.md",
+                "content": "one",
+            }),
+            &mut backend,
+        )
+        .expect("the note is written");
+        assert_eq!(
+            std::fs::read_to_string(project.join("director/notes.md")).expect("on disk"),
+            "one"
+        );
+        // Everything else is refused, naming the file: the project's own
+        // document, a name the allowlist does not carry, an absolute
+        // route, and a climb - both the bare one and the one spelled
+        // through the director folder.
+        for file in [
+            "project.json",
+            "RIGHTS.md.bak",
+            "/etc/passwd",
+            "../escape.txt",
+            "director/../escape.txt",
+            "",
+        ] {
+            let refused = project_file_write(
+                json!({
+                    "path": project.display().to_string(),
+                    "file": file,
+                    "content": "x",
+                }),
+                &mut backend,
+            )
+            .unwrap_or_else(|| panic!("{file} was written"));
+            let said = refused.to_string();
+            assert!(
+                said.contains("not one of the files this tool writes"),
+                "{file}: {said}"
+            );
+            assert!(said.contains(file.trim()), "{file}: {said}");
+        }
+        assert!(
+            !project.join("escape.txt").exists(),
+            "no climb landed outside the project"
+        );
+        assert!(
+            !dir.path().join("escape.txt").exists(),
+            "no climb landed outside the project"
+        );
+        // A project folder that is not there is refused, not made: a
+        // misspelled `path` never becomes a ghost project on its way to
+        // the file.
+        let refused = project_file_write(
+            json!({
+                "path": dir.path().join("Nope").display().to_string(),
+                "file": "edit-plan.json",
+                "content": "x",
+            }),
+            &mut backend,
+        )
+        .expect_err("a missing project is refused");
+        assert!(
+            refused.to_string().contains("open it before writing"),
+            "{refused}"
+        );
+        assert!(
+            !dir.path().join("Nope").exists(),
+            "no ghost project folder was made"
+        );
+    }
+
+    /// A symlinked spelling that leaves the session's roots: the deepest
+    /// ancestor resolve in `write_target` sees through it, exactly the
+    /// way the API's own writes are refused - and nothing lands outside.
+    #[cfg(unix)]
+    #[test]
+    fn project_file_write_refuses_the_symlink_out_of_the_session() {
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let project = dir.path().join("Cut");
+        std::fs::create_dir_all(&project).expect("the project folder");
+        let outside = tempfile::tempdir().expect("another scratch folder");
+        std::os::unix::fs::symlink(outside.path(), project.join("director"))
+            .expect("the escape hatch");
+        let mut backend = Confined {
+            roots: vec![dir.path().canonicalize().expect("the real root")],
+        };
+        let refused = project_file_write(
+            json!({
+                "path": project.display().to_string(),
+                "file": "director/notes.md",
+                "content": "x",
+            }),
+            &mut backend,
+        )
+        .expect_err("the escape is refused");
+        assert!(
+            refused
+                .to_string()
+                .contains("outside where this session writes"),
+            "{refused}"
+        );
+        assert!(
+            !outside.path().join("notes.md").exists(),
+            "nothing landed outside the session"
+        );
+    }
+
     #[test]
     fn every_tool_has_a_schema_and_a_sample_and_names_are_unique() {
         let toolbox = Toolbox::new();
@@ -5997,6 +6278,32 @@ mod tests {
                 Action::PreviewFrame => request("preview.frame", sample.clone()),
                 Action::ModelsDownload => models_download_request(sample.clone()),
                 Action::Mask => mask(sample.clone()),
+                Action::ProjectFileWrite => {
+                    // The write runs for real, into a scratch folder the
+                    // test owns: the sample's plan is what lands on disk,
+                    // through the same confinement every other write
+                    // rides.
+                    let dir = tempfile::tempdir().expect("a scratch folder");
+                    let project = dir.path().join("Cut");
+                    std::fs::create_dir_all(&project).expect("the project folder");
+                    let mut sample = sample.clone();
+                    sample["path"] = project.display().to_string().into();
+                    let outcome = project_file_write(
+                        sample,
+                        &mut Confined {
+                            roots: vec![dir.path().canonicalize().expect("the real root")],
+                        },
+                    )
+                    .expect("the sample writes");
+                    let said = outcome.structured.expect("the write is JSON");
+                    assert!(
+                        said["written"]
+                            .as_str()
+                            .is_some_and(|file| file.ends_with("edit-plan.json")),
+                        "{said}"
+                    );
+                    continue;
+                }
                 // The motion tools wrap `concat-motion`, not the API: the
                 // two that need no engine and no project run for real,
                 // and the three that bake have had their arguments checked

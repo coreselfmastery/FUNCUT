@@ -31027,9 +31027,34 @@ mod tests {
         assert_eq!(photo.tool, "stock_search");
         assert_eq!(photo.arguments["kind"], json!("photo"));
         log.push(json!({ "hits": [] }));
+        // A hit without licence metadata is left unused, and an empty
+        // stills page is not the end: the rescue ladder's card rung
+        // covers the span so it never ships black. No brief's planner
+        // queries and no emotion lines sit in this log, so the ladder
+        // walks straight to the designed card.
+        let library = (gather.next)(&log)
+            .expect("the card rung reads the preset library")
+            .expect("the derive owed a call");
+        assert_eq!(library.tool, "motion_presets");
+        log.push(json!({ "presets": [{
+            "id": "funcut.chapter.chip", "duration": 4.0,
+            "slots": [
+                { "field": "text", "label": "Headline" },
+                { "field": "text", "label": "Kicker" },
+            ],
+        }]}));
+        let bake = (gather.next)(&log)
+            .expect("the card rung bakes the span's cover")
+            .expect("the derive owed a call");
+        assert_eq!(bake.tool, "motion_bake");
+        assert_eq!(
+            bake.arguments["place"], true,
+            "the licence-less gap is covered by a placed card"
+        );
+        log.push(json!({ "ok": true, "clip": "card-1" }));
         assert!(
             (gather.next)(&log).is_ok_and(|call| call.is_none()),
-            "a hit without licence metadata is left unused, and an empty              stills page leaves the gap empty"
+            "the licence-less hit is left unused and the card rung's slot is spent"
         );
     }
 

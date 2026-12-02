@@ -1399,6 +1399,54 @@ pub fn delete_to_playhead(
     }
 }
 
+/// Multi-selection trim: the same edge of every named clip, dragged by the
+/// same delta, as one [`Command::Batch`] - one undo step for a whole
+/// selection, which is what an edge grab becomes when two or more clips
+/// are selected (audit Deep Dive 4, Bug 11 / A4-11). Each clip trims on its
+/// own lane, clamped by its own room, exactly as a trim of it alone would;
+/// with `ripple` each lane closes up behind its own trim, clip by clip as
+/// it lands.
+///
+/// A selection naming both sides of an A/V link is one cut in two places:
+/// the second member is dropped rather than trimmed twice, because
+/// [`Command::TrimClip`] reaches the link. Unknown and repeated ids are
+/// skipped. None when nothing is left to trim. The keyboard's trim keys
+/// send one frame (±[`Timeline::frame_step`]) through this, quantised to
+/// the grid by construction; a group's members are trimmed only as far as
+/// they are selected - a group moves together, it does not trim together.
+pub fn trim_clips(
+    timeline: &Timeline,
+    clip_ids: &[String],
+    edge: TrimEdge,
+    delta: f64,
+    ripple: bool,
+) -> Option<Command> {
+    let mut named: HashSet<&str> = HashSet::new();
+    let mut linked = HashSet::new();
+    let mut trims: Vec<Command> = clip_ids
+        .iter()
+        .filter(|id| timeline.clip(id).is_some())
+        .filter(|id| named.insert(id.as_str()))
+        .filter(|id| {
+            timeline
+                .clip(id)
+                .and_then(|clip| clip.link.clone())
+                .is_none_or(|link| linked.insert(link))
+        })
+        .map(|id| Command::TrimClip {
+            clip_id: id.clone(),
+            edge,
+            delta,
+            ripple,
+        })
+        .collect();
+    match trims.len() {
+        0 => None,
+        1 => trims.pop(),
+        _ => Some(Command::Batch { commands: trims }),
+    }
+}
+
 /// Where each piece of a clip cut at `offset` begins in the source: the
 /// head keeps its in-point and the tail starts `offset × speed` later, so
 /// the two pieces together show exactly what the whole did.

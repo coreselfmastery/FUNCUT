@@ -32,7 +32,7 @@ pub mod srt;
 
 pub use commands::{
     Command, CommandError, NewMedia, Outcome, PlayheadSide, consolidation_clips,
-    delete_to_playhead, why_not_merge,
+    delete_to_playhead, trim_clips, why_not_merge,
 };
 pub use doc::{DOCUMENT_VERSION, DocumentSettings, document_version, from_document, to_document};
 pub use editor::{Editor, RetiredFields};
@@ -3633,6 +3633,96 @@ mod tests {
         assert!(
             timeline.clip(&a).expect("there").group.is_none(),
             "a group left holding one clip is no group"
+        );
+    }
+
+    // ── multi-selection trim (audit Deep Dive 4, Bug 11 / A4-11) ──
+
+    #[test]
+    fn a_multi_selection_trims_together_as_one_undo_step() {
+        let (mut editor, media_id, first) = fixture();
+        let tracks = editor.project().active().tracks.clone();
+        let others = lane(&mut editor, &media_id, &tracks[1].id, &[0.0, 10.0]);
+        let ids = vec![first.clone(), others[0].clone(), others[1].clone()];
+        let command =
+            crate::trim_clips(editor.project().active(), &ids, TrimEdge::End, -2.0, false)
+                .expect("a trim");
+        assert!(
+            matches!(&command, Command::Batch { commands } if commands.len() == 3),
+            "one trim per clip, one edit for the selection"
+        );
+        editor.apply(command).expect("trims");
+        for id in &ids {
+            assert_eq!(
+                editor.project().active().clip(id).expect("there").duration,
+                8.0,
+                "every selected edge, the same delta"
+            );
+        }
+        // One step: undo puts the whole selection back at once.
+        assert!(editor.undo());
+        for id in &ids {
+            assert_eq!(
+                editor.project().active().clip(id).expect("there").duration,
+                10.0
+            );
+        }
+        // A selection naming both sides of a link is one cut in two places:
+        // trimmed once, through the link.
+        let sound = editor
+            .apply(Command::DetachAudio {
+                clip_id: first.clone(),
+            })
+            .expect("detaches")
+            .created_id
+            .expect("the sound");
+        editor
+            .apply(Command::LinkClips {
+                clip_ids: vec![first.clone(), sound.clone()],
+            })
+            .expect("links");
+        let command = crate::trim_clips(
+            editor.project().active(),
+            &[first.clone(), sound.clone()],
+            TrimEdge::End,
+            -1.0,
+            false,
+        )
+        .expect("a trim");
+        assert!(
+            matches!(&command, Command::TrimClip { clip_id, .. } if clip_id == &first),
+            "the pair's second member is dropped, not trimmed twice"
+        );
+        editor.apply(command).expect("trims");
+        assert_eq!(
+            editor
+                .project()
+                .active()
+                .clip(&first)
+                .expect("there")
+                .duration,
+            9.0
+        );
+        assert_eq!(
+            editor
+                .project()
+                .active()
+                .clip(&sound)
+                .expect("there")
+                .duration,
+            9.0
+        );
+        // A clip that is not there is nothing to trim: no command at all,
+        // rather than an undo step that did nothing.
+        assert!(
+            crate::trim_clips(
+                editor.project().active(),
+                &["c99".to_owned()],
+                TrimEdge::End,
+                -1.0,
+                false
+            )
+            .is_none()
         );
     }
 

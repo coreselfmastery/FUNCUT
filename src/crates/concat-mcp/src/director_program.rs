@@ -11731,6 +11731,98 @@ fn look_with_brand(brand: &Option<Value>, decided: &'static str) -> String {
     }
 }
 
+/// The delivery words the speech engine itself accepts - the tts call's
+/// own vocabulary, mirrored from the speech API's own refusal (its
+/// `delivery_preset`). Every word a brand kit's `voice.arc` may name is
+/// one of these, and a word that is not is refused by name below, before
+/// a single wav is paid for.
+const DELIVERY_WORDS: [&str; 8] = [
+    "neutral",
+    "conversational",
+    "urgent",
+    "excited",
+    "calm",
+    "awed",
+    "somber",
+    "authoritative",
+];
+
+/// The house delivery arc, spoken when the brand's voice names none: the
+/// hook urgent, the story conversational, the close authoritative - the
+/// Director's own phase-2 shape, kept as the default so a kit-less run
+/// keeps the read it always had.
+const HOUSE_DELIVERY_ARC: [&str; 3] = ["urgent", "conversational", "authoritative"];
+
+/// The delivery arc the run speaks with: the brand's own when its voice
+/// names one (`voice.arc`, one word per shape of the script - hook,
+/// story, close), the house shape when it does not. Every word is
+/// normalised the way the engine normalises it itself (trimmed,
+/// lower-cased) and refused by name when the engine would refuse it - a
+/// typo in the kit is one honest round trip, not a job that starts and
+/// fails, and never a silently ignored word.
+fn delivery_arc_of(brand: &Option<Value>) -> Result<Vec<String>, String> {
+    let house = || {
+        HOUSE_DELIVERY_ARC
+            .iter()
+            .map(|word| (*word).to_owned())
+            .collect::<Vec<String>>()
+    };
+    let Some(words) = brand
+        .as_ref()
+        .and_then(|kit| kit.pointer("/voice/arc"))
+        .and_then(Value::as_array)
+        .filter(|words| !words.is_empty())
+    else {
+        return Ok(house());
+    };
+    let mut arc = Vec::new();
+    for word in words {
+        let Some(word) = word.as_str() else {
+            return Err(format!(
+                "the brand kit's voice.arc carries a word that is not a string: {word}"
+            ));
+        };
+        let word = word.trim().to_ascii_lowercase();
+        if !DELIVERY_WORDS.contains(&word.as_str()) {
+            return Err(format!(
+                "the brand kit's voice.arc names the delivery `{word}`, which the speech engine \
+                 does not speak: choose from {}",
+                DELIVERY_WORDS.join(", ")
+            ));
+        }
+        arc.push(word);
+    }
+    Ok(arc)
+}
+
+/// The word one section is spoken with: the arc's first word for the
+/// hook, its last for the close, and the interior words walked in order
+/// - and repeated when the story is longer than the arc names - over
+/// every section between them. A lone section is neither hook nor close,
+/// so it wears the story's own word. The house arc over any script
+/// length reads exactly the arc the stage always spoke.
+fn section_delivery(arc: &[String], at: usize, sections: usize) -> String {
+    if sections > 1 && at == 0 {
+        return arc[0].clone();
+    }
+    if sections > 1 && at + 1 == sections {
+        return arc[arc.len() - 1].clone();
+    }
+    // The story's words: the arc's interior, or - an arc with no
+    // interior of its own - its last word, so a one-word arc reads the
+    // whole script in the one voice it named.
+    let interior: &[String] = if arc.len() >= 3 {
+        &arc[1..arc.len() - 1]
+    } else {
+        &[]
+    };
+    match (interior.is_empty(), at) {
+        (true, _) => arc[arc.len() - 1].clone(),
+        (false, 0) => interior[0].clone(),
+        (false, at) => interior[(at - 1) % interior.len()].clone(),
+    }
+}
+
 /// How far one picture clip's edge may be stretched to cover a narration
 /// span no picture plays over: the reach the coverage repair trusts. A
 /// hole that needs more of one shot than this is not a repair, it is a
@@ -12148,17 +12240,23 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //     single call - the stage is the script's door, not a tax on
     //     every run.
     //
-    //     The delivery follows the section's place in the arc the way the
-    //     Director's own phase 2 teaches: the opening section is the hook
-    //     (urgent), the closing one the call (authoritative), and the
-    //     middle carries the story (conversational) - a read with an arc
-    //     instead of one flat pace, which is the single most common
-    //     difference between a faceless edit that sounds cheap and one
-    //     that does not. Each wav is imported into the bin and placed
-    //     butt-joined on its own lane; the timeline is read back so every
-    //     later stage resolves the take the run just made.
+    //     The delivery follows the section's place in an arc: the
+    //     channel's own when its brand kit names one (voice.arc - one
+    //     word per shape of the script, hook/story/close), and the
+    //     Director's own phase-2 shape when it does not - the opening
+    //     section is the hook (urgent), the closing one the call
+    //     (authoritative), and the middle carries the story
+    //     (conversational) - a read with an arc instead of one flat
+    //     pace, which is the single most common difference between a
+    //     faceless edit that sounds cheap and one that does not. Each
+    //     wav is imported into the bin and placed butt-joined on its
+    //     own lane; the timeline is read back so every later stage
+    //     resolves the take the run just made.
     let script_voice_script = source.script.clone();
     let script_voice_project = project.clone();
+    // The channel's own brand kit, read by the speaking stage the way
+    // the captions and the grade read it: the voice its sections wear.
+    let script_voice_brand = brand.clone();
     let script_voice_carried = !takes.is_empty();
     // Whether the stage will speak at all, known where the step is
     // built: the gate below is the speaking stage's own contract, and a
@@ -12227,6 +12325,20 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     if sections.is_empty() {
                         return Ok(None);
                     }
+                    // The arc the sections are spoken with: the brand's
+                    // own when its voice names one, the house
+                    // hook/story/close shape when it does not. Refused
+                    // here, by name, on the stage's first breath - a
+                    // word the engine does not speak is a typo in the
+                    // kit, and the honest answer is one round trip
+                    // naming it, never a job that starts and fails, and
+                    // never a word silently swapped for the house's.
+                    let arc = delivery_arc_of(&script_voice_brand).map_err(|message| ToolError {
+                        message,
+                        retryable: Some(false),
+                        retry_after: None,
+                        code: None,
+                    })?;
                     // A resumed run speaks only the sections it has not
                     // placed: the takes the run's own replies carry count
                     // the sections already landed.
@@ -12239,14 +12351,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             at = spoken;
                             // The delivery follows the section's place in
                             // the arc: the opening is the hook, the close
-                            // the call, the middle the story.
-                            let delivery = if at == 0 && sections.len() > 1 {
-                                "urgent"
-                            } else if at + 1 == sections.len() && sections.len() > 1 {
-                                "authoritative"
-                            } else {
-                                "conversational"
-                            };
+                            // the call, the middle the story - the
+                            // channel's own arc when its kit named one.
+                            let delivery = section_delivery(&arc, at, sections.len());
                             phase = 1;
                             waits = 0;
                             Some(call(
@@ -12454,11 +12561,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             }
                             phase = 1;
                             waits = 0;
-                            let delivery = if at + 1 == sections.len() {
-                                "authoritative"
-                            } else {
-                                "conversational"
-                            };
+                            let delivery = section_delivery(&arc, at, sections.len());
                             Some(call(
                                 "tts_generate",
                                 json!({
@@ -21039,6 +21142,185 @@ mod tests {
         assert_eq!(brand_grade(&kit).as_deref(), Some("concat.warm"));
         assert_eq!(look_with_brand(&kit, "concat.teal-orange"), "concat.warm");
         assert_eq!(look_with_brand(&kit, "concat.cool"), "concat.cool");
+    }
+
+    /// The delivery arc wears the sections' own places: the house arc
+    /// (spoken when the brand names none) keeps the exact read the stage
+    /// always spoke over every script length, and the brand's own arc
+    /// re-shapes it - the hook its first word, the close its last, the
+    /// story its interior, repeated when the story outgrows the arc.
+    #[test]
+    fn the_delivery_arc_wears_the_sections_own_place() {
+        let house = delivery_arc_of(&None).expect("a kit-less run keeps the house arc");
+        assert_eq!(house, vec!["urgent", "conversational", "authoritative"]);
+        // The house arc over a five-section script: the hook urgent, the
+        // story conversational all the way through, the close
+        // authoritative - the arc the stage always spoke.
+        let words: Vec<String> = (0..5)
+            .map(|at| section_delivery(&house, at, 5))
+            .collect();
+        assert_eq!(
+            words,
+            vec![
+                "urgent",
+                "conversational",
+                "conversational",
+                "conversational",
+                "authoritative"
+            ]
+        );
+        // Two sections: the hook and the close, no story between them.
+        assert_eq!(section_delivery(&house, 0, 2), "urgent");
+        assert_eq!(section_delivery(&house, 1, 2), "authoritative");
+        // A lone section is neither hook nor close: it wears the
+        // story's own word.
+        assert_eq!(section_delivery(&house, 0, 1), "conversational");
+
+        // The brand's own arc, worn over its own script: the exact
+        // words the channel named, one per shape, over more sections
+        // than the arc names by repeating the story's word.
+        let kit = Some(json!({ "voice": { "arc": ["calm", "excited", "somber"] } }));
+        let arc = delivery_arc_of(&kit).expect("the brand's own arc is spoken");
+        assert_eq!(
+            (0..3)
+                .map(|at| section_delivery(&arc, at, 3))
+                .collect::<Vec<String>>(),
+            vec!["calm", "excited", "somber"]
+        );
+        assert_eq!(
+            (0..5)
+                .map(|at| section_delivery(&arc, at, 5))
+                .collect::<Vec<String>>(),
+            vec!["calm", "excited", "excited", "excited", "somber"]
+        );
+        // A one-word arc reads the whole script in the one voice it
+        // named; a two-word arc gives the story the close's word.
+        let one = delivery_arc_of(&Some(json!({ "voice": { "arc": ["awed"] } })))
+            .expect("a one-word arc is an arc");
+        assert_eq!(section_delivery(&one, 0, 4), "awed");
+        assert_eq!(section_delivery(&one, 3, 4), "awed");
+        let two = delivery_arc_of(&Some(json!({ "voice": { "arc": ["urgent", "calm"] } })))
+            .expect("a two-word arc is an arc");
+        assert_eq!(
+            (0..4)
+                .map(|at| section_delivery(&two, at, 4))
+                .collect::<Vec<String>>(),
+            vec!["urgent", "calm", "calm", "calm"]
+        );
+    }
+
+    /// The brand's own arc is spoken, and a word the engine does not
+    /// speak is refused by name on the stage's first breath - before a
+    /// single wav is paid for, never swapped for the house word and
+    /// never left to the job to fail.
+    #[test]
+    fn an_unknown_arc_word_is_refused_by_name() {
+        let folder = tempfile::tempdir().expect("a scratch folder");
+        let project = folder.path().join("Reel");
+        std::fs::create_dir_all(&project).expect("the project folder");
+        let timeline = json!({ "timeline": { "clips": [] }, "media": [] });
+
+        // The channel's own arc, worn by the hook's very first call.
+        std::fs::write(
+            project.join("creative-brief.json"),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "brandKit": { "voice": { "arc": ["calm", "conversational", "somber"] } }
+            }))
+            .unwrap(),
+        )
+        .expect("the brief");
+        let source = AutoEditProgramSource {
+            project: project.to_string_lossy().into_owned(),
+            takes: Vec::new(),
+            placements: Vec::new(),
+            export: project
+                .join("export/auto-edit.mp4")
+                .to_string_lossy()
+                .into_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some("The hook.\n\nThe body.\n\nThe call.".to_owned()),
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(script_voice) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage() == Stage::ScriptVoice)
+            .expect("the script voice stage is in the program")
+        else {
+            panic!("the script voice stage is derived");
+        };
+        let first = (script_voice.next)(std::slice::from_ref(&timeline))
+            .expect("the brand's own arc is spoken, not refused")
+            .expect("the hook is spoken");
+        assert_eq!(first.tool, "tts_generate");
+        assert_eq!(
+            first.arguments["delivery"], "calm",
+            "the brand's own arc word is spoken, not the house's"
+        );
+
+        // A word the engine does not speak is refused by name, before
+        // any job is booked.
+        std::fs::write(
+            project.join("creative-brief.json"),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "brandKit": { "voice": { "arc": ["urgent", "melodramatic"] } }
+            }))
+            .unwrap(),
+        )
+        .expect("the brief");
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(script_voice) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage() == Stage::ScriptVoice)
+            .expect("the script voice stage is in the program")
+        else {
+            panic!("the script voice stage is derived");
+        };
+        let error = (script_voice.next)(std::slice::from_ref(&timeline))
+            .expect_err("an unknown arc word refuses the stage");
+        assert!(
+            error.message.contains("melodramatic"),
+            "the refusal names the unknown word: {}",
+            error.message
+        );
+        assert!(
+            error.message.contains("authoritative"),
+            "the refusal teaches the words the engine speaks: {}",
+            error.message
+        );
+        assert_eq!(error.retryable, Some(false), "a typo is never retried");
+
+        // A word that is not a word at all - a number in the arc's seat
+        // - is refused for the shape it is, not silently skipped.
+        std::fs::write(
+            project.join("creative-brief.json"),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "brandKit": { "voice": { "arc": ["urgent", 3] } }
+            }))
+            .unwrap(),
+        )
+        .expect("the brief");
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(script_voice) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage() == Stage::ScriptVoice)
+            .expect("the script voice stage is in the program")
+        else {
+            panic!("the script voice stage is derived");
+        };
+        let error = (script_voice.next)(std::slice::from_ref(&timeline))
+            .expect_err("a word that is not a string refuses the stage");
+        assert!(
+            error.message.contains("not a string"),
+            "the refusal names the shape it saw: {}",
+            error.message
+        );
     }
 
     /// The fixed-spine source an agent's call is built from: narration

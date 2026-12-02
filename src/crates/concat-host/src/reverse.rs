@@ -365,6 +365,7 @@ fn segment_options() -> EncodeOptions {
     EncodeOptions {
         codec: VideoCodec::H264,
         preset: "ultrafast".to_owned(),
+        keyint: None,
         crf: 8,
         rate_mode: RateMode::Vbr,
         bitrate_kbps: 0,
@@ -382,6 +383,7 @@ fn copy_options() -> EncodeOptions {
     EncodeOptions {
         codec: VideoCodec::H264,
         preset: "medium".to_owned(),
+        keyint: None,
         crf: 16,
         rate_mode: RateMode::Vbr,
         bitrate_kbps: 0,

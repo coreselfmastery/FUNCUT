@@ -411,6 +411,7 @@ fn footage(
             // near-transparent quality, and the time it takes is spent in
             // the model anyway.
             preset: "medium".to_owned(),
+            keyint: None,
             crf: 16,
             rate_mode: RateMode::Vbr,
             bitrate_kbps: 0,

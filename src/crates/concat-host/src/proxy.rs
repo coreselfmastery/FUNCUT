@@ -489,6 +489,7 @@ pub fn write(
             VideoCodec::H264
         },
         preset: "veryfast".to_owned(),
+        keyint: None,
         crf: if mjpeg { 3 } else { 23 },
         // A proxy is a working copy: the CRF says how good, and no
         // bitrate target ever applies to it.

@@ -2960,6 +2960,7 @@ impl Api {
                 .preset
                 .clone()
                 .unwrap_or_else(|| DEFAULT_PRESET.to_owned()),
+            keyint: spec.keyint,
             codec,
             ten_bit: spec.ten_bit.unwrap_or(false),
             rate_mode: export::RateMode::Vbr,

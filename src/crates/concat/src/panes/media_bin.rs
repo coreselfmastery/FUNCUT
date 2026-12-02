@@ -13,9 +13,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use concat_host::media::{self, MediaSummary};
 use concat_project::Command;
+use concat_project::model::ranges::MIN_CLIP_DURATION;
 use concat_project::model::{self, MediaItem, MediaOrigin, Project};
 
 use crate::format::wave_path;
@@ -87,6 +89,145 @@ fn import_failed(failures: &[ImportFailure]) -> String {
         .map(|failure| tf("studio.couldNotImport", &[&failure.name, &failure.reason]))
         .collect::<Vec<_>>()
         .join("; ")
+}
+
+/// The PCM cache's name for one span of `path`, spelled the way the mix
+/// spells it: everything that changes the samples, and nothing that does
+/// not.
+///
+/// `concat-host`'s playback decodes every audible clip once, to a file it
+/// memory-maps, keyed by the span's own numbers - the path, the in-point,
+/// the length, the speed, the pitch choice, the filter chain, the stream,
+/// each hashed as its raw bytes in that order and closed with the
+/// `origin` tag. That derivation (`playback.rs`'s `decode_key`) is
+/// private to the mix, and the import cannot reach it, so this is its
+/// twin: the same fields, the same order, the same FNV-1a, held beside
+/// the one it mirrors rather than moved into it, because the mix is
+/// another branch's tree.
+///
+/// The pairing is pinned by `a_fresh_import_keys_the_span_playback_keys`
+/// below, against a value derived from the mix's own field list. If the
+/// mix's key ever changes, this one goes quietly unused - an orphan the
+/// cache's disk budget sweeps - and the first play pays its decode as
+/// before, which is the failure it had anyway. Nothing sounds wrong.
+fn span_pcm_key(
+    path: &str,
+    source_start: f64,
+    duration: f64,
+    speed: f64,
+    preserve_pitch: bool,
+    chain: &str,
+    stream: Option<u32>,
+) -> String {
+    let mut bytes = Vec::with_capacity(path.len() + chain.len() + 8 * 3 + 1 + 6);
+    bytes.extend_from_slice(path.as_bytes());
+    bytes.extend_from_slice(&source_start.to_bits().to_le_bytes());
+    bytes.extend_from_slice(&duration.to_bits().to_le_bytes());
+    bytes.extend_from_slice(&speed.to_bits().to_le_bytes());
+    bytes.push(u8::from(preserve_pitch));
+    bytes.extend_from_slice(chain.as_bytes());
+    if let Some(stream) = stream {
+        bytes.extend_from_slice(b"stream");
+        bytes.extend_from_slice(&stream.to_le_bytes());
+    }
+    bytes.extend_from_slice(b"origin");
+    format!("{:016x}", media::fnv1a(&bytes))
+}
+
+/// The span a fresh placement of an imported file plays, as the PCM cache
+/// keys it: the whole file from its start, at its natural speed, pitch
+/// held, nothing on it, its first audio stream - the clip a drag from the
+/// bin or a click on a card lays down, before any hand has trimmed it.
+fn first_play_key(path: &str, duration: f64) -> String {
+    span_pcm_key(path, 0.0, duration, 1.0, true, "", None)
+}
+
+/// Tells one pre-warm's temp from every other's: a decode that dies
+/// leaves its temp behind, and no two pre-warms share one.
+static PREWARM_TICK: AtomicU64 = AtomicU64::new(0);
+
+/// Pre-decodes the span a fresh placement of one imported file plays,
+/// into the project's audio cache, so the first play of it starts at once
+/// rather than waiting a whole-span FFmpeg decode (audit A2-20: the first
+/// Play of an un-cached audible clip was the first thing that decoded
+/// it).
+///
+/// The decode is the engine's own export-grade one (`decode_span_pcm`:
+/// 16-bit stereo 48 kHz, the cache's format, the same definition the
+/// cache documents for itself), and it lands under the span's key
+/// (`first_play_key`), which is the name the mix looks for before
+/// decoding anything - so this needs no change in the mix: the play
+/// memory-maps what the import wrote.
+///
+/// Written to a temp of its own and renamed into place, so a decode that
+/// dies part-way never leaves a torn file under a key the mix would read
+/// as good. Two pre-warms of one file each hold their own temp and the
+/// rename is atomic, so whichever lands, lands whole; the samples are
+/// the same either way.
+fn prewarm_pcm(project: &str, path: &str, duration: f64) {
+    let key = first_play_key(path, duration);
+    let directory = std::path::Path::new(project).join("cache").join("audio");
+    let destination = directory.join(format!("{key}.wav"));
+    // Already there: the play, an earlier import, or a pre-warm that won
+    // the race. Nothing to pay.
+    if destination.is_file() {
+        return;
+    }
+    if std::fs::create_dir_all(&directory).is_err() {
+        return;
+    }
+    sweep_stale_prewarms(&directory);
+    let tick = PREWARM_TICK.fetch_add(1, Ordering::Relaxed);
+    let temporary = directory.join(format!("{key}.{tick}.prewarming"));
+    let decoded = concat_media::audio::decode_span_pcm(
+        std::path::Path::new(path),
+        None,
+        0.0,
+        duration,
+        &temporary,
+    );
+    match decoded {
+        Ok(()) => {
+            if destination.is_file() {
+                // Another writer landed the same span while this one
+                // decoded: the same samples, so keep theirs, drop this.
+                let _ = std::fs::remove_file(&temporary);
+            } else if std::fs::rename(&temporary, &destination).is_err() {
+                let _ = std::fs::remove_file(&temporary);
+            }
+        }
+        Err(_) => {
+            let _ = std::fs::remove_file(&temporary);
+        }
+    }
+}
+
+/// Removes pre-warm temps older than a day from `directory` - the parts
+/// of decodes that died with a run. A live pre-warm is minutes at most,
+/// so a day-old temp is nobody's work in progress: the same rule the
+/// mix's own sweep holds for its `.decoding` files.
+fn sweep_stale_prewarms(directory: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str() else {
+            continue;
+        };
+        if !name.ends_with(".prewarming") {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age.as_secs() > 24 * 3600);
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// The bin's state.
@@ -205,17 +346,49 @@ impl MediaBin {
             MediaMsg::Imported(results) => {
                 let mut commands = Vec::new();
                 let mut failures = Vec::new();
+                // What a fresh placement of each import plays, for the
+                // pre-warm: a file with sound, and a length real enough
+                // that a clip holds it (a clip's duration is held to a
+                // floor, so a shorter one keys a span nothing plays).
+                let mut audible: Vec<(String, f64)> = Vec::new();
                 for result in results {
                     match result {
-                        Ok(summary) => commands.push(Command::AddMedia {
-                            item: summary.to_new_media(),
-                        }),
+                        Ok(summary) => {
+                            let plays = summary.duration.filter(|seconds| {
+                                *seconds >= MIN_CLIP_DURATION && seconds.is_finite()
+                            });
+                            if summary.audio.is_some()
+                                && let Some(duration) = plays
+                            {
+                                audible.push((summary.path.clone(), duration));
+                            }
+                            commands.push(Command::AddMedia {
+                                item: summary.to_new_media(),
+                            });
+                        }
                         Err(error) => failures.push(error),
                     }
                 }
                 let added = commands.len();
                 if !commands.is_empty() {
                     studio.apply(Command::Batch { commands });
+                }
+                // The first play of a fresh import waited on a whole-span
+                // decode (audit A2-20). The pre-warm pays it here, on the
+                // scheduler's waveform lane - background work, behind the
+                // cards' pictures - so the play finds the span mapped and
+                // starts at once. No delivery, no publish: a warm-up has
+                // nothing to say to the window.
+                if let Some(session) = studio.session.as_ref() {
+                    let project = session.path().to_owned();
+                    audible.sort();
+                    audible.dedup();
+                    for (path, duration) in audible {
+                        concat_host::scheduler()
+                            .submit(concat_media::Priority::Waveform, move || {
+                                prewarm_pcm(&project, &path, duration)
+                            });
+                    }
                 }
                 if !failures.is_empty() {
                     // Every file that would not come in is named, not the

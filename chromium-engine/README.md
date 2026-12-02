@@ -66,6 +66,17 @@ virtual clock: byte-deterministic, offline, one video, every library.
 **docs/FRAMEWORKS.md** is the authoring law; `frameworks` lists the shelf
 and `frameworks --probe` reports what the machine's page can do.
 
+## Where it is proven
+
+- **This repo's suite**: 26 checks, `tests/run_tests.py` — including the
+  all-shelf live import probe, a 4-framework byte-determinism proof
+  (48/48 frames identical across two renders) and the free-scene render.
+- **InstaBox (PC-class, 4 vCPU, system Chromium, no GPU)**: the full
+  26-check suite green and the whole 22-library compendium rendered
+  (432 frames in 134s) — the no-GPU laptop case.
+- **Kaggle kernel v3** (dual T4): the compendium renders beside the
+  auto-edit as `all-frameworks-showcase.mp4`.
+
 ## Determinism contract
 
 Frames are a pure function of (document, t): the wall clock is frozen inside

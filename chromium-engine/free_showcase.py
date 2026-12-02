@@ -261,6 +261,7 @@ geneva.onFrame((t) => { tl.seek(Math.min(t * 1000, tl.duration)); });
 # --- opentype.js: live glyph outlines from a vendored font ---------------
 OPENTYPE_GLYPHS = r'''
 const res = await fetch("/gc-fonts/ArchivoBlack.ttf");
+if (!res.ok) throw new Error("ArchivoBlack.ttf is not staged (run install.sh) - HTTP " + res.status);
 const buf = await res.arrayBuffer();
 const font = opentype.parse(buf);
 const canvas = document.createElement("canvas");

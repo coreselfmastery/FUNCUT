@@ -17154,10 +17154,22 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 // not a drop - the semantically-confirmed
                                 // candidate takes the slot when the rerank
                                 // measured the frames, and the visually-best
-                                // already-scored candidate takes it otherwise.
+                                // already-scored candidate takes it otherwise
+                                // - but never one a brand taboo named: the
+                                // visual fallback is a rescue too, and the
+                                // taboo is the one refusal no rescue
+                                // outranks, so the clip the author forbade
+                                // never takes the slot on looks alone. The
+                                // span goes to the ladder, whose card covers
+                                // it without the forbidden clip.
+                                let open: Vec<usize> = visual
+                                    .iter()
+                                    .copied()
+                                    .filter(|index| !brand_taboo(*index))
+                                    .collect();
                                 eligible(&passing)
                                     .or(rescue_pick)
-                                    .or_else(|| eligible(&visual))
+                                    .or_else(|| eligible(&open))
                             } else {
                                 eligible(&visual)
                             };
@@ -25714,10 +25726,15 @@ mod tests {
                 // The preflight rides two steps - its strict downloads
                 // and its own warned critic's eye - so the spine's step
                 // list names it twice, the same way the words stage's
-                // fan and small-model re-hear name "transcribe" twice:
-                // steps are the walk, the 22-stage register is the map.
+                // fan and small-model re-hear name "transcribe" twice -
+                // and the handoff rides two steps too: its static call
+                // list, then the census's own warned word, the answer
+                // the capability ask left named at the one point the
+                // run asked it. Steps are the walk, the 22-stage
+                // register is the map.
                 "preflight",
                 "preflight",
+                "handoff-voiceover",
                 "handoff-voiceover",
                 "script-voice",
                 "audio-repair",
@@ -33261,6 +33278,19 @@ mod tests {
             drive_to_gate(&mut log, gather);
         }
         log.push(taboo_reply);
+        // The taboo is never imported - the rescue, the semantic one and
+        // the visual fallback alike, refuses it - and the gap the drop
+        // left walks the ladder to the card rung: the designed card is
+        // cover the author never forbade, never the forbidden clip.
+        let after = (step.next)(&log)
+            .expect("the ladder walks on after the taboo")
+            .expect("the derive owed a call");
+        assert_ne!(
+            after.tool, "stock_import",
+            "the clip the brand taboo named is never imported"
+        );
+        assert_eq!(after.tool, "motion_presets");
+        log.push(json!({ "presets": [] }));
         assert!(
             (step.next)(&log).is_ok_and(|call| call.is_none()),
             "a brand taboo is the one refusal the rescue never outranks"
@@ -33457,9 +33487,18 @@ mod tests {
         assert_eq!(photo.tool, "stock_search");
         assert_eq!(photo.arguments["kind"], json!("photo"));
         log.push(json!({ "hits": [] }));
+        // The licence-less hit and the empty stills page leave the gap to
+        // the rescue ladder, whose card rung asks the preset library once -
+        // the honest answer to an empty shelf is cover, not a hole the
+        // receipt merely names. An empty library declines the rung.
+        let card = (gather.next)(&log)
+            .expect("the ladder's card rung asks the preset library")
+            .expect("the derive owed a call");
+        assert_eq!(card.tool, "motion_presets");
+        log.push(json!({ "presets": [] }));
         assert!(
             (gather.next)(&log).is_ok_and(|call| call.is_none()),
-            "a hit without licence metadata is left unused, and an empty              stills page leaves the gap empty"
+            "a hit without licence metadata is left unused, and an empty stills page and an empty preset library leave the gap honestly uncovered"
         );
     }
 

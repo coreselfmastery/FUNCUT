@@ -596,7 +596,16 @@ mod tests {
         // the creativity dial on the plan schema, the craft
         // memory's journal read at plan time - 282,701 measured
         // on the .18 creative tree; function, not prose.
-        assert!(total < 284_000, "{total}: {sizes:?}");
+        // 284,000 -> 286,000: the craft line's own doors ride the
+        // same budget - the optional intelligence layer's own ask
+        // (llm_enrich: the transcript and lines and brief it
+        // reads, the treatments the local detectors name), the
+        // ranker's whitelist (openvid_rank_for_slot's
+        // exclude_sources and the likeness guard's own fields),
+        // and the auto_edit surface's voice, no_export and
+        // revise doors - 284,851 measured on the merged tree;
+        // function, not prose.
+        assert!(total < 286_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
         }

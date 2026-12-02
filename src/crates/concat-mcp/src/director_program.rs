@@ -22737,6 +22737,7 @@ mod tests {
                 "preflight",
                 "preflight",
                 "handoff-voiceover",
+                "handoff-voiceover", // derived capability census follows the static handoff
                 "script-voice",
                 "audio-repair",
                 "transcribe",

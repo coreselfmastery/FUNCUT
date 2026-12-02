@@ -5639,8 +5639,9 @@ fn sfx_design_pieces(
 /// that would break a held breath (a peak the shop is already placing
 /// is never vetoed - its moment was resolved when the shop opened), and
 /// the designed moments the voice's read missed ride after the measured
-/// ones, at most two over the measured six - the budget the plan's own
-/// density rules keep honest. The design speaks the dominant take's
+/// ones, at most two over the measured budget - the number the runtime
+/// itself set, which the plan's own density rules keep honest. The
+/// design speaks the dominant take's
 /// file clock, because the beats it was asked over were that take's own
 /// lines. A reply that is not ok, or carries no plan, changes nothing:
 /// an unanswered design is not a veto.
@@ -5849,6 +5850,60 @@ fn sfx_role_for_query(query: &str) -> &'static str {
         "whoosh" | "click" => "quick_transition",
         _ => "quick_transition",
     }
+}
+
+/// The accent budget a cut's own runtime pays for: one accent per
+/// twenty-five seconds of speech, floored at the six a short cut has
+/// always owed and capped at the two dozen a long one's ear can stand.
+/// A flat six was a 30-second reel's budget spent the same way on a
+/// 10-minute documentary - ten minutes of peaks and six accents is a
+/// mix that gave up halfway - and the density the skill warns about is
+/// the other end, the one this floor keeps. A runtime the view never
+/// carried keeps the floor: unmeasured is not the same answer as short.
+fn sfx_budget(runtime: f64) -> usize {
+    const LEAST: usize = 6;
+    const MOST: usize = 24;
+    const EVERY: f64 = 25.0;
+    if !runtime.is_finite() || runtime <= 0.0 {
+        return LEAST;
+    }
+    ((runtime / EVERY).ceil() as usize).clamp(LEAST, MOST)
+}
+
+/// The peaks the budget keeps, chosen strongest-first but never more
+/// than `MOST_PER_ACT` inside one act: a runtime's whole budget spent
+/// inside its loudest act is a pile, not a programme, the way the
+/// rotation walks the families so neighbouring accents do not shop one
+/// shelf answer - this walks the acts so the accents land the length of
+/// the cut. A peak no line read carries has no act to be capped by;
+/// the budget alone is the honest answer for it.
+fn sfx_budget_peaks(
+    found: Vec<(String, f64, f64, String)>,
+    read: &[EmotionLine],
+    budget: usize,
+) -> Vec<(String, f64, f64, String)> {
+    const MOST_PER_ACT: usize = 4;
+    let mut spent: Vec<(String, usize)> = Vec::new();
+    let mut kept = Vec::new();
+    for peak in found.into_iter().take(budget) {
+        let Some(act) = emotion_at(read, &peak.0, peak.1).map(|line| line.act.clone()) else {
+            kept.push(peak);
+            continue;
+        };
+        let within = spent
+            .iter()
+            .find(|(known, _)| *known == act)
+            .is_none_or(|(_, count)| *count < MOST_PER_ACT);
+        if !within {
+            continue;
+        }
+        match spent.iter_mut().find(|(known, _)| *known == act) {
+            Some((_, count)) => *count += 1,
+            None => spent.push((act, 1)),
+        }
+        kept.push(peak);
+    }
+    kept
 }
 
 /// The take a timeline moment sits on, and the file-second of the take it
@@ -18388,12 +18443,15 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
         .into(),
     );
     // 11. The accents: the reading's own emphasis peaks, the strongest
-    //    six, each with a library sound landed on the moment the peak
-    //    measured - shopped one at a time so the search's answer picks
-    //    the sound, not the program's guess. The query is the accent
-    //    family the emotion at that moment asks for (an anger peak shops
-    //    an impact, a fear peak a riser), and only a peak with no read
-    //    behind it falls back to the general vocabulary.
+    //    up to the budget the cut's own runtime pays for (one per
+    //    twenty-five seconds of speech, floored at six, capped at
+    //    twenty-four, never more than four inside one act), each with a
+    //    library sound landed on the moment the peak measured - shopped
+    //    one at a time so the search's answer picks the sound, not the
+    //    program's guess. The query is the accent family the emotion at
+    //    that moment asks for (an anger peak shops an impact, a fear
+    //    peak a riser), and only a peak with no read behind it falls
+    //    back to the general vocabulary.
     let sfx_source = takes.clone();
     let sfx_project = project.clone();
     let sfx_emotion = takes.clone();
@@ -18940,10 +18998,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 })
                                 .is_none_or(|tail| tail <= 0.4)
                         });
-                        // The strongest six, earliest first: the run's
-                        // accent budget, spent where the read peaked.
+                        // The budget the cut's own runtime pays for,
+                        // spent where the read peaked: strongest first,
+                        // never more than four inside one act, earliest
+                        // first on the lane.
                         found.sort_by(|left, right| right.2.total_cmp(&left.2));
-                        found.truncate(6);
+                        found = sfx_budget_peaks(found, &read, sfx_budget(narration_runtime(log)));
                         found.sort_by(|left, right| left.1.total_cmp(&right.1));
                         // The attenuation lands beside the peaks it
                         // softens, from the same readings, in the same
@@ -32077,6 +32137,82 @@ mod tests {
             (sfx.next)(&after),
             Ok(None),
             "the calm line's peak never earns an accent"
+        );
+    }
+
+    /// The accent budget is a function of the cut's own runtime, not a
+    /// flat six a 30-second reel and a 10-minute documentary were both
+    /// paid the same way: a short cut keeps the six it always owed, a
+    /// ten-minute one earns twenty-four, a longer one is capped at the
+    /// density line - and no act inside the budget spends it all alone.
+    #[test]
+    fn the_accent_budget_scales_with_the_cut_s_own_runtime() {
+        assert_eq!(sfx_budget(0.0), 6, "an unread runtime keeps the floor");
+        assert_eq!(sfx_budget(30.0), 6);
+        assert_eq!(
+            sfx_budget(150.0),
+            6,
+            "the floor is the six a short cut always owed"
+        );
+        assert_eq!(sfx_budget(160.0), 7, "one accent per twenty-five seconds");
+        assert_eq!(sfx_budget(600.0), 24, "a ten-minute cut earns twenty-four");
+        assert_eq!(
+            sfx_budget(1800.0),
+            24,
+            "the cap holds the density line a longer cut would cross"
+        );
+
+        // The spread inside the budget: the loudest act keeps four of
+        // its peaks and the fifth waits, however strong it measured.
+        let line = |start: f64, end: f64, act: &str| EmotionLine {
+            take: "/t/a.wav".to_owned(),
+            start,
+            end,
+            emotion: "anger".to_owned(),
+            intensity: 0.9,
+            act: act.to_owned(),
+            temperature: "hot".to_owned(),
+            duck_db: -12.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: Vec::new(),
+            easing: default_ease(),
+            text: String::new(),
+            pace: String::new(),
+            confidence: None,
+        };
+        let peak = |moment: f64, strength: f64| {
+            ("/t/a.wav".to_owned(), moment, strength, "word".to_owned())
+        };
+        let read = vec![line(0.0, 120.0, "tension")];
+        let found = vec![
+            peak(10.0, 2.0),
+            peak(20.0, 1.9),
+            peak(30.0, 1.8),
+            peak(40.0, 1.7),
+            peak(50.0, 1.6),
+            peak(60.0, 1.5),
+        ];
+        assert_eq!(
+            sfx_budget_peaks(found, &read, 6).len(),
+            4,
+            "one act keeps at most four accents of the budget"
+        );
+        // Two acts share the budget the runtime paid for.
+        let read = vec![line(0.0, 60.0, "tension"), line(60.0, 120.0, "reveal")];
+        let found = vec![
+            peak(10.0, 2.0),
+            peak(20.0, 1.9),
+            peak(70.0, 1.8),
+            peak(80.0, 1.7),
+        ];
+        assert_eq!(sfx_budget_peaks(found, &read, 6).len(), 4);
+        // A peak no line read carries has no act to be capped by: the
+        // budget alone is the honest answer for it.
+        assert_eq!(
+            sfx_budget_peaks(vec![peak(5.0, 1.2)], &[], 6).len(),
+            1,
+            "an unread peak keeps its place in the budget"
         );
     }
 

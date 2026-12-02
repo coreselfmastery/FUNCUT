@@ -3099,11 +3099,16 @@ fn mask(mut arguments: Value) -> Result<Request, ApiError> {
 /// The names are exact: `./edit-plan.json` is not on the list, and
 /// neither is a `director/` rest that climbs.
 fn writable_project_file(file: &str) -> bool {
-    let trimmed = file.trim();
-    if trimmed == "edit-plan.json" || trimmed == "memory.md" || trimmed == "RIGHTS.md" {
+    // These are exact on-disk names. Trimming for the allowlist but then
+    // joining the untrimmed input would write a different, unrecognised
+    // file (for example "edit-plan.json ").
+    if file != file.trim() {
+        return false;
+    }
+    if file == "edit-plan.json" || file == "memory.md" || file == "RIGHTS.md" {
         return true;
     }
-    std::path::Path::new(trimmed)
+    std::path::Path::new(file)
         .strip_prefix("director/")
         .is_ok_and(|rest| {
             !rest.as_os_str().is_empty()
@@ -3162,6 +3167,31 @@ fn project_file_write(arguments: Value, backend: &mut dyn Backend) -> Result<Out
     let project_root = std::path::Path::new(project)
         .canonicalize()
         .map_err(|e| ApiError::failed(format!("could not resolve project {project}: {e}")))?;
+
+    // The path in the tool arguments is not proof that this is the
+    // project's open session. Ask the selected backend: ProjectGet is
+    // session-only (it never opens a folder), for both the window server
+    // and the headless API. In window mode roots are intentionally not
+    // exposed to this process; the server's own open-session check is
+    // the authority there.
+    backend.call(Request::ProjectGet {
+        path: project_root.display().to_string(),
+    })?;
+
+    // Headless backends expose their write roots. The project itself
+    // must be inside one; merely choosing an arbitrary existing folder
+    // and an allowlisted filename must never turn this tool into a
+    // general filesystem writer.
+    let roots = backend.roots();
+    if !roots.is_empty()
+        && !roots
+            .iter()
+            .filter_map(|root| root.canonicalize().ok())
+            .any(|root| project_root.starts_with(root))
+    {
+        return Err(invalid("the project is outside this session's write roots"));
+    }
+
     let mut checked = project_root.clone();
     for component in std::path::Path::new(file).components() {
         let std::path::Component::Normal(name) = component else {
@@ -6071,11 +6101,16 @@ mod tests {
     /// hold.
     struct Confined {
         roots: Vec<std::path::PathBuf>,
+        open: bool,
     }
 
     impl Backend for Confined {
-        fn call(&mut self, _request: Request) -> Result<Value, ApiError> {
-            Err(ApiError::failed("not used"))
+        fn call(&mut self, request: Request) -> Result<Value, ApiError> {
+            match request {
+                Request::ProjectGet { .. } if self.open => Ok(json!({ "open": true })),
+                Request::ProjectGet { .. } => Err(ApiError::failed("project is not open")),
+                _ => Err(ApiError::failed("not used")),
+            }
         }
         fn describe(&self) -> Value {
             json!({ "mode": "test" })
@@ -6096,6 +6131,7 @@ mod tests {
         std::fs::create_dir_all(&project).expect("the project folder");
         let mut backend = Confined {
             roots: vec![dir.path().canonicalize().expect("the real root")],
+        open: true,
         };
         // The plan the acceptance gate re-reads: the one write this tool
         // exists for, on the director's own surface.
@@ -6144,6 +6180,8 @@ mod tests {
         for file in [
             "project.json",
             "RIGHTS.md.bak",
+            "edit-plan.json ",
+            "director/notes.md ",
             "/etc/passwd",
             "../escape.txt",
             "director/../escape.txt",
@@ -6195,6 +6233,60 @@ mod tests {
         );
     }
 
+    /// An existing directory outside the backend's write roots is not
+    /// a project this headless session may write into, even when the
+    /// caller names an allowlisted filename and the directory exists.
+    #[test]
+    fn project_file_write_refuses_a_project_outside_the_session_roots() {
+        let allowed = tempfile::tempdir().expect("the session root");
+        let outside = tempfile::tempdir().expect("outside the session root");
+        let project = outside.path().join("Cut");
+        std::fs::create_dir_all(&project).expect("the outside project");
+        let mut backend = Confined {
+            roots: vec![allowed.path().canonicalize().expect("the real root")],
+            open: true,
+        };
+        let refused = project_file_write(
+            json!({
+                "path": project.display().to_string(),
+                "file": "edit-plan.json",
+                "content": "{}",
+            }),
+            &mut backend,
+        )
+        .expect_err("an arbitrary folder is not a writable project");
+        assert!(
+            refused.to_string().contains("outside this session's write roots"),
+            "{refused}"
+        );
+        assert!(!project.join("edit-plan.json").exists());
+    }
+
+    /// The directory existing is not enough: the backend must confirm
+    /// that the project is already open. ProjectGet is deliberately a
+    /// read-only session lookup, not an implicit open.
+    #[test]
+    fn project_file_write_refuses_a_project_that_is_not_open() {
+        let dir = tempfile::tempdir().expect("a session root");
+        let project = dir.path().join("Cut");
+        std::fs::create_dir_all(&project).expect("the project folder");
+        let mut backend = Confined {
+            roots: vec![dir.path().canonicalize().expect("the real root")],
+            open: false,
+        };
+        let refused = project_file_write(
+            json!({
+                "path": project.display().to_string(),
+                "file": "edit-plan.json",
+                "content": "{}",
+            }),
+            &mut backend,
+        )
+        .expect_err("an unopened project is refused");
+        assert!(refused.to_string().contains("project is not open"), "{refused}");
+        assert!(!project.join("edit-plan.json").exists());
+    }
+
     /// A symlinked spelling that leaves the session's roots: the deepest
     /// ancestor resolve in `write_target` sees through it, exactly the
     /// way the API's own writes are refused - and nothing lands outside.
@@ -6214,6 +6306,7 @@ mod tests {
             .expect("the sibling link");
         let mut backend = Confined {
             roots: vec![dir.path().canonicalize().expect("the session root")],
+        open: true,
         };
         let refused = project_file_write(
             json!({
@@ -6244,6 +6337,7 @@ mod tests {
             .expect("the escape hatch");
         let mut backend = Confined {
             roots: vec![dir.path().canonicalize().expect("the real root")],
+        open: true,
         };
         let refused = project_file_write(
             json!({
@@ -6354,6 +6448,7 @@ mod tests {
                         sample,
                         &mut Confined {
                             roots: vec![dir.path().canonicalize().expect("the real root")],
+                        open: true,
                         },
                     )
                     .expect("the sample writes");

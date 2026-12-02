@@ -76,7 +76,7 @@ impl ClipKind {
 }
 
 /// One clip, as the frontend's flattener describes it.
-#[derive(Deserialize, Clone, PartialEq)]
+#[derive(Deserialize, Clone, PartialEq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportClip {
     /// The media file this clip shows or plays.

@@ -1599,7 +1599,11 @@ pub fn emotion(arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, A
             "model",
         ],
         "brand" => &["brand", "lines"],
-        "gate" => &["segment", "candidates", "brand"],
+        // A3-16 (FUNCUT audit #3): the take's language travels with the
+        // gate ask, so the Python side can widen its English-only
+        // register checks for a take the lexicon cannot read instead of
+        // rejecting every candidate on defaulted words.
+        "gate" => &["segment", "candidates", "brand", "language"],
         "verify" => &["expected", "actual", "toleranceMs"],
         _ => &[],
     };

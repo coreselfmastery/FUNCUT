@@ -1212,7 +1212,22 @@ def _candidate_text(candidate):
 def gate(spec):
     """Per candidate: three checks (emotion, act, brand). 0-1 fails passes,
     2+ fails rejects the candidate; when every candidate is rejected the
-    recommendation is to DROP THE BEAT - never pad it with a bad match."""
+    recommendation is to DROP THE BEAT - never pad it with a bad match.
+
+    A3-16 (FUNCUT audit #3): the gate is language-aware. The register
+    vocabulary is English and the emotion read driving the gate is the
+    English stem lexicon at confidence 0.55; when the take's language is
+    not English (passed as `language` in the spec or the segment), the
+    emotion and act checks are lexical tests against words the take was
+    never written in, and the all-rejected order they produced on
+    defaulted neutral/setup segments was the .18 caption-register
+    refusal. The widened gate accepts a semantic match at 0.45: the
+    lexical checks stay in each row's `failedChecks` (honest about what
+    they could not read), only the brand's own taboos still reject, each
+    row the widening saved carries `gate: "widened"`, and the reply says
+    why in `gateReason`. The English path is unchanged: confidence 0.55,
+    the strict 0-1 rule.
+    """
     segment = spec.get("segment") or {}
     emotion = str(segment.get("emotion", "neutral")).lower()
     act = str(segment.get("act", "setup")).lower()
@@ -1228,6 +1243,18 @@ def gate(spec):
     brand_errors = brand_validate(brand) if brand else []
     if brand_errors:
         return {"ok": False, "errors": brand_errors}
+
+    # The take's language, when the caller named one - the transcript's
+    # own detected code is what the spine passes. The register
+    # vocabulary is English: any other language is a mismatch the gate
+    # cannot read its way out of, and widening honestly beats dropping
+    # the beat on a defaulted read. `auto` and an unnamed language keep
+    # the strict English rule.
+    language = re.split(
+        r"[-_]",
+        str(spec.get("language") or segment.get("language") or "").strip(),
+    )[0].lower()
+    widened = bool(language) and language not in ("en", "auto")
 
     # The registers a matching candidate's caption/keywords should come from:
     # the emotion's visual vocabulary plus the emotion's own word stems.
@@ -1266,17 +1293,26 @@ def gate(spec):
             failed.append(f"brand: taboo {taboo_hits} in the candidate")
         else:
             matched.append({"check": "brand"})
+        # The widened rule (A3-16): the lexical checks cannot read a
+        # caption the take's language says they were never written to
+        # judge, so they advise (each failure stays in `failedChecks`)
+        # and never veto; only the author's own taboos still reject.
+        saved_by_widening = widened and not taboo_hits and len(failed) > 1
         verdicts.append({
             "index": candidate.get("index", position),
             "id": candidate.get("id"),
             "failed": len(failed),
             "failedChecks": failed,
             "matched": matched,
-            "verdict": "pass" if len(failed) <= 1 else "reject",
+            # The row the widening saved says so: a caller ranking the
+            # order wants to know which passes are lexical matches and
+            # which are semantic ones accepted at 0.45.
+            **({"gate": "widened"} if saved_by_widening else {}),
+            "verdict": "pass" if (not taboo_hits if widened else len(failed) <= 1) else "reject",
         })
     passing = [v for v in verdicts if v["verdict"] == "pass"]
     passing.sort(key=lambda v: -len(v["matched"]))
-    return {
+    out = {
         "ok": True,
         "segment": {"emotion": emotion, "act": act},
         "candidates": verdicts,
@@ -1289,7 +1325,29 @@ def gate(spec):
         ),
         "note": "the gate is lexical (caption/keywords); confirm the passing "
                 "candidate's pixels with stock_contact_sheet before placing it",
+        # The gate's own confidence: the English lexicon's 0.55 read on
+        # an English take (or one the caller did not name); a semantic
+        # match under a language mismatch is accepted at 0.45 and says
+        # so below.
+        "confidence": 0.45 if widened else 0.55,
     }
+    if widened:
+        # The reason row: the machine-readable why, so a consumer can
+        # warn once that the take's captions and its emotion read do
+        # not share a language, instead of reading a saved beat as a
+        # lexical match it never was.
+        out["gate"] = "widened"
+        out["gateReason"] = {
+            "gate": "widened",
+            "language": language,
+            "lexiconLanguage": "en",
+            "confidence": 0.45,
+            "why": "the register vocabulary is English and this take is "
+                   f"{language}: the lexical checks cannot judge a caption "
+                   "they cannot read, so a semantic match (no taboo) passes "
+                   "at 0.45 and only the brand's taboos still reject",
+        }
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1698,6 +1756,50 @@ def selftest():
     assert calm["ok"], calm
     assert calm["order"] == [0], calm
     out["gate-neutral"] = "ok"
+
+    # A3-16 (FUNCUT audit #3): the gate is language-aware. The register
+    # vocabulary is English; a non-English take's captions cannot match
+    # it, and the all-rejected order that produced was the .18
+    # caption-register refusal. A semantic match passes at 0.45, the
+    # saved rows say widened, and the English path is unchanged.
+    english = gate({
+        "segment": {"emotion": "joy", "act": "reveal"},
+        "candidates": [{"index": 0, "caption": "dark foggy corridor"}],
+    })
+    assert english["confidence"] == 0.55 and "gate" not in english, english
+    assert english["candidates"][0]["verdict"] == "reject", english
+    widened = gate({
+        "segment": {"emotion": "joy", "act": "reveal"},
+        "language": "bn",
+        "candidates": [{"index": 0, "caption": "dark foggy corridor"}],
+    })
+    row = widened["candidates"][0]
+    assert row["verdict"] == "pass" and row["gate"] == "widened", row
+    assert row["failed"] >= 2, row  # the lexical failures stay honest
+    assert widened["gate"] == "widened" and widened["confidence"] == 0.45, widened
+    assert widened["gateReason"]["language"] == "bn", widened["gateReason"]
+    assert widened["order"] == [0], widened["order"]
+    # The author's own taboos still reject under widening: that check
+    # never read the caption's language, only the brand's words.
+    taboo_widened = gate({
+        "segment": {"emotion": "joy", "act": "reveal"},
+        "language": "bn",
+        "brand": brand,
+        "candidates": [{"index": 0, "caption": "lens flare over a stock beaker"}],
+    })
+    assert taboo_widened["order"] == [], taboo_widened["order"]
+    assert "DROP THE BEAT" in taboo_widened["recommendation"], \
+        taboo_widened["recommendation"]
+    # A caption that matches lexically needs no widening marker, whatever
+    # the take's language: the row passes on its own words.
+    lex_hit = gate({
+        "segment": {"emotion": "joy", "act": "reveal"},
+        "language": "bn",
+        "candidates": [{"index": 0, "caption": "sunlit meadow celebration sunrise warm"}],
+    })
+    assert lex_hit["order"] == [0], lex_hit["order"]
+    assert "gate" not in lex_hit["candidates"][0], lex_hit["candidates"][0]
+    out["gate-language"] = "ok"
 
     # One word is a whisper: a single lexicon hit never saturates the
     # intensity (it used to read 1.0 and outrank every honest line for

@@ -195,14 +195,14 @@ fn the_dither_tile_walks_every_step_once() {
 #[test]
 fn a_dithered_tile_averages_to_its_level() {
     for level in [0.0f32, 63.75 / 255.0, 127.4 / 255.0, 191.25 / 255.0, 1.0] {
+        let expected = level * 255.0;
         let tile = (0..64)
             .map(|index| f32::from(resolved_code(level, index % 8, index / 8)))
             .sum::<f32>()
             / 64.0;
         assert!(
-            (tile - level * 255.0).abs() <= 0.1,
-            "level {}: the tile averages {tile:.3}, not {:.3}",
-            level * 255.0
+            (tile - expected).abs() <= 0.1,
+            "level {expected}: the tile averages {tile:.3}, not {expected:.3}"
         );
     }
 }

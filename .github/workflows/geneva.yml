@@ -57,15 +57,10 @@ on:
         required: false
         type: string
 
-
-# Superseded work is dropped, so the queue cannot grow without bound:
-# a newer commit on a pull request cancels the run it replaces, while a
-# push to main lets the run in flight finish and keeps a single pending
-# run behind it (the default queue), which the next push replaces.
-# Different refs never wait on each other.
-concurrency:
-  group: geneva-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+# No `concurrency` block on purpose: every run gets its own lane, so a
+# run never waits behind another run of the same ref and none is
+# cancelled to make room. The account's concurrent-job limit is the
+# only throttle.
 
 permissions:
   contents: read

@@ -1794,7 +1794,7 @@ impl Runner {
         applied: &[Stage],
         export_job: Option<&str>,
         boundary: AutoEditProgress,
-        receipt: Box<crate::receipt::AcceptanceReceipt>,
+        mut receipt: Box<crate::receipt::AcceptanceReceipt>,
     ) -> RunOutcome {
         let running = self.state();
         let mut rolled_back = true;
@@ -1906,6 +1906,25 @@ impl Runner {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             for stage in &evict {
                 completed.remove(stage);
+            }
+        }
+        // A stage whose block the boundary cut through keeps its record,
+        // and the receipt is the one record that can say so: the retry
+        // skips the half-undone stage and replays its evidence as if it
+        // had run whole, while its newer edits are stepped back and its
+        // older ones still stand on the timeline. The standing warning
+        // names the stage so the report the retry reads never shows a
+        // half-undone stage as one that simply completed (A1-17).
+        if !rolled_back {
+            let oldest = oldest_undone_at.unwrap_or(applied.len());
+            let mut stepped_back: BTreeSet<Stage> = applied[oldest..].iter().copied().collect();
+            stepped_back.retain(|stage| applied[..oldest].contains(stage));
+            for stage in stepped_back {
+                receipt.warnings.push(format!(
+                    "the {} stage is half-undone: a cancelled run's rollback stepped \
+                     back its newer edits while its record and older edits still stand",
+                    stage.label()
+                ));
             }
         }
         let mut note = boundary;
@@ -3681,6 +3700,26 @@ mod tests {
         // the record, so its edits are not re-issued - only the fully
         // undone stage re-runs, under the fresh epoch its rollback paid
         // for - never a second copy of the edit that still stands.
+        //
+        // And the cancelled run's own receipt names the straddling
+        // stage as half-undone: a record that says only "completed"
+        // would hand the retry a stage it never has to question, when
+        // half its edits were stepped back and half still stand.
+        let AutoEditState::Cancelled {
+            receipt: Some(receipt),
+            ..
+        } = runner.state()
+        else {
+            panic!("a cancelled run shipped no receipt");
+        };
+        assert!(
+            receipt
+                .warnings
+                .iter()
+                .any(|line| line.contains("the timeline stage is half-undone")),
+            "the standing warning names the straddling stage: {warnings:?}",
+            warnings = receipt.warnings
+        );
         let mut second = Scripted::new(vec![
             Ok(json!({ "applied": true })),
             Ok(json!({ "timeline": {} })),

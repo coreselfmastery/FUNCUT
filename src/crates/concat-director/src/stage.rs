@@ -130,10 +130,11 @@ impl Stage {
     /// Every stage, in the order the AUTO EDIT program runs them: the
     /// register, read left to right. [`Runner::completed`](crate::Runner::completed)
     /// reports a resumed run in this order, so it must be the program's
-    /// order and not the enum's - save the export, which the register
-    /// lists before the verify and the watch it follows in the program:
-    /// the run scores the open timeline before it pays for the encode, so
-    /// the render lands last while its report keeps the register's place.
+    /// order and not the enum's - the verify certifies, the watch scores
+    /// the certified timeline, and only then does the export pay for the
+    /// encode: the run scores the open timeline before it spends on the
+    /// render, so the encode lands last while its report keeps the
+    /// register's place.
     pub const ALL: [Stage; 22] = [
         Stage::Preflight,
         Stage::HandoffVoiceover,
@@ -153,9 +154,9 @@ impl Stage {
         Stage::Preview,
         Stage::Revise,
         Stage::TimelineReady,
-        Stage::Export,
         Stage::Verify,
         Stage::Watch,
+        Stage::Export,
         Stage::Deliver,
     ];
 
@@ -675,9 +676,14 @@ mod tests {
         assert_eq!(Stage::ALL[15], Stage::Preview);
         assert_eq!(Stage::ALL[16], Stage::Revise);
         assert_eq!(Stage::ALL[17], Stage::TimelineReady);
-        assert_eq!(Stage::ALL[18], Stage::Export);
-        assert_eq!(Stage::ALL[19], Stage::Verify);
-        assert_eq!(Stage::ALL[20], Stage::Watch);
+        // The program's own tail, in the program's own order: the verify
+        // certifies the saved timeline, the watch scores the certified
+        // cut, and the export only then pays for the encode - so the
+        // register, which a resumed run reports, never shows the render
+        // ahead of the stages that judged the cut it renders.
+        assert_eq!(Stage::ALL[18], Stage::Verify);
+        assert_eq!(Stage::ALL[19], Stage::Watch);
+        assert_eq!(Stage::ALL[20], Stage::Export);
         assert_eq!(Stage::ALL[21], Stage::Deliver);
         // The script's door and the survey sit where the pipeline walks
         // them: the script becomes the take before anything reads it, and

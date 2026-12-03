@@ -1118,7 +1118,7 @@ impl ForgePane {
                 // machine, never the door that was asked for, so the
                 // sentence names the CLI the page could not start and the
                 // raw word rides as the detail, not the whole message.
-                let why = match &error {
+                let why = match error.kind() {
                     std::io::ErrorKind::NotFound => t("forge.notFoundDetail"),
                     _ => tf("forge.notFoundDetail", &[&error.to_string()]),
                 };

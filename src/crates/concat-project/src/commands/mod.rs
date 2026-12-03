@@ -14,14 +14,20 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{
     AppliedFilter, AudioTrack, Background, Clip, ClipKind, ClipMask, ColorRange, ColorSpace, Crop,
-    CustomFont, Cutout, CutoutMode, Enhanced, Framing, KeyEase, KeyProperty, MediaItem, MediaKind,
-    MediaOrigin, MotionClip, Project, RunStyle, ShapeStyle, SpeedPoint, Stabilize, StockSource,
+    CustomFont, Cutout, CutoutMode, Enhanced, Framing, KeyEase, KeyProperty, Marker, MediaItem,
+    MediaKind, MediaOrigin, MotionClip, Project, RunStyle, ShapeStyle, SpeedPoint, Stabilize,
+    StockSource,
+
     Stroke, TextStyle, Timeline, Track, Transition, VideoSettings,
 };
 
 mod audio;
 mod clips;
-pub use clips::{PlayheadSide, consolidation_clips, delete_to_playhead, why_not_merge};
+pub use clips::{
+    PlayheadSide, consolidation_clips, delete_to_playhead, roll_trim, slide_clip, slip_clip,
+    trim_clips, why_not_merge,
+};
+mod companions;
 mod media;
 mod properties;
 mod timelines;
@@ -893,6 +899,45 @@ pub enum Command {
         /// The video clip - or its detached sound.
         clip_id: String,
     },
+    /// Links clips so they travel as one: a video and the sound detached
+    /// out of it, back together after [#265] made the detach a clean
+    /// separation. A linked pair moves as one ([`Command::MoveClips`], by
+    /// the window's selection) and trims as one - a trim of one side trims
+    /// the pair, on each side's own lane, until [`Command::UnlinkClips`]
+    /// takes them apart. Fewer than two clips that exist is a no-op.
+    /// Mints an "l" id the pair shares. J/L-cut vocabulary (Phase 6; audit
+    /// Deep Dive 4, sketch 5).
+    ///
+    /// [#265]: https://github.com/jub0t/Concat/pull/265
+    LinkClips {
+        /// The clips to link. Unknown ids are skipped.
+        clip_ids: Vec<String>,
+    },
+    /// Takes the link off clips. Unlinking some of a pair leaves the rest
+    /// linked while any two remain; a link left holding one clip is no
+    /// link, and is cleared too. Unknown ids are a no-op.
+    UnlinkClips {
+        /// The clips to unlink.
+        clip_ids: Vec<String>,
+    },
+    /// Groups the named clips so they travel as one: a press on any of them
+    /// selects the group (the window grows its selection through it, see
+    /// [`Timeline::expanded_selection`]) and a drag moves the group as one
+    /// shape ([`Command::MoveClips`]). Mints the next group number the
+    /// timeline's own groups have not used. Fewer than two clips that
+    /// exist is a no-op; a clip joining a new group leaves its old one
+    /// whole (Phase 6; audit Deep Dive 4, sketch 6).
+    GroupClips {
+        /// The clips to group. Unknown ids are skipped.
+        clip_ids: Vec<String>,
+    },
+    /// Takes the named clips out of their group. The rest keep what they
+    /// still share; a group left holding one clip is no group, and is
+    /// cleared too. Unknown ids are a no-op.
+    UngroupClips {
+        /// The clips to take out of their group.
+        clip_ids: Vec<String>,
+    },
     /// Adds a lane, minting a "t" id: on top of the stack, or with
     /// `bottom` under every other lane. Absent is the top, which is what
     /// the command did before it could do anything else.
@@ -914,6 +959,23 @@ pub enum Command {
         flag: TrackFlag,
         /// The new setting.
         value: bool,
+    },
+    /// Moves a lane to a new place in the stack - the reorder the document
+    /// could never do, the only way to move one having been moving its
+    /// clips one by one (Phase 6; audit Deep Dive 4, sketch 7). Clips stay
+    /// on their lane: they move with it. Only where each lane sits in the
+    /// stack changes, which is the order the lanes composite in - so this
+    /// is an edit, recorded and undone as one, not the view order a
+    /// [`Command::MoveTimeline`] tab is. An unknown id is a no-op.
+    MoveTrack {
+        /// The lane to move.
+        track_id: String,
+        /// Where it lands in the stack, 0-based, counted with the lane
+        /// already removed from its old slot, as [`Command::MoveTimeline`]
+        /// counts its tabs. 0 is the bottom of the stack - under every
+        /// other lane - and clamped to the top, where the last track is
+        /// the lane drawn on top (see [`Command::AddTrack`]).
+        index: usize,
     },
     /// Adds a fresh timeline - four new lanes, "Timeline N" after the
     /// highest in use - and makes it active. Mints a "tl" id.
@@ -973,6 +1035,35 @@ pub enum Command {
         /// Where it lands among its siblings, 0-based, counted with the
         /// timeline already removed from its old slot. Clamped to the end.
         index: usize,
+    },
+    /// Drops a marker on the ruler at `at`: a diamond the jump keys step to
+    /// and the snap targets pull to, named whatever the person cutting calls
+    /// the place. Mints an "mk" id, which [`Outcome::created_id`] returns
+    /// so the window can start its label edit.
+    AddMarker {
+        /// Where the diamond sits, in timeline seconds, held to the same
+        /// line every start is (not negative, not past `MAX_TIME`).
+        at: f64,
+        /// The label beside the diamond. Empty is still a marker.
+        #[serde(default)]
+        name: String,
+        /// The diamond's colour, as a hex string. Absent keeps the
+        /// timeline's own default.
+        #[serde(default)]
+        colour: Option<String>,
+    },
+    /// Takes a marker off the ruler. An unknown id is a no-op.
+    RemoveMarker {
+        /// The marker to take off.
+        marker_id: String,
+    },
+    /// Renames a marker - or clears its name, with empty. An unknown id is
+    /// a no-op.
+    RenameMarker {
+        /// The marker to rename.
+        marker_id: String,
+        /// The new label, trimmed before it lands; empty clears it.
+        name: String,
     },
     /// Registers a font file for titles. A path already registered is a
     /// no-op, so re-adding cannot duplicate.
@@ -1087,8 +1178,8 @@ pub struct IdMint {
 }
 
 impl IdMint {
-    /// The next fresh id: the prefix ("c", "t", "tl", "m") plus a counter
-    /// shared across all prefixes, so no two ids ever share a number.
+    /// The next fresh id: the prefix ("c", "t", "tl", "m", "mk") plus a
+    /// counter shared across all prefixes, so no two ids ever share a number.
     pub fn next(&mut self, prefix: &str) -> String {
         self.counter += 1;
         format!("{prefix}{}", self.counter)
@@ -1110,7 +1201,8 @@ impl IdMint {
     }
 
     /// Adopts every id a restored project uses - media, timelines, tracks,
-    /// clips - so nothing minted afterwards can collide with the file.
+    /// clips, markers - so nothing minted afterwards can collide with the
+    /// file.
     pub fn adopt_project(&mut self, project: &Project) {
         for item in &project.media {
             self.adopt(&item.id);
@@ -1122,6 +1214,9 @@ impl IdMint {
             }
             for clip in &timeline.clips {
                 self.adopt(&clip.id);
+            }
+            for marker in &timeline.markers {
+                self.adopt(&marker.id);
             }
         }
     }
@@ -1278,6 +1373,7 @@ impl Command {
             // target clip and cannot carry anything through.
             Command::MatchClip { like, .. } => like.has_non_finite(),
             Command::TrimClip { delta, .. } => bad([*delta]),
+            Command::AddMarker { at, .. } => bad([*at]),
             Command::SplitClips { time, .. } => bad([*time]),
             Command::RemoveSpans { spans, .. } => {
                 bad(spans.iter().flat_map(|&(from, to)| [from, to]))
@@ -1459,9 +1555,14 @@ pub fn apply(
         command @ (Command::DetachAudio { .. } | Command::ReattachAudio { .. }) => {
             audio::apply(project, mint, command)
         }
+        command @ (Command::LinkClips { .. }
+        | Command::UnlinkClips { .. }
+        | Command::GroupClips { .. }
+        | Command::UngroupClips { .. }) => companions::apply(project, mint, command),
         command @ (Command::AddTrack { .. }
         | Command::RemoveTrack { .. }
-        | Command::SetTrackFlag { .. }) => tracks::apply(project, mint, command),
+        | Command::SetTrackFlag { .. }
+        | Command::MoveTrack { .. }) => tracks::apply(project, mint, command),
         command @ (Command::AddTimeline
         | Command::SetTimelineVideo { .. }
         | Command::SetTimelineBackground { .. }
@@ -1469,6 +1570,9 @@ pub fn apply(
         | Command::RemoveTimeline { .. }
         | Command::RenameTimeline { .. }
         | Command::SelectTimeline { .. }
-        | Command::MoveTimeline { .. }) => timelines::apply(project, mint, command),
+        | Command::MoveTimeline { .. }
+        | Command::AddMarker { .. }
+        | Command::RemoveMarker { .. }
+        | Command::RenameMarker { .. }) => timelines::apply(project, mint, command),
     }
 }

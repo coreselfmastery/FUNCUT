@@ -226,6 +226,20 @@ fn settle_timeline(mut timeline: Timeline, media: &[MediaItem]) -> Option<Timeli
         timeline.name = "Timeline".to_owned();
     }
     timeline.video = timeline.video.or(VideoSettings::default());
+    // The ruler's own notes settle the way the clips do: an empty id is
+    // nowhere to jump to, and a place outside the timeline's line - the
+    // same line every start is held to - is pulled back inside it.
+    timeline.markers.retain_mut(|marker| {
+        if marker.id.is_empty() {
+            return false;
+        }
+        marker.at = if marker.at.is_finite() {
+            marker.at.clamp(0.0, crate::model::ranges::MAX_TIME)
+        } else {
+            0.0
+        };
+        true
+    });
     let mut seen: HashSet<String> = HashSet::new();
     timeline
         .tracks

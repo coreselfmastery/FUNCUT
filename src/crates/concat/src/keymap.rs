@@ -193,6 +193,34 @@ pub const ACTIONS: &[Action] = &[
         id: "next-edit",
         defaults: &["down"],
     },
+    // The transport, on the keys every editor shuttles with: J/K/L runs
+    // the cut backwards, stops it and runs it forwards, a press each
+    // stepping the rate the cut plays at. The audit's keyboard sketch
+    // (Phase 6): the rows and the chords are the table's half; the
+    // transport itself is the window's.
+    Action {
+        id: "shuttle-reverse",
+        defaults: &["j"],
+    },
+    Action {
+        id: "shuttle-stop",
+        defaults: &["k"],
+    },
+    Action {
+        id: "shuttle-forward",
+        defaults: &["l"],
+    },
+    // The cut's own range, on the keys every editor marks it with: I and
+    // O set the in and out points at the playhead - the range the
+    // transport loops and the export takes.
+    Action {
+        id: "mark-in",
+        defaults: &["i"],
+    },
+    Action {
+        id: "mark-out",
+        defaults: &["o"],
+    },
 ];
 
 /// The action a row and a dispatch speak, by its id.
@@ -241,6 +269,11 @@ pub fn name(id: &str) -> String {
         "step-forward" => i18n::t("shortcuts.stepForward"),
         "prev-edit" => i18n::t("shortcuts.prevEdit"),
         "next-edit" => i18n::t("shortcuts.nextEdit"),
+        "shuttle-reverse" => i18n::t("shortcuts.shuttleReverse"),
+        "shuttle-stop" => i18n::t("shortcuts.shuttleStop"),
+        "shuttle-forward" => i18n::t("shortcuts.shuttleForward"),
+        "mark-in" => i18n::t("shortcuts.markIn"),
+        "mark-out" => i18n::t("shortcuts.markOut"),
         _ => String::new(),
     }
 }
@@ -645,6 +678,13 @@ mod tests {
         assert_eq!(resolve(&prefs, "ctrl+plus"), Some("zoom-in"));
         assert_eq!(resolve(&prefs, "ctrl+="), Some("zoom-in"));
         assert_eq!(resolve(&prefs, "ctrl+,"), Some("settings"));
+        // The transport's own keys: J/K/L shuttles, I and O mark the cut's
+        // in and out points.
+        assert_eq!(resolve(&prefs, "j"), Some("shuttle-reverse"));
+        assert_eq!(resolve(&prefs, "k"), Some("shuttle-stop"));
+        assert_eq!(resolve(&prefs, "l"), Some("shuttle-forward"));
+        assert_eq!(resolve(&prefs, "i"), Some("mark-in"));
+        assert_eq!(resolve(&prefs, "o"), Some("mark-out"));
         // Unmapped, so nothing takes it.
         assert_eq!(resolve(&prefs, "ctrl+h"), None);
         assert_eq!(resolve(&prefs, "shift+q"), None);

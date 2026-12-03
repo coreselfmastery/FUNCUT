@@ -11,7 +11,7 @@
 //!
 //! Serde names are camelCase: that is the document's spelling.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -2041,6 +2041,25 @@ pub struct Clip {
     /// On a detached audio clip: the video clip the sound came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detached_from: Option<String>,
+    /// The pair this clip travels with, as one of two clips sharing a minted
+    /// id: a video and the sound detached out of it, linked back together
+    /// so a drag moves both and a trim of one trims the pair - J/L-cut
+    /// vocabulary - until [`Command::UnlinkClips`] takes them apart. The
+    /// detach itself leaves them separate (#265); the link is the joining
+    /// the person cutting asks for afterwards (Phase 6; audit Deep Dive 4,
+    /// sketch 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// The selection group this clip belongs to: a number minted by
+    /// [`Command::GroupClips`] and shared by every clip that was selected
+    /// with it. A group moves as one - the window's selection grows to the
+    /// group before it drags - and keeps its shape
+    /// ([`Timeline::resolve_moves`]); the number is the group's only
+    /// identity, and a clip that is in no group has none. A clip joining
+    /// another group leaves this one whole (Phase 6; audit Deep Dive 4,
+    /// sketch 6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<u32>,
     /// The transition on the cut into this clip, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "wire::maybe")]
@@ -2210,6 +2229,8 @@ impl Clip {
             audio_stream: None,
             muted: None,
             detached_from: None,
+            link: None,
+            group: None,
             transition_in: None,
             enhanced: None,
             text: None,
@@ -2717,6 +2738,31 @@ impl Clip {
     }
 }
 
+/// A named place in the cut, for the person cutting it: a diamond on the
+/// ruler, a label beside it, and the time it sits at. Markers never touch a
+/// clip - they are notes on the cut, not edits of it - but they are the
+/// document's own notes: added, renamed and removed as edits, undone as
+/// edits, and saved with the timeline they mark.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Marker {
+    /// Minted by the editor ("mk1", ...); how every marker command names its
+    /// target.
+    pub id: String,
+    /// Where the diamond sits, in timeline seconds - a place a jump key or a
+    /// snap target can name.
+    pub at: f64,
+    /// The label beside the diamond. Empty is still a marker: the jump keys
+    /// work without words.
+    #[serde(default)]
+    pub name: String,
+    /// The diamond's colour, as a hex string a swatch can hand over. Empty
+    /// is the timeline's own default colour.
+    #[serde(default)]
+    pub colour: String,
+}
+
 /// One timeline: a name and its lanes and clips. Every operation takes the
 /// project and works on whichever timeline is active.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -2761,6 +2807,13 @@ pub struct Timeline {
     /// while on.
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub linkage: bool,
+    /// The cut's own marks: named places on the ruler for the person cutting
+    /// it, added and removed as edits (see [`Marker`]). Left out of the
+    /// document while empty, the way `linkage` is, so a timeline that never
+    /// had a marker reads and writes exactly as it did before them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "wire::list")]
+    pub markers: Vec<Marker>,
     /// Fields this build does not know, kept so they round-trip.
     #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
     pub extra: Map<String, Value>,
@@ -2776,6 +2829,7 @@ impl Default for Timeline {
             tracks: Vec::new(),
             clips: Vec::new(),
             linkage: true,
+            markers: Vec::new(),
             extra: Map::new(),
         }
     }
@@ -2857,6 +2911,43 @@ impl VideoSettings {
     /// The rate as a number, for anything that draws or counts frames.
     pub fn rate(self) -> f64 {
         self.rate_num as f64 / self.rate_den.max(1) as f64
+    }
+
+    /// How long one frame lasts, in seconds: the step a frame-keyed nudge
+    /// moves by - one whole frame at a time, counted at this rate, exact
+    /// where the frame arithmetic can be (Phase 6; audit Deep Dive 4,
+    /// sketches 2 and 8).
+    pub fn frame_step(self) -> f64 {
+        concat_core::time::FrameRate::checked(self.rate_num, self.rate_den)
+            .map_or(1.0 / self.rate(), |rate| rate.time_of_frame(1).as_f64())
+    }
+
+    /// `seconds` moved to the nearest whole-frame boundary at this rate:
+    /// where a frame-aligned cut sits. Exact through the frame arithmetic,
+    /// so a 29.97 timeline's grid lands on its own frames and not on the
+    /// float nearest to them; the rate's plain number stands in for a rate
+    /// whose terms the arithmetic refuses (Phase 6; audit Deep Dive 4,
+    /// sketch 8's `t.round_to_frame()`).
+    pub fn round_to_frame(self, seconds: f64) -> f64 {
+        if !seconds.is_finite() {
+            return 0.0;
+        }
+        let Some(rate) = concat_core::time::FrameRate::checked(self.rate_num, self.rate_den) else {
+            let fps = self.rate();
+            return (seconds * fps).round() / fps;
+        };
+        let Some(time) = concat_core::time::Rational::approximate(seconds) else {
+            return 0.0;
+        };
+        // The frame on screen at `seconds` and the one after it: whichever
+        // boundary is nearer. On a boundary, the one it is.
+        let below = rate.time_of_frame(rate.frame_at(time)).as_f64();
+        let above = rate.time_of_frame(rate.frame_at(time) + 1).as_f64();
+        if (above - seconds).abs() < (seconds - below).abs() {
+            above
+        } else {
+            below
+        }
     }
 
     /// This frame with every zero, negative or oversize field taken from
@@ -2996,6 +3087,7 @@ impl Project {
                     .collect(),
                 clips: Vec::new(),
                 linkage: true,
+                markers: Vec::new(),
                 extra: Map::new(),
             })],
             active_timeline_id: "TL1".to_owned(),
@@ -3162,5 +3254,104 @@ impl Timeline {
             .iter()
             .map(|clip| clip.start + clip.duration)
             .fold(0.0, f64::max)
+    }
+
+    /// Every marker's time, for the window's snap targets: one line beside
+    /// the clip edges and the playhead, so a dragged edge meets the marks
+    /// the way it meets the cut (audit Deep Dive 4, sketch 1).
+    pub fn marker_times(&self) -> Vec<f64> {
+        self.markers.iter().map(|marker| marker.at).collect()
+    }
+
+    /// How long one frame of this timeline lasts, in seconds - the step a
+    /// frame-keyed nudge moves by; see [`VideoSettings::frame_step`].
+    pub fn frame_step(&self) -> f64 {
+        self.video.frame_step()
+    }
+
+    /// `seconds` moved to the nearest whole-frame boundary of this
+    /// timeline's own rate - the grid a frame-snap preference pulls a
+    /// dropped clip onto and quantises a released trim to; see
+    /// [`VideoSettings::round_to_frame`].
+    pub fn round_to_frame(&self, seconds: f64) -> f64 {
+        self.video.round_to_frame(seconds)
+    }
+
+    /// The clips that travel with this one: the rest of its group, and the
+    /// other side of its A/V link - what a press on the clip selects with
+    /// it, so a group drags as a group and a linked pair moves as a pair
+    /// (Phase 6; audit Deep Dive 4, sketches 5-6). In timeline order,
+    /// without the clip itself; empty for a clip in no group and no pair.
+    pub fn companions(&self, clip_id: &str) -> Vec<String> {
+        let Some(clip) = self.clip(clip_id) else {
+            return Vec::new();
+        };
+        let group = clip.group;
+        let link = clip.link.as_deref();
+        self.clips
+            .iter()
+            .filter(|other| {
+                other.id != clip_id
+                    && (group.is_some_and(|group| other.group == Some(group))
+                        || link.is_some_and(|link| other.link.as_deref() == Some(link)))
+            })
+            .map(|other| other.id.clone())
+            .collect()
+    }
+
+    /// A selection grown to everything that travels with any of it: each
+    /// clip the selection names, or shares a group or a link with one it
+    /// names, in timeline order, each once. This is what pressing a clip
+    /// selects (Phase 6; audit Deep Dive 4, sketches 5-6) - a group moves
+    /// as one shape, and the linked sound goes with its picture.
+    pub fn expanded_selection(&self, selected: &[String]) -> Vec<String> {
+        let picked: HashSet<&str> = selected.iter().map(String::as_str).collect();
+        let groups: HashSet<u32> = self
+            .clips
+            .iter()
+            .filter(|clip| picked.contains(clip.id.as_str()))
+            .filter_map(|clip| clip.group)
+            .collect();
+        let links: HashSet<&str> = self
+            .clips
+            .iter()
+            .filter(|clip| picked.contains(clip.id.as_str()))
+            .filter_map(|clip| clip.link.as_deref())
+            .collect();
+        self.clips
+            .iter()
+            .filter(|clip| {
+                picked.contains(clip.id.as_str())
+                    || clip.group.is_some_and(|group| groups.contains(&group))
+                    || clip
+                        .link
+                        .as_deref()
+                        .is_some_and(|link| links.contains(link))
+            })
+            .map(|clip| clip.id.clone())
+            .collect()
+    }
+
+    /// The nearest marker strictly beyond `at` - forward or back - so a jump
+    /// key can step marker to marker the way the edit-point keys step cut to
+    /// cut. A marker sitting exactly at `at` is this one, not the next: the
+    /// jump from a marker lands on the next one. None when no marker lies
+    /// that way, which is how "no further that way" is told from "no
+    /// markers at all".
+    pub fn marker_after(&self, at: f64, forward: bool) -> Option<f64> {
+        self.markers
+            .iter()
+            .map(|marker| marker.at)
+            .filter(|&time| {
+                if forward {
+                    time > at + crate::placement::TOUCH
+                } else {
+                    time < at - crate::placement::TOUCH
+                }
+            })
+            .min_by(|a, b| {
+                let reach = |time: f64| (time - at).abs();
+                reach(*a).total_cmp(&reach(*b))
+            })
     }
 }

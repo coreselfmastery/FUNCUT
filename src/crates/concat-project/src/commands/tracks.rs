@@ -74,6 +74,30 @@ pub(super) fn apply(
             })
         }
 
+        Command::MoveTrack { track_id, index } => {
+            let timeline = project.active_mut();
+            // The stack is stored bottom first (AddTrack), so a lane
+            // pulled out of it and put back one slot higher moves up the
+            // stack - the order the lanes composite in.
+            let Some(from) = timeline
+                .tracks
+                .iter()
+                .position(|track| track.id == track_id)
+            else {
+                return Ok(Outcome::default());
+            };
+            let to = index.min(timeline.tracks.len() - 1);
+            if to == from {
+                return Ok(Outcome::default());
+            }
+            let track = timeline.tracks.remove(from);
+            timeline.tracks.insert(to, track);
+            Ok(Outcome {
+                created_id: None,
+                applied: true,
+            })
+        }
+
         _ => unreachable!("commands::apply routes only this module's commands here"),
     }
 }

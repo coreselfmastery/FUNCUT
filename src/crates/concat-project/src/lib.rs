@@ -32,7 +32,7 @@ pub mod srt;
 
 pub use commands::{
     Command, CommandError, NewMedia, Outcome, PlayheadSide, consolidation_clips,
-    delete_to_playhead, why_not_merge,
+    delete_to_playhead, roll_trim, slide_clip, slip_clip, trim_clips, why_not_merge,
 };
 pub use doc::{DOCUMENT_VERSION, DocumentSettings, document_version, from_document, to_document};
 pub use editor::{Editor, RetiredFields};
@@ -3170,6 +3170,965 @@ mod tests {
             .expect("renames");
         editor.apply(Command::AddTimeline).expect("adds");
         assert_eq!(editor.project().timelines[2].name, "Timeline 2");
+    }
+
+    // ── markers: Phase 6's notes on the cut (audit Deep Dive 4, sketch 1) ──
+
+    #[test]
+    fn markers_are_added_jumped_to_renamed_and_removed_as_edits() {
+        let (mut editor, _, _) = fixture();
+        let first = editor
+            .apply(Command::AddMarker {
+                at: 5.0,
+                name: "first".to_owned(),
+                colour: None,
+            })
+            .expect("adds")
+            .created_id
+            .expect("an id, for the label edit");
+        let second = editor
+            .apply(Command::AddMarker {
+                at: 12.5,
+                name: String::new(),
+                colour: Some("#ff0000".to_owned()),
+            })
+            .expect("adds")
+            .created_id
+            .expect("an id");
+        let timeline = editor.project().active();
+        assert_eq!(timeline.marker_times(), vec![5.0, 12.5]);
+        assert_eq!(timeline.markers[0].name, "first");
+        assert_eq!(
+            timeline.markers[1].name, "",
+            "a marker without words is still a marker"
+        );
+        assert_eq!(timeline.markers[1].colour, "#ff0000");
+        // The jump keys: the nearest marker strictly beyond, either way;
+        // the one the playhead sits on is where it is, not where it goes.
+        assert_eq!(timeline.marker_after(0.0, true), Some(5.0));
+        assert_eq!(timeline.marker_after(5.0, true), Some(12.5));
+        assert_eq!(timeline.marker_after(6.0, false), Some(5.0));
+        assert_eq!(timeline.marker_after(5.0, false), None);
+        assert_eq!(timeline.marker_after(20.0, true), None);
+        drop(timeline);
+
+        editor
+            .apply(Command::RenameMarker {
+                marker_id: first.clone(),
+                name: "  first cut  ".to_owned(),
+            })
+            .expect("renames");
+        assert_eq!(editor.project().active().markers[0].name, "first cut");
+        // A marker that never was is a no-op, not a step.
+        assert!(
+            !editor
+                .apply(Command::RemoveMarker {
+                    marker_id: "mk99".to_owned(),
+                })
+                .expect("tolerated")
+                .applied
+        );
+        assert!(
+            !editor
+                .apply(Command::RenameMarker {
+                    marker_id: "mk99".to_owned(),
+                    name: "no".to_owned(),
+                })
+                .expect("tolerated")
+                .applied
+        );
+        editor
+            .apply(Command::RemoveMarker {
+                marker_id: second.clone(),
+            })
+            .expect("removes");
+        assert_eq!(editor.project().active().marker_times(), vec![5.0]);
+        // Every one of those was an edit: four steps stand, and walking
+        // them back walks the markers back with them.
+        assert!(editor.undo(), "the removal");
+        assert_eq!(editor.project().active().marker_times(), vec![5.0, 12.5]);
+        assert!(editor.undo(), "the rename");
+        assert_eq!(editor.project().active().markers[0].name, "first");
+        assert!(editor.undo(), "the second marker");
+        assert!(editor.undo(), "the first marker");
+        assert!(editor.project().active().markers.is_empty());
+    }
+
+    #[test]
+    fn markers_travel_with_the_document_and_settle_into_the_line() {
+        let (mut editor, _, _) = fixture();
+        let bare = editor.to_document(&settings()).expect("serialises");
+        assert!(
+            bare["timelines"][0].get("markers").is_none(),
+            "a timeline that never had a marker writes no markers block"
+        );
+        editor
+            .apply(Command::AddMarker {
+                at: 4.0,
+                name: "cut".to_owned(),
+                colour: None,
+            })
+            .expect("adds");
+        let mut document = editor.to_document(&settings()).expect("serialises");
+        let restored = Editor::from_document(&document).expect("loads");
+        assert_eq!(
+            restored.project().active().markers,
+            editor.project().active().markers
+        );
+        // A hand-edited place outside the line settles back inside it, the
+        // way a clip's start does - and a marker without an id is nowhere.
+        document["timelines"][0]["markers"][0]["at"] = serde_json::json!(-5.0);
+        let restored = Editor::from_document(&document).expect("loads");
+        assert_eq!(restored.project().active().markers[0].at, 0.0);
+    }
+
+    // ── the frame grid: Phase 6 (audit Deep Dive 4, sketch 8) ──
+
+    #[test]
+    fn a_time_rounds_to_the_nearest_whole_frame() {
+        use crate::model::VideoSettings;
+        let thirty = VideoSettings {
+            rate_num: 30,
+            rate_den: 1,
+            ..VideoSettings::default()
+        };
+        assert_eq!(thirty.round_to_frame(0.0), 0.0);
+        assert_eq!(thirty.round_to_frame(1.0), 1.0);
+        // 0.016 s is 0.48 of a frame: nearer the start; 0.017 s is 0.51:
+        // nearer the first boundary.
+        assert_eq!(thirty.round_to_frame(0.016), 0.0);
+        assert_eq!(thirty.round_to_frame(0.017), 1.0 / 30.0);
+        assert_eq!(thirty.round_to_frame(9.999), 10.0);
+        assert_eq!(thirty.frame_step(), 1.0 / 30.0);
+        // Drop-frame arithmetic stays exact at NTSC's 30000/1001: a second
+        // is 29.97 frames, so the nearest grid to 1.0 s is frame 30's own
+        // 1.001 s, not whatever 1.0 * 29.97 lands on.
+        let ntsc = VideoSettings {
+            rate_num: 30_000,
+            rate_den: 1001,
+            ..VideoSettings::default()
+        };
+        assert_eq!(ntsc.round_to_frame(1.0), 30.0 * 1001.0 / 30_000.0);
+        assert_eq!(ntsc.round_to_frame(0.5), 15.0 * 1001.0 / 30_000.0);
+        assert_eq!(ntsc.frame_step(), 1001.0 / 30_000.0);
+        // A timeline forwards to its own rate.
+        let (editor, _, _) = fixture();
+        assert_eq!(editor.project().active().round_to_frame(9.999), 10.0);
+        assert_eq!(editor.project().active().frame_step(), 1.0 / 30.0);
+    }
+
+    #[test]
+    fn a_frame_snapped_drop_lands_on_the_grid_when_the_grid_is_free() {
+        let (mut editor, media_id, _first) = fixture();
+        let video = editor.project().active().tracks[0].id.clone();
+        let sound_lane = editor.project().active().tracks[1].id.clone();
+        let later = lane(&mut editor, &media_id, &video, &[20.0]);
+        let timeline = editor.project().active().clone();
+        // 10.05 lands on 10.0 with the grid on, and stays where it was
+        // dropped with it off.
+        let landed = timeline.nearest_free_start_frame(&video, 10.05, 5.0, &[], true);
+        assert_eq!(landed, 10.0, "the grid slot is free");
+        let raw = timeline.nearest_free_start_frame(&video, 10.05, 5.0, &[], false);
+        assert_eq!(raw, 10.05, "the place it was dropped");
+        // A clip holds [4.0, 9.31) on the sound lane: the grid slot under a
+        // drop at 4.02 is 4.0333, which it also holds, so the drop goes to
+        // the gap behind the clip - and stays off the grid, because 9.3,
+        // the grid nearest to 9.31, would cover the clip it just moved
+        // aside for.
+        let held = lane(&mut editor, &media_id, &sound_lane, &[4.0]);
+        editor
+            .project_mut()
+            .active_mut()
+            .clip_mut(&held[0])
+            .expect("there")
+            .duration = 5.31;
+        let timeline = editor.project().active().clone();
+        let landed = timeline.nearest_free_start_frame(&sound_lane, 4.02, 5.0, &[], true);
+        assert!((landed - 9.31).abs() < 1e-9, "{landed}");
+        let raw = timeline.nearest_free_start_frame(&sound_lane, 4.02, 5.0, &[], false);
+        assert_eq!(raw, 9.31, "grid off: the same gap, unsnapped");
+        drop(later);
+    }
+
+    // ── the A/V link: a video and its detached sound, one cut in two places
+    // (Phase 6; audit Deep Dive 4, sketch 5) ──
+
+    #[test]
+    fn a_linked_pair_trims_as_one_until_it_is_unlinked() {
+        let (mut editor, _media_id, video_id) = fixture();
+        let sound_id = editor
+            .apply(Command::DetachAudio {
+                clip_id: video_id.clone(),
+            })
+            .expect("detaches")
+            .created_id
+            .expect("the sound's id");
+        // The detach is a clean separation (#265): the link is the joining
+        // the person cutting asks for afterwards, not a side effect.
+        let timeline = editor.project().active();
+        assert!(
+            timeline.clip(&sound_id).expect("there").link.is_none(),
+            "the detach links nothing"
+        );
+        drop(timeline);
+        // Fewer than two clips is not a pair.
+        assert!(
+            !editor
+                .apply(Command::LinkClips {
+                    clip_ids: vec![video_id.clone()],
+                })
+                .expect("tolerated")
+                .applied
+        );
+        let link = editor
+            .apply(Command::LinkClips {
+                clip_ids: vec![video_id.clone(), sound_id.clone()],
+            })
+            .expect("links")
+            .created_id
+            .expect("the link's id");
+        let timeline = editor.project().active();
+        assert_eq!(
+            timeline.clip(&video_id).expect("there").link.as_deref(),
+            Some(link.as_str())
+        );
+        assert_eq!(
+            timeline.clip(&sound_id).expect("there").link.as_deref(),
+            Some(link.as_str())
+        );
+        drop(timeline);
+        // A trim of one side reaches the pair, by the same edge and the
+        // same amount on each side's own lane - and it is one edit: one
+        // undo step puts both back.
+        editor
+            .apply(trim(&video_id, TrimEdge::End, -3.0, false))
+            .expect("trims");
+        let timeline = editor.project().active();
+        assert_eq!(
+            timeline.clip(&video_id).expect("there").duration,
+            7.0,
+            "the video"
+        );
+        assert_eq!(
+            timeline.clip(&sound_id).expect("there").duration,
+            7.0,
+            "and its linked sound"
+        );
+        drop(timeline);
+        editor.undo();
+        let timeline = editor.project().active();
+        assert_eq!(
+            timeline.clip(&sound_id).expect("there").duration,
+            10.0,
+            "one step, both back"
+        );
+        drop(timeline);
+        // Unlinked, the same trim touches only the one - and the sound,
+        // left as a pair of one, is no longer linked at all.
+        editor
+            .apply(Command::UnlinkClips {
+                clip_ids: vec![video_id.clone()],
+            })
+            .expect("unlinks");
+        let timeline = editor.project().active();
+        assert!(timeline.clip(&video_id).expect("there").link.is_none());
+        assert!(
+            timeline.clip(&sound_id).expect("there").link.is_none(),
+            "a link left holding one clip is no link"
+        );
+        drop(timeline);
+        editor
+            .apply(trim(&video_id, TrimEdge::End, -3.0, false))
+            .expect("trims");
+        let timeline = editor.project().active();
+        assert_eq!(timeline.clip(&video_id).expect("there").duration, 7.0);
+        assert_eq!(
+            timeline.clip(&sound_id).expect("there").duration,
+            10.0,
+            "on its own now"
+        );
+    }
+
+    #[test]
+    fn relinking_takes_the_clip_from_its_old_pair_and_the_link_is_saved() {
+        let (mut editor, media_id, a) = fixture();
+        let tracks = editor.project().active().tracks.clone();
+        let b = lane(&mut editor, &media_id, &tracks[1].id, &[0.0])[0].clone();
+        let c = lane(&mut editor, &media_id, &tracks[2].id, &[0.0])[0].clone();
+        editor
+            .apply(Command::LinkClips {
+                clip_ids: vec![a.clone(), b.clone()],
+            })
+            .expect("links");
+        editor
+            .apply(Command::LinkClips {
+                clip_ids: vec![a.clone(), c.clone()],
+            })
+            .expect("links again");
+        let timeline = editor.project().active();
+        assert_eq!(
+            timeline.clip(&b).expect("there").link,
+            None,
+            "the old pair, left below two, is no pair"
+        );
+        let link = timeline
+            .clip(&a)
+            .expect("there")
+            .link
+            .clone()
+            .expect("linked");
+        assert_eq!(
+            timeline.clip(&c).expect("there").link.as_deref(),
+            Some(link.as_str())
+        );
+        drop(timeline);
+        // A head trim reaches the pair: same edge, same delta, the source
+        // it consumes with it.
+        editor
+            .apply(trim(&a, TrimEdge::Start, 2.0, false))
+            .expect("trims");
+        let timeline = editor.project().active();
+        for id in [&a, &c] {
+            let clip = timeline.clip(id).expect("there");
+            assert_eq!(
+                (clip.start, clip.duration, clip.source_start),
+                (2.0, 8.0, 2.0),
+                "{}",
+                id
+            );
+        }
+        drop(timeline);
+        // The link travels with the document, and nothing writes it where
+        // there is none.
+        let document = editor.to_document(&settings()).expect("serialises");
+        let restored = Editor::from_document(&document).expect("loads");
+        assert_eq!(
+            restored.project().active().clips,
+            editor.project().active().clips
+        );
+        assert!(
+            document["timelines"][0]["clips"][1].get("link").is_none(),
+            "the unlinked clip writes no link"
+        );
+    }
+
+    // ── groups: a selection that moves as one shape (Phase 6; audit Deep
+    // Dive 4, sketch 6) ──
+
+    #[test]
+    fn a_group_is_selected_together_and_moves_as_one_shape() {
+        let (mut editor, media_id, first) = fixture();
+        let tracks = editor.project().active().tracks.clone();
+        let a = lane(&mut editor, &media_id, &tracks[1].id, &[0.0])[0].clone();
+        let b = lane(&mut editor, &media_id, &tracks[2].id, &[5.0])[0].clone();
+        // Fewer than two clips that exist is no group.
+        assert!(
+            !editor
+                .apply(Command::GroupClips {
+                    clip_ids: vec![a.clone()],
+                })
+                .expect("tolerated")
+                .applied
+        );
+        editor
+            .apply(Command::GroupClips {
+                clip_ids: vec![a.clone(), b.clone()],
+            })
+            .expect("groups");
+        let timeline = editor.project().active();
+        let group = timeline.clip(&a).expect("there").group.expect("grouped");
+        assert_eq!(timeline.clip(&b).expect("there").group, Some(group));
+        // Pressing one of them selects the group, and nothing else: the
+        // clip below is no member of it.
+        assert_eq!(timeline.companions(&a), vec![b.clone()]);
+        assert_eq!(timeline.companions(&first), Vec::<String>::new());
+        assert_eq!(
+            timeline.expanded_selection(&[a.clone()]),
+            vec![a.clone(), b.clone()],
+            "in timeline order, each once"
+        );
+        drop(timeline);
+        // A wall on `b`'s lane, then the group dragged onto it: the pair
+        // lands together, keeping its five seconds of shape, rather than
+        // one clip moving and the other staying behind.
+        let wall = lane(&mut editor, &media_id, &tracks[2].id, &[20.0])[0].clone();
+        editor
+            .apply(Command::MoveClips {
+                moves: vec![
+                    ClipMove {
+                        clip_id: a.clone(),
+                        start: 20.0,
+                        track_id: tracks[1].id.clone(),
+                    },
+                    ClipMove {
+                        clip_id: b.clone(),
+                        start: 25.0,
+                        track_id: tracks[2].id.clone(),
+                    },
+                ],
+            })
+            .expect("moves");
+        assert_eq!((start_of(&editor, &a), start_of(&editor, &b)), (25.0, 30.0));
+        assert_eq!(
+            start_of(&editor, &wall),
+            20.0,
+            "the group went past the wall whole, not over it"
+        );
+    }
+
+    #[test]
+    fn ungrouping_takes_the_group_apart_and_the_group_is_saved() {
+        let (mut editor, media_id, first) = fixture();
+        let tracks = editor.project().active().tracks.clone();
+        let a = lane(&mut editor, &media_id, &tracks[1].id, &[0.0])[0].clone();
+        let b = lane(&mut editor, &media_id, &tracks[2].id, &[0.0])[0].clone();
+        editor
+            .apply(Command::GroupClips {
+                clip_ids: vec![a.clone(), b.clone()],
+            })
+            .expect("groups");
+        let timeline = editor.project().active();
+        assert_eq!(timeline.clip(&a).expect("there").group, Some(1));
+        assert_eq!(timeline.clip(&b).expect("there").group, Some(1));
+        // A group is saved with the document, and nothing writes one where
+        // there is none.
+        let document = editor.to_document(&settings()).expect("serialises");
+        let restored = Editor::from_document(&document).expect("loads");
+        assert_eq!(
+            restored.project().active().clips,
+            editor.project().active().clips
+        );
+        assert!(
+            document["timelines"][0]["clips"][0].get("group").is_none(),
+            "the clip that never joined one writes no group"
+        );
+        drop(timeline);
+        // The next group mints past the one the document brought back, and
+        // a member leaving one takes it below two.
+        editor
+            .apply(Command::GroupClips {
+                clip_ids: vec![first.clone(), a.clone()],
+            })
+            .expect("groups again");
+        let timeline = editor.project().active();
+        assert_eq!(
+            timeline.clip(&a).expect("there").group,
+            Some(2),
+            "the next number, past the document's own"
+        );
+        assert_eq!(
+            timeline.clip(&b).expect("there").group,
+            None,
+            "the old group, left below two, is no group"
+        );
+        // Ungrouping takes the rest apart too, as one undoable edit.
+        drop(timeline);
+        editor
+            .apply(Command::UngroupClips {
+                clip_ids: vec![first.clone()],
+            })
+            .expect("ungroups");
+        let timeline = editor.project().active();
+        assert!(timeline.clip(&first).expect("there").group.is_none());
+        assert!(
+            timeline.clip(&a).expect("there").group.is_none(),
+            "a group left holding one clip is no group"
+        );
+    }
+
+    // ── multi-selection trim (audit Deep Dive 4, Bug 11 / A4-11) ──
+
+    #[test]
+    fn a_multi_selection_trims_together_as_one_undo_step() {
+        let (mut editor, media_id, first) = fixture();
+        let tracks = editor.project().active().tracks.clone();
+        let others = lane(&mut editor, &media_id, &tracks[1].id, &[0.0, 10.0]);
+        let ids = vec![first.clone(), others[0].clone(), others[1].clone()];
+        let command =
+            crate::trim_clips(editor.project().active(), &ids, TrimEdge::End, -2.0, false)
+                .expect("a trim");
+        assert!(
+            matches!(&command, Command::Batch { commands } if commands.len() == 3),
+            "one trim per clip, one edit for the selection"
+        );
+        editor.apply(command).expect("trims");
+        for id in &ids {
+            assert_eq!(
+                editor.project().active().clip(id).expect("there").duration,
+                8.0,
+                "every selected edge, the same delta"
+            );
+        }
+        // One step: undo puts the whole selection back at once.
+        assert!(editor.undo());
+        for id in &ids {
+            assert_eq!(
+                editor.project().active().clip(id).expect("there").duration,
+                10.0
+            );
+        }
+        // A selection naming both sides of a link is one cut in two places:
+        // trimmed once, through the link.
+        let sound = editor
+            .apply(Command::DetachAudio {
+                clip_id: first.clone(),
+            })
+            .expect("detaches")
+            .created_id
+            .expect("the sound");
+        editor
+            .apply(Command::LinkClips {
+                clip_ids: vec![first.clone(), sound.clone()],
+            })
+            .expect("links");
+        let command = crate::trim_clips(
+            editor.project().active(),
+            &[first.clone(), sound.clone()],
+            TrimEdge::End,
+            -1.0,
+            false,
+        )
+        .expect("a trim");
+        assert!(
+            matches!(&command, Command::TrimClip { clip_id, .. } if clip_id == &first),
+            "the pair's second member is dropped, not trimmed twice"
+        );
+        editor.apply(command).expect("trims");
+        assert_eq!(
+            editor
+                .project()
+                .active()
+                .clip(&first)
+                .expect("there")
+                .duration,
+            9.0
+        );
+        assert_eq!(
+            editor
+                .project()
+                .active()
+                .clip(&sound)
+                .expect("there")
+                .duration,
+            9.0
+        );
+        // A clip that is not there is nothing to trim: no command at all,
+        // rather than an undo step that did nothing.
+        assert!(
+            crate::trim_clips(
+                editor.project().active(),
+                &["c99".to_owned()],
+                TrimEdge::End,
+                -1.0,
+                false
+            )
+            .is_none()
+        );
+    }
+
+    // ── roll / slip / slide (audit Deep Dive 4, sketch 4 / Phase 6) ──
+
+    /// Two touching clips on the first lane: the fixture's own [0, 10)
+    /// and a new [10, 20).
+    fn touching_lane(editor: &mut Editor, media_id: &str, first: &str) -> (String, String) {
+        let video = editor.project().active().tracks[0].id.clone();
+        let right = lane(editor, media_id, &video, &[10.0]).remove(0);
+        (first.to_owned(), right)
+    }
+
+    #[test]
+    fn a_roll_moves_one_cut_and_neither_clip_lets_go_of_it() {
+        let (mut editor, media_id, first) = fixture();
+        let (left, right) = touching_lane(&mut editor, &media_id, &first);
+        // The cut at ten rolls right by two: the left grows by what the
+        // right gives, and nothing else on the lane moves.
+        let command =
+            crate::roll_trim(editor.project().active(), &left, TrimEdge::End, 2.0).expect("a roll");
+        assert!(
+            matches!(&command, Command::Batch { commands } if commands.len() == 2),
+            "one trim per side of the cut, one edit for the roll"
+        );
+        editor.apply(command).expect("rolls");
+        let timeline = editor.project().active();
+        let (rolled_left, rolled_right) = (
+            timeline.clip(&left).expect("there"),
+            timeline.clip(&right).expect("there"),
+        );
+        assert_eq!(
+            (rolled_left.start, rolled_left.duration),
+            (0.0, 12.0),
+            "the left grows"
+        );
+        assert_eq!(
+            (rolled_right.start, rolled_right.duration),
+            (12.0, 8.0),
+            "the right gives what the left took"
+        );
+        assert_eq!(
+            timeline.duration(),
+            20.0,
+            "a roll changes no lane length, so nothing ripples"
+        );
+        // One step: undo puts the cut back where it was.
+        assert!(editor.undo());
+        let timeline = editor.project().active();
+        let (back_left, back_right) = (
+            timeline.clip(&left).expect("there"),
+            timeline.clip(&right).expect("there"),
+        );
+        assert_eq!((back_left.start, back_left.duration), (0.0, 10.0));
+        assert_eq!((back_right.start, back_right.duration), (10.0, 10.0));
+        // The other edge of the same cut: the grabbed head of the right
+        // clip rolls the same cut the grabbed tail of the left does.
+        editor
+            .apply(
+                crate::roll_trim(editor.project().active(), &right, TrimEdge::Start, 1.0)
+                    .expect("a roll"),
+            )
+            .expect("rolls");
+        let timeline = editor.project().active();
+        assert_eq!(timeline.clip(&left).expect("there").duration, 11.0);
+        assert_eq!(timeline.clip(&right).expect("there").start, 11.0);
+    }
+
+    #[test]
+    fn a_roll_stops_where_either_side_of_the_cut_runs_out() {
+        let (mut editor, media_id, first) = fixture();
+        let (left, right) = touching_lane(&mut editor, &media_id, &first);
+        // Far left: the right clip's source begins at zero, so the cut
+        // cannot move left at all - the head trim's own floor.
+        assert!(
+            crate::roll_trim(editor.project().active(), &left, TrimEdge::End, -1.0).is_none(),
+            "the cut will not move left past the right clip's first frame"
+        );
+        // Far right: the right clip gives only down to its minimum, and
+        // the pair stays touching - the left takes what is left.
+        editor
+            .apply(
+                crate::roll_trim(editor.project().active(), &left, TrimEdge::End, 100.0)
+                    .expect("a roll"),
+            )
+            .expect("rolls");
+        let timeline = editor.project().active();
+        let (far_left, far_right) = (
+            timeline.clip(&left).expect("there"),
+            timeline.clip(&right).expect("there"),
+        );
+        let least = 1.0 / 60.0;
+        assert!(
+            (far_right.duration - least).abs() < 1e-9,
+            "the cut stops where the right clip's minimum is"
+        );
+        assert!((far_right.start - (20.0 - least)).abs() < 1e-9);
+        assert!(
+            (far_left.duration - (20.0 - least)).abs() < 1e-9,
+            "the left grows by exactly what the right gave"
+        );
+        // A right clip with source behind it rolls left - a split's tail
+        // has five seconds of source before it - and stops where the
+        // LEFT clip's own minimum is.
+        let (mut editor, _, head) = fixture();
+        let tail = editor
+            .apply(Command::SplitClips {
+                clip_ids: vec![head.clone()],
+                time: 5.0,
+            })
+            .expect("splits")
+            .created_id
+            .expect("the tail");
+        editor
+            .apply(
+                crate::roll_trim(editor.project().active(), &head, TrimEdge::End, -100.0)
+                    .expect("a roll"),
+            )
+            .expect("rolls");
+        let timeline = editor.project().active();
+        let (rolled_head, rolled_tail) = (
+            timeline.clip(&head).expect("there"),
+            timeline.clip(&tail).expect("there"),
+        );
+        let least = 1.0 / 60.0;
+        assert!(
+            (rolled_head.duration - least).abs() < 1e-9,
+            "the left of the cut stops at its own minimum"
+        );
+        assert!(
+            (rolled_tail.start - least).abs() < 1e-9,
+            "the cut moved and the pair stayed touching"
+        );
+    }
+
+    #[test]
+    fn a_roll_reaches_the_linked_pair_and_needs_a_cut_to_roll() {
+        let (mut editor, media_id, first) = fixture();
+        let (left, _right) = touching_lane(&mut editor, &media_id, &first);
+        let sound = editor
+            .apply(Command::DetachAudio {
+                clip_id: left.clone(),
+            })
+            .expect("detaches")
+            .created_id
+            .expect("the sound");
+        editor
+            .apply(Command::LinkClips {
+                clip_ids: vec![left.clone(), sound.clone()],
+            })
+            .expect("links");
+        // The roll of the picture's cut rolls the sound's pair with it,
+        // the way a trim of one side of a pair reaches the other.
+        editor
+            .apply(
+                crate::roll_trim(editor.project().active(), &left, TrimEdge::End, 2.0)
+                    .expect("a roll"),
+            )
+            .expect("rolls");
+        assert_eq!(
+            editor
+                .project()
+                .active()
+                .clip(&sound)
+                .expect("there")
+                .duration,
+            12.0,
+            "the link carries the roll to the pair"
+        );
+        // An edge with no clip touching it is no cut, and there is
+        // nothing to roll: nothing touches the first clip's head.
+        assert!(
+            crate::roll_trim(editor.project().active(), &left, TrimEdge::Start, 1.0).is_none(),
+            "nothing touches the first clip's head"
+        );
+        let tracks = editor.project().active().tracks.clone();
+        let alone = lane(&mut editor, &media_id, &tracks[1].id, &[30.0]);
+        assert!(
+            crate::roll_trim(editor.project().active(), &alone[0], TrimEdge::End, 1.0).is_none(),
+            "a gap is not a cut"
+        );
+    }
+
+    #[test]
+    fn a_slip_moves_the_window_not_the_clip() {
+        let (mut editor, _, _) = fixture();
+        // A clip five seconds long, with twenty seconds behind it to
+        // slip into, on a lane of its own.
+        let long = editor
+            .apply(media("/long.mp4", 25.0, true))
+            .expect("adds")
+            .created_id
+            .expect("id");
+        let clip = editor
+            .apply(Command::AddClip {
+                media_id: long,
+                track_id: editor.project().active().tracks[1].id.clone(),
+                start: 0.0,
+                ripple: false,
+            })
+            .expect("adds")
+            .created_id
+            .expect("id");
+        editor
+            .apply(Command::TrimClip {
+                clip_id: clip.clone(),
+                edge: TrimEdge::End,
+                delta: -20.0,
+                ripple: false,
+            })
+            .expect("trims");
+        // Slip forward: the clip shows five other seconds of the same
+        // file, from the same place on the timeline.
+        editor
+            .apply(crate::slip_clip(editor.project().active(), &clip, 4.0).expect("a slip"))
+            .expect("slips");
+        let slipped = editor.project().active().clip(&clip).expect("there");
+        assert_eq!(
+            (slipped.start, slipped.duration),
+            (0.0, 5.0),
+            "the clip stays"
+        );
+        assert_eq!(slipped.source_start, 4.0, "only the window moves");
+        // The clip's own rate carries the drag: a slow clip slips deeper
+        // into its source for the same timeline drag.
+        editor
+            .apply(Command::SetClipSpeed {
+                clip_id: clip.clone(),
+                speed: 2.0,
+                ripple: false,
+            })
+            .expect("slows");
+        editor
+            .apply(crate::slip_clip(editor.project().active(), &clip, 1.0).expect("a slip"))
+            .expect("slips");
+        let slow = editor.project().active().clip(&clip).expect("there");
+        assert_eq!(
+            (slow.start, slow.duration),
+            (0.0, 2.5),
+            "the slow clip stays put too"
+        );
+        assert_eq!(
+            slow.source_start, 6.0,
+            "a timeline drag of one moved the window two source seconds"
+        );
+        // A slip past the file's end stops where the file does.
+        editor
+            .apply(crate::slip_clip(editor.project().active(), &clip, 100.0).expect("a slip"))
+            .expect("slips");
+        assert_eq!(
+            editor
+                .project()
+                .active()
+                .clip(&clip)
+                .expect("there")
+                .source_start,
+            20.0,
+            "the last frame on the timeline is the last frame in the file"
+        );
+    }
+
+    #[test]
+    fn a_slide_moves_the_clip_within_its_gap_and_no_further() {
+        let (mut editor, media_id, _first) = fixture();
+        let video = editor.project().active().tracks[0].id.clone();
+        // [0, 10), [15, 25), [30, 40): the middle clip's gap is 10..30.
+        let rest = lane(&mut editor, &media_id, &video, &[15.0, 30.0]);
+        // A slide of four lands at 19, still inside the gap, and the cuts
+        // at 10 and 30 stay where they were.
+        editor
+            .apply(crate::slide_clip(editor.project().active(), &rest[0], 4.0).expect("a slide"))
+            .expect("slides");
+        assert_eq!(start_of(&editor, &rest[0]), 19.0);
+        assert_eq!(start_of(&editor, &rest[1]), 30.0, "the cut after holds");
+        // A slide past either neighbour clamps to the gap's edge rather
+        // than landing on the clip beside it: the clip after starts at
+        // 30, and the clip is ten long.
+        editor
+            .apply(crate::slide_clip(editor.project().active(), &rest[0], 100.0).expect("a slide"))
+            .expect("slides");
+        assert_eq!(
+            start_of(&editor, &rest[0]),
+            20.0,
+            "the clip after holds the slide at the gap"
+        );
+        // Undo is one step per slide, and the lane's shape survives.
+        assert!(editor.undo());
+        assert_eq!(start_of(&editor, &rest[0]), 19.0);
+        // The clip before holds a slide the other way: the slide stops
+        // at its end, not at zero.
+        editor
+            .apply(crate::slide_clip(editor.project().active(), &rest[1], -100.0).expect("a slide"))
+            .expect("slides");
+        assert_eq!(
+            start_of(&editor, &rest[1]),
+            29.0,
+            "held by the clip before it"
+        );
+    }
+
+    // ── lane reorder (audit Deep Dive 4, sketch 7 / Phase 6) ──
+
+    #[test]
+    fn a_lane_moves_in_the_stack_and_its_clips_come_with_it() {
+        let (mut editor, media_id, first) = fixture();
+        let tracks: Vec<String> = editor
+            .project()
+            .active()
+            .tracks
+            .iter()
+            .map(|track| track.id.clone())
+            .collect();
+        let above = lane(&mut editor, &media_id, &tracks[1], &[0.0]);
+        // The bottom lane moves to the top of the stack: index 3 of the
+        // four lanes, counted with it already out of its old slot.
+        editor
+            .apply(Command::MoveTrack {
+                track_id: tracks[0].clone(),
+                index: 3,
+            })
+            .expect("moves");
+        let order: Vec<&str> = editor
+            .project()
+            .active()
+            .tracks
+            .iter()
+            .map(|track| track.id.as_str())
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                tracks[1].as_str(),
+                tracks[2].as_str(),
+                tracks[3].as_str(),
+                tracks[0].as_str()
+            ],
+            "the bottom lane sits on top"
+        );
+        // The clips keep their lanes: they moved with them, and nothing
+        // else about the clips changed.
+        let timeline = editor.project().active();
+        assert_eq!(timeline.clip(&first).expect("there").track_id, tracks[0]);
+        assert_eq!(timeline.clip(&above[0]).expect("there").track_id, tracks[1]);
+        // One undo step puts the stack back where it was.
+        assert!(editor.undo());
+        let order: Vec<&str> = editor
+            .project()
+            .active()
+            .tracks
+            .iter()
+            .map(|track| track.id.as_str())
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                tracks[0].as_str(),
+                tracks[1].as_str(),
+                tracks[2].as_str(),
+                tracks[3].as_str()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_lane_move_clamps_and_an_unknown_lane_moves_nothing() {
+        let (mut editor, _, _) = fixture();
+        let tracks: Vec<String> = editor
+            .project()
+            .active()
+            .tracks
+            .iter()
+            .map(|track| track.id.clone())
+            .collect();
+        // Moving a lane to where it already sits changed nothing: no
+        // undo step for it.
+        let moved = editor
+            .apply(Command::MoveTrack {
+                track_id: tracks[0].clone(),
+                index: 0,
+            })
+            .expect("moves");
+        assert!(!moved.applied, "moving to where it already sits is no move");
+        // An index past the top lands the lane on the top, not off it.
+        editor
+            .apply(Command::MoveTrack {
+                track_id: tracks[0].clone(),
+                index: 99,
+            })
+            .expect("moves");
+        assert_eq!(
+            editor.project().active().tracks.last().expect("there").id,
+            tracks[0]
+        );
+        // A lane that is not there is a tolerated no-op, not an error.
+        let moved = editor
+            .apply(Command::MoveTrack {
+                track_id: "t99".to_owned(),
+                index: 0,
+            })
+            .expect("moves");
+        assert!(!moved.applied);
+        assert_eq!(
+            editor.project().active().tracks[0].id,
+            tracks[1],
+            "nothing moved"
+        );
     }
 
     #[test]
@@ -6880,6 +7839,43 @@ mod tests {
             "both back at once"
         );
         assert!(close(span(&editor, &above[0]), (2.0, 10.0, 0.0)));
+    }
+
+    /// A linked A/V pair is one cut in two places: the trim of the first
+    /// reaches the second through the link, and a selection naming both is
+    /// not trimmed twice.
+    #[test]
+    fn a_delete_across_a_linked_pair_trims_the_pair_once() {
+        let (mut editor, _media_id, video_id) = fixture();
+        let sound_id = editor
+            .apply(Command::DetachAudio {
+                clip_id: video_id.clone(),
+            })
+            .expect("detaches")
+            .created_id
+            .expect("the sound");
+        editor
+            .apply(Command::LinkClips {
+                clip_ids: vec![video_id.clone(), sound_id.clone()],
+            })
+            .expect("links");
+        let command = cut(
+            &editor,
+            &[video_id.clone(), sound_id.clone()],
+            4.0,
+            PlayheadSide::Left,
+            false,
+        );
+        assert!(
+            matches!(&command, Command::TrimClip { clip_id, .. } if clip_id == &video_id),
+            "one trim, reaching through the link"
+        );
+        editor.apply(command).expect("cuts");
+        assert!(close(span(&editor, &video_id), (4.0, 6.0, 4.0)));
+        assert!(
+            close(span(&editor, &sound_id), (4.0, 6.0, 4.0)),
+            "the pair, trimmed once"
+        );
     }
 
     /// A playhead outside the clip, or on its very edge, has nothing to

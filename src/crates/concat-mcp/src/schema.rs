@@ -594,7 +594,23 @@ mod tests {
         // 282,000 -> 288,000: the words the merged releases wrote while
         // the budget was not looking - the pro timeline's own rows among
         // them. Measured 284,596 on this tree; the words that land after
-        // the measurement keep their own room in the number.
+        // the measurement keep their own room in the number.        // the budget was not looking. The Creative Cut's per-sentence
+        // treatments (edit_apply's card vocabulary, the seeded query
+        // each card is dealt, the critic's grade rows); the caption
+        // animation's tween knobs (captions_animate's in/out easing and
+        // the words a tween rides); the tolerance the transcriber's own
+        // noise earns (the measured band the emotion verify holds a
+        // word to); the CRF the platforms ask for and the preset the
+        // master's dial turned slow; the census's own warning words;
+        // the sticker's accent families (soundRole, soundShape,
+        // bedSimilarity, soundLabels, accentPlan) and the discourse
+        // doors the voice table would not name (readability,
+        // scriptQuality, sarcasm, codeSwitching, crossLingualEmotion);
+        // and the worn-ids journal the beds keep. Measured 284,596 on
+        // the pro-timeline tree against the merged catalogue before
+        // the sticker's words and the journal landed; the words after
+        // the measurement keep their own room in the number. Function,
+        // not prose.
         assert!(total < 288_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");

@@ -2910,9 +2910,13 @@ mod tests {
             refused("the connection was reset"),
             Ok(json!({ "repaired": "/tmp/take.wav" })),
         ]);
+        // The wire's own name, the door: the repair action rides inside
+        // the arguments (`sense_audio_repair` with an `action` of
+        // `enhance_speech`), and the retry table answers the door the
+        // call actually names.
         let mut program = program(vec![StageStep::run(
             Stage::AudioRepair,
-            vec![call("enhance_speech")],
+            vec![call("sense_audio_repair")],
         )]);
         assert_eq!(runner.run(&mut program, &mut caller), RunOutcome::Completed);
         // The same call, made twice: the first refused, the second
@@ -2922,7 +2926,7 @@ mod tests {
             caller
                 .calls
                 .iter()
-                .all(|call| call.tool == "enhance_speech")
+                .all(|call| call.tool == "sense_audio_repair")
         );
     }
 

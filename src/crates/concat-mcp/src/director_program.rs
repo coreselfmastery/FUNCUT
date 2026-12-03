@@ -36443,7 +36443,7 @@ mod tests {
         assert_eq!(style["background"], json!("#00000066"));
         let spoken = style
             .get("textCase")
-            .is_none_or(|case| case == json!("original"));
+            .is_none_or(|case| *case == json!("original"));
         assert!(
             spoken,
             "the default leaves the case to the words the speaker said"
@@ -36463,7 +36463,7 @@ mod tests {
         assert_eq!(style["background"], json!("#00000066"));
         let spoken = style
             .get("textCase")
-            .is_none_or(|case| case == json!("original"));
+            .is_none_or(|case| *case == json!("original"));
         assert!(spoken);
         assert_eq!(pops.len(), 6);
         assert_eq!(numbers_gold(&patches)["patch"]["color"], json!("#f5c518"));
@@ -36497,7 +36497,7 @@ mod tests {
         assert_eq!(style["maxWidth"], json!(0.80));
         let spoken = style
             .get("textCase")
-            .is_none_or(|case| case == json!("original"));
+            .is_none_or(|case| *case == json!("original"));
         assert!(spoken);
         assert!(
             pops.is_empty(),
@@ -36517,7 +36517,7 @@ mod tests {
         assert_eq!(style["background"], json!("#00000066"));
         let spoken = style
             .get("textCase")
-            .is_none_or(|case| case == json!("original"));
+            .is_none_or(|case| *case == json!("original"));
         assert!(spoken);
         assert_eq!(pops.len(), 6);
         let stressed = patches

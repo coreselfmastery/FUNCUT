@@ -19,8 +19,8 @@ use concat_project::Command;
 use concat_project::model::{self, MediaItem, MediaOrigin, Project};
 
 use crate::format::wave_path;
-use crate::host::{probe_error, probe_errors, spawn_in_project};
-use crate::i18n::{t, tf};
+use crate::host::spawn_in_project;
+se crate::i18n::{t, tf};
 use crate::panes::Msg;
 use crate::studio::Studio;
 use crate::ui::{MediaFilter, MediaItemData, MediaKind};
@@ -49,12 +49,44 @@ pub enum MediaMsg {
     RemoveSelected,
     /// Files picked, dropped or handed over by the platform.
     Import(Vec<PathBuf>),
-    /// The import's worker is done probing: each file's own name beside
-    /// its result (A7-3), so a failure is named and none of a batch's is
-    /// dropped from the report.
-    Imported(Vec<(String, Result<MediaSummary, String>)>),
-    /// Everything selected goes on the timeline at the playhead.
+    /// The import's worker is done probing: each file's answer beside
+    /// the file's own name, so a refusal can say what it refused.
+    Imported(Vec<Result<MediaSummary, ImportFailure>>),
+   /// Everything selected goes on the timeline at the playhead.
     AddSelectedAtPlayhead,
+}
+
+/// One file that would not come in: its own name beside the reason the
+/// probe gave, so the toast that reports an import's failures can say
+/// every file it lost, not the first error alone (audit A7-3: a creator
+/// with three bad files in ten must know which three to re-encode).
+#[derive(Clone, Debug)]
+pub struct ImportFailure {
+    /// The file's own name, as a toast spells it.
+    pub name: String,
+    /// Why it could not be imported.
+    pub reason: String,
+}
+
+/// A path's own name for a toast: the file's name, or - for a path that
+/// is nothing but a root - all of it, the way the shell would say it.
+fn file_name_of(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
+/// What an import that lost files says: the LUT shelf's own localized
+/// sentence once per file that would not come in, each naming its file,
+/// joined into the one line a toast holds - so the files that failed are
+/// named, not the first error alone, and each in the interface's own
+/// language rather than a hardcoded line (audit A7-3).
+fn import_failed(failures: &[ImportFailure]) -> String {
+    failures
+        .iter()
+        .map(|failure| tf("studio.couldNotImport", &[&failure.name, &failure.reason]))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// The bin's state.
@@ -157,18 +189,14 @@ impl MediaBin {
                     move || {
                         paths
                             .iter()
-                            // Each file's own name rides beside its
-                            // result (A7-3): a failure the message cannot
-                            // name is a message about nothing, and the
-                            // batch's second failure was never shown at
-                            // all.
                             .map(|path| {
-                                let name = path
-                                    .file_name()
-                                    .map(|name| name.to_string_lossy().to_string())
-                                    .unwrap_or_else(|| path.to_string_lossy().to_string());
-                                (name, media::probe(&path.to_string_lossy()))
-                            })
+                                media::probe(&path.to_string_lossy()).map_err(|reason| {
+                                    ImportFailure {
+                                        name: file_name_of(path),
+                                        reason,
+                                    }
+                                })
+                           })
                             .collect::<Vec<_>>()
                     },
                     |studio, _, _, results| studio.handle(Msg::Media(MediaMsg::Imported(results))),
@@ -190,12 +218,11 @@ impl MediaBin {
                     studio.apply(Command::Batch { commands });
                 }
                 if !failures.is_empty() {
-                    // Every failed file, named (A7-3): the batch once
-                    // showed only the FIRST failure, and that without the
-                    // file's name - a drop of 3 of 20 reported one file,
-                    // or none.
-                    studio.notify(&probe_errors(&failures), true);
-                } else if added > 0 {
+                    // Every file that would not come in is named, not the
+                    // first alone: which files to re-encode is the question
+                    // the toast exists to answer (audit A7-3).
+                    studio.notify(&import_failed(&failures), true);
+               } else if added > 0 {
                     studio.notify(
                         &if added == 1 {
                             t("mediaBin.importedOneFile")
@@ -498,6 +525,30 @@ mod tests {
         // Rows are minted for it like any other, so a drag can name it.
         bin.assign_rows(&project);
         assert_eq!(bin.by_row(&project, 5).expect("row 5").id, "s1");
+    }
+
+    #[test]
+    fn an_imports_failures_name_every_file() {
+        let failures = [
+            ImportFailure {
+                name: "a.mkv".to_owned(),
+                reason: "no decodable stream".to_owned(),
+            },
+            ImportFailure {
+                name: "c.mov".to_owned(),
+                reason: "could not be read".to_owned(),
+            },
+        ];
+        assert_eq!(
+            import_failed(&failures),
+            "Could not import a.mkv: no decodable stream; \
+             Could not import c.mov: could not be read"
+        );
+        assert_eq!(
+            file_name_of(std::path::Path::new("/shows/a/b roll.mov")),
+            "b roll.mov"
+        );
+        assert_eq!(file_name_of(std::path::Path::new("/")), "/");
     }
 
     #[test]

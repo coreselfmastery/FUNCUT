@@ -39,6 +39,16 @@
 //! spoken for is exactly what the filter says it is, whatever its shelf
 //! sampled as.
 //!
+//! Beyond the words, the library can also know what its captions MEAN: an
+//! embeddings file beside the index - one mobileclip-class vector per clip,
+//! built offline once by the sense script's `embedbuild` - gives a search
+//! that brings its own query vector a second candidate pool, the nearest
+//! captions by cosine, unioned into the keyword page (A8-4). The union is
+//! the pool, not the order: the nearest lead it, the keyword page follows
+//! in its own order, and each unioned entry carries its CLIP score. The
+//! file is optional end to end - without it the search is exactly the
+//! keyword path, with a sticky note saying why, never a failure.
+//!
 //! Two doors lead here. The library pane's OpenVid page is the person's:
 //! a search field, the filters, cards with captions and scores, a click to
 //! preview, a plus to lay a clip at the playhead. The API's `openvid.*`
@@ -82,6 +92,22 @@ pub const INDEX_SHA256: &str = "9d3e83f190bcab9906910fa98b901d74ec9944674a891797
 /// the same number; a disagreement is a re-download, not a guess.
 pub const INDEX_VERSION: i64 = 1;
 
+/// The semantic caption embeddings' file, when someone has built one:
+/// `openvid-embeddings.bin`, beside the index, built offline once by the
+/// sense script's `embedbuild` - one mobileclip-class unit vector per clip,
+/// the caption through the pair's text tower and a fetched clip's keyframe
+/// through the vision tower, keyed by the index's own clip ids. Not shipped,
+/// not downloaded: an operator (or a later agent's MCP door) builds it where
+/// the MobileCLIP2-S0 pair and its wheels are, and a machine without it
+/// searches exactly as it always did.
+pub const EMBEDDINGS_NAME: &str = "openvid-embeddings.bin";
+
+/// What an embeddings file opens with, and the layout this build reads. A
+/// file that opens with anything else is not argued with: the search keeps
+/// today's BM25-only path and says so in its notes.
+const EMBEDDINGS_MAGIC: [u8; 8] = *b"OVIDEMB1";
+const EMBEDDINGS_VERSION: u32 = 1;
+
 /// The dataset every byte range in the index points into. Clips are read
 /// with one ranged GET each: `…/data/train.lance/data/<file>`, `Range:
 /// bytes=<pos>-<pos+size-1>`. The Hub answers 206 from its CDN, so a clip
@@ -110,6 +136,12 @@ const CENSUS: i64 = 16;
 /// other difference.
 const CENSUS_WIDTH: usize = 6;
 
+/// How many of the nearest captions join the pool: the same fifty the
+/// fetch-budgeted rerank shortlist looks at, so a unioned page feeds the
+/// rerank a pool it can actually look through rather than one it truncates
+/// before the semantic half ever shows.
+const SEMANTIC_POOL: usize = 50;
+
 /// Where the page's own files live: `<data>/openvid/`, the index beside the
 /// clips. `data` is large state by the app's convention, which is right for
 /// both.
@@ -120,6 +152,13 @@ pub fn dir(dirs: &AppDirs) -> PathBuf {
 /// Where the index is kept.
 fn index_path(dirs: &AppDirs) -> PathBuf {
     dir(dirs).join("openvid-index.sqlite")
+}
+
+/// Where the caption embeddings are kept, when someone has built them:
+/// beside the index, so the two travel together - a new index is a new
+/// embeddings file, and a stale one names ids the new index does not carry.
+fn embeddings_path(dirs: &AppDirs) -> PathBuf {
+    dir(dirs).join(EMBEDDINGS_NAME)
 }
 
 /// Where a clip is kept once fetched: `clips/<id>.mp4`. The id is the
@@ -163,6 +202,13 @@ pub struct Clip {
     /// before. `None` is "not looked yet", never "unknown forever".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dims: Option<(u32, u32)>,
+    /// The clip's semantic closeness to the query: the cosine of the
+    /// search's own query vector and this clip's caption embedding, when
+    /// the search brought a vector and the embeddings file was loaded. The
+    /// union page's entries carry their CLIP score; `None` is "not
+    /// scored", never 0 dressed as one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic: Option<f64>,
 }
 
 /// The shelves the dataset was cut from, read out of each file's name.
@@ -272,6 +318,14 @@ pub struct Query {
     /// ranking buries it. An excluded shelf is not ordered lower, it is
     /// not there.
     pub exclude_sources: Vec<Source>,
+    /// The query's meaning as one vector, in the mobileclip2-s0 space
+    /// `sense.py embed` writes: the nearest captions by cosine join the
+    /// FIRST page before the keyword matches, when the embeddings file
+    /// beside the index has been built (`sense.py embedbuild`). The
+    /// union is the pool, not the order - the nearest lead it, the
+    /// keyword page follows in its own order - and a search that brings
+    /// no vector is exactly the keyword path, never a failure.
+    pub semantic: Option<Vec<f32>>,
 }
 
 /// How many excluded ids one search may carry. The clause is a NOT IN
@@ -448,6 +502,11 @@ pub struct Found {
     pub clips: Vec<Clip>,
     /// How many match in all, this page aside.
     pub total: u64,
+    /// The reply's sticky notes: how the semantic pool joined this page,
+    /// or why it did not - no embeddings file, a query vector of another
+    /// width, a first page it does not join. A search that never asked
+    /// for one carries no notes at all: exactly today's reply.
+    pub notes: Vec<String>,
 }
 
 /// The whole library in one place: its state, its index connection and the
@@ -463,6 +522,11 @@ pub struct Library {
     /// on disk. Opened once and kept: opening a connection per search would
     /// re-read the schema and the FTS dictionaries every keystroke.
     db: OnceLock<Mutex<Index>>,
+    /// The caption embeddings, once someone has built them: beside the
+    /// index, read once, kept for the process. `None` inside means no
+    /// file or a refused one - a search that asks for meaning says so in
+    /// its notes rather than failing, and the keyword page answers.
+    embeddings: OnceLock<Option<Embeddings>>,
     /// Where the index download stands, as a per-cent 0-100. An atomic
     /// rather than the state mutex, so the download's worker can tick it
     /// without taking a lock the page is reading.
@@ -790,9 +854,148 @@ impl Library {
             Self::search_under(query, relaxed, &censused, &held)?
         };
         match found {
-            Some(found) => Ok(found),
+            Some(mut found) => {
+                self.join_semantic_pool(query, &mut found);
+                Ok(found)
+            }
             None => self.search_attempt(query, true),
         }
+    }
+
+    /// The semantic pool, when the query brought a vector: the nearest
+    /// captions by cosine, fetched by id and joined ahead of the keyword
+    /// page. Every way it cannot happen is a sticky note on the reply,
+    /// never a failed search - the keyword page answers whatever the
+    /// embeddings file said. The pool joins the FIRST page only: a later
+    /// page that re-joined it would repeat its clips under every offset.
+    fn join_semantic_pool(&self, query: &Query, found: &mut Found) {
+        let Some(vector) = query.semantic.as_ref() else {
+            return;
+        };
+        if query.offset != 0 {
+            found.notes.push(
+                "the semantic pool joins only the first page; this page is the keyword one"
+                    .to_owned(),
+            );
+            return;
+        }
+        let path = embeddings_path(&self.dirs);
+        if !path.is_file() {
+            found.notes.push(
+                "no embeddings file beside the index - the keyword page alone; \
+                 sense.py embedbuild writes one"
+                    .to_owned(),
+            );
+            return;
+        }
+        // Read once, kept for the process: a refused file is cached as
+        // `None` by the load itself, so the second search says the same
+        // thing the first did, without re-reading it.
+        let embeddings = self
+            .embeddings
+            .get_or_init(|| Embeddings::load(&path).ok())
+            .as_ref();
+        let Some(embeddings) = embeddings else {
+            found
+                .notes
+                .push("the embeddings file could not be read - the keyword page alone".to_owned());
+            return;
+        };
+        if vector.len() != embeddings.dimension {
+            found.notes.push(format!(
+                "the query vector is {} wide; the embeddings file is {} - \
+                 the keyword page alone",
+                vector.len(),
+                embeddings.dimension
+            ));
+            return;
+        }
+        let nearest = embeddings.scan(vector, SEMANTIC_POOL);
+        if nearest.is_empty() {
+            found
+                .notes
+                .push("the query vector is all zeroes - the keyword page alone".to_owned());
+            return;
+        }
+        // The used clips never come back, the pool's own floor: not
+        // ordered lower, not there.
+        let used: std::collections::HashSet<i64> = query.exclude_ids.iter().copied().collect();
+        let ids: Vec<i64> = nearest
+            .iter()
+            .map(|(id, _)| *id)
+            .filter(|id| !used.contains(id))
+            .collect();
+        if ids.is_empty() {
+            found.notes.push(
+                "every nearest caption is a clip this edit already used - \
+                 the keyword page alone"
+                    .to_owned(),
+            );
+            return;
+        }
+        let Ok(fetched) = self.clips_by_id(&ids) else {
+            found.notes.push(
+                "the nearest captions could not be read from the index - \
+                 the keyword page alone"
+                    .to_owned(),
+            );
+            return;
+        };
+        // The scan's order is the pool's order: the fetched rows land in
+        // the nearest-first order the scan named, and the scores ride
+        // them - a keyword clip the scan also scored carries its score
+        // wherever the page puts it, an unscored one carries `None`.
+        let scores: std::collections::HashMap<i64, f64> = nearest.iter().copied().collect();
+        let mut by_id: std::collections::HashMap<i64, Clip> =
+            fetched.into_iter().map(|clip| (clip.id, clip)).collect();
+        let mut pool: Vec<Clip> = Vec::with_capacity(ids.len());
+        for id in &ids {
+            if let Some(mut clip) = by_id.remove(id) {
+                clip.semantic = scores.get(id).copied();
+                pool.push(clip);
+            }
+        }
+        let joined = pool.len();
+        let keyword = std::mem::take(&mut found.clips);
+        found.clips = merged_semantic_page(pool, keyword, query.limit);
+        found.notes.push(format!(
+            "{joined} nearest captions joined the page by cosine"
+        ));
+    }
+
+    /// The clips the ids name, straight from the index in one query, in
+    /// the caller's own order - the pool's order is the nearest-first
+    /// order, and the page keeps it.
+    fn clips_by_id(&self, ids: &[i64]) -> Result<Vec<Clip>, String> {
+        self.open_index()?;
+        let held = self
+            .db
+            .get()
+            .and_then(|db| db.lock().ok())
+            .ok_or_else(|| "the OpenVid index is busy".to_owned())?;
+        let index: &Index = &held;
+        let db = &index.db;
+        let binds: Vec<Bind> = ids.iter().map(|id| Bind::Integer(*id)).collect();
+        let placeholders = vec!["?"; ids.len()].join(", ");
+        let sql = format!(
+            "SELECT clips.id, clips.path, clips.caption, clips.aesthetic, clips.motion, \
+             clips.temporal, clips.camera, clips.fps, clips.seconds, clips.size, \
+             dims.w, dims.h \
+             FROM clips LEFT JOIN dims ON dims.id = clips.id \
+             WHERE clips.id IN ({placeholders})"
+        );
+        let mut statement = db
+            .prepare(&sql)
+            .map_err(|error| format!("the OpenVid index would not search: {error}"))?;
+        let clips = statement
+            .query_map(
+                rusqlite::params_from_iter(binds.iter().map(Bind::value)),
+                |row| clip_of_row(row, &index.dict),
+            )
+            .map_err(|error| format!("the OpenVid index would not search: {error}"))?
+            .collect::<Result<Vec<Clip>, _>>()
+            .map_err(|error| format!("the OpenVid index would not search: {error}"))?;
+        Ok(clips)
     }
 
     /// One attempt's count and page, run while the caller holds the index.
@@ -911,7 +1114,14 @@ impl Library {
             .map_err(|error| format!("the OpenVid index would not search: {error}"))?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| format!("the OpenVid index would not search: {error}"))?;
-        Ok(Some(Found { clips, total }))
+        // The notes start empty: `search_under` speaks only the keyword
+        // dialect, and the semantic pool, when the query brought a vector,
+        // joins above and writes its own notes there.
+        Ok(Some(Found {
+            clips,
+            total,
+            notes: Vec::new(),
+        }))
     }
 
     /// One clip by id, with its frame size if it is already measured.
@@ -1475,6 +1685,9 @@ fn clip_of_row(row: &rusqlite::Row<'_>, dict: &[u8]) -> rusqlite::Result<Clip> {
             (Some(w), Some(h)) if w > 0 && h > 0 => Some((w as u32, h as u32)),
             _ => None,
         },
+        // A row of the index carries no query vector, so no CLIP score:
+        // `None` is "not scored", never 0 dressed as one.
+        semantic: None,
     })
 }
 
@@ -1531,6 +1744,132 @@ impl Bind {
     }
 }
 
+/// The caption embeddings, loaded once per process: the index's own clip
+/// ids beside one unit vector each, in the mobileclip2-s0 space the rerank
+/// pair already speaks. A query embedded by the same pair (`sense.py
+/// embed`) is a cosine away from every clip - and the 936,907 captions BM25
+/// never surfaces stop being invisible to CLIP.
+///
+/// The pool search is a linear scan, honestly: exact, cheap for a few
+/// thousand clips, and about half a second for the full 937k x 512 file in
+/// a release build, once per semantic search. The upgrade path - a real ANN
+/// index, an IVF or sqlite-vec over these same rows - swaps the scan, not
+/// the format, and needs no service and no new download.
+/// The test that reads a broken pool needs the Debug the derive gives;
+/// the vectors themselves never print.
+#[derive(Debug)]
+struct Embeddings {
+    /// The clip ids, ascending - the index's own, one per vector.
+    ids: Vec<i64>,
+    /// Every vector, flat: clip `at`'s is `[at * dimension .. (at + 1) *
+    /// dimension]`.
+    vectors: Vec<f32>,
+    /// How wide one vector is.
+    dimension: usize,
+}
+
+impl Embeddings {
+    /// The file's own layout, as `sense.py embedbuild` writes it: the magic,
+    /// a u32 version, a u32 dimension, a u32 count, then `count` rows of one
+    /// i64 clip id and `dimension` f32s, little-endian, the ids ascending.
+    /// Every number is checked against the bytes that carry it - a file
+    /// that lies is refused, not trusted.
+    fn load(path: &Path) -> Result<Embeddings, String> {
+        let bytes = std::fs::read(path)
+            .map_err(|error| format!("{} could not be read: {error}", path.display()))?;
+        let said = |what: &str| format!("{} is not an embeddings file: {what}", path.display());
+        if bytes.len() < 20 {
+            return Err(said("it is shorter than its own header"));
+        }
+        if bytes[..8] != EMBEDDINGS_MAGIC {
+            return Err(said("it opens with other bytes"));
+        }
+        let word = |at: usize| {
+            u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes in a row"))
+        };
+        if word(8) != EMBEDDINGS_VERSION {
+            return Err(said(&format!(
+                "it is version {}; this build reads {}",
+                word(8),
+                EMBEDDINGS_VERSION
+            )));
+        }
+        let dimension = word(12) as usize;
+        if dimension == 0 || dimension > 4096 {
+            return Err(said("its vectors claim a width nothing writes"));
+        }
+        let count = word(16) as usize;
+        let row = 8 + dimension * 4;
+        let Some(rows) = count.checked_mul(row) else {
+            return Err(said("its count overflows the file it claims to be"));
+        };
+        if bytes.len() - 20 != rows {
+            return Err(said("its count and its bytes disagree"));
+        }
+        let mut ids = Vec::with_capacity(count);
+        let mut vectors = Vec::with_capacity(count * dimension);
+        for at in 0..count {
+            let start = 20 + at * row;
+            ids.push(i64::from_le_bytes(
+                bytes[start..start + 8]
+                    .try_into()
+                    .expect("eight bytes in a row"),
+            ));
+            for value in (start + 8..start + row).step_by(4) {
+                vectors.push(f32::from_le_bytes(
+                    bytes[value..value + 4]
+                        .try_into()
+                        .expect("four bytes in a row"),
+                ));
+            }
+        }
+        Ok(Embeddings {
+            ids,
+            vectors,
+            dimension,
+        })
+    }
+
+    /// The `at_most` nearest clips to `query`, by cosine, nearest first. Both
+    /// sides are the pair's own unit vectors - the builder normalises what
+    /// it writes, and the query is normalised here - so the dot product is
+    /// the cosine, in f64 so a threshold at two decimals cannot feel the
+    /// f32 rounding. A zero query is no query: an honest empty pool, never
+    /// a division by zero. The id keeps ties deterministic.
+    fn scan(&self, query: &[f32], at_most: usize) -> Vec<(i64, f64)> {
+        if at_most == 0 || query.len() != self.dimension {
+            return Vec::new();
+        }
+        let scale = query
+            .iter()
+            .map(|value| f64::from(*value) * f64::from(*value))
+            .sum::<f64>()
+            .sqrt();
+        if scale <= f64::EPSILON {
+            return Vec::new();
+        }
+        let mut scored: Vec<(f64, i64)> = Vec::with_capacity(self.ids.len());
+        for (at, id) in self.ids.iter().enumerate() {
+            let vector = &self.vectors[at * self.dimension..(at + 1) * self.dimension];
+            let mut dot = 0.0_f64;
+            for (index, value) in vector.iter().enumerate() {
+                dot += f64::from(*value) * f64::from(query[index]);
+            }
+            scored.push((dot / scale, *id));
+        }
+        scored.sort_by(|(one, a), (two, b)| {
+            two.partial_cmp(one)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.cmp(b))
+        });
+        scored
+            .into_iter()
+            .take(at_most)
+            .map(|(score, id)| (id, score))
+            .collect()
+    }
+}
+
 /// The one library per process. Built the first time anything asks, from
 /// the app's own directories, because every asker - the pane, the API
 /// server in the window, an MCP server in this same process - means the
@@ -1540,6 +1879,7 @@ pub fn shared(dirs: &AppDirs) -> &'static Library {
     LIBRARY.get_or_init(|| Library {
         dirs: dirs.clone(),
         db: OnceLock::new(),
+        embeddings: OnceLock::new(),
         progress: AtomicU32::new(0),
         running: AtomicBool::new(false),
     })
@@ -1691,6 +2031,27 @@ fn fts_terms(raw: &str) -> Vec<String> {
 
 fn quoted(terms: &[String]) -> Vec<String> {
     terms.iter().map(|term| format!("\"{term}\"*")).collect()
+}
+
+/// The pool's page: the nearest captions first, then the keyword page's
+/// own order behind them, a clip that already led never repeated, and
+/// the whole page held to the limit the search asked for. A pool larger
+/// than the limit wins the page - the keyword page's tail gives way,
+/// the same way any relevance order's tail does.
+fn merged_semantic_page(pool: Vec<Clip>, keyword: Vec<Clip>, limit: u32) -> Vec<Clip> {
+    let limit = limit.max(1) as usize;
+    let mut seen: std::collections::HashSet<i64> = pool.iter().map(|clip| clip.id).collect();
+    let mut page = pool;
+    for clip in keyword {
+        if page.len() >= limit {
+            break;
+        }
+        if seen.insert(clip.id) {
+            page.push(clip);
+        }
+    }
+    page.truncate(limit);
+    page
 }
 
 /// Exact search: every surviving term must match, as a prefix.
@@ -2055,6 +2416,7 @@ mod tests {
         let library = Library {
             dirs,
             db: OnceLock::new(),
+            embeddings: OnceLock::new(),
             progress: AtomicU32::new(0),
             running: AtomicBool::new(false),
         };
@@ -2077,6 +2439,202 @@ mod tests {
             .expect("the search runs");
         assert_eq!(found.total, 0, "nothing matched, honestly said");
         assert!(found.clips.is_empty(), "no page for no matches");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The semantic pool joins the first page (A8-4): the nearest captions
+    /// lead with their cosine scores, the keyword page follows in its own
+    /// order, a clip never twice, and every way the pool cannot happen - a
+    /// vector of another width, no file at all - is a sticky note on the
+    /// reply rather than a failed search.
+    #[test]
+    fn the_semantic_pool_leads_the_first_page() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let folder = std::env::temp_dir().join(format!(
+            "concat-openvid-semantic-{}-{stamp}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+        let dirs = AppDirs {
+            config: folder.clone(),
+            data: folder.clone(),
+        };
+        std::fs::create_dir_all(dir(&dirs)).expect("the scratch folder");
+        let mini = Connection::open(index_path(&dirs)).expect("the mini index opens");
+        mini.execute_batch(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB);
+             INSERT INTO meta VALUES ('version', x'31');
+             INSERT INTO meta VALUES ('captions-dict', x'');
+             CREATE TABLE clips (
+                 id INTEGER PRIMARY KEY, path TEXT, caption BLOB, aesthetic REAL,
+                 motion REAL, temporal REAL, camera TEXT, fps REAL, seconds REAL,
+                 size INTEGER, file INTEGER, source INTEGER, pos INTEGER);
+             CREATE TABLE dims (id INTEGER PRIMARY KEY, w INTEGER, h INTEGER);
+             CREATE VIRTUAL TABLE clips_fts USING fts5(caption);
+             INSERT INTO clips (id, path, caption, aesthetic, motion, temporal,
+                                camera, fps, seconds, size, file, source, pos)
+                 VALUES (1, 'ocean_000.mp4', x'00', 4.0, 1.0, 0.9, 'static',
+                         24.0, 5.0, 100000, 1, 3, 0),
+                        (2, 'city_000.mp4', x'00', 4.0, 1.0, 0.9, 'static',
+                         24.0, 5.0, 100000, 1, 3, 0);
+             INSERT INTO clips_fts (rowid, caption)
+                 VALUES (1, 'ocean waves at sunset'), (2, 'city street at night');",
+        )
+        .expect("the mini index is built");
+        drop(mini);
+        // The query [1, 0] is nearest clip 2, then clip 1.
+        let mut file = b"OVIDEMB1".to_vec();
+        file.extend_from_slice(&EMBEDDINGS_VERSION.to_le_bytes());
+        file.extend_from_slice(&2u32.to_le_bytes());
+        file.extend_from_slice(&2u32.to_le_bytes());
+        for (id, vector) in [(1i64, [0.0f32, 1.0]), (2, [1.0, 0.0])] {
+            file.extend_from_slice(&id.to_le_bytes());
+            for value in vector {
+                file.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        std::fs::write(embeddings_path(&dirs), &file).expect("the embeddings written");
+
+        let library = Library {
+            dirs: dirs.clone(),
+            db: OnceLock::new(),
+            embeddings: OnceLock::new(),
+            progress: AtomicU32::new(0),
+            running: AtomicBool::new(false),
+        };
+
+        // The union: the nearest lead with their scores, the keyword page
+        // (id order) behind, nothing twice.
+        let found = library
+            .search(&Query {
+                semantic: Some(vec![1.0, 0.0]),
+                limit: 5,
+                ..Query::default()
+            })
+            .expect("the search runs");
+        let ids: Vec<i64> = found.clips.iter().map(|clip| clip.id).collect();
+        assert_eq!(
+            ids,
+            vec![2, 1],
+            "the nearest leads, the keyword page follows"
+        );
+        assert_eq!(found.clips[0].semantic, Some(1.0), "the nearest is scored");
+        assert_eq!(
+            found.clips[1].semantic,
+            Some(0.0),
+            "the pool's tail is scored"
+        );
+        assert_eq!(
+            found.notes,
+            vec!["2 nearest captions joined the page by cosine".to_owned()]
+        );
+
+        // A limit that cannot hold the pool: the pool wins the page.
+        let found = library
+            .search(&Query {
+                semantic: Some(vec![1.0, 0.0]),
+                limit: 1,
+                ..Query::default()
+            })
+            .expect("the search runs");
+        assert_eq!(found.clips.len(), 1);
+        assert_eq!(
+            found.clips[0].id, 2,
+            "the nearest keeps the page's only seat"
+        );
+
+        // A clip the edit already used: the pool skips it, and the keyword
+        // page's own filter holds under it.
+        let found = library
+            .search(&Query {
+                semantic: Some(vec![1.0, 0.0]),
+                exclude_ids: vec![2],
+                limit: 5,
+                ..Query::default()
+            })
+            .expect("the search runs");
+        let ids: Vec<i64> = found.clips.iter().map(|clip| clip.id).collect();
+        assert_eq!(ids, vec![1], "a used clip is not there, pool or page");
+
+        // A vector of another width: a note, never a failure.
+        let found = library
+            .search(&Query {
+                semantic: Some(vec![1.0]),
+                limit: 5,
+                ..Query::default()
+            })
+            .expect("the search runs");
+        let ids: Vec<i64> = found.clips.iter().map(|clip| clip.id).collect();
+        assert_eq!(ids, vec![1, 2], "the keyword page answers in its own order");
+        assert_eq!(
+            found.notes.len(),
+            1,
+            "the width is said, once: {:?}",
+            found.notes
+        );
+        assert!(
+            found.notes[0].contains("is 1 wide"),
+            "the note names both widths: {}",
+            found.notes[0]
+        );
+        assert!(
+            found.clips[0].semantic.is_none(),
+            "no score is dressed as one"
+        );
+
+        // A later page: the pool joins the first page only.
+        let found = library
+            .search(&Query {
+                semantic: Some(vec![1.0, 0.0]),
+                limit: 1,
+                offset: 1,
+                ..Query::default()
+            })
+            .expect("the search runs");
+        assert_eq!(
+            found.clips.iter().map(|clip| clip.id).collect::<Vec<_>>(),
+            vec![1],
+            "the second page is the keyword one"
+        );
+        assert!(found.clips[0].semantic.is_none());
+
+        // No embeddings file at all: the note names the cure, the keyword
+        // page answers whole.
+        let bare = folder.join("bare");
+        let bare_dirs = AppDirs {
+            config: bare.clone(),
+            data: bare.clone(),
+        };
+        std::fs::create_dir_all(dir(&bare_dirs)).expect("the bare folder");
+        std::fs::copy(index_path(&dirs), index_path(&bare_dirs)).expect("the index copied");
+        let library = Library {
+            dirs: bare_dirs,
+            db: OnceLock::new(),
+            embeddings: OnceLock::new(),
+            progress: AtomicU32::new(0),
+            running: AtomicBool::new(false),
+        };
+        let found = library
+            .search(&Query {
+                semantic: Some(vec![1.0, 0.0]),
+                limit: 5,
+                ..Query::default()
+            })
+            .expect("the search runs");
+        assert_eq!(found.clips.len(), 2, "the keyword page answers whole");
+        assert_eq!(
+            found.notes.len(),
+            1,
+            "the absence is said, once: {:?}",
+            found.notes
+        );
+        assert!(
+            found.notes[0].contains("no embeddings file"),
+            "the note names the cure: {}",
+            found.notes[0]
+        );
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -2288,5 +2846,109 @@ mod tests {
              (clips.source IN (?, ?, ?) AND dims.id IS NULL))"
         );
         assert_eq!(binds.len(), 3);
+    }
+
+    /// The file format `sense.py embedbuild` writes, read back whole: the
+    /// magic, the version, the dimension, the count, then one i64 id and
+    /// `dimension` f32s per row, little-endian. A wrong word anywhere in
+    /// the header is refused by name, never guessed around - a file that
+    /// lies is not a pool, it is a wrong answer wearing one's clothes.
+    #[test]
+    fn an_embeddings_file_that_lies_is_refused() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let folder = std::env::temp_dir().join(format!(
+            "concat-openvid-embeddings-{}-{stamp}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).expect("the scratch folder");
+        let mut file = b"OVIDEMB1".to_vec();
+        file.extend_from_slice(&EMBEDDINGS_VERSION.to_le_bytes());
+        file.extend_from_slice(&2u32.to_le_bytes());
+        file.extend_from_slice(&2u32.to_le_bytes());
+        for (id, vector) in [(7i64, [1.0f32, 0.0]), (9, [0.0, 1.0])] {
+            file.extend_from_slice(&id.to_le_bytes());
+            for value in vector {
+                file.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        let path = folder.join(EMBEDDINGS_NAME);
+        std::fs::write(&path, &file).expect("the file written");
+        let loaded = Embeddings::load(&path).expect("the file opens");
+        assert_eq!(loaded.ids, vec![7, 9]);
+        assert_eq!(loaded.dimension, 2);
+        assert_eq!(loaded.vectors, vec![1.0, 0.0, 0.0, 1.0]);
+
+        // The header's every lie, each refused in words: other opening
+        // bytes, another version, a width nothing writes, a count the
+        // bytes do not add up to, a file shorter than its own header.
+        let lies: [(&str, Vec<u8>); 5] = [
+            ("it opens with other bytes", {
+                let mut bytes = file.clone();
+                bytes[0] = b'X';
+                bytes
+            }),
+            ("this build reads", {
+                let mut bytes = file.clone();
+                bytes[8..12].copy_from_slice(&2u32.to_le_bytes());
+                bytes
+            }),
+            ("its vectors claim a width nothing writes", {
+                let mut bytes = file.clone();
+                bytes[12..16].copy_from_slice(&0u32.to_le_bytes());
+                bytes
+            }),
+            ("its count and its bytes disagree", {
+                let mut bytes = file.clone();
+                bytes[16..20].copy_from_slice(&3u32.to_le_bytes());
+                bytes
+            }),
+            ("it is shorter than its own header", file[..19].to_vec()),
+        ];
+        for (what, bytes) in lies {
+            std::fs::write(&path, &bytes).expect("the lie written");
+            let error = Embeddings::load(&path).unwrap_err();
+            assert!(error.contains("is not an embeddings file"), "{error}");
+            assert!(error.contains(what), "the refusal names the lie: {error}");
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The cosine ranking, on small fixture vectors: the nearest first, a
+    /// tie broken by id so the pool is deterministic, a longer query in
+    /// the same direction ranked the same, and a zero query or one of
+    /// another width no query at all - an honest empty pool, never a score
+    /// pretending to mean something. The fixture's numbers are all exact
+    /// in both float widths, so the ranking is compared as arithmetic, not
+    /// as tolerance.
+    #[test]
+    fn the_cosine_ranking_picks_the_nearest_first() {
+        // Two dimensions, five clips: one along the query, two at the same
+        // slant (the tie), one across, and one facing away.
+        let embeddings = Embeddings {
+            ids: vec![10, 11, 12, 13, 14],
+            vectors: vec![0.5, 0.5, -1.0, 0.0, 1.0, 0.0, 0.5, 0.5, 0.0, 1.0],
+            dimension: 2,
+        };
+        let query = [1.0f32, 0.0];
+        let near = embeddings.scan(&query, 50);
+        assert_eq!(
+            near,
+            vec![(12, 1.0), (10, 0.5), (13, 0.5), (14, 0.0), (11, -1.0)],
+            "nearest first, the tie by id"
+        );
+        // Only the nearest `at_most`, still in order.
+        assert_eq!(embeddings.scan(&query, 2), vec![(12, 1.0), (10, 0.5)]);
+        // A query twice as long points the same way: the cosine is a
+        // cosine, not a length.
+        assert_eq!(embeddings.scan(&[2.0, 0.0], 50), near);
+        // A zero query is no query, and neither is a wrong width.
+        assert!(embeddings.scan(&[0.0, 0.0], 50).is_empty());
+        assert!(embeddings.scan(&[1.0], 50).is_empty());
+        assert!(embeddings.scan(&[1.0, 2.0, 3.0], 50).is_empty());
+        // Nothing kept is nothing asked.
+        assert!(embeddings.scan(&query, 0).is_empty());
     }
 }

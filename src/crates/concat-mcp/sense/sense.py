@@ -12,6 +12,8 @@ Commands (all take --spec JSON and print one JSON object on stdout):
   critique   contact sheet + brief + metrics -> 6-axis craft score + revisions
   vlm        proxy to vlm.py status / setup
   emotion    proxy to emotion.py extract / brand / gate / verify
+  embed      the semantic pool's query half: texts -> mobileclip unit vectors
+  embedbuild the offline caption-embeddings file openvid.rs unions into search
 
 The pixel metrics are honest but shallow. When a local VLM is reachable,
 `critique` uses it as the semantic rater and keeps the pixel metrics as a
@@ -2116,6 +2118,343 @@ def _probe_size(ffprobe, path):
         return None
 
 
+# ---------------------------------------------------------------------------
+# Semantic recall: the offline caption-embeddings file (A8-4)
+#
+# BM25 finds the clips whose captions SAY the words; the 936,907 captions it
+# never surfaces are invisible to CLIP. This file is the fix's offline half:
+# one mobileclip-class unit vector per clip - the caption through the pair's
+# text tower, a fetched clip's keyframe through the vision tower - built
+# once by `embedbuild`, keyed by the index's own clip ids, and loaded by
+# openvid.rs (`Embeddings::load`) on the first search that brings a query
+# vector, which `embed` returns. The same MobileCLIP2-S0 pair the openvid
+# rerank ranks by, so the two sides of every cosine are one model's idea of
+# the words.
+# ---------------------------------------------------------------------------
+
+# The first eight bytes of the embeddings file, and the layout version this
+# builder writes: magic, u32 version, u32 dimension, u32 count, then
+# `count` rows of one i64 clip id and `dimension` f32s, little-endian, the
+# ids ascending. The Rust side reads the same bytes and refuses anything
+# that opens differently - so the two halves cannot drift apart silently.
+EMBEDDINGS_MAGIC = b"OVIDEMB1"
+EMBEDDINGS_VERSION = 1
+
+# The wheels the pair needs, said the way rerank.py says it: the doors
+# refuse honestly rather than pretending a zero vector is an embedding.
+EMBED_PIP = "pip install onnxruntime numpy  # plus: pip install transformers (the tokenizer)"
+
+
+class _Missing(Exception):
+    """A refusal the embed doors answer with: what is absent, and the pip
+    line that would install the rest. Never a crash, never a zero-filled
+    vector pretending to be a reading."""
+
+
+def _rerank_module():
+    """The CLIP pair's own loaders, when they can be reached.
+
+    Everything this builder needs - the two ONNX files' lookup, the CLIP
+    BPE tokenizer, the session shapes - is rerank.py's, the same halves the
+    openvid rerank ranks by; embedding the index with any other pair would
+    put the captions and the queries in different spaces, and every cosine
+    would be noise dressed as recall. rerank.py ships beside this file in
+    the runtime the app unpacks, and a source checkout keeps it at
+    analysis/rerank.py, five folders up. Neither being absent is a failure:
+    the refusal says where it is.
+    """
+    try:
+        import rerank
+        return rerank, None
+    except ImportError:
+        pass
+    candidate = Path(__file__).resolve().parents[4] / "analysis" / "rerank.py"
+    if candidate.is_file():
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("rerank", candidate)
+        if spec and spec.loader:
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module, None
+    return None, (
+        "the rerank half is absent: it ships beside sense.py in the runtime the app "
+        "unpacks, and in a checkout at analysis/rerank.py - the builder embeds with "
+        "the same MobileCLIP2-S0 pair the openvid rerank ranks by"
+    )
+
+
+class _Pair:
+    """The MobileCLIP2-S0 pair loaded once, through rerank.py's own loaders:
+    the captions and the query go through the text tower, a fetched clip's
+    keyframe through the vision tower - one space, so the cosines mean what
+    they say. The wheels and the two ONNX files are the same ones the openvid
+    rerank needs; a machine without them gets the refusal naming the pip
+    line, never a vector invented to keep going."""
+
+    def __init__(self, rerank_mod):
+        self.rerank = rerank_mod
+        try:
+            import numpy as np
+        except Exception as exc:
+            raise _Missing(f"python extras missing: {exc}") from exc
+        self.np = np
+        vision_path, text_path = rerank_mod.find_models()
+        if vision_path is None:
+            raise _Missing(text_path)
+        self.vision, self.text = rerank_mod._sessions(vision_path, text_path)
+        self.tokenizer, self.kind = rerank_mod._tokenizer()
+        shape = self.text.get_inputs()[0].shape
+        self.length = shape[-1] if isinstance(shape[-1], int) else 77
+        self.text_in = rerank_mod._input_name(self.text, ["token", "text", "word", "input"])
+        self.text_out = rerank_mod._output_of(self.text)
+        self.vision_in = rerank_mod._input_name(self.vision, ["image", "pixel", "visual", "input"])
+        self.dimension = None
+        self.vision_out = None
+
+    def texts(self, texts):
+        """A batch of texts, one unit vector each, normalised the way the
+        rerank normalises its own query."""
+        ids = self.np.asarray(
+            [self.rerank._ids_for(self.tokenizer, self.kind, text, self.length)
+             for text in texts],
+            dtype=self.np.int64,
+        )
+        rows = self.text.run([self.text_out], {self.text_in: ids})[0]
+        vectors = []
+        for row in rows:
+            vector = self.rerank._normalise(row)
+            if self.dimension is None:
+                self.dimension = int(vector.shape[0])
+                self.vision_out = self.rerank._output_of(self.vision, self.dimension)
+            vectors.append([float(value) for value in vector])
+        return vectors
+
+    def frame(self, pixels):
+        """One decoded frame, one unit vector through the vision tower. A
+        pair whose towers disagree about an embedding's width is not one
+        MobileCLIP2-S0 export, and the refusal says so - the same check the
+        rerank makes, kept here so the builder cannot bake the disagreement
+        into the file."""
+        if self.vision_out is None:
+            raise _Missing("the vision tower was never given the text tower's width")
+        vector = self.rerank._normalise(
+            self.vision.run(
+                [self.vision_out], {self.vision_in: self.rerank._preprocess(pixels)}
+            )[0]
+        )
+        if int(vector.shape[0]) != self.dimension:
+            raise _Missing(
+                f"the two towers disagree ({int(vector.shape[0])} vs {self.dimension}); "
+                "the ONNX pair is not one MobileCLIP2-S0 export"
+            )
+        return [float(value) for value in vector]
+
+
+def _merge_vectors(one, two):
+    """The bisector of two unit vectors, normalised: the caption and the
+    keyframe, averaged inside the one space the pair shares."""
+    summed = [a + b for a, b in zip(one, two)]
+    norm = math.sqrt(sum(a * a for a in summed))
+    if norm <= 0.0:
+        return one
+    return [a / norm for a in summed]
+
+
+def embed(spec):
+    """The query half of the semantic pool (A8-4): texts in, unit vectors
+    out, through the same MobileCLIP2-S0 text tower the captions were
+    embedded with. Hand one back to the search - openvid.rs's
+    `search_semantic` takes it - and the caption-embeddings pool joins by
+    cosine; without the embeddings file the search is today's keyword path,
+    said as a note, never as a failure."""
+    texts = spec.get("texts")
+    if not isinstance(texts, list) or not texts:
+        return {"ok": False, "error": "`texts` is the list of query texts to embed"}
+    clean = []
+    for text in texts:
+        if isinstance(text, str) and text.strip():
+            clean.append(text.strip()[:512])
+        if len(clean) >= 64:
+            break
+    if not clean:
+        return {"ok": False, "error": "`texts` carried nothing worth embedding"}
+    rerank_mod, why = _rerank_module()
+    if rerank_mod is None:
+        return {"ok": False, "error": why, "pip": EMBED_PIP}
+    try:
+        pair = _Pair(rerank_mod)
+    except _Missing as exc:
+        return {"ok": False, "error": str(exc), "pip": getattr(rerank_mod, "PIP_LINE", EMBED_PIP)}
+    vectors = pair.texts(clean)
+    return {
+        "ok": True,
+        "engine": "mobileclip2-s0-text",
+        "dimensions": pair.dimension,
+        "count": len(vectors),
+        "vectors": [[round(value, 6) for value in vector] for vector in vectors],
+        "note": "One unit vector per text, the text tower's half of the pair the "
+                "openvid rerank ranks by. A search that carries one joins the "
+                "caption-embeddings pool by cosine; without the embeddings file the "
+                "search keeps its keyword order, said as a note, never as a failure.",
+    }
+
+
+def embedbuild(spec):
+    """Build the caption-embeddings file once, offline (A8-4):
+    `openvid-embeddings.bin`, one mobileclip-class vector per clip, keyed by
+    the index's own clip ids.
+
+    Every caption goes through the pair's text tower; a clip already fetched
+    to the clips dir has one keyframe read through the vision tower and
+    averaged in - nothing is fetched and nothing is downloaded here, and no
+    ffmpeg on the machine means caption-only vectors, said in the reply,
+    never a bootstrap. A subset build (`limit`, the first N clip ids) is a
+    valid pool: the file is keyed by ids, and the search only ever unions
+    ids the index can name. The file lands by one atomic rename, so a build
+    that dies halfway leaves yesterday's standing.
+    """
+    import time
+
+    started = time.perf_counter()
+    index = spec.get("index")
+    if not isinstance(index, str) or not index.strip():
+        return {"ok": False, "error": "`index` is the OpenVid index file to read captions from"}
+    index = Path(index.strip())
+    if not index.is_file():
+        return {"ok": False, "error": f"no OpenVid index at {index}"}
+    out = Path(str(spec.get("out") or index.with_name("openvid-embeddings.bin")))
+    clips = Path(str(spec.get("clips") or index.with_name("clips")))
+    try:
+        limit = max(0, int(spec.get("limit") or 0))
+        batch = min(1024, max(16, int(spec.get("batch") or 256)))
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "`limit` and `batch` are integers"}
+    keyframes = spec.get("keyframes", True)
+    # The index is checked first - it needs no models, and a file that is not
+    # the OpenVid index deserves its own refusal, not the pair's.
+    import sqlite3
+
+    try:
+        connection = sqlite3.connect(f"file:{index}?mode=ro", uri=True)
+        table = connection.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'clips_fts'"
+        ).fetchone()
+        if not table or not table[0]:
+            connection.close()
+            return {"ok": False,
+                    "error": f"{index} holds no clips_fts table; it is not the OpenVid index"}
+    except sqlite3.Error as exc:
+        return {"ok": False, "error": f"the index would not open read-only: {exc}"}
+    rerank_mod, why = _rerank_module()
+    if rerank_mod is None:
+        connection.close()
+        return {"ok": False, "error": why, "pip": EMBED_PIP}
+    try:
+        pair = _Pair(rerank_mod)
+    except _Missing as exc:
+        connection.close()
+        return {"ok": False, "error": str(exc), "pip": getattr(rerank_mod, "PIP_LINE", EMBED_PIP)}
+
+    ff = None
+    dimension = None
+    written = 0
+    keyframed = 0
+    tmp = out.with_name(out.name + ".partial")
+    handle = None
+    try:
+        try:
+            last = 0
+            while True:
+                rows = connection.execute(
+                    "SELECT rowid, caption FROM clips_fts WHERE rowid > ? ORDER BY rowid LIMIT ?",
+                    (last, batch),
+                ).fetchall()
+                if not rows:
+                    break
+                last = rows[-1][0]
+                if limit and len(rows) > limit - written:
+                    rows = rows[: limit - written]
+                # An empty caption is not a reading: that id is simply
+                # absent from the pool, never represented by a junk vector.
+                with_caption = [
+                    (rowid, str(caption or ""))
+                    for rowid, caption in rows
+                    if str(caption or "").strip()
+                ]
+                if not with_caption:
+                    continue
+                vectors = pair.texts([caption for _, caption in with_caption])
+                if handle is None:
+                    # The file opens only once the first batch has said what
+                    # width the pair writes, so the header is written whole
+                    # and the stream never seeks backwards under itself -
+                    # a mid-stream patch overwrites the rows already there.
+                    dimension = pair.dimension
+                    handle = open(tmp, "wb")
+                    handle.write(EMBEDDINGS_MAGIC)
+                    handle.write(struct.pack("<III", EMBEDDINGS_VERSION, dimension, 0))
+                for (rowid, _), vector in zip(with_caption, vectors):
+                    if keyframes:
+                        clip = clips / f"{rowid}.mp4"
+                        if clip.is_file():
+                            if ff is None:
+                                # autoSetup off: the builder is offline, so it
+                                # spends whatever ffmpeg is already on the
+                                # machine and never downloads one.
+                                ff, ffprobe = _tools({**spec, "autoSetup": False})
+                            duration = probe_duration(ffprobe, str(clip))
+                            at = 0.35 * duration if duration and duration > 1.2 else 0.0
+                            side = pair.rerank.INPUT_SIDE
+                            pixels, _ = extract_frame(ff, str(clip), at, side, side)
+                            if pixels is not None:
+                                vector = _merge_vectors(vector, pair.frame(pixels))
+                                keyframed += 1
+                    handle.write(struct.pack("<q", int(rowid)))
+                    for value in vector:
+                        handle.write(struct.pack("<f", float(value)))
+                    written += 1
+            if handle is None or written == 0:
+                raise _Missing("the index holds no captions to embed")
+            # The count is the last write: the seek is safe because nothing
+            # streams after it.
+            handle.flush()
+            handle.seek(16)
+            handle.write(struct.pack("<I", written))
+        finally:
+            if handle is not None:
+                handle.close()
+    except _Missing as exc:
+        if tmp.exists():
+            os.remove(tmp)
+        return {"ok": False, "error": str(exc), "pip": getattr(rerank_mod, "PIP_LINE", EMBED_PIP)}
+    except Exception as exc:
+        if tmp.exists():
+            os.remove(tmp)
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    finally:
+        connection.close()
+    os.replace(tmp, out)
+    return {
+        "ok": True,
+        "engine": "mobileclip2-s0",
+        "out": str(out),
+        "count": written,
+        "dimensions": dimension,
+        "keyframed": keyframed,
+        "seconds": round(time.perf_counter() - started, 1),
+        "note": "One mobileclip-class unit vector per clip - the caption through the "
+                "pair's text tower, averaged with a fetched clip's keyframe through "
+                "the vision tower where the file was already on disk (nothing was "
+                "fetched, nothing downloaded). openvid.rs loads this file beside the "
+                "index and joins the nearest into a search's candidate pool by "
+                "cosine: a linear scan, honest for a few thousand clips and about "
+                "half a second for the full 937k x 512 in a release build - the "
+                "upgrade path is an IVF or sqlite-vec index over the same rows, not "
+                "a service. Rebuild it when the index's version changes; the ids "
+                "are the index's own.",
+    }
+
+
 def _has_vaapi(ff):
     """Whether this ffmpeg carries the VAAPI encoder and the machine has
     the render node it needs. The device check is part of presence: an
@@ -2423,7 +2762,7 @@ def family_command(cmd, spec):
 def main():
     import argparse
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["sheet", "critique", "rank", "overlay", "loudness", "rhythm", "track", "vlm", "emotion", "voice", "discourse", "voiceq", "prosody", "audiorepair", "captions", "sound", "soundmodel", "visual", "selftest"])
+    ap.add_argument("cmd", choices=["sheet", "critique", "rank", "overlay", "loudness", "rhythm", "track", "vlm", "emotion", "voice", "discourse", "voiceq", "prosody", "audiorepair", "captions", "sound", "soundmodel", "visual", "embed", "embedbuild", "selftest"])
     ap.add_argument("--spec", default="{}")
     args = ap.parse_args()
     try:
@@ -2480,6 +2819,10 @@ def main():
             except Exception:
                 pass
             out = family_command(args.cmd, spec)
+        elif args.cmd == "embed":
+            out = embed(spec)
+        elif args.cmd == "embedbuild":
+            out = embedbuild(spec)
         else:
             # No external dependencies: generate a synthetic gradient sheet and
             # measure it. Proves ffmpeg, PNG encoding and metrics all work.
@@ -2787,6 +3130,51 @@ def main():
             assert "/releases/download/" in FFMPEG_URL_BASE, FFMPEG_URL_BASE
             assert "latest" not in FFMPEG_URL_BASE, FFMPEG_URL_BASE
             out["ffmpegPin"] = "ok"
+            # The semantic-recall pool's file (A8-4): the format is the
+            # contract with openvid.rs - its Embeddings::load reads these
+            # exact bytes - so the builder proves the shape here. The
+            # machinery is the same MobileCLIP2-S0 pair the openvid rerank
+            # needs; a machine without the pair or the wheels still proves
+            # the refusal is the honest, named one: never a crash, never a
+            # zero-filled vector pretending to be an embedding.
+            import sqlite3 as _sqlite3
+            import tempfile as _tempfile
+            with _tempfile.TemporaryDirectory() as _embed_dir:
+                _mini = os.path.join(_embed_dir, "openvid-index.sqlite")
+                _con = _sqlite3.connect(_mini)
+                _con.executescript(
+                    "CREATE VIRTUAL TABLE clips_fts USING fts5(caption);\n"
+                    "INSERT INTO clips_fts (rowid, caption) VALUES"
+                    " (1, 'ocean waves at sunset'), (2, 'city street at night');"
+                )
+                _con.commit()
+                _con.close()
+                _built = embedbuild({"index": _mini, "keyframes": False})
+                if _built.get("ok"):
+                    assert _built["count"] == 2 and _built["dimensions"] >= 1, _built
+                    with open(_built["out"], "rb") as _head_file:
+                        _head = _head_file.read(20)
+                    assert _head[:8] == EMBEDDINGS_MAGIC, _head
+                    _version, _dimension, _count = struct.unpack("<III", _head[8:])
+                    assert (_version, _count) == (EMBEDDINGS_VERSION, 2), (
+                        _version, _dimension, _count)
+                    assert (os.path.getsize(_built["out"]) - 20
+                            == _count * (8 + _dimension * 4)), _built
+                else:
+                    assert _built.get("error") and (
+                        "rerank" in _built["error"]
+                        or _built.get("pip")
+                        or "MobileCLIP" in _built["error"]
+                    ), _built
+                _door = embed({"texts": ["ocean sunset"]})
+                if _door.get("ok"):
+                    assert (_door["vectors"]
+                            and len(_door["vectors"][0]) == _door["dimensions"]), _door
+                else:
+                    assert _door.get("error") and (
+                        "rerank" in _door["error"] or _door.get("pip")
+                    ), _door
+            out["embeddingsFormat"] = "ok"
             out["selftest"] = True
             out["decoder"] = "pure-python"
             out["vlmParsers"] = "ok"

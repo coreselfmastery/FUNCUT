@@ -628,6 +628,10 @@ mod tests {
         // and the chromium motion engine's register - measured
         // together with the merged releases' words on one tree;
         // function, not prose.
+        // The same room holds the semantic pool the openvid shelf
+        // serves (A8-4): the field docs that teach a query vector how
+        // to join the first page by cosine - one pool on a budget the
+        // ladder already paid for. Function, not prose.
 
         // the budget was not looking. The Creative Cut's per-sentence
         // treatments (edit_apply's card vocabulary, the seeded query
@@ -774,7 +778,11 @@ mod tests {
         // serves it (auto_edit_status, job_cancel) - both lines'
         // words on one surface; function, not prose.
         assert!(
-            director < 275_000,
+            director < 277_000,
+        // 275,000 -> 277,000: the semantic pool the openvid shelf
+        // serves (A8-4) rides the surface beside the sibling growths -
+        // the words a query vector spells to join the first page by
+        // cosine. Function, not prose.
 
             "the director's default surface is {director} characters - too much for an agent to hold"
         );

@@ -30864,6 +30864,8 @@ mod tests {
             orientation: None,
             frame_rate: None,
             monetized: true,
+            voice: None,
+            no_export: false,
         };
         // The shelf the run hears every time: two covers, both long
         // enough, both equally fit - without the journal the seed would
@@ -30981,6 +30983,8 @@ mod tests {
             orientation: None,
             frame_rate: None,
             monetized: true,
+            voice: None,
+            no_export: false,
         };
         let mut program = auto_edit_program(&source);
         let ProgramStep::Derived(plan) = program
@@ -32110,6 +32114,8 @@ mod tests {
             orientation: None,
             frame_rate: None,
             monetized: true,
+            voice: None,
+            no_export: false,
         };
         let transcript = json!({
             "segments": [{
@@ -32559,6 +32565,8 @@ mod tests {
             orientation: None,
             frame_rate: None,
             monetized: true,
+            voice: None,
+            no_export: false,
         };
         let transcript = json!({
             "segments": [{

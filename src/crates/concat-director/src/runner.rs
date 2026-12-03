@@ -2189,7 +2189,12 @@ mod tests {
                     Stage::ScriptVoice,
                     // A closure that never reads the log: the same call,
                     // forever, whatever the runner shows it.
-                    Box::new(|_| Some(call_with("stock_search", json!({ "slot": 0 }))))
+                    // The parameter is typed at the closure, so the
+                    // signature stays higher-ranked over the log's
+                    // lifetime - an inferred `|_|` narrows to one
+                    // lifetime and the coercion to the boxed trait
+                    // object cannot generalise it back.
+                    Box::new(|_: &[Value]| Some(call_with("stock_search", json!({ "slot": 0 }))))
                         as Box<dyn FnMut(&[Value]) -> Option<ToolCall> + Send>,
                 )
                 .into(),

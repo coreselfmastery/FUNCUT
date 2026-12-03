@@ -160,6 +160,11 @@ pub(crate) const DIRECTOR_ALLOWLIST: &[&str] = &[
     "project_open",
     "project_get",
     "project_save",
+    // The one file write a director owns: the plan the acceptance gate
+    // re-reads from disk, the memory, the rights and the director's own
+    // notes - confined to the open project's folder and to the names
+    // the tool's allowlist carries.
+    "project_file_write",
     "project_set_video",
     // Reading the timeline and validating the plan.
     "timeline_read",

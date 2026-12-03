@@ -65,7 +65,7 @@ The script looks for a release **on this fork first**, and falls back to
 Concat's own releases when the fork has none yet. The fallback is a working
 editor, but it is not this one: upstream carries none of FUNCUT's own work -
 no OpenVid, sticker or sound shelves, no Forge page, 42 MCP tools instead of
-the **120 tools** this build carries - so if the fork has a published
+the **121 tools** this build carries - so if the fork has a published
 release, that is the one you want. (A release the workflows build is
 published by the run itself - `draft: false` in release.yml - so it is
 visible to this script the moment the run goes green; see the note
@@ -201,8 +201,8 @@ arguments. Three changes made the surface one an agent can actually hold:
   (motion, camera, shot scale, sync, scene cuts, quality, palette,
   saliency, composition, blur, tracks, the batch `measure_clips` read
   and its `bench`, the `models` listing and the shelf's twenty-one ONNX
-  door actions - thirty model entries - behind them), for **120 tools**.
-- **The default surface is the director's** - 112 of the 120, the creative
+  door actions - thirty model entries - behind them), for **121 tools**.
+- **The default surface is the director's** - 113 of the 121, the creative
   loop the skill documents plus its remedies; `tools/list` now serves
   what the allowlist serves (a tool off the list is neither listed nor
   callable). The eight left off are the ones a director never calls by

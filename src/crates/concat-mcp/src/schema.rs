@@ -590,10 +590,17 @@ mod tests {
         // registry - a "vlm" row in models.list's own state type, and
         // the "vlm" word in the download's kind description - so the
         // one preflight call a cold machine makes names every family
+<<<<<<< HEAD
         // it fetches. And 282,000 -> 284,000: the resume door the job
         // model carries - `resumeFrom`'s description names the stages a
         // resumed run asks for - pushed the measured catalogue to
         // 283,438 on this branch; function, not prose, again.
+=======
+        // it fetches. And 282,000 -> 284,000: the confined project
+        // file write the agent can finally make rides the catalogue
+        // with its refusal's own words - 282,294 measured on this
+        // branch; function, not prose, again.
+>>>>>>> origin/fix/t34-project-file-write
         // it fetches.
         // 282,000 -> 284,000: the creative first draft's plan
         // carries the author's own words - the caption look and
@@ -637,6 +644,7 @@ mod tests {
         // the sticker's words and the journal landed; the words after
         // the measurement keep their own room in the number. Function,
         // not prose.
+<<<<<<< HEAD
         // 288,000 -> 292,000: the creative first draft's own doors ride
         // the merged budget - the optional intelligence layer's ask
         // (llm_enrich and the words its whole-measured context carries),
@@ -649,6 +657,9 @@ mod tests {
         // keep their own room in it. Function, not prose.
         assert!(total < 292_000, "{total}: {sizes:?}");
 
+=======
+        assert!(total < 290_000, "{total}: {sizes:?}");
+>>>>>>> origin/fix/t34-project-file-write
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
         }

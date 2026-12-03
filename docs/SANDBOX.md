@@ -45,7 +45,7 @@ concat --mcp headless
 ```
 
 `CONCAT_MCP_ALLOW=all` serves the whole 119-tool catalogue. Without it the
-server serves the 112-tool director surface, which includes `auto_edit`.
+server serves the 113-tool director surface, which includes `auto_edit`.
 `CONCAT_MCP_ROOTS` is the only tree the server may write to; point it at
 the sandbox's work folder, not at the repository.
 

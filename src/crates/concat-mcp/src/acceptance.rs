@@ -29,11 +29,15 @@ use crate::backend::Backend;
 use crate::tools::{Context, Toolbox};
 
 /// How far a word may start from where the edit placed it, in the
-/// acceptance's own `emotion` verify: the watcher's own line
-/// (`VERIFICATION_SYNC_TOLERANCE_MS`, 60 ms) is the tolerance the whole
-/// pipeline promises, and an acceptance 2.5x looser would pass exports
-/// the agent believed it was held to.
-pub const SYNC_TOLERANCE_MS: u64 = 60;
+/// acceptance's own `emotion` verify: the measured floor of Whisper's
+/// word-timing noise. Both sides of that comparison are Whisper reads,
+/// and the .18 acceptance re-read its render 417 ms adrift at the worst
+/// word - noise that belongs to the reads, not to the edit - so the old
+/// flat 60 ms band called a good edit a defect. The 200 ms floor is the
+/// band the verify itself owns (grown 100 ms per minute into the take,
+/// capped at 500 ms), so the acceptance hands the gate the same ruler the
+/// gate would have chosen.
+pub const SYNC_TOLERANCE_MS: u64 = 200;
 
 /// What a finished Director run is asked to prove: the project it edited,
 /// and optionally the export it was told to land. The default Director

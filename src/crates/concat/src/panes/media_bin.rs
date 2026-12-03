@@ -91,7 +91,7 @@ fn import_failed(failures: &[ImportFailure]) -> String {
         .join("; ")
 }
 
-/// The PCM cache's name for one span of `path`, spelled the way the mix
+// The PCM cache's name for one span of `path`, spelled the way the mix
 /// spells it: everything that changes the samples, and nothing that does
 /// not.
 ///
@@ -230,7 +230,6 @@ fn sweep_stale_prewarms(directory: &std::path::Path) {
         }
     }
 }
-
 /// The bin's state.
 pub struct MediaBin {
     /// Slint's rows are integers; the document's ids are strings. Assigned

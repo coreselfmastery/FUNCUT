@@ -228,7 +228,7 @@ pub fn compact() -> Value {
         {
             brief.insert(
                 "description".to_owned(),
-                json!("Brief: audience, platform, goal, thesis, curiosity gap, payoff, emotional arc, style, tone, brand kit, constraints, avoidances, monetized flag. Missing brief returns blockers. Monetized true arms the licence gates: OpenVid stock and MobyGratis beds are refused."),
+                json!("Brief: audience, platform, goal, thesis, curiosity gap, payoff, emotional arc, style, tone, brand kit, constraints, avoidances, monetized flag. Missing brief returns blockers. Monetized true arms the licence gates: OpenVid stock and MobyGratis beds are refused. The Creative Cut's own fields ride the same brief: director.treatments (per-sentence visual treatments the motion and gather stages spend) and aspects (companion frames the deliver stage's platform pack ships)."),
             );
         }
         if let Some(signal_log) = properties

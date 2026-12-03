@@ -756,6 +756,20 @@ impl Transcriber {
             .unwrap_or(4);
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         params.set_n_threads(threads as i32);
+        // Whisper's own decode-quality gate can refuse a window: an
+        // avg_logprobs under -1.0 with speech present is a window it
+        // reads as too uncertain to answer. Its documented fallback is
+        // a temperature ladder - the same window re-decoded at 0.2, 0.4
+        // ... up to 1.0, where a hotter sample keeps its words. A
+        // binding that leaves the increment at zero arms no ladder, so
+        // the first refusal ends the take's transcription outright (the
+        // v7 seam: one long synthetic take refused at temperature 0.00,
+        // its transcript came back without the word timings every
+        // caption and slot downstream is built on, and the whole
+        // auto-edit failed at the transcribe stage). The increment is
+        // armed explicitly here: whisper.cpp's own documented climb,
+        // spent the moment its gate says a window needs it.
+        params.set_temperature_inc(0.2);
         let language = whisper_language(context.is_multilingual(), language_hint)?;
         params.set_language(Some(&language));
         // The glossary, when the caller gave one: whisper starts its run
@@ -774,6 +788,17 @@ impl Transcriber {
         // fills each token's t0/t1 from the same attention that timed
         // the segments.
         params.set_token_timestamps(true);
+        // Whisper's own non-speech suppression - suppress_nst, off by
+        // whisper.cpp's C default. OpenAI's reference decoder refuses
+        // the tokens no caption is ever made of ("*", "#", the brackets,
+        // the long dashes), and the greedy read on music and silence
+        // reaches for exactly those to spell its hallucinations. The
+        // .18 acceptance's read-back counted 31 duplicated words the
+        // render never placed (A3-4, A3-5); the temperature fallback
+        // ladder is armed by the C defaults already, and this is the one
+        // door the reference implementation keeps closed that ours did
+        // not.
+        params.set_suppress_nst(true);
         // The raw hooks, not `set_abort_callback_safe`. whisper-rs 0.16's
         // safe one hands whisper a pointer to a boxed trait object with a
         // trampoline typed for the closure itself, so whisper reads the
@@ -840,7 +865,24 @@ impl Transcriber {
                 // end falls before its start used to reach the clamp first
                 // and panic it, taking the whole transcription job down.
                 keep_segment(start, end, text).map(|mut seg| {
-                    seg.words = words_of(&segment, start, end);
+                    let (words, looped) = collapse_loops(&words_of(&segment, start, end));
+                    if looped > 0 {
+                        // A loop collapsed: the caption is rebuilt from the
+                        // words that survived - the stored transcript's
+                        // words and its text never disagree about what was
+                        // said - and the segment's span shrinks to the
+                        // surviving turn's own times, not the loop's tail.
+                        seg.text = words
+                            .iter()
+                            .map(|word| word.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        if let (Some(first), Some(last)) = (words.first(), words.last()) {
+                            seg.start = first.start;
+                            seg.end = last.end;
+                        }
+                    }
+                    seg.words = words;
                     seg.confidence = mean_confidence(&seg.words);
                     seg
                 })
@@ -874,6 +916,87 @@ fn keep_segment(start: f64, end: f64, text: String) -> Option<Segment> {
         words: Vec::new(),
         confidence: None,
     })
+}
+
+/// The shortest run of the same phrase that is a transcriber's loop, not a
+/// repeat the take said: an edit never places the same phrase three times
+/// in a row, while a clip-boundary seam can duplicate a word once.
+const LOOP_MIN_REPEATS: usize = 3;
+
+/// The longest phrase a loop can run: whisper's loops are a word or a short
+/// phrase - "Thank you. Thank you. Thank you." - not a sentence.
+const LOOP_MAX_GRAM: usize = 4;
+
+/// A word's loop key: lowercase, letters and digits kept, every other run
+/// squeezed to one space - "Thank" and "thank," are the same word to the
+/// loop detector, and a word that keys to nothing (pure punctuation) is no
+/// loop's anchor.
+fn loop_key(word: &Word) -> String {
+    let mut key = String::with_capacity(word.text.len());
+    let mut gap = false;
+    for letter in word.text.chars().flat_map(char::to_lowercase) {
+        if letter.is_ascii_alphanumeric() {
+            if gap {
+                key.push(' ');
+                gap = false;
+            }
+            key.push(letter);
+        } else if !key.is_empty() {
+            gap = true;
+        }
+    }
+    key
+}
+
+/// Collapse a transcriber's loop to the one turn the take said: a word or
+/// short phrase (up to [`LOOP_MAX_GRAM`] words) repeated
+/// [`LOOP_MIN_REPEATS`] or more times in a row keeps its FIRST turn - the
+/// words, each with its own measured times - and the repeats are dropped,
+/// counted apart. Whisper's greedy read loops on music and silence ("Thank
+/// you. Thank you. Thank you." over a window that never spoke), and the
+/// .18 acceptance's read-back counted 31 duplicated words the render never
+/// placed (A3-4, A3-5). The collapse runs in the segment-keeping path, so
+/// the stored transcript - the words the captions animate and the verify
+/// re-reads - never carries a loop, while a seam's single repeat survives
+/// to be judged as the render's own.
+fn collapse_loops(words: &[Word]) -> (Vec<Word>, usize) {
+    let keys: Vec<String> = words.iter().map(loop_key).collect();
+    let mut kept = Vec::with_capacity(words.len());
+    let mut looped = 0;
+    let mut i = 0;
+    while i < words.len() {
+        let mut fired = false;
+        for n in 1..=LOOP_MAX_GRAM {
+            if i + LOOP_MIN_REPEATS * n > words.len() {
+                break;
+            }
+            let block = &keys[i..i + n];
+            if block.iter().any(String::is_empty) {
+                continue;
+            }
+            let mut repeats = 1;
+            while i + (repeats + 1) * n <= words.len()
+                && keys[i + repeats * n..i + (repeats + 1) * n] == *block
+            {
+                repeats += 1;
+            }
+            if repeats >= LOOP_MIN_REPEATS {
+                // One turn kept - the words the take may have said once,
+                // each with its own times. The rest is the loop the
+                // transcriber made, not the edit.
+                kept.extend_from_slice(&words[i..i + n]);
+                looped += (repeats - 1) * n;
+                i += repeats * n;
+                fired = true;
+                break;
+            }
+        }
+        if !fired {
+            kept.push(words[i].clone());
+            i += 1;
+        }
+    }
+    (kept, looped)
 }
 
 /// The ISO code whisper names a language id by. `None` for the "failed to
@@ -1065,6 +1188,85 @@ mod tests {
         assert!(keep_segment(2.5, 2.5, "degenerate".to_owned()).is_none());
         assert!(keep_segment(3.0, 4.0, "[BLANK_AUDIO]".to_owned()).is_none());
         assert!(keep_segment(3.0, 4.0, String::new()).is_none());
+    }
+
+    /// Whisper's greedy read loops on music and silence - "Thank you."
+    /// until the window ends - and the .18 acceptance's read-back counted
+    /// 31 duplicated words the render never placed (A3-4, A3-5). A loop
+    /// is the transcriber's, not the take's: one turn of the phrase is
+    /// kept - the FIRST, with the times whisper measured for it - and the
+    /// repeats are counted apart as the transcriber's own.
+    #[test]
+    fn a_looped_phrase_collapses_to_the_one_turn_the_take_said() {
+        let mut tokens = Vec::new();
+        let mut at = 0_i64;
+        for _ in 0..3 {
+            tokens.push((" Thank".to_owned(), at, at + 40, 0.9));
+            at += 40;
+            tokens.push((" you.".to_owned(), at, at + 30, 0.9));
+            at += 30;
+        }
+        let words = group_words(&tokens, 0.0, at as f64 / 100.0);
+        let (kept, looped) = collapse_loops(&words);
+        let text = |word: &Word| word.text.clone();
+        assert_eq!(
+            kept.iter().map(text).collect::<Vec<_>>(),
+            vec!["Thank", "you."]
+        );
+        // The surviving turn keeps the first occurrence's own times - not
+        // the last's, and not stretched over the loop.
+        assert_eq!(kept[0].start, 0.0);
+        assert_eq!(kept[0].end, 0.4);
+        assert_eq!(kept[1].start, 0.4);
+        assert_eq!(kept[1].end, 0.7);
+        // Four words were the loop, never the take.
+        assert_eq!(looped, 4);
+    }
+
+    /// A clip-boundary seam repeats a word or a phrase once - a duplicate
+    /// the render may owe - and two turns are not a loop: the words
+    /// survive untouched, nothing is counted as looped, and the verify
+    /// still gets to judge the duplicate as the render's own.
+    #[test]
+    fn a_seams_single_repeat_is_not_a_loop() {
+        let tokens = vec![
+            (" the".to_owned(), 0, 20, 0.9),
+            (" seam".to_owned(), 20, 50, 0.9),
+            (" the".to_owned(), 50, 70, 0.9),
+            (" seam".to_owned(), 70, 100, 0.9),
+        ];
+        let words = group_words(&tokens, 0.0, 1.0);
+        let (kept, looped) = collapse_loops(&words);
+        assert_eq!(kept.len(), words.len());
+        assert_eq!(looped, 0);
+    }
+
+    /// A loop in the middle of a segment: the words around it survive, the
+    /// phrase collapses to its first turn, and the keys are blind to case
+    /// and punctuation - "Thank" and "thank," are the same word to the
+    /// detector, so a loop the decode whispered unevenly is still a loop.
+    #[test]
+    fn a_loop_mid_segment_collapses_and_the_words_around_it_survive() {
+        let tokens = vec![
+            (" Hello".to_owned(), 0, 30, 0.9),
+            (" Thank".to_owned(), 30, 60, 0.9),
+            (" you.".to_owned(), 60, 90, 0.9),
+            (" thank".to_owned(), 90, 120, 0.9),
+            (" you,".to_owned(), 120, 150, 0.9),
+            (" Thank".to_owned(), 150, 180, 0.9),
+            (" you!".to_owned(), 180, 210, 0.9),
+            (" Goodbye".to_owned(), 210, 240, 0.9),
+        ];
+        let words = group_words(&tokens, 0.0, 2.4);
+        let (kept, looped) = collapse_loops(&words);
+        let text = |word: &Word| word.text.clone();
+        assert_eq!(
+            kept.iter().map(text).collect::<Vec<_>>(),
+            vec!["Hello", "Thank", "you.", "Goodbye"]
+        );
+        assert_eq!(looped, 4);
+        assert_eq!(kept[1].start, 0.3);
+        assert_eq!(kept[2].end, 0.9);
     }
 
     /// A hallucinated segment whose end falls before its start: the words

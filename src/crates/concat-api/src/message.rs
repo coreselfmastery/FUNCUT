@@ -40,6 +40,13 @@ use serde_json::Value;
 /// method or an optional field does not bump it.
 pub const API_VERSION: &str = "0.2";
 
+/// The default an omitted licence word answers: the restrictive way. A
+/// bare `openvid.import` refuses rather than imports research stock an
+/// unattended caller never said was licensed.
+fn default_true() -> bool {
+    true
+}
+
 /// What a caller asks for. One variant per method, named `area.verb`.
 ///
 /// Every method that touches a project names it by its folder, the same
@@ -231,6 +238,15 @@ pub enum Request {
         /// Only this shelf: "pixabay", "pexels", "celebv" or "other".
         #[serde(default)]
         source: Option<String>,
+        /// None of these shelves, whatever their captions score: the
+        /// likeness shelf named `celebv` is the one a published edit
+        /// must not spend without its own release, so the auto-edit's
+        /// gather names it here rather than hoping the ranking buries
+        /// it. The snake_case `exclude_sources` is accepted as the same
+        /// list, so a caller following the footage brief's spelling
+        /// lands here too.
+        #[serde(default, alias = "exclude_sources")]
+        exclude_sources: Vec<String>,
         /// Only clips whose measured frame size is this shape:
         /// "vertical", "horizontal" or "square". A frame size is measured
         /// by reading the clip's own MP4 header the first time it is
@@ -309,8 +325,11 @@ pub enum Request {
         /// column, author or release information
         /// (docs/STOCK_LICENSING.md), so no clip has a verified licence
         /// record. Clear the clip yourself and import it with
-        /// `media.import`, or plan the edit non-monetized. Default false.
-        #[serde(default)]
+        /// `media.import`, or plan the edit non-monetized. Default true:
+        /// research stock is an explicit `monetized: false` opt-in, never
+        /// the unattended default - a call that does not say must not
+        /// ship footage nobody licensed.
+        #[serde(default = "default_true")]
         monetized: bool,
     },
 
@@ -744,7 +763,9 @@ pub enum Request {
     /// frame loop and the mix. Returns at once with the job's name; the
     /// render runs on its own thread and reports through [`Event`]s, ending
     /// in [`Event::ExportDone`] or [`Event::ExportFailed`]. One export runs
-    /// at a time; a second is refused as [`ErrorCode::Busy`].
+    /// at a time; a second is refused as [`ErrorCode::Busy`]. The spec's
+    /// `audioOnly` is the probe's own small export: the timeline's mix
+    /// alone, with none of the picture's work run.
     #[serde(rename = "export.run")]
     ExportRun {
         /// The project folder.
@@ -1011,6 +1032,15 @@ pub struct ExportSpec {
     /// SDR timeline.
     #[serde(default)]
     pub hdr: Option<bool>,
+    /// Write the timeline's sound alone, as one audio file - the mix a
+    /// full render would make, with no picture decoded and no frame
+    /// drawn - for a loudness probe before the real export. A `.wav`
+    /// output lands as PCM, anything else as AAC. The picture's knobs
+    /// (codec, preset, crf, tenBit, hdr, colorRange, width, height) are
+    /// not read and are refused by name; the frame rate still sets the
+    /// grid the mix is cut on.
+    #[serde(default)]
+    pub audio_only: Option<bool>,
 }
 
 /// What a request hands back. Serialised as the payload alone: the variant

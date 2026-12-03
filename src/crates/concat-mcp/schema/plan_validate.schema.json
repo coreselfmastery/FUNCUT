@@ -110,9 +110,15 @@
           "type": "string"
         },
         "creativeBrief": {
-          "description": "Brief: audience, platform, goal, thesis, curiosity gap, payoff, emotional arc, style, tone, brand kit, constraints, avoidances, monetized flag. Missing brief returns blockers. Monetized true arms the licence gates: OpenVid stock and MobyGratis beds are refused.",
+          "description": "Brief: audience, platform, goal, thesis, curiosity gap, payoff, emotional arc, style, tone, brand kit, constraints, avoidances, monetized flag. Missing brief returns blockers. Monetized true arms the licence gates: OpenVid stock and MobyGratis beds are refused. The Creative Cut's own fields ride the same brief: director.treatments (per-sentence visual treatments the motion and gather stages spend) and aspects (companion frames the deliver stage's platform pack ships).",
           "minProperties": 7,
           "properties": {
+            "aspects": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "audience": {
               "minLength": 1,
               "type": "string"
@@ -156,6 +162,9 @@
             "curiosityGap": {
               "minLength": 1,
               "type": "string"
+            },
+            "director": {
+              "type": "object"
             },
             "emotionalArc": {
               "oneOf": [

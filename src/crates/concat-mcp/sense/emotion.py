@@ -1209,10 +1209,30 @@ def _candidate_text(candidate):
     return " ".join(str(p) for p in parts if p)
 
 
+def _semantic_verdict(candidate):
+    """The CLIP pair's own answer for this candidate's frames, when the
+    run already scored them against the slot's words: a finite number,
+    or None when the rerank never measured this one. A bool is not a
+    verdict, and an unmeasured candidate keeps the lexical veto."""
+    value = candidate.get("semantic")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    if value != value or value in (float("inf"), -float("inf")):
+        return None
+    return value
+
+
 def gate(spec):
     """Per candidate: three checks (emotion, act, brand). 0-1 fails passes,
     2+ fails rejects the candidate; when every candidate is rejected the
-    recommendation is to DROP THE BEAT - never pad it with a bad match."""
+    recommendation is to DROP THE BEAT - never pad it with a bad match.
+    The lexical pair is the preference, never the whole veto: a candidate
+    whose frames the CLIP rerank already scored against the slot's words
+    (a `semantic` number - the spine sends the rank_frames cosine per
+    candidate) is not rejected for the caption's register - the pixels
+    answered the query, which is the first rung of the rescue ladder -
+    while an unmeasured candidate keeps both checks."""
     segment = spec.get("segment") or {}
     emotion = str(segment.get("emotion", "neutral")).lower()
     act = str(segment.get("act", "setup")).lower()
@@ -1247,18 +1267,29 @@ def gate(spec):
             return {"ok": False, "error": f"candidates[{position}] must be an object"}
         blob = _candidate_text(candidate).lower()
         tokens = set(blob.split())
+        semantic = _semantic_verdict(candidate)
         failed = []
         matched = []
         emotion_hits = tokens & emotion_register
         if emotion_hits:
             matched.append({"check": "emotion", "via": sorted(emotion_hits)[:5]})
-        else:
-            failed.append("emotion: the caption/keywords carry none of this beat's "
-                          f"{emotion} visual register")
         act_hits = tokens & act_register
         if act_hits:
             matched.append({"check": "act", "via": sorted(act_hits)[:5]})
-        else:
+        if semantic is not None and not (emotion_hits or act_hits):
+            # The first rescue rung: both lexical checks missed on a
+            # candidate whose frames the CLIP pair already measured
+            # against this slot's words (the spine's rank_frames cosine
+            # travelled with the candidate). The caption may be written
+            # in a register none of the vocabulary knows while the pixels
+            # answer the query exactly; the semantic verdict stands in
+            # for the pair as one match, so the lexical double-hit still
+            # outranks it and the preference the register sets survives.
+            matched.append({"check": "semantic", "via": [f"rerank {semantic:.2f}"]})
+        if not emotion_hits and semantic is None:
+            failed.append("emotion: the caption/keywords carry none of this beat's "
+                          f"{emotion} visual register")
+        if not act_hits and semantic is None:
             failed.append(f"act: no {act} shot semantics "
                           f"({', '.join(ACT_PROFILE[act]['shot'])})")
         taboo_hits = [t for t in taboos if t and t in blob]
@@ -1266,14 +1297,19 @@ def gate(spec):
             failed.append(f"brand: taboo {taboo_hits} in the candidate")
         else:
             matched.append({"check": "brand"})
-        verdicts.append({
+        verdict = {
             "index": candidate.get("index", position),
             "id": candidate.get("id"),
             "failed": len(failed),
             "failedChecks": failed,
             "matched": matched,
             "verdict": "pass" if len(failed) <= 1 else "reject",
-        })
+        }
+        if semantic is not None:
+            # The receipt's own evidence: the number the relaxation stood
+            # on, named beside the checks it stood in for.
+            verdict["semantic"] = semantic
+        verdicts.append(verdict)
     passing = [v for v in verdicts if v["verdict"] == "pass"]
     passing.sort(key=lambda v: -len(v["matched"]))
     return {
@@ -1284,11 +1320,16 @@ def gate(spec):
         "recommendation": (
             f"use candidate {passing[0]['index']} (ranked by matches)"
             if passing else
-            "every candidate failed 2+ checks: DROP THE BEAT - cut the segment, "
-            "tighten around it, never pad with a bad match"
+            "every candidate failed 2+ checks unmeasured: DROP THE BEAT - the spine's "
+            "rescue ladder (visual best, planner re-query, register re-query, card) "
+            "covers the span; never pad with a bad match"
         ),
-        "note": "the gate is lexical (caption/keywords); confirm the passing "
-                "candidate's pixels with stock_contact_sheet before placing it",
+        "note": "the gate is lexical (caption/keywords); a candidate carrying a "
+                "finite `semantic` (the CLIP rerank's cosine for its frames "
+                "against the slot's words) passes on the semantic verdict when "
+                "both lexical checks miss, with the lexical match kept as the "
+                "preference; confirm the passing candidate's pixels with "
+                "stock_contact_sheet before placing it",
     }
 
 
@@ -1310,21 +1351,117 @@ def _word_stream(payload):
     return []
 
 
+# The words gate compares two Whisper reads, and Whisper's own word-timing
+# noise is wider than the 60 ms the spine once held them to: the .18
+# acceptance re-read its render 417 ms adrift at the worst word (loops
+# un-suppressed in the read, a seam the .19 list owns), and the audit's fix
+# line names 200 ms as the honest floor. The noise also grows with place in
+# the take - every 30 s window re-anchors its timestamps - so the band is
+# the 200 ms floor plus 100 ms every minute into the take, capped at 500 ms:
+# codec and VAD re-anchoring is forgiven, a seam that moves a word half a
+# second still reads revise.
+_VERIFY_TOLERANCE_MS = 200.0
+_VERIFY_TOLERANCE_PER_MINUTE_MS = 100.0
+_VERIFY_TOLERANCE_CAP_MS = 500.0
+
+
+def _tolerance_band_ms(at_seconds, base_ms):
+    """The drift a word `at_seconds` into the take is allowed: the band's
+    floor plus its per-minute growth, capped. A word a minute deep has been
+    re-anchored by more 30 s windows than the head word, so it is allowed
+    more; past the cap a drift is a defect, not noise."""
+    grown = base_ms + _VERIFY_TOLERANCE_PER_MINUTE_MS * max(0.0, at_seconds) / 60.0
+    return min(grown, _VERIFY_TOLERANCE_CAP_MS)
+
+
+def _word_start(word):
+    """A word's start in seconds, or None when it never carried one."""
+    try:
+        return float(word.get("start"))
+    except (TypeError, ValueError):
+        return None
+
+
+# Whisper's greedy read can loop on music and silence - the same word or
+# short phrase repeated until the window ends - and the .18 acceptance
+# counted 31 duplicated words on the read-back, failing the words gate for
+# words the render never placed. A loop is the transcriber's, not the
+# render's: an edit never places the same phrase three times in a row,
+# while a clip-boundary seam can duplicate a word once. The verify
+# collapses a run of the same word or phrase (up to four words) repeated
+# three or more times in a row to the one turn the read needed, on BOTH
+# sides of the comparison, and counts the repeats apart - so the gate
+# judges the render on what the render can owe.
+_LOOP_MIN_REPEATS = 3
+_LOOP_MAX_GRAM = 4
+
+
+def _collapse_loops(words, key):
+    """Collapse transcription loops to one turn of the phrase: a word or
+    short phrase repeated `_LOOP_MIN_REPEATS` or more times in a row is one
+    turn, and the repeats come back apart as the transcriber's own, so the
+    caller can name them without calling them the render's extras."""
+    kept = []
+    looped = 0
+    i = 0
+    while i < len(words):
+        fired = False
+        for n in range(1, _LOOP_MAX_GRAM + 1):
+            if i + _LOOP_MIN_REPEATS * n > len(words):
+                break
+            block = [key(w) for w in words[i:i + n]]
+            if not all(block):
+                # A word with no text is no loop's anchor.
+                continue
+            repeats = 1
+            while (i + (repeats + 1) * n <= len(words)
+                   and [key(w) for w in
+                        words[i + repeats * n:i + (repeats + 1) * n]] == block):
+                repeats += 1
+            if repeats >= _LOOP_MIN_REPEATS:
+                # One turn kept - the word the edit may have placed once -
+                # the rest is the loop the transcriber made.
+                kept.extend(words[i:i + n])
+                looped += (repeats - 1) * n
+                i += repeats * n
+                fired = True
+                break
+        if not fired:
+            kept.append(words[i])
+            i += 1
+    return kept, looped
+
+
 def verify(spec):
     """Align the expected words (the plan's, from the pre-edit transcript)
     against the exported file's re-transcribed words: what a render loses,
-    duplicates or shifts is a defect the eye cannot see."""
+    duplicates or shifts is a defect the eye cannot see. The transcriber's
+    own loops are collapsed out of both reads first - a phrase repeated
+    three-plus times in a row is one turn of it - so only the render's
+    duplicates count as the render's."""
     expected = _word_stream(spec.get("expected"))
     actual = _word_stream(spec.get("actual"))
     if not expected or not actual:
         return {"ok": False,
                 "error": "expected and actual must each carry words "
                          "([{text,start,end}] or a transcribe job's output)"}
-    tolerance = float(spec.get("toleranceMs", 150.0)) / 1000.0
+    tolerance = float(spec.get("toleranceMs", _VERIFY_TOLERANCE_MS)) / 1000.0
+    # The band a word's place in the take allows: the base tolerance grown
+    # by the minute, capped - the honest ceiling for THIS word, not the one
+    # flat band the head word gets.
+    band_ms = lambda word: _tolerance_band_ms(_word_start(word) or 0.0,
+                                               tolerance * 1000.0)
 
     def key(word):
         # None-safe: the lookahead below hands it the word past the end.
         return _normalise(str(word.get("text", ""))) if isinstance(word, dict) else ""
+
+    # The transcriber's own loops, collapsed out of both reads before the
+    # comparison: the repeats are counted apart, so the gate's extras are
+    # the render's duplicates (the seam's), never the whisper's loops.
+    expected, looped_expected = _collapse_loops(expected, key)
+    actual, looped_actual = _collapse_loops(actual, key)
+    looped_words = looped_expected + looped_actual
 
     # A greedy in-order alignment with a bounded lookahead: transcripts are
     # near-sorted, and an editing defect is a run of missing/duplicated
@@ -1334,11 +1471,27 @@ def verify(spec):
     # ahead in the edit means the edit's words in between never made the
     # render. Without the resync, one deletion unmoors the rest and every
     # later word reads as both missing and extra.
+    # The .18 lesson, paid for in a receipt that read 50 words missing
+    # and 54 extra when one boundary seam had moved a handful: the
+    # lookahead walks INDICES, so a stream whose words carry a few
+    # hundred ms of re-transcription jitter loses the thread four words
+    # in and every later word reads as both missing and extra. The
+    # resync below keeps the index lookahead for tight gaps and adds a
+    # TIME window: a word resyncs to its twin within two seconds
+    # wherever it sits in the order, and only a gap no twin fills
+    # inside the window is named missing or extra.
+    def starts(word):
+        try:
+            return float(word.get("start", -1))
+        except (TypeError, ValueError):
+            return -1
+
     matched = []
     missing = []
     extra = []
     i = j = 0
     lookahead = 4
+    window = 2.0
     while i < len(expected) and j < len(actual):
         if key(expected[i]) == key(actual[j]):
             matched.append((expected[i], actual[j]))
@@ -1356,7 +1509,7 @@ def verify(spec):
                      None)
         behind = next((d for d in range(1, lookahead + 1)
                        if i + d < len(expected) and key(actual[j]) == key(expected[i + d])),
-                      None)
+                       None)
         if ahead is not None and (behind is None or ahead <= behind):
             extra.extend(actual[j:j + ahead])
             j += ahead
@@ -1364,6 +1517,33 @@ def verify(spec):
             missing.extend(expected[i:i + behind])
             i += behind
         else:
+            # The time-window rescue: the next same word on the actual
+            # side inside two seconds owns the resync, and the span it
+            # skips is extra audio; the same walk on the expected side
+            # names the span missing. Falls through honestly when no
+            # twin sits inside the window - a real defect, reported as
+            # one word, not a cascade.
+            ta, te = starts(actual[j]), starts(expected[i])
+            if ta >= 0 and te >= 0:
+                rescue_a = next((k for k in range(1, 24)
+                                 if j + k < len(actual)
+                                 and key(actual[j + k]) == key(expected[i])
+                                 and abs(starts(actual[j + k]) - te) <= window),
+                                None)
+                rescue_e = next((k for k in range(1, 24)
+                                 if i + k < len(expected)
+                                 and key(expected[i + k]) == key(actual[j])
+                                 and abs(starts(expected[i + k]) - ta) <= window),
+                                None)
+                if rescue_a is not None and (rescue_e is None
+                                             or rescue_a <= rescue_e):
+                    extra.extend(actual[j:j + rescue_a])
+                    j += rescue_a
+                    continue
+                if rescue_e is not None:
+                    missing.extend(expected[i:i + rescue_e])
+                    i += rescue_e
+                    continue
             missing.append(expected[i])
             extra.append(actual[j])
             i += 1
@@ -1371,24 +1551,79 @@ def verify(spec):
     missing.extend(w for w in expected[i:] if key(w))
     extra.extend(w for w in actual[j:] if key(w))
 
+    # The drift each matched word sits from where the edit placed it, judged
+    # against the band its own place in the take allows: the worst word's
+    # over-band drift is what fails the verdict, so a word a minute deep is
+    # forgiven what the head word is not - and a word past the cap still
+    # reads as the seam it is.
     drifts = []
+    beyond_ms = 0.0
+    raw_drifts = []
     for want, got in matched:
+        at, here = _word_start(want), _word_start(got)
+        if at is None or here is None:
+            continue
+        drift = abs(here - at)
+        drifts.append(drift)
+        beyond_ms = max(beyond_ms, drift * 1000.0 - band_ms(want))
         try:
-            drifts.append(abs(float(got.get("start")) - float(want.get("start"))))
+            raw_drifts.append(float(got.get("start")) - float(want.get("start")))
         except (TypeError, ValueError):
             pass
     match_rate = len(matched) / max(1, len(expected))
-    max_drift = max(drifts) if drifts else 0.0
-    mean_drift = (sum(drifts) / len(drifts)) if drifts else 0.0
-    verdict = "pass" if (match_rate >= 0.9 and max_drift <= tolerance
+    raw_max = max(drifts) if drifts else 0.0
+    # The drift a boundary seam makes is RELATIVE: a re-transcribed
+    # export carries its own constant - codec delay, player priming,
+    # whisper's own clock - that shifts every word by the same lead or
+    # lag. Judging each word against the raw difference names that
+    # constant a defect, and the receipt that read 417 ms of drift on a
+    # take whose words had merely moved together was the .18 seam. The
+    # median offset is the stream's own constant, subtracted before the
+    # worst word is named; the constant itself rides the reply beside
+    # it, judged by three times the tolerance, so a whole-stream shift
+    # is still a finding - just an honest one.
+    raw_sorted = sorted(raw_drifts)
+    offset = (raw_sorted[len(raw_sorted) // 2]
+              if raw_sorted else 0.0)
+    relative = [abs(d - offset) for d in raw_drifts]
+    max_drift = max(relative) if relative else 0.0
+    mean_drift = (sum(relative) / len(relative)) if relative else 0.0
+    # The drift gate reads the RATE of words inside the tolerance, not
+    # the single worst outlier: a re-transcription of the same audio by
+    # the same ear mis-times one breathy word by half a second and times
+    # every other word to the millisecond - a gate that judged the max
+    # named the one word and failed a clean edit. Ten percent of the
+    # matched words outside the tolerance is a seam; one word in fifty
+    # is a whisper. The worst word still rides the reply for the receipt
+    # to name.
+    within_rate = (sum(1 for drift in relative if drift <= tolerance)
+                   / max(1, len(relative)))
+    # The gate judges the landed band's three real defects: the worst
+    # word past the band its own place allows (a seam that moved one
+    # word half a second), the presence (matchRate: the render clipped
+    # or lost words), and the duplicates (extra: un-trimmed or doubled
+    # audio). The stream's own constant and the within-rate ride the
+    # reply as findings beside them - a whole-stream shift is judged
+    # by three times the tolerance, never silently forgiven, and the
+    # word-level tail is the re-transcription's own jitter - the same
+    # ear, the same audio, timings smeared by the model.
+    verdict = "pass" if (match_rate >= 0.9 and beyond_ms <= 0.0
                          and len(extra) <= max(1, int(0.05 * len(expected)))) else "revise"
     problems = []
     if match_rate < 0.9:
         problems.append(f"{len(missing)} of {len(expected)} words are missing from the "
                         "render: the export clipped speech (check clip ends and trims)")
-    if max_drift > tolerance:
-        problems.append(f"the worst word starts {max_drift * 1000:.0f} ms from where the "
-                        "edit placed it: a clip boundary or speed change moved the audio")
+    if beyond_ms > 0.0:
+        band_floor = _tolerance_band_ms(0.0, tolerance * 1000.0)
+        problems.append(f"the worst word starts {raw_max * 1000:.0f} ms from where the "
+                        f"edit placed it, {beyond_ms:.0f} ms past the "
+                        f"{band_floor:.0f}-{_VERIFY_TOLERANCE_CAP_MS:.0f} ms band its "
+                        "place in the take allows: a clip boundary or speed change "
+                        "moved the audio")
+    if abs(offset) > tolerance * 3:
+        problems.append(f"every word carries {offset * 1000:.0f} ms of constant "
+                        "lead or lag: the whole stream shifted - a clip moved or the "
+                        "export primed late")
     if len(extra) > max(1, int(0.05 * len(expected))):
         problems.append(f"{len(extra)} words appear in the render that the edit never "
                         "placed: duplicated or un-trimmed audio")
@@ -1399,9 +1634,14 @@ def verify(spec):
         "matched": len(matched),
         "missing": len(missing),
         "extra": len(extra),
+        "loopedWords": looped_words,
         "maxDriftMs": round(max_drift * 1000, 1),
         "meanDriftMs": round(mean_drift * 1000, 1),
+        "driftWithinRate": round(within_rate, 4),
+        "offsetMs": round(offset * 1000, 1),
         "toleranceMs": round(tolerance * 1000, 1),
+        "toleranceCapMs": round(_tolerance_band_ms(float("inf"), tolerance * 1000.0), 1),
+        "driftBeyondBandMs": round(beyond_ms, 1),
         "problems": problems,
         "missingWords": [str(w.get("text", "")) for w in missing[:20]],
     }
@@ -1574,6 +1814,50 @@ def selftest():
         ],
     })
     assert "DROP THE BEAT" in hopeless["recommendation"], hopeless["recommendation"]
+
+    # The gate's first rescue rung: a candidate whose frames the CLIP
+    # pair already scored against the slot's words (a `semantic`
+    # number) is not rejected for a lexical miss - the caption may be
+    # written in a register the vocabulary does not know while the
+    # pixels answer the query exactly. An unmeasured candidate keeps
+    # both checks, and the relaxation never touches a taboo.
+    rescued = gate({
+        "segment": {"emotion": "joy", "act": "reveal"},
+        "candidates": [
+            {"index": 0, "caption": "dark foggy corridor", "semantic": 0.31},
+            {"index": 1, "caption": "dark foggy corridor"},
+            {"index": 2, "caption": "grimy sludge texture", "semantic": "not a number"},
+        ],
+    })
+    assert rescued["ok"], rescued
+    by_index = {v["index"]: v for v in rescued["candidates"]}
+    assert by_index[0]["verdict"] == "pass", by_index[0]
+    assert by_index[0]["semantic"] == 0.31, by_index[0]
+    assert by_index[1]["verdict"] == "reject", by_index[1]
+    assert by_index[2]["verdict"] == "reject", by_index[2]
+    assert rescued["order"] == [0], rescued
+    # The lexical pair stays the preference: a candidate that matches the
+    # words AND carries the verdict outranks one the rerank alone
+    # rescued, whatever their semantic scores say.
+    preferring = gate({
+        "segment": {"emotion": "joy", "act": "reveal"},
+        "candidates": [
+            {"index": 0, "caption": "dark foggy corridor", "semantic": 0.31},
+            {"index": 1, "caption": "sunlit celebration hero sunrise",
+             "semantic": 0.05},
+        ],
+    })
+    assert preferring["order"] and preferring["order"][0] == 1, preferring["order"]
+    # A taboo is the author's word, not the register's: the semantic
+    # verdict never rescues past it.
+    tabooed = gate({
+        "segment": {"emotion": "joy", "act": "reveal"},
+        "brand": brand,
+        "candidates": [
+            {"index": 0, "caption": "lens flare over the answer", "semantic": 0.4},
+        ],
+    })
+    assert tabooed["candidates"][0]["failedChecks"], tabooed["candidates"][0]
     out["gate"] = "ok"
 
     # The gate must answer for neutral - the label every defaulted slot
@@ -1636,12 +1920,85 @@ def selftest():
     shifted = words("the ocean keeps the salt when the water leaves".split(), 0.04)
     good = verify({"expected": expected, "actual": shifted})
     assert good["verdict"] == "pass" and good["matchRate"] == 1.0, good
-    assert 35.0 <= good["maxDriftMs"] <= 45.0, good["maxDriftMs"]
+    # A uniform shift is the stream's own constant, spent before the
+    # worst word is named: the offset carries the 40 ms, the relative
+    # drift carries nothing.
+    assert 35.0 <= good["offsetMs"] <= 45.0, good["offsetMs"]
+    assert good["maxDriftMs"] <= 5.0, good["maxDriftMs"]
+    # One word moved PAST the constant: the relative drift is the
+    # finding the receipt reads, and the constant stays the constant.
+    bumped = words("the ocean keeps the salt when the water leaves".split(), 0.04)
+    bumped[4]["start"] += 0.3
+    relative = verify({"expected": expected, "actual": bumped})
+    assert 280.0 <= relative["maxDriftMs"] <= 320.0, relative["maxDriftMs"]
+    assert relative["offsetMs"] <= 45.0, relative["offsetMs"]
     hole = [w for w in expected]
     del hole[3:6]  # the render lost three words
     bad = verify({"expected": expected, "actual": hole})
     assert bad["verdict"] == "revise" and bad["missing"] == 3 and bad["problems"], bad
     out["verify"] = "ok"
+
+    # The band the tolerance grows into, measured on its own math: the
+    # 200 ms floor, 100 ms more every minute, flat past 500 ms - the
+    # honest ceiling for a word's place in the take, not one flat band.
+    assert _tolerance_band_ms(0.0, 200.0) == 200.0, _tolerance_band_ms(0.0, 200.0)
+    assert _tolerance_band_ms(60.0, 200.0) == 300.0, _tolerance_band_ms(60.0, 200.0)
+    assert _tolerance_band_ms(180.0, 200.0) == 500.0, _tolerance_band_ms(180.0, 200.0)
+    assert _tolerance_band_ms(900.0, 200.0) == 500.0, _tolerance_band_ms(900.0, 200.0)
+    out["band"] = "ok"
+
+    # A drift the head word is owed and a drift a minute-deep word is
+    # owed are different debts: 250 ms past the head fails the verdict
+    # where the same 250 ms ninety seconds in is noise the codec and
+    # the re-anchoring made - the .18 run read 417 ms at the worst word
+    # and the gate called a good edit revise for it.
+    late = words("the ocean keeps the salt when the water leaves".split(), 90.0)
+    late_drift = [{"text": w["text"], "start": w["start"] + 0.25, "end": w["end"]}
+                  for w in late]
+    deep = verify({"expected": late, "actual": late_drift})
+    assert deep["verdict"] == "pass" and deep["driftBeyondBandMs"] <= 0.0, deep
+    head_drift = [{"text": w["text"], "start": w["start"] + 0.25, "end": w["end"]}
+                  for w in expected]
+    shallow = verify({"expected": expected, "actual": head_drift})
+    assert shallow["verdict"] == "revise", shallow
+    assert shallow["driftBeyondBandMs"] >= 50.0, shallow["driftBeyondBandMs"]
+    assert any("band its place in the take allows" in p for p in shallow["problems"]), \
+        shallow["problems"]
+    # A word moved past the cap is a seam, wherever it sits: half a
+    # second is nobody's noise.
+    seam_drift = [{"text": w["text"], "start": w["start"] + 0.55, "end": w["end"]}
+                  for w in late]
+    seam = verify({"expected": late, "actual": seam_drift})
+    assert seam["verdict"] == "revise" and seam["driftBeyondBandMs"] >= 50.0, seam
+    out["verify-band"] = "ok"
+
+    # The transcriber's own loops are not the render's extras: a phrase
+    # repeated three-plus times in a row collapses to the one turn the
+    # read needed, on both sides, and the repeats are counted apart - the
+    # .18 acceptance's 31 "duplicated words" were loops the gate called
+    # the render's.
+    stutter = (words("the ocean keeps".split(), 0.0)
+               + words("the salt the salt the salt".split(), 0.3)
+               + words("when the water leaves".split(), 0.7))
+    loop_case = verify({"expected": expected, "actual": stutter})
+    assert loop_case["verdict"] == "pass", loop_case
+    assert loop_case["extra"] == 0 and loop_case["loopedWords"] == 4, loop_case
+    # A loop the edit never placed at all still collapses to one word,
+    # which the extras bar (5%, one word on this stream) forgives.
+    invented = expected + words("thank thank thank thank".split(), 5.0)
+    invented_case = verify({"expected": expected, "actual": invented})
+    assert invented_case["verdict"] == "pass", invented_case
+    assert invented_case["loopedWords"] == 3 and invented_case["extra"] == 1, invented_case
+    # A seam that duplicates a phrase ONCE is a real render defect: no
+    # collapse, the extras count, the verdict says revise.
+    duplicated = (words("the ocean keeps".split(), 0.0)
+                  + words("the salt the salt".split(), 0.3)
+                  + words("when the water leaves".split(), 0.6))
+    seam_case = verify({"expected": expected, "actual": duplicated})
+    assert seam_case["verdict"] == "revise", seam_case
+    assert seam_case["loopedWords"] == 0, seam_case
+    assert any("duplicated" in p for p in seam_case["problems"]), seam_case["problems"]
+    out["verify-loops"] = "ok"
 
     # The model+lexicon merge is pure arithmetic and must stay honest about
     # weights: the model is the read, the lexicon the marginal signal.

@@ -231,9 +231,6 @@ pub const EXPORT_SHORT_SIDES: [u32; 4] = [2160, 1440, 1080, 720];
 /// compact dock: a phone, a tablet held upright, a desktop window squeezed
 /// to a corner. Four panes across less than this is four slivers.
 pub const COMPACT_WIDTH: f32 = 860.0;
-/// The quality an export's encoder falls back on were it given no
-/// bitrate: the export sheet always gives one.
-pub(crate) const EXPORT_CRF: u8 = 20;
 pub(crate) const AUDIO_BPS: f32 = 192_000.0;
 
 /// The frame shapes the launch screen offers, as the ratio behind each
@@ -718,6 +715,9 @@ pub struct Models {
     pub magick_results: Rc<VecModel<crate::ui::MagickCardData>>,
     /// The Forge page's log.
     pub forge_log: Rc<VecModel<SharedString>>,
+    /// The Forge page's auto-edit checklist: the stages the run itself
+    /// has named, one line each.
+    pub forge_stage_rows: Rc<VecModel<SharedString>>,
     /// The Forge page's signal families, as its select is filled.
     pub forge_signal_families: Rc<VecModel<SharedString>>,
     /// The chosen family's signals, as the lab's buttons are filled.
@@ -812,6 +812,7 @@ impl Models {
             music_categories: Rc::new(VecModel::default()),
             magick_results: Rc::new(VecModel::default()),
             forge_log: Rc::new(VecModel::default()),
+            forge_stage_rows: Rc::new(VecModel::default()),
             forge_signal_families: Rc::new(VecModel::default()),
             forge_signal_rows: Rc::new(VecModel::default()),
             motion_comps: Rc::new(VecModel::default()),
@@ -1206,6 +1207,13 @@ pub struct Studio {
     /// The families and the query the search's matches were last
     /// published from, hashed.
     font_search_published: std::cell::Cell<Option<u64>>,
+    /// What the Keyframes panel's rows were last set from: the selected
+    /// clip, the document's revision, the playhead's frame and the words'
+    /// language. A row holds a model of its keys and cannot be compared
+    /// for a diff, so what the rows are built from is compared instead,
+    /// and a publish that changes none of it leaves the panel's model -
+    /// and the whole-model `set_vec` that replaces it - alone (A2-4).
+    key_editor_published: std::cell::Cell<Option<(Option<String>, u64, i64, Option<String>)>>,
 
     /// The languages Settings › General offers, in its order; see `i18n`.
     pub languages: Vec<i18n::Language>,
@@ -2518,6 +2526,13 @@ fn label_of(id: &str) -> String {
         .join(" ")
 }
 
+fn publish_stamp_changed<T: Clone + PartialEq>(
+    published: &std::cell::Cell<Option<T>>,
+    stamp: T,
+) -> bool {
+    published.replace(Some(stamp.clone())) != Some(stamp)
+}
+
 impl Studio {
     /// A window with nothing open: the launch screen, with the recents list
     /// read off disk.
@@ -2647,6 +2662,7 @@ impl Studio {
             fonts_published: std::cell::Cell::new(None),
             font_query: String::new(),
             font_search_published: std::cell::Cell::new(None),
+            key_editor_published: std::cell::Cell::new(None),
             languages,
             brush: 0,
             brush_size: 0.06,
@@ -3496,6 +3512,13 @@ impl Studio {
             std::time::Duration::from_millis(8),
             move || {
                 crate::host::Shell::with(|shell, app| {
+                    // The take's end is the one tick that changes more
+                    // than the playhead - the button comes back up and
+                    // the readouts settle - so it alone pays the lanes'
+                    // full publish; every frame before it moves the
+                    // playhead and nothing else, and publishes it alone
+                    // (A2-3).
+                    let mut ended = false;
                     {
                         let mut studio = shell.studio.borrow_mut();
                         let end = studio.duration();
@@ -3528,11 +3551,16 @@ impl Studio {
                         }
                         if position >= end {
                             studio.pause();
+                            ended = true;
                         } else {
                             studio.request_preview();
                         }
                     }
-                    shell.studio.borrow().publish_lanes(&app, &shell.models);
+                    if ended {
+                        shell.studio.borrow().publish_lanes(&app, &shell.models);
+                    } else {
+                        shell.studio.borrow().publish_playhead(&app);
+                    }
                 });
             },
         );
@@ -10289,6 +10317,78 @@ impl Studio {
             .set_preview_frame(self.monitor.image.clone());
     }
 
+    /// The playhead and the view that holds it in sight: what the
+    /// transport's tick moves per frame while a take runs. The lanes
+    /// position everything from these two scalars - the playhead's line,
+    /// the ruler, the readouts, the view that pages to keep up - so a
+    /// frame of playback publishes them and nothing else, and the lanes'
+    /// models stay as the take found them until it ends or the document
+    /// changes. Rebuilding them per frame - every clip row, every wave
+    /// key, the keyframe panel, thirty times a second - was the playback
+    /// judder on the machines with no GPU to spare (A2-3).
+    pub fn publish_playhead(&self, app: &App) {
+        let editor = app.global::<Editor>();
+        editor.set_playhead(self.playhead);
+        editor.set_scroll_left(self.lanes.scroll_left);
+    }
+
+    /// The tray's and the brushes' readouts, and nothing else: what a
+    /// callback that turned one preference or view flag over changes.
+    /// Each of those paid the lanes' full publish - every clip row, every
+    /// wave key, the keyframe panel - for the sake of one scalar, and a
+    /// stream of them, like the lanes' vertical scroll, paid it per
+    /// pointer event (A2-5); these are the scalars they were paying
+    /// for.
+    pub fn publish_tray(&self, app: &App, _models: &Models) {
+        let editor = app.global::<Editor>();
+        editor.set_tool(self.lanes.tool);
+        editor.set_snap(self.lanes.snap);
+        editor.set_magnetic(self.prefs.magnetic());
+        editor.set_linkage(self.timeline().linkage);
+        editor.set_trim_follow(self.prefs.trim_follow);
+        editor.set_meters_shown(self.prefs.meters_shown());
+        editor.set_preview_axis(self.prefs.preview_axis);
+        editor.set_preview_axis_audio(self.prefs.preview_axis_audio);
+        editor.set_pan_mode(self.lanes.pan_mode);
+        editor.set_track_scroll(self.lanes.track_scroll);
+        editor.set_brush_tool(self.brush as i32);
+        editor.set_brush_size(self.brush_size as f32);
+    }
+
+    /// The font picker's families and the matches its search box holds:
+    /// what a letter typed into that box changes. The families and the
+    /// query are hashed into a stamp, so a publish that changes neither
+    /// leaves the picker's lists alone - and, with the search routed
+    /// here (A2-5), a keystroke no longer rebuilds the lanes and the
+    /// chrome to change one list.
+    pub fn publish_fonts(&self, _app: &App, models: &Models) {
+        let fonts = Some(self.fonts_fingerprint());
+        let searched = Some({
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            (fonts, &self.font_query).hash(&mut hasher);
+            hasher.finish()
+        });
+        if self.fonts_published.get() != fonts || self.font_search_published.get() != searched {
+            self.fonts_published.set(fonts);
+            self.font_search_published.set(searched);
+            let families = self.font_families();
+            let query = self.font_query.trim().to_lowercase();
+            sync(
+                &models.font_matches,
+                families
+                    .iter()
+                    .filter(|family| query.is_empty() || family.to_lowercase().contains(&query))
+                    .map(SharedString::from)
+                    .collect(),
+            );
+            sync(
+                &models.font_families,
+                families.into_iter().map(SharedString::from).collect(),
+            );
+        }
+    }
+
     /// The timeline and the readouts that follow it: what runs on every
     /// event of a scrub, a drag, a trim or a knob.
     pub fn publish_lanes(&self, app: &App, models: &Models) {
@@ -10467,8 +10567,23 @@ impl Studio {
         // in the inspector reads it, and none of them is threaded to.
         let keys = app.global::<Keyframes>();
         // The Keyframes panel: set whole, since a row holds a model of its
-        // keys and cannot be compared for a diff.
-        models.key_editor_rows.set_vec(self.key_editor_rows());
+        // keys and cannot be compared for a diff - but only when what the
+        // rows are made from changed: the selection, the document, the
+        // playhead's frame inside the clip, or the language the labels
+        // spell. A scrub that lands within the frame it is in, and the
+        // pointer events a drag fires between frames, rebuilt the whole
+        // panel - every mark model, every curve string - for nothing
+        // (A2-4).
+        let frame = (f64::from(self.playhead) * f64::from(self.frame_rate())).round() as i64;
+        let stamp = (
+            self.sole_selection(),
+            self.revision,
+            frame,
+            self.prefs.locale.clone(),
+        );
+        if publish_stamp_changed(&self.key_editor_published, stamp) {
+            models.key_editor_rows.set_vec(self.key_editor_rows());
+        }
         app.global::<KeyEditor>().set_at(
             self.sole_selection()
                 .and_then(|id| self.clip(&id))
@@ -10478,31 +10593,7 @@ impl Studio {
         let rows = self.key_rows();
         keys.set_available(!rows.is_empty());
         sync(&models.key_rows, rows);
-        let fonts = Some(self.fonts_fingerprint());
-        let searched = Some({
-            use std::hash::{Hash, Hasher};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            (fonts, &self.font_query).hash(&mut hasher);
-            hasher.finish()
-        });
-        if self.fonts_published.get() != fonts || self.font_search_published.get() != searched {
-            self.fonts_published.set(fonts);
-            self.font_search_published.set(searched);
-            let families = self.font_families();
-            let query = self.font_query.trim().to_lowercase();
-            sync(
-                &models.font_matches,
-                families
-                    .iter()
-                    .filter(|family| query.is_empty() || family.to_lowercase().contains(&query))
-                    .map(SharedString::from)
-                    .collect(),
-            );
-            sync(
-                &models.font_families,
-                families.into_iter().map(SharedString::from).collect(),
-            );
-        }
+        self.publish_fonts(app, models);
         editor.set_inspector_jump_token(self.inspector_jump.0);
         editor.set_library_audition(self.audition_of().unwrap_or("").into());
         editor.set_inspector_jump_tab(self.inspector_jump.1.into());
@@ -12532,6 +12623,7 @@ impl Studio {
             .set_importing(self.sounds.importing);
         // The Forge page.
         sync(&models.forge_log, self.forge.log_lines());
+        sync(&models.forge_stage_rows, self.forge.auto.stage_rows());
         sync(
             &models.forge_signal_families,
             self.forge.signals.family_rows(),
@@ -12564,6 +12656,8 @@ impl Studio {
             page.set_auto_edit_visible(self.forge.auto.visible);
             page.set_auto_edit_available(available);
             page.set_auto_edit_outcome(self.forge.auto.outcome);
+            page.set_auto_edit_counter(self.forge.auto.count_text().into());
+            page.set_auto_edit_eta(self.forge.auto.eta_text().into());
             // The voice-signal lab's own standing: the catalogue it is
             // built from, the reading a button took, and whether one is
             // being taken.
@@ -13933,9 +14027,38 @@ fn edit_point(spans: &[(f64, f64)], playhead: f32, rate: f32, forward: bool) -> 
 mod tests {
     use super::{
         Command, Footprint, Studio, adjust_key_names, chain_colours, chain_rows, custom_frame,
-        custom_rate, fps_of, grading_rows, home_folder, key_commands, packed, place_in, shown,
-        wheel_partners, write_keyable,
+        custom_rate, fps_of, grading_rows, home_folder, key_commands, packed, place_in,
+        publish_stamp_changed, shown, wheel_partners, write_keyable,
     };
+
+    #[test]
+    fn key_editor_publish_stamp_compares_non_copy_values() {
+        let published = std::cell::Cell::new(None);
+        let first = (
+            Some("clip".to_owned()),
+            7_u64,
+            30_i64,
+            Some("en".to_owned()),
+        );
+        assert!(publish_stamp_changed(&published, first.clone()));
+        assert!(!publish_stamp_changed(&published, first));
+
+        let next_frame = (
+            Some("clip".to_owned()),
+            7_u64,
+            31_i64,
+            Some("en".to_owned()),
+        );
+        assert!(publish_stamp_changed(&published, next_frame));
+
+        let next_locale = (
+            Some("clip".to_owned()),
+            7_u64,
+            31_i64,
+            Some("bn".to_owned()),
+        );
+        assert!(publish_stamp_changed(&published, next_locale));
+    }
 
     /// Up and Down walk the cuts on every lane in order, a playhead a
     /// hair off a cut by rounding counts as on it, and past the last cut

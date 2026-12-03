@@ -741,6 +741,7 @@ impl Api {
                 limit,
                 offset,
                 exclude_ids,
+                exclude_sources,
             } => Ok(Reply::OpenvidFound(self.openvid_search(
                 query,
                 min_aesthetic,
@@ -757,6 +758,7 @@ impl Api {
                 limit,
                 offset,
                 exclude_ids,
+                exclude_sources,
             )?)),
             Request::OpenvidGet { ids } => Ok(Reply::OpenvidClips(self.openvid_get(&ids)?)),
             Request::OpenvidFetch { id } => Ok(Reply::OpenvidClips(self.openvid_fetch(id)?)),
@@ -1523,6 +1525,7 @@ impl Api {
         limit: Option<u32>,
         offset: Option<u32>,
         exclude_ids: Vec<i64>,
+        exclude_sources: Vec<String>,
     ) -> Result<OpenvidFound, ApiError> {
         self.openvid_ready()?;
         let source = source
@@ -1536,6 +1539,21 @@ impl Api {
                 ))),
             })
             .transpose()?;
+        // The shelves the caller will not shop, each parsed the same way
+        // the positive filter is, so a misspelled shelf is refused by
+        // name rather than silently shopping everything.
+        let exclude_sources = exclude_sources
+            .iter()
+            .map(|name| match name.to_ascii_lowercase().as_str() {
+                "pixabay" => Ok(Source::Pixabay),
+                "pexels" => Ok(Source::Pexels),
+                "celebv" => Ok(Source::CelebV),
+                "other" => Ok(Source::Other),
+                other => Err(ApiError::failed(format!(
+                    "the excluded source must be pixabay, pexels, celebv or other, not {other:?}"
+                ))),
+            })
+            .collect::<Result<Vec<Source>, ApiError>>()?;
         let orientation = orientation
             .map(|name| match name.to_ascii_lowercase().as_str() {
                 "vertical" => Ok(Orientation::Vertical),
@@ -1577,6 +1595,7 @@ impl Api {
             limit: limit.unwrap_or(20).clamp(1, 100),
             offset: offset.unwrap_or(0),
             exclude_ids,
+            exclude_sources,
         };
         let found = self.library().search(&search).map_err(ApiError::failed)?;
         Ok(OpenvidFound {
@@ -2902,77 +2921,114 @@ impl Api {
                 "There is nothing on the timeline to export",
             ));
         }
-        let settings = session.settings();
-        let (width, height) = checked_size(
-            spec.width.unwrap_or(settings.width),
-            spec.height.unwrap_or(settings.height),
-        )?;
-        if let Some(crf) = spec.crf
-            && crf > MAX_CRF
-        {
-            return Err(ApiError::invalid(format!("crf {crf} is over {MAX_CRF}")));
-        }
-        let rate_num = spec.rate_num.unwrap_or(settings.rate_num);
-        let rate_den = spec.rate_den.unwrap_or(settings.rate_den);
-        checked_rate(rate_num, rate_den)?;
-        let hdr = session.video().color_space.is_hdr() && spec.hdr.unwrap_or(true);
-        let codec = match spec.codec.as_deref() {
-            None if hdr => export::VideoCodec::Hevc,
-            None => export::VideoCodec::H264,
-            Some(name) => export::VideoCodec::parse(name).ok_or_else(|| {
-                ApiError::invalid(format!("unknown codec {name:?}: h264, hevc or av1"))
-            })?,
-        };
-        if hdr && codec == export::VideoCodec::H264 {
-            return Err(ApiError::invalid(
-                "H.264 does not carry HDR: hevc or av1, or hdr false for SDR".to_owned(),
-            ));
-        }
-        let color_range = match spec.color_range.as_deref() {
-            None => export::ColorRange::Limited,
-            Some(name) => export::ColorRange::parse(name).ok_or_else(|| {
-                ApiError::invalid(format!("unknown colour range {name:?}: limited or full"))
-            })?,
-        };
-        let host_spec = export::ExportSpec {
-            output: spec.output.clone(),
-            crf: spec.crf.unwrap_or(DEFAULT_CRF),
-            preset: spec
-                .preset
-                .clone()
-                .unwrap_or_else(|| DEFAULT_PRESET.to_owned()),
-            codec,
-            ten_bit: spec.ten_bit.unwrap_or(false),
-            rate_mode: export::RateMode::Vbr,
-            bitrate_kbps: 0,
-            color_range,
-            hdr,
-            // The hardware encoders lead, as every export always has; the
-            // sheet's GPU-by-name choice is the window's own, and an API
-            // export has not said it.
-            hardware: true,
-            vaapi: false,
+        let (request, audio_only, masks, steadies) = if spec.audio_only.unwrap_or(false) {
+            // The audio-only arm: the loudness probe. Nothing of the
+            // picture's runs - no masks to analyse, no steadiness to
+            // measure, no titles to paint - and the picture's knobs have
+            // nothing to say to a mix, so a caller that sends one is told
+            // which, rather than left believing it was heard.
+            for (knob, set) in [
+                ("codec", spec.codec.is_some()),
+                ("preset", spec.preset.is_some()),
+                ("crf", spec.crf.is_some()),
+                ("tenBit", spec.ten_bit.is_some()),
+                ("hdr", spec.hdr.is_some()),
+                ("colorRange", spec.color_range.is_some()),
+                ("width", spec.width.is_some()),
+                ("height", spec.height.is_some()),
+            ] {
+                if set {
+                    return Err(ApiError::invalid(format!(
+                        "{knob} is a picture's knob and audioOnly writes the mix with no \
+                         picture; leave it off"
+                    )));
+                }
+            }
+            let mut request =
+                export::audio_request(session, &spec.output).map_err(ApiError::failed)?;
+            // The frame rate still sets the grid the mix is cut on - the
+            // same half-frame a picture's cut is quantised to.
+            let rate_num = spec.rate_num.unwrap_or(request.rate_num);
+            let rate_den = spec.rate_den.unwrap_or(request.rate_den);
+            checked_rate(rate_num, rate_den)?;
+            request.rate_num = rate_num;
+            request.rate_den = rate_den;
+            (request, true, Vec::new(), Vec::new())
+        } else {
+            let settings = session.settings();
+            let (width, height) = checked_size(
+                spec.width.unwrap_or(settings.width),
+                spec.height.unwrap_or(settings.height),
+            )?;
+            if let Some(crf) = spec.crf
+                && crf > MAX_CRF
+            {
+                return Err(ApiError::invalid(format!("crf {crf} is over {MAX_CRF}")));
+            }
+            let rate_num = spec.rate_num.unwrap_or(settings.rate_num);
+            let rate_den = spec.rate_den.unwrap_or(settings.rate_den);
+            checked_rate(rate_num, rate_den)?;
+            let hdr = session.video().color_space.is_hdr() && spec.hdr.unwrap_or(true);
+            let codec = match spec.codec.as_deref() {
+                None if hdr => export::VideoCodec::Hevc,
+                None => export::VideoCodec::H264,
+                Some(name) => export::VideoCodec::parse(name).ok_or_else(|| {
+                    ApiError::invalid(format!("unknown codec {name:?}: h264, hevc or av1"))
+                })?,
+            };
+            if hdr && codec == export::VideoCodec::H264 {
+                return Err(ApiError::invalid(
+                    "H.264 does not carry HDR: hevc or av1, or hdr false for SDR".to_owned(),
+                ));
+            }
+            let color_range = match spec.color_range.as_deref() {
+                None => export::ColorRange::Limited,
+                Some(name) => export::ColorRange::parse(name).ok_or_else(|| {
+                    ApiError::invalid(format!("unknown colour range {name:?}: limited or full"))
+                })?,
+            };
+            let host_spec = export::ExportSpec {
+                output: spec.output.clone(),
+                crf: spec.crf.unwrap_or(DEFAULT_CRF),
+                preset: spec
+                    .preset
+                    .clone()
+                    .unwrap_or_else(|| DEFAULT_PRESET.to_owned()),
+                codec,
+                ten_bit: spec.ten_bit.unwrap_or(false),
+                rate_mode: export::RateMode::Vbr,
+                bitrate_kbps: 0,
+                color_range,
+                hdr,
+                // The hardware encoders lead, as every export always has; the
+                // sheet's GPU-by-name choice is the window's own, and an API
+                // export has not said it.
+                hardware: true,
+                vaapi: false,
+            };
+
+            let project_path = session.path().to_owned();
+            let project_dir = PathBuf::from(&project_path);
+            let masks: Vec<(String, AnalyseRequest)> =
+                Cutouts::requests(session.project(), &project_dir)
+                    .into_iter()
+                    .filter(|(_, request)| Cutouts::outstanding(request) != 0)
+                    .collect();
+            let steadies: Vec<(String, StabilizeRequest)> =
+                Stabilizers::requests(session.project(), &project_dir)
+                    .into_iter()
+                    .filter(|(_, request)| !Stabilizers::outstanding(request).is_empty())
+                    .collect();
+            let titles = self.title_clips(session, width, height);
+            let mut request = export::request(session, &host_spec, titles);
+            request.width = width;
+            request.height = height;
+            request.rate_num = rate_num;
+            request.rate_den = rate_den;
+            (request, false, masks, steadies)
         };
 
         let project_path = session.path().to_owned();
-        let project_dir = PathBuf::from(&project_path);
-        let masks: Vec<(String, AnalyseRequest)> =
-            Cutouts::requests(session.project(), &project_dir)
-                .into_iter()
-                .filter(|(_, request)| Cutouts::outstanding(request) != 0)
-                .collect();
-        let steadies: Vec<(String, StabilizeRequest)> =
-            Stabilizers::requests(session.project(), &project_dir)
-                .into_iter()
-                .filter(|(_, request)| !Stabilizers::outstanding(request).is_empty())
-                .collect();
-        let titles = self.title_clips(session, width, height);
-        let mut request = export::request(session, &host_spec, titles);
-        request.width = width;
-        request.height = height;
-        request.rate_num = rate_num;
-        request.rate_den = rate_den;
-
         let slot = self
             .exporter
             .begin()
@@ -2991,6 +3047,7 @@ impl Api {
             name: started.job.clone(),
             path: started.path.clone(),
             request,
+            audio_only,
             masks,
             cutouts: Arc::clone(&self.cutouts),
             steadies,
@@ -3256,6 +3313,9 @@ struct ExportJob {
     name: String,
     path: String,
     request: ExportRequest,
+    /// The probe's mark: the request is rendered as its mix alone, no
+    /// picture drawn.
+    audio_only: bool,
     masks: Vec<(String, AnalyseRequest)>,
     cutouts: Arc<Cutouts>,
     steadies: Vec<(String, StabilizeRequest)>,
@@ -3271,15 +3331,22 @@ impl ExportJob {
             .masks(&slot)
             .and_then(|()| self.steadies(&slot))
             .and_then(|()| {
-                export::run(&self.request, slot.cancel_flag(), |progress| {
+                let mut report = |progress: export::Progress| {
                     (self.events)(Event::progress(&self.name, &self.path, progress));
-                })
+                };
+                if self.audio_only {
+                    export::run_audio_only(&self.request, slot.cancel_flag(), &mut report)
+                } else {
+                    export::run(&self.request, slot.cancel_flag(), &mut report)
+                }
             });
         let event = match outcome {
             Ok(output) => Event::ExportDone {
                 job: self.name.clone(),
                 path: self.path.clone(),
                 output,
+                // A probe's request carries no picture and its done event
+                // says so - 0×0 - rather than claiming the timeline's frame.
                 width: self.request.width,
                 height: self.request.height,
             },
@@ -4649,6 +4716,107 @@ mod tests {
         assert_eq!(api.stopper().cancel_all(), 0, "nothing left to stop");
     }
 
+    /// The audio-only export is the probe a loudness check can afford: it
+    /// is its own job with none of the picture's work, the picture's
+    /// knobs are refused by name rather than quietly ignored, and a
+    /// timeline with no sound is refused by the mix itself, in the mix's
+    /// own words - so a caller knows it reached the probe and not the
+    /// render.
+    #[test]
+    fn an_audio_only_export_is_a_probe_job_that_refuses_the_pictures_knobs() {
+        let (mut api, scratch, events) = api();
+        let path = project(&mut api, &scratch, "Probe");
+        // A still that does not exist: the timeline has a clip, so the
+        // probe starts, and the mix finds no sound in it - the audio-only
+        // arm's own refusal, not the picture decoder's.
+        let added = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddMedia {
+                item: still("/nowhere/still.png"),
+            }),
+            idempotency_key: None,
+        })));
+        ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClipAtFirstFree {
+                media_id: added.created_id.expect("minted"),
+                start: 0.0,
+                above: false,
+            }),
+            idempotency_key: None,
+        }));
+        let output = scratch
+            .path()
+            .join("probe.m4a")
+            .to_string_lossy()
+            .into_owned();
+        // A probe with one picture knob set, or none at all for `knob`
+        // the mix does not know.
+        let probe = |knob: &str| Request::ExportRun {
+            path: path.clone(),
+            spec: {
+                let mut spec = ExportSpec {
+                    output: output.clone(),
+                    audio_only: Some(true),
+                    ..ExportSpec::default()
+                };
+                match knob {
+                    "codec" => spec.codec = Some("hevc".into()),
+                    "preset" => spec.preset = Some("fast".into()),
+                    "crf" => spec.crf = Some(18),
+                    "tenBit" => spec.ten_bit = Some(true),
+                    "hdr" => spec.hdr = Some(true),
+                    "colorRange" => spec.color_range = Some("full".into()),
+                    "width" => spec.width = Some(1920),
+                    "height" => spec.height = Some(1080),
+                    _ => {}
+                }
+                spec
+            },
+        };
+        for knob in [
+            "codec",
+            "preset",
+            "crf",
+            "tenBit",
+            "hdr",
+            "colorRange",
+            "width",
+            "height",
+        ] {
+            let refused = err(api.dispatch(probe(knob)));
+            assert_eq!(refused.code, ErrorCode::Invalid, "{knob}");
+            assert!(
+                refused.message.contains(knob),
+                "the refusal names the knob it was sent: {}",
+                refused.message
+            );
+        }
+
+        let started = match ok(api.dispatch(probe("none"))) {
+            Reply::Started(started) => started,
+            _ => panic!("not a job"),
+        };
+        assert_eq!(started.job, "j1");
+        assert_eq!(started.output, output);
+        api.finish();
+        let events = events.lock().expect("events");
+        let last = events.last().expect("the job said how it ended");
+        match last {
+            Event::ExportFailed { error, .. } => {
+                assert_eq!(error.code, ErrorCode::Failed);
+                assert!(
+                    error.message.contains("no sound"),
+                    "the mix's own refusal, not the picture's: {}",
+                    error.message
+                );
+            }
+            other => panic!("ended with {other:?}"),
+        }
+        drop(events);
+        assert_eq!(api.running(), 0);
+    }
+
     #[test]
     fn a_frame_comes_back_inline_when_no_output_is_named() {
         let (mut api, scratch, _) = api();
@@ -4885,6 +5053,41 @@ mod tests {
         assert!(
             !other.message.contains("no verified licence"),
             "without the flag the refusal is the index's own: {other}"
+        );
+    }
+
+    /// The omitted licence word answers the restrictive way: a bare
+    /// `openvid.import` - one that does not say `monetized` - refuses
+    /// before anything is fetched, exactly as an explicit `true` does.
+    /// Research stock is an opt-in, never the unattended default.
+    #[test]
+    fn a_bare_openvid_import_is_refused() {
+        let (mut api, _scratch, _events) = api();
+        let request: Request = serde_json::from_value(json!({
+            "method": "openvid.import",
+            "path": "/nowhere",
+            "ids": [7],
+        }))
+        .expect("a bare import parses");
+        let refused = err(api.dispatch(request));
+        assert!(
+            refused.message.contains("no verified licence"),
+            "the bare import is refused the licence way: {refused}"
+        );
+
+        // The opt-in answers the index's own reason instead, proving the
+        // refusal is the flag's, not the shape's.
+        let request: Request = serde_json::from_value(json!({
+            "method": "openvid.import",
+            "path": "/nowhere",
+            "ids": [7],
+            "monetized": false,
+        }))
+        .expect("the opt-in parses");
+        let other = err(api.dispatch(request));
+        assert!(
+            !other.message.contains("no verified licence"),
+            "the explicit opt-in is answered the index's own way: {other}"
         );
     }
 

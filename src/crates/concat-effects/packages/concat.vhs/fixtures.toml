@@ -1,11 +1,14 @@
 # Colours in the working space: linear light, 1.0 the white of an SDR
 # picture. Pinned from the format 1 shader, so the look is what it was.
-# The grain at the middle pixel is format 2's: the same on every GPU.
+# The grain at the middle pixel is format 2's banded field - one hashed
+# value every four pixels, a plate that steps to a new placement once a
+# frame, never a fresh random number at every pixel (A5-2) - pinned from
+# a model of the shader in doubles.
 
 [[probe]]
 name = "default"
 input = [0.3, 0.2, 0.12, 1]
-expect = [0.23657, 0.14038, 0.06976, 1]
+expect = [0.244933, 0.146576, 0.0739313, 1]
 
 [[probe]]
 name = "minimum"
@@ -17,4 +20,4 @@ expect = [0.46338, 0.39771, 0.33398, 1]
 name = "maximum"
 at = "max"
 input = [0.08, 0.07, 0.06, 1]
-expect = [0.03946, 0.03308, 0.02687, 1]
+expect = [0.0455389, 0.0385776, 0.0317608, 1]

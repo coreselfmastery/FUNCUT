@@ -320,7 +320,7 @@ pub fn catalogue() -> Vec<Tool> {
         Tool {
             name: "timeline_read",
             title: "Read the timeline",
-            description: "The active timeline as a compact summary: lanes, clips in time order with ids, the media bin. Read it for the ids other tools need.",
+            description: "The timeline as a compact summary: lanes, clips in time order with ids, the media bin - read it for the ids other tools need. `detail: \"keys\"` returns keyed clips' keyframes to rebase, not clear.",
             read_only: true,
             destructive: false,
             idempotent: true,
@@ -801,7 +801,10 @@ pub fn catalogue() -> Vec<Tool> {
         method(
             "export_start",
             "Start an export",
-            "Start rendering the timeline to a movie; a job whose progress export_status reports.",
+            "Start rendering the timeline to a movie; a job whose progress export_status reports. \
+             With audioOnly true, writes the timeline's mix alone (.m4a, or .wav as PCM) - the loudness \
+             probe measure_loudness reads, at the cost of the mix and not the whole picture; the \
+             picture's knobs are refused.",
             "export.run",
             Raw,
         ),
@@ -1588,7 +1591,20 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
         Action::ModelsDownload => models_download_schema(schemas),
         Action::Command { op } => schemas.command(op),
         Action::Version => schemas.method("version"),
-        Action::TimelineRead => schemas.method("project.get"),
+        // `project.get`'s own arguments - the path - plus this layer's
+        // `detail`, the read-back depth an agent asks for: "keys" adds
+        // each keyed clip's keyframes to the summary, so a ride an agent
+        // placed comes back as the numbers that placed it. The default
+        // stays the names only, so nothing grows unasked (A9-6).
+        Action::TimelineRead => {
+            let mut schema = schemas.method("project.get")?;
+            schema["properties"]["detail"] = json!({
+                "type": "string",
+                "enum": ["keys"],
+                "description": "Read the keyframes back, not just their names: each keyed clip gains `keys` - each property to its {at, value, ease}, the numbers setClipKey placed - and a ride cut at the cap says so in `keysCut`. Absent is the default summary, keyframe property names only.",
+            });
+            Some(schema)
+        }
         Action::PlanValidate => plan_validate_schema(),
         Action::AutoEdit => Some(auto_edit_schema()),
         Action::AudioLevelsDb => audio_levels_schema(schemas),
@@ -1687,6 +1703,12 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
                         ],
                     },
                     "description": "Hard filter: clip ids already used in this edit are never returned, each a number or a numeric string. (excludeIds accepted.)",
+                },
+                "exclude_sources": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": { "type": "string", "minLength": 1 },
+                    "description": "Hard filter: clips from these named sources are never returned, whatever the page finds - the likeness shelf (celebv) is kept off a faceless edit this way. (excludeSources accepted.)",
                 },
             },
             "required": ["description"],
@@ -1994,7 +2016,7 @@ fn sense_schema(name: &str) -> Option<Value> {
             "expectedTakes": { "type": "array", "description": "With action 'verify', the AUTO EDIT's way when the words are not known yet: one row per voiceover clip - {path: the take file, start: where the timeline places it, sourceIn, sourceOut: the span of the file it plays, speed: its rate}. Each take's transcript is fetched from the analysis registry and its words placed on the timeline, so the comparison is against the export's own coordinates.", "items": { "type": "object", "required": ["path"], "properties": { "path": { "type": "string" }, "start": { "type": "number" }, "sourceIn": { "type": "number" }, "sourceOut": { "type": "number" }, "speed": { "type": "number" } } } },
             "actual": { "type": ["object", "array"], "description": "With action 'verify': the exported file's re-transcribed words." },
             "actualPath": { "type": "string", "description": "With action 'verify': the exported file, whose own transcript the analysis registry holds - fetched and compared, so a render that speaks the wrong words fails the verify." },
-            "toleranceMs": { "type": "number", "default": 150, "minimum": 0, "description": "With action 'verify': how far a word may start from where the edit placed it." },
+            "toleranceMs": { "type": "number", "default": 200, "minimum": 0, "description": "With action 'verify': how far a word may start from where the edit placed it - the floor of the band the verify grows 100 ms per minute into the take (capped at 500 ms), the measured noise of two Whisper reads (the .18 acceptance re-read its render 417 ms adrift at the worst word)." },
         }),
         "voice_signals" => json!({
             "action": { "type": "string", "enum": ["extract", "catalog", "selftest"], "default": "extract", "description": "extract reads the whole profile; catalog answers the seventy-signal catalogue (names, families, what each reads, why the edit wants it); selftest proves the Python signals." },
@@ -2950,7 +2972,7 @@ fn vlm_preflight() -> Value {
 fn run(
     toolbox: &Toolbox,
     tool: &Tool,
-    arguments: Value,
+    mut arguments: Value,
     context: Context<'_>,
 ) -> Result<Outcome, ApiError> {
     if let Action::AutoEdit = tool.action {
@@ -3008,8 +3030,31 @@ fn run(
             Ok(Outcome::json(result))
         }
         Action::TimelineRead => {
+            // `detail` is this layer's option, not the API's -
+            // `project.get` takes only the path - so it is taken out of
+            // the arguments before the request is built, the way
+            // `export_wait` takes out `timeoutSeconds`: the API never
+            // sees a field it does not know.
+            let detail = match arguments
+                .as_object_mut()
+                .and_then(|fields| fields.remove("detail"))
+            {
+                None | Some(Value::Null) => summary::Detail::Names,
+                Some(value) => match value.as_str() {
+                    Some("keys") => summary::Detail::Keys,
+                    _ => {
+                        return Err(ApiError::invalid(
+                            "invalid arguments: `detail` is \"keys\" or absent",
+                        ));
+                    }
+                },
+            };
             let result = backend.call(request("project.get", arguments)?)?;
-            Ok(Outcome::json(summary::view(&result)))
+            let shown = match detail {
+                summary::Detail::Names => summary::view(&result),
+                summary::Detail::Keys => summary::view_keys(&result),
+            };
+            Ok(Outcome::json(shown))
         }
         Action::Captions => {
             let result = backend.call(captions(arguments)?)?;
@@ -5151,7 +5196,23 @@ fn openvid_rank_for_slot(arguments: Value, backend: &mut dyn Backend) -> Result<
             .collect::<Result<Vec<i64>, ApiError>>()?,
         None => Vec::new(),
     };
-
+    // The shelves the slot will not shop: the auto-edit's gather names
+    // the likeness shelf here (`celebv` - people, talking heads, faces),
+    // a shelf a published edit must not spend without its own release.
+    // The names are passed through as given; the search itself refuses a
+    // shelf the index does not know, naming it, so a misspelling is
+    // heard rather than quietly shopping everything.
+    let exclude_sources: Vec<String> = fields
+        .get("exclude_sources")
+        .or_else(|| fields.get("excludeSources"))
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
     let mut search = json!({
         "query": description,
         "sort": "relevance",
@@ -5162,6 +5223,9 @@ fn openvid_rank_for_slot(arguments: Value, backend: &mut dyn Backend) -> Result<
     }
     if !exclude_ids.is_empty() {
         search["excludeIds"] = json!(exclude_ids);
+    }
+    if !exclude_sources.is_empty() {
+        search["excludeSources"] = json!(exclude_sources);
     }
     let remembered = search.clone();
     let found = backend.call(request("openvid.search", search)?)?;
@@ -5449,7 +5513,10 @@ mod tests {
             ("project_open", json!({ "path": "/tmp/Cut" })),
             ("project_save", json!({ "path": "/tmp/Cut" })),
             ("project_close", json!({ "path": "/tmp/Cut", "save": true })),
-            ("timeline_read", json!({ "path": "/tmp/Cut" })),
+            (
+                "timeline_read",
+                json!({ "path": "/tmp/Cut", "detail": "keys" }),
+            ),
             ("timeline_seek", json!({ "time": 42.5, "path": "/tmp/Cut" })),
             (
                 "plan_validate",
@@ -5985,6 +6052,30 @@ mod tests {
         }
     }
 
+    /// The probe rides the export's own schema: `audioOnly` is the one word
+    /// a loudness check adds to a full export's call, and nothing here pins
+    /// the export's arguments - the schema is cut from the API's own
+    /// ExportSpec - so the call `export_start {audioOnly: true}` fits the
+    /// contract both sides were shown and reads as the request the API
+    /// branches on.
+    #[test]
+    fn export_start_offers_the_audio_only_probe_the_api_accepts() {
+        let toolbox = Toolbox::new();
+        let (_, schema) = toolbox.find("export_start").expect("the tool is listed");
+        assert_eq!(
+            schema["properties"]["audioOnly"]["type"], "boolean",
+            "the probe's word is the schema's own: {schema}"
+        );
+        let probe = json!({ "path": "/tmp/Cut", "output": "/tmp/probe.m4a", "audioOnly": true });
+        check(schema, &probe, schema, "export_start")
+            .expect("a probe call fits the export's schema");
+        let built = request("export.run", probe).expect("the probe call reads");
+        let Request::ExportRun { spec, .. } = built else {
+            panic!("the export's request");
+        };
+        assert_eq!(spec.audio_only, Some(true), "the word arrives");
+    }
+
     /// The round trip: what each tool's schema accepts is what its Rust
     /// type reads, and what the Rust type writes the schema accepts.
     #[test]
@@ -5997,7 +6088,14 @@ mod tests {
                 Action::Method { method, .. } => request(method, sample.clone()),
                 Action::Command { op } => edit(op, sample.clone()),
                 Action::Version => request("version", sample.clone()),
-                Action::TimelineRead => request("project.get", sample.clone()),
+                // The sample carries this layer's own option; the request
+                // the tool builds takes it out first, and the round trip
+                // reads the same way.
+                Action::TimelineRead => {
+                    let mut sample = sample.clone();
+                    sample.as_object_mut().map(|fields| fields.remove("detail"));
+                    request("project.get", sample)
+                }
                 Action::Captions => captions(sample.clone()),
                 Action::AudioLevelsDb => audio_levels_db(sample.clone()),
                 Action::PlanValidate => {
@@ -6987,6 +7085,115 @@ mod tests {
         let text = outcome.content[0]["text"].as_str().expect("says why");
         assert!(text.contains("style2"), "names the key: {text}");
         assert!(backend.0.is_empty(), "nothing reached the backend");
+    }
+
+    /// `timeline_read {detail: "keys"}`: the read-back an agent that placed
+    /// a ride needs - the keys come back as the numbers `setClipKey`
+    /// placed, and the option never reaches the API, which takes only the
+    /// path. Without `detail` the summary stays the names only, and a
+    /// spelling the schema does not name is refused at the door (A9-6).
+    #[test]
+    fn timeline_read_at_detail_keys_reads_the_rides_back() {
+        let keyed = json!({
+            "project": {
+                "media": [],
+                "activeTimelineId": "tl1",
+                "timelines": [
+                    { "id": "tl1", "name": "One",
+                      "tracks": [{ "id": "t1", "visible": true, "muted": false }],
+                      "clips": [
+                        { "id": "c1", "kind": "video", "trackId": "t1", "start": 0.0,
+                          "duration": 5.0, "mediaId": "m1", "volume": 1.0,
+                          "opacity": 1.0, "speed": 1.0,
+                          "keys": [
+                              { "property": "scale", "at": 0.0, "value": 1.0,
+                                "ease": [0.16, 1.0, 0.3, 1.0] },
+                              { "property": "scale", "at": 1.0, "value": 1.04,
+                                "ease": [0.16, 1.0, 0.3, 1.0] }
+                          ] }
+                      ] }
+                ]
+            },
+            "canUndo": true, "canRedo": false,
+            "settings": { "name": "P", "width": 1920, "height": 1080,
+                          "rateNum": 30, "rateDen": 1 }
+        });
+        let toolbox = Toolbox::new();
+        let mut backend = Answers(
+            std::cell::RefCell::new(Vec::new()),
+            [keyed.clone(), keyed].into(),
+        );
+        let cancelled = AtomicBool::new(false);
+        let outcome = toolbox
+            .call(
+                "timeline_read",
+                json!({ "path": "/tmp/Cut", "detail": "keys" }),
+                Context {
+                    backend: &mut backend,
+                    cancelled: &cancelled,
+                    progress: None,
+                },
+            )
+            .expect("the tool exists");
+        assert!(!outcome.is_error, "{:?}", outcome.content);
+        let said = outcome.structured.expect("structured");
+        let clip = &said["timeline"]["clips"][0];
+        assert_eq!(clip["keyframed"], json!(["scale"]));
+        assert_eq!(
+            clip["keys"],
+            json!({ "scale": [
+                { "at": 0.0, "value": 1.0, "ease": [0.16, 1.0, 0.3, 1.0] },
+                { "at": 1.0, "value": 1.04, "ease": [0.16, 1.0, 0.3, 1.0] }
+            ] }),
+            "the ride reads back as the numbers that placed it"
+        );
+
+        // The default: the names only, so nothing an agent has not asked
+        // for grows the reply.
+        let plain = toolbox
+            .call(
+                "timeline_read",
+                json!({ "path": "/tmp/Cut" }),
+                Context {
+                    backend: &mut backend,
+                    cancelled: &cancelled,
+                    progress: None,
+                },
+            )
+            .expect("the tool exists")
+            .structured
+            .expect("structured");
+        let plain_clip = &plain["timeline"]["clips"][0];
+        assert_eq!(plain_clip["keyframed"], json!(["scale"]));
+        assert!(plain_clip.get("keys").is_none(), "values only when asked");
+
+        // Both calls reached the API as the one method it knows: the
+        // option is this layer's, and never rides along.
+        let calls = backend.0.borrow();
+        assert_eq!(calls.len(), 2);
+        for call in calls.iter() {
+            assert_eq!(call["method"], "project.get");
+            assert!(call.get("detail").is_none(), "the option is not forwarded");
+        }
+
+        // And a spelling the schema does not name is refused at the door.
+        let mut refused_backend = Answers(std::cell::RefCell::new(Vec::new()), Vec::new().into());
+        let refused = toolbox
+            .call(
+                "timeline_read",
+                json!({ "path": "/tmp/Cut", "detail": "keyframes" }),
+                Context {
+                    backend: &mut refused_backend,
+                    cancelled: &cancelled,
+                    progress: None,
+                },
+            )
+            .expect("the tool exists");
+        assert!(refused.is_error, "the misspelling is refused");
+        assert!(
+            refused_backend.0.borrow().is_empty(),
+            "nothing reached the API"
+        );
     }
 
     /// The whole-registry download: the id-less spelling a cold machine's

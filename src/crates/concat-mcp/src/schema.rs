@@ -596,7 +596,17 @@ mod tests {
         // the creativity dial on the plan schema, the craft
         // memory's journal read at plan time - 282,701 measured
         // on the .18 creative tree; function, not prose.
-        assert!(total < 284_000, "{total}: {sizes:?}");
+        // 284,000 -> 286,000: the craft line's own doors ride the
+        // same budget - the optional intelligence layer's own ask
+        // (llm_enrich: the transcript and lines and brief it
+        // reads, the treatments the local detectors name), the
+        // ranker's whitelist (openvid_rank_for_slot's
+        // exclude_sources and the likeness guard's own fields),
+        // and the auto_edit surface's voice, no_export and
+        // revise doors - 284,851 measured on the merged tree,
+        // the timeline reader's own line trimmed back to its
+        // function at 195 after: 284,745; function, not prose.
+        assert!(total < 286_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
         }
@@ -690,22 +700,25 @@ mod tests {
         // and the silence on the same take after it transcribed, and
         // the newest job of any kind is not the words. 268,227 measured
         // with the field's doc at one line; function, not prose.
-        // 269,000 -> 270,500, 109 -> 110: `llm_enrich` rides the surface
-        // - the director asks the intelligence layer directly, with the
-        // same whole-measured-context arguments the spine sends - and
-        // its eight fields (the transcript, the emotion lines, the
-        // subjects, the local treatment candidates, the pacing, the
-        // brief, the runtime) are the function, not prose: a judgment
-        // asked on less than the whole context is a judgment the local
-        // heuristics already make. 269,802 measured with the
-        // descriptions at one line each.
-        // 270,500 -> 272,000: the creative first draft grows
-        // the words the director plans with - the caption look
-        // and the creativity dial, the craft memory's journal
-        // read at plan time - 271,004 measured; function, not
-        // prose.
+        // 269,000 -> 270,000 at 109 for the Creative Cut's own contract
+        // (the server's instructions teach `director.treatments` and
+        // `aspects` beside the creative loop), then -> 270,500 as
+        // `llm_enrich` rides the surface (109 -> 110) with its eight
+        // whole-measured-context fields, and -> 272,000 for the creative
+        // first draft's own words - the caption look, the creativity
+        // dial, the craft memory's journal read at plan time. The
+        // reconciliation keeps every rung: the union's surface is the
+        // ladder both lines climbed, function, not prose.
+        // 272,000 -> 274,000: the craft line's own words ride the
+        // same surface - the auto_edit door's voice (the TTS voice a
+        // script-voiced run speaks with) and its no_export switch (the
+        // iterating agent's own deliverable, the certified timeline
+        // without the render) - the two words a run that speaks its
+        // script and an agent that iterates on the cut must be able
+        // to spell; 273,048 measured after the timeline reader's
+        // trim rode the same surface down 106; function, not prose.
         assert!(
-            director < 272_000,
+            director < 274_000,
             "the director's default surface is {director} characters - too much for an agent to hold"
         );
     }

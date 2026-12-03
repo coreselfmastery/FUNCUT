@@ -22,7 +22,7 @@ tuned for small low-memory Linux laptops and extended with:
   director by default, including `auto_edit` - the window's one-click
   spine as one headless call) that can edit whole projects end to end;
 - the **funcut-director** skill (`.claude/skills/funcut-director/`): a
-  25-phase measured pipeline that turns a script or a voiceover into a
+  30-phase measured pipeline that turns a script or a voiceover into a
   finished video;
 - **maestro** and **clip-skills** (`.claude/skills/{maestro,clip-skills}/`):
   read-only judgment shelves the director reads phase by phase;

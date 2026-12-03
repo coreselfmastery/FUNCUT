@@ -1122,8 +1122,26 @@ impl Runner {
                     // forever would spin the runner without one, and the
                     // bound turns that into the stage's own failure
                     // under its policy instead of a run that never ends.
+                    //
+                    // One respite per failed call: a derive whose call
+                    // hard-fails (a dead stock key, a flaky network after
+                    // the retries) is handed the failure as a synthetic
+                    // soft refusal in its own log - `{ok: false, error}` -
+                    // and asked again, so a shopping stage can skip the
+                    // slot whose ask failed and shop the next instead of
+                    // losing every remaining slot to one refusal. The
+                    // respite is earned, not granted: a closure that
+                    // answers the IDENTICAL call again has not moved on,
+                    // and the failure lands the way it always did. The
+                    // refusal rides the run's warning list by call name,
+                    // so the receipt says which ask died - and a cancel is
+                    // never absorbed by a respite.
                     ProgramStep::Derived(derived) => {
                         let mut derived_calls = 0usize;
+                        // The call the last respite was spent on: the
+                        // identical call again is a closure that did not
+                        // read the refusal it was shown.
+                        let mut respite_for: Option<ToolCall> = None;
                         loop {
                             derived_calls += 1;
                             if derived_calls > 10_000 {
@@ -1168,10 +1186,57 @@ impl Runner {
                             );
                             replies.extend(walk_replies);
                             if let Some((error, attempt)) = walk_failure {
-                                failure = Some(error);
-                                failed_attempt = attempt;
-                                break;
+                                // A stop asked for while the failing call
+                                // was in flight is the stop arriving: the
+                                // failure lands, whatever the respite
+                                // would have done with it.
+                                if self.cancelled() {
+                                    failure = Some(error);
+                                    failed_attempt = attempt;
+                                    break;
+                                }
+                                // The call the refusal names: the
+                                // failure's own - a walk failure always
+                                // carries the call that died - and the
+                                // impossible case (no call to name) lands
+                                // the failure rather than a nameless
+                                // swallow.
+                                let Some(refused_call) =
+                                    error.tool_call.as_ref().or(last_call.as_ref())
+                                else {
+                                    failure = Some(error);
+                                    failed_attempt = attempt;
+                                    break;
+                                };
+                                // A closure still asking the call its own
+                                // respite just refused has not moved on:
+                                // the respite is spent and the failure
+                                // lands, exactly the way it always did.
+                                if respite_for.as_ref() == Some(refused_call) {
+                                    failure = Some(error);
+                                    failed_attempt = attempt;
+                                    break;
+                                }
+                                // The respite: the failure becomes the
+                                // soft refusal the closure reads - the
+                                // same shape `record_reply_warnings`
+                                // already names for a tool that answered
+                                // ok:false - so the stage's own state
+                                // machine (a slot to skip, a queue to
+                                // advance) decides what the failure cost,
+                                // not the walk's first refusal.
+                                let refusal = json!({
+                                    "ok": false,
+                                    "error": error.message.clone(),
+                                });
+                                log.push(refusal.clone());
+                                record_reply_warnings(stage, refused_call, &refusal, &mut warnings);
+                                respite_for = Some(refused_call.clone());
+                                continue;
                             }
+                            // A call that landed clears the marker: a
+                            // later failure is a later respite's to spend.
+                            respite_for = None;
                         }
                     }
                     ProgramStep::Fanned(_) => unreachable!("the fan ran above"),
@@ -2042,6 +2107,112 @@ mod tests {
         assert_eq!(receipt.stages[0].outcome, StageOutcome::NotReached);
     }
 
+    /// A derive whose call hard-fails is handed the failure as a soft
+    /// refusal in its own log and asked again: a shopping stage reads the
+    /// refusal the way it reads an empty page - the slot is skipped, the
+    /// failure a named warning - and the next slot is shopped, so one dead
+    /// stock key never deletes every remaining slot. The stage completes
+    /// with the warning the receipt carries.
+    #[test]
+    fn a_derived_step_skips_the_slot_whose_call_failed_and_shops_the_next() {
+        let (runner, _events) = Runner::new(PathBuf::from("/edits/Reel"));
+        let mut caller = Scripted::new(vec![
+            refused("the pexels key is missing"),
+            Ok(json!({ "hits": [] })),
+        ]);
+        let mut program = EditProgram::mixed(
+            PathBuf::from("/edits/Reel/export.mp4"),
+            vec![
+                DerivedStep::react(
+                    Stage::Gather,
+                    Box::new({
+                        // Two slots: the first dies to the dead key, and
+                        // the closure reads the runner's respite the way
+                        // the gather reads an empty page - next slot.
+                        let mut slot = 0usize;
+                        move |log| {
+                            if slot == 0 {
+                                if log.last().is_some_and(|reply| {
+                                    reply.get("ok").and_then(Value::as_bool) == Some(false)
+                                }) {
+                                    slot = 1;
+                                } else {
+                                    return Some(call_with("stock_search", json!({ "slot": 0 })));
+                                }
+                            }
+                            if slot == 1 {
+                                slot = 2;
+                                return Some(call_with("stock_search", json!({ "slot": 1 })));
+                            }
+                            None
+                        }
+                    }),
+                )
+                .warn()
+                .into(),
+            ],
+        );
+
+        let outcome = runner.run(&mut program, &mut caller);
+        assert_eq!(outcome, RunOutcome::CompletedWithWarnings);
+        let AutoEditState::CompletedWithWarnings { warnings, .. } = runner.state() else {
+            panic!("a gathered-with-one-dead-slot run must complete with its warnings");
+        };
+        assert!(
+            warnings
+                .iter()
+                .any(|line| line.contains("stock_search") && line.contains("pexels key")),
+            "the dead slot's refusal is named: {warnings:?}"
+        );
+        assert_eq!(caller.calls.len(), 2, "both slots were shopped");
+        assert_eq!(
+            caller.calls[1].arguments["slot"], 1,
+            "the second slot was next"
+        );
+    }
+
+    /// The respite is earned, not granted: a closure that answers the
+    /// identical call its respite just refused has not moved on, and the
+    /// failure lands the way it always did - the stage fails under its
+    /// own policy instead of spinning until the call bound.
+    #[test]
+    fn a_derived_step_that_re_asks_the_call_its_respite_refused_fails_the_stage() {
+        let (runner, _events) = Runner::new(PathBuf::from("/edits/Reel"));
+        let mut caller = Scripted::new(vec![
+            refused("the shelf is down"),
+            refused("the shelf is down"),
+        ]);
+        let mut program = EditProgram::mixed(
+            PathBuf::from("/edits/Reel/export.mp4"),
+            vec![
+                DerivedStep::react(
+                    Stage::ScriptVoice,
+                    // A closure that never reads the log: the same call,
+                    // forever, whatever the runner shows it.
+                    Box::new(|_| Some(call_with("stock_search", json!({ "slot": 0 }))))
+                        as Box<dyn FnMut(&[Value]) -> Option<ToolCall> + Send>,
+                )
+                .into(),
+            ],
+        );
+
+        let outcome = runner.run(&mut program, &mut caller);
+        // The stage's fail policy lands the spent respite: the identical
+        // re-ask is a closure that would not move on, and the failure is
+        // the stage's own, named by the call that would not end.
+        assert!(matches!(
+            outcome,
+            RunOutcome::Failed(ref error) if error.message.contains("the shelf is down")
+        ));
+        assert_eq!(
+            caller.calls.len(),
+            2,
+            "the respite bought exactly one re-ask"
+        );
+    }
+
+    /// A derive whose own closure refuses (a plan that found nothing) is
+    /// still a stage failure, never a fabricated tool call.
     #[test]
     fn a_derived_step_can_fail_without_fabricating_another_tool_call() {
         let (runner, _events) = Runner::new(PathBuf::from("/edits/Reel"));

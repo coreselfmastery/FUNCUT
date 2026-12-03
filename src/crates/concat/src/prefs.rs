@@ -46,6 +46,14 @@ pub struct Preferences {
     pub ui_scale: Option<u32>,
     /// The chosen transcriber model id, e.g. "base".
     pub transcriber_model: Option<String>,
+    /// The wide dock's arrangement, as the one line [`crate::dock`]'s own
+    /// codec writes it: direction and ratio per split, the pane's own
+    /// name per view. Absent is the default dock; unreadable is too (the
+    /// codec's decode is all-or-nothing, so a hand-edited line falls back
+    /// to the default rather than half a dock). The dock arrangement
+    /// picks it, and it is remembered here for the window a launch makes.
+    #[serde(default)]
+    pub dock: Option<String>,
     /// The chosen speech model id.
     pub tts_model: Option<String>,
     /// The chosen Kokoro speaker id.

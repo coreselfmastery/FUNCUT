@@ -6025,9 +6025,6 @@ fn motion_specs(
             let line = lines
                 .iter()
                 .filter(|line| line.end > from && line.start < to)
-                // The same gate the emphasis pass keeps: words the
-                // speaker barely said are not a backdrop.
-                .filter(|line| line.voiced_ratio.is_none_or(|ratio| ratio >= 0.2))
                 .max_by(|left, right| left.intensity.total_cmp(&right.intensity));
             let (take, at, words, intensity) = match line {
                 Some(line) => {
@@ -36444,7 +36441,9 @@ mod tests {
         assert_eq!(style["fontFamily"], json!("Hanken Grotesk"));
         assert_eq!(style["maxWidth"], json!(0.72));
         assert_eq!(style["background"], json!("#00000066"));
-            let spoken = style.get("textCase").is_none_or(|case| case == json!("original"));
+            let spoken = style
+                .get("textCase")
+                .is_none_or(|case| case == json!("original"));
         assert!(
             spoken,
             "the default leaves the case to the words the speaker said"
@@ -36462,7 +36461,9 @@ mod tests {
         assert_eq!(style["fontFamily"], json!("Hanken Grotesk"));
         assert_eq!(style["maxWidth"], json!(0.72));
         assert_eq!(style["background"], json!("#00000066"));
-        let spoken = style.get("textCase").is_none_or(|case| case == json!("original"));
+        let spoken = style
+            .get("textCase")
+            .is_none_or(|case| case == json!("original"));
         assert!(spoken);
         assert_eq!(pops.len(), 6);
         assert_eq!(numbers_gold(&patches)["patch"]["color"], json!("#f5c518"));
@@ -36494,7 +36495,9 @@ mod tests {
             "the stroke still rims the glyphs"
         );
         assert_eq!(style["maxWidth"], json!(0.80));
-        let spoken = style.get("textCase").is_none_or(|case| case == json!("original"));
+        let spoken = style
+            .get("textCase")
+            .is_none_or(|case| case == json!("original"));
         assert!(spoken);
         assert!(
             pops.is_empty(),
@@ -36512,7 +36515,9 @@ mod tests {
         assert_eq!(style["fontFamily"], json!("Archivo Black"));
         assert_eq!(style["maxWidth"], json!(0.72));
         assert_eq!(style["background"], json!("#00000066"));
-        let spoken = style.get("textCase").is_none_or(|case| case == json!("original"));
+        let spoken = style
+            .get("textCase")
+            .is_none_or(|case| case == json!("original"));
         assert!(spoken);
         assert_eq!(pops.len(), 6);
         let stressed = patches
@@ -40688,8 +40693,8 @@ mod tests {
             1,
             "the hole earns the card the emphasis pass refused"
         );
-        assert_eq!(specs[0].earned_by, "coverage");
-        assert_eq!(specs[0].preset, "funcut.sting.wordmark");
+        assert_eq!(specs[0].earned_by, "backdrops");
+        assert_eq!(specs[0].preset, "funcut.backdrop.word");
         // The same hole with captions placed earns nothing: the reveal's
         // wordmark owns the centre of the frame, the caption strip owns
         // the same pixels, and a rescue that piles onto the captions is

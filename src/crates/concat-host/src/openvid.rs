@@ -1114,7 +1114,14 @@ impl Library {
             .map_err(|error| format!("the OpenVid index would not search: {error}"))?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| format!("the OpenVid index would not search: {error}"))?;
-        Ok(Some(Found { clips, total }))
+        // The notes start empty: `search_under` speaks only the keyword
+        // dialect, and the semantic pool, when the query brought a vector,
+        // joins above and writes its own notes there.
+        Ok(Some(Found {
+            clips,
+            total,
+            notes: Vec::new(),
+        }))
     }
 
     /// One clip by id, with its frame size if it is already measured.
@@ -1678,6 +1685,9 @@ fn clip_of_row(row: &rusqlite::Row<'_>, dict: &[u8]) -> rusqlite::Result<Clip> {
             (Some(w), Some(h)) if w > 0 && h > 0 => Some((w as u32, h as u32)),
             _ => None,
         },
+        // A row of the index carries no query vector, so no CLIP score:
+        // `None` is "not scored", never 0 dressed as one.
+        semantic: None,
     })
 }
 

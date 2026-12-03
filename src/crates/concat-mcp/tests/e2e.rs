@@ -172,8 +172,7 @@ fn auto_edit_refuses_a_project_with_no_narration_audio() {
     assert_eq!(said["outcome"], json!("started"), "{said}");
     let job = said["job"].as_str().expect("the job id").to_owned();
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
-    let mut ended = None;
-    loop {
+    let (result, _) = loop {
         let (_, reply) = agent.ask(
             "tools/call",
             json!({
@@ -184,16 +183,14 @@ fn auto_edit_refuses_a_project_with_no_narration_audio() {
         let result = reply["result"].clone();
         let said = result["structuredContent"].clone();
         if said["running"] == json!(false) {
-            ended = Some((result, said));
-            break;
+            break (result, said);
         }
         assert!(
             std::time::Instant::now() < deadline,
             "the started job never answered; last reading: {said}"
         );
         std::thread::sleep(Duration::from_millis(100));
-    }
-    let (result, _) = ended.expect("the job answered");
+    };
     assert_eq!(result["isError"], true, "{result}");
     let text = result["content"][0]["text"].as_str().unwrap_or_default();
     assert!(text.contains("no narration audio"), "{text}");

@@ -31517,7 +31517,7 @@ mod tests {
         // The words ride in from the analysis registry the transcribe
         // stage landed (`supply_transcript`), so the call names the audio
         // and the one silence rule and nothing else.
-        let program = auto_edit_program(&build(None));
+        let mut program = auto_edit_program(&build(None));
         let signals_at = program
             .steps
             .iter()
@@ -31560,7 +31560,7 @@ mod tests {
             .iter()
             .rposition(|step| step.stage() == Stage::VoiceSignals)
             .expect("the program has the voice-signals warning step");
-        let ProgramStep::Derived(warning) = &program.steps[warning_at] else {
+        let ProgramStep::Derived(warning) = &mut program.steps[warning_at] else {
             panic!("the no-lines warning is derived");
         };
         let refused = (warning.next)(&log)
@@ -31589,7 +31589,7 @@ mod tests {
         assert!(first.arguments["lines"].is_array());
         // And the warning step stays quiet: a script is the fallback the
         // reading reads, so no take is unnamed.
-        let ProgramStep::Derived(warning) = &program.steps[signals_at + 1] else {
+        let ProgramStep::Derived(warning) = &mut program.steps[signals_at + 1] else {
             panic!("the no-lines warning is derived");
         };
         assert!(

@@ -11385,25 +11385,7 @@ fn fill_law_commands(pictures: &[(String, f64, f64, bool)]) -> Vec<Value> {
 /// on: a stretch longer than the law allows gets a pattern interrupt
 /// at the measured midpoint, not wherever a fix happened to land.
 fn visual_change_gaps(view: &Value) -> (f64, f64, f64) {
-    let runtime = view["timeline"]["clips"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|clip| Some(clip["start"].as_f64()? + clip["duration"].as_f64().unwrap_or(0.0)))
-        .fold(0.0_f64, f64::max);
-    let mut events: Vec<f64> = view["timeline"]["clips"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|clip| {
-            matches!(
-                clip["kind"].as_str(),
-                Some("video" | "image" | "motion" | "text" | "shape")
-            )
-        })
-        .filter_map(|clip| clip["start"].as_f64())
-        .collect();
-    events.sort_by(f64::total_cmp);
+    let (runtime, events) = visual_events(view);
     // The first change the viewer FEELS: an event inside the opening
     // second is still the opening (the slate of a reel is its first
     // shot, not a change from one), so the law starts counting after it.
@@ -11423,6 +11405,58 @@ fn visual_change_gaps(view: &Value) -> (f64, f64, f64) {
         previous = at.max(previous);
     }
     (first_change, longest_gap, gap_midpoint)
+}
+
+/// The visual-change law's own bound: the longest stretch between two
+/// visual events a cut may hold before the retention engineer's own
+/// ruler says the viewer's eye was left idle in it. Six seconds, the
+/// `.18` law's own number, kept as the law the rotation walks.
+const VISUAL_CHANGE_LAW: f64 = 6.0;
+
+/// The same ruler, walked whole: every stretch between two visual
+/// events longer than the law allows, each with the midpoint its
+/// interrupt lands at, in time order. The `.18` revise read this ruler
+/// once, for its longest stretch alone - one punch-in, and every video
+/// the machine edited interrupted the same way; the retention editor
+/// walks it whole, because every gap past the law is a stretch the eye
+/// was left idle in, and each one earns its own interrupt.
+fn visual_change_breaks(view: &Value, law: f64) -> Vec<(f64, f64)> {
+    let (runtime, events) = visual_events(view);
+    let mut breaks: Vec<(f64, f64)> = Vec::new();
+    let mut previous = 0.0_f64;
+    for at in events.iter().copied().chain(std::iter::once(runtime)) {
+        if at > previous && at - previous > law {
+            breaks.push((at - previous, (previous + at) / 2.0));
+        }
+        previous = at.max(previous);
+    }
+    breaks
+}
+
+/// The moments a viewer's eye is handed something new, in time order -
+/// a picture clip opening, a card or caption landing, or a shape
+/// arriving - beside the runtime the whole law is measured over.
+fn visual_events(view: &Value) -> (f64, Vec<f64>) {
+    let runtime = view["timeline"]["clips"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|clip| Some(clip["start"].as_f64()? + clip["duration"].as_f64().unwrap_or(0.0)))
+        .fold(0.0_f64, f64::max);
+    let mut events: Vec<f64> = view["timeline"]["clips"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|clip| {
+            matches!(
+                clip["kind"].as_str(),
+                Some("video" | "image" | "motion" | "text" | "shape")
+            )
+        })
+        .filter_map(|clip| clip["start"].as_f64())
+        .collect();
+    events.sort_by(f64::total_cmp);
+    (runtime, events)
 }
 
 /// The profile's own family names, mapped onto the vocabulary
@@ -12336,7 +12370,7 @@ fn craft_facts(log: &[Value]) -> Option<&Value> {
 /// simply repeated) is left to the report rather than papered over with
 /// an effect.
 ///
-/// Three rules, each the answer to a measured fault:
+/// Four rules, each the answer to a measured fault:
 ///
 /// - Bars in the frame are a picture that does not fill it: `frameClip`
 ///   fill, on every picture - a clip already carrying a scale ride has
@@ -12349,14 +12383,20 @@ fn craft_facts(log: &[Value]) -> Option<&Value> {
 ///   never on all of them. The same zoom on every cut is the robotic
 ///   repetition the rule forbids, and two shots that differ in energy
 ///   read as a cut rather than as a still.
-fn revise_commands(log: &[Value], project: Option<&str>) -> Vec<Value> {
+/// - A stretch past the visual-change law is a gap the eye was left idle
+///   in: one interrupt at its own midpoint, chosen by the rotation the
+///   retention editor walks - the `.18` law's own punch-in first, and
+///   never the same interrupt twice running. The accents the rotation
+///   earns come back beside the commands, because they are placed after
+///   the batch and leveled from the ids the placement mints.
+fn revise_commands(log: &[Value], project: Option<&str>) -> (Vec<Value>, Vec<AccentReplay>) {
     let (Some(craft), Some(view)) = (craft_facts(log), latest_view(log)) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let samples = craft["samples"].as_f64().unwrap_or(0.0).max(1.0);
     let pictures = picture_clips(view);
     if pictures.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let mut commands: Vec<Value> = Vec::new();
 
@@ -12431,61 +12471,15 @@ fn revise_commands(log: &[Value], project: Option<&str>) -> Vec<Value> {
         }
     }
 
-    // The visual-change law: the longest stretch between two visual
-    // events, measured on this very timeline, earns one pattern
-    // interrupt at its own midpoint - a punch-in on the clip covering
-    // the moment, the same scale key the static-cut choreography
-    // writes, aimed by the gap's own number rather than by parity. The
-    // law is six seconds: the retention engineer's own bound, and a
-    // clip already carrying scale keys (its own move, or the
-    // choreography above) is left to the move it already has.
-    let (_, longest_gap, gap_midpoint) = visual_change_gaps(view);
-    if longest_gap > 6.0 {
-        let keyed_already = |id: &str| {
-            commands.iter().any(|command| {
-                command["op"] == json!("setClipKey")
-                    && command["clipId"].as_str() == Some(id)
-                    && command["property"] == json!("scale")
-            })
-        };
-        // The clip covering the gap's own midpoint takes the interrupt;
-        // when the midpoint fell where no picture plays, the picture
-        // whose span comes nearest still takes it, because the eye is
-        // watching that clip while the gap runs.
-        let mut interrupt: Option<usize> = None;
-        let mut nearest: Option<(f64, usize)> = None;
-        for (index, known) in pictures.iter().enumerate() {
-            let (id, start, duration, keyed) = known;
-            if *keyed || *duration < 1.2 || keyed_already(id) {
-                continue;
-            }
-            if gap_midpoint >= *start && gap_midpoint < start + duration {
-                interrupt = Some(index);
-                break;
-            }
-            let distance = (gap_midpoint - start).abs();
-            if nearest.is_none_or(|(best, _)| distance < best) {
-                nearest = Some((distance, index));
-            }
-        }
-        let interrupt = interrupt.or(nearest.map(|(_, index)| index));
-        if let Some((id, _, _, keyed)) = interrupt.map(|index| &pictures[index]) {
-            let ease = json!([0.42, 0.0, 0.58, 1.0]);
-            // The interrupt rides over the fill too: a key at 1.0 is the
-            // contain-fit, which is bars on a frame the picture does not
-            // shape to - and this batch's bars fix may just have written
-            // that fill.
-            let base = scale_ride_base(view, id, *keyed, bars_fired);
-            commands.push(json!({
-                "op": "setClipKey", "clipId": id, "property": "scale",
-                "at": 0.0, "value": round3(base), "ease": ease,
-            }));
-            commands.push(json!({
-                "op": "setClipKey", "clipId": id, "property": "scale",
-                "at": 1.0, "value": round3(base * 1.06), "ease": ease,
-            }));
-        }
-    }
+    // The retention editor: the visual-change law, walked as a rotation.
+    // The `.18` law spent one punch-in on the longest gap past six
+    // seconds, so every video the machine edited interrupted the same
+    // way; the law's own ruler is kept whole and the interrupt is chosen
+    // by walking a menu, so no two neighbours interrupt alike. The
+    // accents the rotation earns are placed after the batch, because a
+    // batch cannot level a clip whose id it cannot know yet.
+    let (interrupts, accents) = retention_commands(view, log, &commands);
+    commands.extend(interrupts);
 
     // The beat snap rides every revise the beats can steer: it is not
     // a remedy for a measured fault but the cut's own alignment with
@@ -12494,11 +12488,13 @@ fn revise_commands(log: &[Value], project: Option<&str>) -> Vec<Value> {
     if let Some(beats) = latest_downbeats(log) {
         commands.extend(beat_snap_commands(view, &beats));
     }
+
     commands.extend(critic_fix_commands(
         log,
         &picture_clips_with_media(view),
         &|id, keyed| scale_ride_base(view, id, keyed, bars_fired),
     ));
+
     // The craft loop's own memory: a project whose PREVIOUS passes scored
     // shotChoice low is a project whose reel reads as same-scale mid-shots,
     // and the one remedy a revise pass can add late is the drift variety
@@ -12527,7 +12523,434 @@ fn revise_commands(log: &[Value], project: Option<&str>) -> Vec<Value> {
             }));
         }
     }
-    commands
+    (commands, accents)
+}
+
+/// One rung of the retention editor's rotation: the interrupt a measured
+/// gap earns, as the edit that places it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum InterruptKind {
+    /// A push-in on the picture covering the gap's midpoint: the `.18`
+    /// visual-change law, unchanged - the law the rotation opens with.
+    Punch,
+    /// A speed key on the video covering the midpoint: a bend in time
+    /// that holds the clip's own span, spent through the engine's own
+    /// speed-curve op.
+    Ramp,
+    /// One emoji sticker over the picture at the midpoint: a clip with
+    /// no media behind it, the way a title lands, drawn in colour by the
+    /// text engine's own emoji faces.
+    Sticker,
+    /// The comp the run's own reading already baked, re-placed at the
+    /// midpoint and held a signpost's two seconds.
+    Card,
+    /// One accent the SFX stage already placed, replayed at the midpoint
+    /// on the lane free for its span - a sound the run already paid for,
+    /// never a new fetch mid-revise.
+    Accent,
+}
+
+/// The retention editor's menu, in the order the rotation walks it. The
+/// `.18` law's own punch-in is the first rung - the law that shipped is
+/// the rotation's opening move, not a retired one - and every rung
+/// after it is a move the engine already owns and the spine already
+/// places: the speed key the window's own picker writes, the emoji the
+/// text engine draws in colour, the comp the motion stage already
+/// baked, the accent the SFX stage already placed. An interrupt is
+/// never a new machine; it is a machine the run has already spent
+/// once, spent again at a measured gap.
+const INTERRUPT_MENU: [InterruptKind; 5] = [
+    InterruptKind::Punch,
+    InterruptKind::Ramp,
+    InterruptKind::Sticker,
+    InterruptKind::Card,
+    InterruptKind::Accent,
+];
+
+/// The sticker rung's own shelf, in the order it walks it: one emoji
+/// each, the glyphs a colour emoji face paints, drawn by the text
+/// engine in the colour the face carries. A shelf glyph is the one
+/// interrupt an unattended run can always place - no fetch, no model,
+/// one clip with no media behind it - and the rung walks the shelf so
+/// two stickers never land the same face twice running.
+const STICKER_SHELF: [&str; 4] = ["🔥", "💥", "⚡", "✨"];
+
+/// The ramp rung's own curve, as the points the engine's speed op
+/// takes: slow in, fast out, joined by straight lines whose area is
+/// exactly one - the same source over the same span, a bend in time
+/// rather than a change of length. The cut's voice is on its own lane,
+/// so a retime that moved the clip's end would drag the picture off
+/// the words it plays under; a mean of one is the only speed key an
+/// audio-locked cut can honestly spend.
+const TIME_BEND: [(f64, f64); 4] = [(0.0, 0.85), (0.4, 0.85), (0.6, 1.15), (1.0, 1.15)];
+
+/// How many interrupts one run will spend, by the cut's own runtime:
+/// one per fifteen seconds at the most - the spacing floor the motion
+/// stage's own cards hold, the spine's density rule for a thing that
+/// asks the viewer to look - and never more than eight, the same
+/// ceiling the measured cards hold. The `.18` law's own bound - one
+/// interrupt for a whole cut - is the floor of the same rule: a cut
+/// too short to earn one by density still gets its one.
+fn interrupt_budget(runtime: f64) -> usize {
+    ((runtime / 15.0).floor() as usize).clamp(1, 8)
+}
+
+/// The clip a moment's interrupt lands on, aimed the `.18` law's own
+/// way: the eligible clip covering the moment, and - when the moment
+/// fell where no eligible clip plays - the eligible one whose span
+/// comes nearest, because the eye is watching that clip while the gap
+/// runs.
+fn interrupt_clip<'a>(
+    view: &'a Value,
+    at: f64,
+    eligible: &dyn Fn(&Value) -> bool,
+) -> Option<&'a Value> {
+    let clips = view["timeline"]["clips"].as_array()?;
+    let mut covering: Option<&Value> = None;
+    let mut nearest: Option<(f64, &Value)> = None;
+    for clip in clips {
+        if !eligible(clip) {
+            continue;
+        }
+        let start = clip["start"].as_f64().unwrap_or(0.0);
+        let duration = clip["duration"].as_f64().unwrap_or(0.0);
+        if at >= start && at < start + duration {
+            covering = Some(clip);
+            break;
+        }
+        let distance = (at - start).abs();
+        if nearest.as_ref().is_none_or(|(best, _)| distance < *best) {
+            nearest = Some((distance, clip));
+        }
+    }
+    covering.or(nearest.map(|(_, clip)| clip))
+}
+
+/// The punch rung, as one interrupt: the `.18` law's own pair of scale
+/// keys - 1.0 easing to 1.06 over the whole clip - on the picture
+/// covering the moment, with the law's own guards: no clip already
+/// carrying a scale ride (its own move, the choreography's move, or an
+/// earlier interrupt's move) and nothing under the 1.2-second floor.
+fn punch_commands(view: &Value, at: f64, batch: &[Value], spent: &[String]) -> Option<Vec<Value>> {
+    let clip = interrupt_clip(view, at, &|clip| {
+        if !matches!(clip["kind"].as_str(), Some("video") | Some("image")) {
+            return false;
+        }
+        if clip["duration"].as_f64().unwrap_or(0.0) < 1.2 {
+            return false;
+        }
+        if clip["keyframed"]
+            .as_array()
+            .is_some_and(|keys| keys.contains(&json!("scale")))
+        {
+            return false;
+        }
+        let Some(id) = clip["id"].as_str() else {
+            return false;
+        };
+        if spent.iter().any(|spent| spent == id) {
+            return false;
+        }
+        !batch.iter().any(|command| {
+            command["op"] == json!("setClipKey")
+                && command["property"] == json!("scale")
+                && command["clipId"].as_str() == Some(id)
+        })
+    })?;
+    let id = clip["id"].as_str()?.to_owned();
+    let ease = json!([0.42, 0.0, 0.58, 1.0]);
+    Some(vec![
+        json!({
+            "op": "setClipKey", "clipId": id, "property": "scale",
+            "at": 0.0, "value": 1.0, "ease": ease,
+        }),
+        json!({
+            "op": "setClipKey", "clipId": id, "property": "scale",
+            "at": 1.0, "value": 1.06, "ease": ease,
+        }),
+    ])
+}
+
+/// The ramp rung, as one interrupt: the engine's own speed op
+/// (`setClipSpeedCurve`) carrying the time-bend, on the video covering
+/// the moment. A still has no source seconds to bend and a clip the
+/// window already retimed keeps the bend it has; the ripple is off,
+/// because the time-bend's own area is one and the span holds itself.
+fn ramp_commands(view: &Value, at: f64, spent: &[String]) -> Option<Vec<Value>> {
+    let clip = interrupt_clip(view, at, &|clip| {
+        if clip["kind"].as_str() != Some("video") {
+            return false;
+        }
+        if clip["duration"].as_f64().unwrap_or(0.0) < 1.2 {
+            return false;
+        }
+        if clip["speed"].as_f64().is_some_and(|speed| speed != 1.0) {
+            return false;
+        }
+        let Some(id) = clip["id"].as_str() else {
+            return false;
+        };
+        !spent.iter().any(|spent| spent == id)
+    })?;
+    let id = clip["id"].as_str()?.to_owned();
+    let curve: Vec<Value> = TIME_BEND
+        .iter()
+        .map(|(at, speed)| json!({ "at": at, "speed": speed }))
+        .collect();
+    Some(vec![json!({
+        "op": "setClipSpeedCurve", "clipId": id,
+        "curve": curve, "ripple": false,
+    })])
+}
+
+/// The sticker rung, as one interrupt: one emoji glyph as a clip with no
+/// media behind it, placed above the picture the way a title lands and
+/// held the beat and a half a sticker reads in. The glyph is the
+/// author's own when the brief wrote one, the shelf's next when it did
+/// not, and the sticker trades corners so two never stack on the same
+/// side.
+fn sticker_commands(at: f64, shelf: usize, glyph: Option<&str>) -> Vec<Value> {
+    let glyph = glyph
+        .filter(|glyph| !glyph.trim().is_empty())
+        .unwrap_or(STICKER_SHELF[shelf % STICKER_SHELF.len()]);
+    let corner = if shelf % 2 == 0 { 0.24 } else { -0.2 };
+    vec![json!({
+        "op": "addTextClip", "trackId": null, "above": true,
+        "start": round3(at), "duration": 1.5,
+        "style": { "fontSize": 0.14, "fontWeight": 700, "content": glyph },
+        "offsetY": corner,
+    })]
+}
+
+/// The card rung, as one interrupt: the comp the run's own reading
+/// already baked, re-placed at the moment and held a signpost's two
+/// seconds - the same hold a chapter card keeps, because an interrupt
+/// is a signpost, not a beat. A run that baked no comp spends no card
+/// rung; the material is never fabricated.
+fn card_commands(comp: Option<&(String, Option<String>)>, at: f64) -> Option<Vec<Value>> {
+    let (hash, engine) = comp?;
+    let mut command = json!({
+        "op": "addMotionClip",
+        "start": round3(at),
+        "comp": format!("{hash}.json"),
+        "hash": hash,
+        "duration": 2.0,
+    });
+    if let Some(engine) = engine {
+        command["engine"] = json!(engine);
+    }
+    Some(vec![command])
+}
+
+/// The newest comp the run baked, hash and engine: the card rung's own
+/// material, read from the bake replies the motion stage left in the
+/// log - the hash the comp file is named after, 16 hex digits, and the
+/// engine the bake said it drew on, the same shape the motion stage
+/// itself places.
+fn baked_comp(log: &[Value]) -> Option<(String, Option<String>)> {
+    log.iter().rev().find_map(|reply| {
+        let hash = reply["hash"].as_str()?;
+        (hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .then(|| (hash.to_owned(), reply["engine"].as_str().map(str::to_owned)))
+    })
+}
+
+/// One accent the SFX stage already placed, as the replay rung reads
+/// it: the bin media it plays, the level its own placement carries, and
+/// the span it holds - the run's own sound, already paid for.
+struct AccentSource {
+    /// The bin media the accent's clip plays.
+    media: String,
+    /// The volume the accent's own placement set, 0..=1.
+    volume: f64,
+    /// Where the accent's clip opens on the timeline.
+    start: f64,
+    /// Where it closes.
+    end: f64,
+}
+
+/// One accent the rotation earned, as the stage places it after the
+/// batch: the bin media the accent replays, the moment it lands, and
+/// the level its own source placement already paid for - copied, never
+/// re-guessed, because a replay at unity is the pop the mix gate fails
+/// the run for.
+struct AccentReplay {
+    /// The bin media to replay.
+    media: String,
+    /// Where the replay lands, in timeline seconds.
+    start: f64,
+    /// The volume the replay is placed at.
+    volume: f64,
+}
+
+/// The accents the SFX stage already placed, as replay material: the
+/// short audio clips the run's own shelf fetched or its generator
+/// wrote, in time order. `sounds_add` copies every accent into the
+/// project's own `audio/` folder - the folder is the vocabulary's own
+/// mark of "an accent the run paid for" - while the voice take lives in
+/// its `voiceover/` and the bed in its `bgm/`, so neither is mistaken
+/// for an accent.
+fn accent_media(view: &Value) -> Vec<AccentSource> {
+    let media = media_paths(view);
+    let mut accents: Vec<AccentSource> = Vec::new();
+    for clip in view["timeline"]["clips"].as_array().into_iter().flatten() {
+        if clip["kind"].as_str() != Some("audio") {
+            continue;
+        }
+        // The bed holds the whole cut; an accent is a one-shot.
+        if clip["duration"].as_f64().unwrap_or(0.0) > 8.0 {
+            continue;
+        }
+        let Some(id) = clip["media"].as_str() else {
+            continue;
+        };
+        let Some(path) = media
+            .iter()
+            .find(|(each, _)| each.as_str() == id)
+            .map(|(_, path)| path.as_str())
+        else {
+            continue;
+        };
+        if !path.contains("/audio/") {
+            continue;
+        }
+        if accents.iter().any(|accent| accent.media == id) {
+            continue;
+        }
+        let start = clip["start"].as_f64().unwrap_or(0.0);
+        accents.push(AccentSource {
+            media: id.to_owned(),
+            volume: clip["volume"].as_f64().unwrap_or(1.0),
+            start,
+            end: start + clip["duration"].as_f64().unwrap_or(0.0),
+        });
+    }
+    accents
+}
+
+/// The accent rung, as one replay: the earliest accent the run's own
+/// stage placed that this revise has not replayed yet - a walk, not a
+/// rotation, because replaying the same one-shot twice is the very
+/// repetition the no-repeat law spends itself against - landing on the
+/// lane free for its span at the level its own placement carries. An
+/// accent whose own span covers the moment is skipped: the sound is
+/// already playing there.
+fn accent_replay(accents: &[AccentSource], at: f64, replayed: &[String]) -> Option<AccentReplay> {
+    let accent = accents.iter().find(|accent| {
+        !replayed.contains(&accent.media) && !(at >= accent.start && at < accent.end)
+    })?;
+    Some(AccentReplay {
+        media: accent.media.clone(),
+        start: round3(at),
+        volume: accent.volume,
+    })
+}
+
+/// The retention editor's interrupts, as one batch of commands plus the
+/// accents the batch could not level: the visual-change law walked as a
+/// rotation, so a cut never interrupts the same way twice running.
+///
+/// Every stretch between two visual events past the law's six seconds
+/// earns one interrupt at its own midpoint, and the interrupt itself is
+/// chosen by walking the menu - punch-in, speed ramp, sticker, motion
+/// card, sound accent - the `.18` law's own punch-in first, and never
+/// the same rung the previous interrupt just spent. A rung with no
+/// material is skipped, never fabricated: a run that baked no comp
+/// spends no card rung, and one that placed no accent spends no accent
+/// rung; a gap no rung can serve goes unanswered rather than repeated.
+///
+/// The spending is bounded twice: the budget holds one interrupt per
+/// fifteen seconds of runtime (never more than eight), the same floor
+/// and ceiling the motion stage's own cards hold, and the earliest
+/// interrupts survive the budget - they are the ones a viewer is
+/// guaranteed to see.
+fn retention_commands(
+    view: &Value,
+    log: &[Value],
+    batch: &[Value],
+) -> (Vec<Value>, Vec<AccentReplay>) {
+    let runtime = view["timeline"]["clips"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|clip| Some(clip["start"].as_f64()? + clip["duration"].as_f64().unwrap_or(0.0)))
+        .fold(0.0_f64, f64::max);
+    let budget = interrupt_budget(runtime);
+    // The gaps the law names, in time order, each with the midpoint its
+    // interrupt lands at.
+    let mut sequence: Vec<f64> = visual_change_breaks(view, VISUAL_CHANGE_LAW)
+        .into_iter()
+        .map(|(_, midpoint)| midpoint)
+        .collect();
+    sequence.sort_by(f64::total_cmp);
+    // The budget keeps the earliest interrupts - they are the ones a
+    // viewer is guaranteed to see.
+    sequence.truncate(budget);
+
+    let comp = baked_comp(log);
+    let accents = accent_media(view);
+    let mut commands: Vec<Value> = Vec::new();
+    let mut replays: Vec<AccentReplay> = Vec::new();
+    let mut spent: Vec<String> = Vec::new();
+    let mut replayed: Vec<String> = Vec::new();
+    let mut cursor = 0usize;
+    let mut placed: Option<InterruptKind> = None;
+    let mut stickers = 0usize;
+    for at in sequence {
+        // The rungs this interrupt may take: the menu's walk from
+        // wherever the rotation last spent.
+        let rungs: Vec<InterruptKind> = (0..INTERRUPT_MENU.len())
+            .map(|step| INTERRUPT_MENU[(cursor + step) % INTERRUPT_MENU.len()])
+            .collect();
+        for kind in rungs {
+            if placed == Some(kind) {
+                // The rung the previous interrupt just spent is
+                // skipped, never repeated - the no-repeat rule the
+                // director's own gather enforces on its transitions,
+                // here on the retention menu itself.
+                continue;
+            }
+            let mut served: Vec<Value> = Vec::new();
+            let mut replay: Option<AccentReplay> = None;
+            match kind {
+                InterruptKind::Punch => {
+                    served = punch_commands(view, at, batch, &spent).unwrap_or_default()
+                }
+                InterruptKind::Ramp => served = ramp_commands(view, at, &spent).unwrap_or_default(),
+                InterruptKind::Sticker => served = sticker_commands(at, stickers, None),
+                InterruptKind::Card => {
+                    served = card_commands(comp.as_ref(), at).unwrap_or_default()
+                }
+                InterruptKind::Accent => replay = accent_replay(&accents, at, &replayed),
+            }
+            if served.is_empty() && replay.is_none() {
+                // A rung with no material is skipped, never fabricated:
+                // the walk goes on to the next rung.
+                continue;
+            }
+            if let Some(replay) = replay {
+                replayed.push(replay.media.clone());
+                replays.push(replay);
+            }
+            placed = Some(kind);
+            // The rotation continues from wherever the menu last spent:
+            // the next interrupt walks the rung after this one.
+            cursor = (INTERRUPT_MENU
+                .iter()
+                .position(|rung| *rung == kind)
+                .map_or(cursor, |rung| rung + 1))
+                % INTERRUPT_MENU.len();
+            stickers += usize::from(kind == InterruptKind::Sticker);
+            spent.extend(
+                served
+                    .iter()
+                    .filter_map(|command| command["clipId"].as_str().map(str::to_owned)),
+            );
+            commands.append(&mut served);
+            break;
+        }
+    }
+    (commands, replays)
 }
 
 /// The music's own downbeats, spent on the picture lane's cuts: each
@@ -24638,6 +25061,18 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //     records as a second pass with its own delta: the loop is proved
     //     by the journal, not claimed by the program.
     //
+    //     The retention editor lives in the same single pass: the
+    //     visual-change law walked as a rotation - every gap past the
+    //     six-second law earns one interrupt at its midpoint, and the
+    //     interrupt itself rotates through a menu (the `.18` punch-in
+    //     first, then a speed key, a sticker, a baked comp, a replayed
+    //     accent) so no two neighbours interrupt the same way. The
+    //     replayed accents are the one interrupt a single batch cannot
+    //     finish - a batch cannot level a clip whose id it cannot know
+    //     yet - so the stage places them after the batch and levels
+    //     them from the ids the placement mints, then re-watches the
+    //     corrected cut once, as it always did.
+    //
     //     The revise sits BEFORE the export, not after it. A revision
     //     applied to the timeline once the render had landed would leave
     //     the shipped file showing the unrevised cut - the fix would exist
@@ -24654,26 +25089,104 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 let revise_project = revise_project.clone();
                 let revise_sheet = revise_sheet.clone();
                 let mut phase = 0u8;
+                // The accents the retention editor's rotation earned:
+                // placed after the batch and leveled from the ids the
+                // placement mints, because a batch cannot level a clip
+                // whose id it cannot know yet.
+                let mut accents: Vec<AccentReplay> = Vec::new();
                 move |log| {
                     if phase == 0 {
                         // A `None` here ends the stage: the runner reads it
                         // as "nothing to do", so a clean cut is a revise
                         // that succeeded, not one that failed.
-                        let commands = revise_commands(log, Some(&revise_project));
-                        if commands.is_empty() {
+                        let (commands, earned) = revise_commands(log, Some(&revise_project));
+                        accents = earned;
+                        if commands.is_empty() && accents.is_empty() {
                             return None;
                         }
                         phase = 1;
-                        return Some(call(
-                            "edit_apply",
-                            json!({
-                                "path": revise_project,
-                                "command": { "op": "batch", "commands": commands },
-                            }),
-                        ));
+                        if !commands.is_empty() {
+                            return Some(call(
+                                "edit_apply",
+                                json!({
+                                    "path": revise_project,
+                                    "command": { "op": "batch", "commands": commands },
+                                }),
+                            ));
+                        }
                     }
                     if phase == 1 {
                         phase = 2;
+                        if !accents.is_empty() {
+                            // One free-lane drop per replayed accent - the
+                            // same placement `sounds_add` itself makes
+                            // when no lane is named.
+                            let commands: Vec<Value> = accents
+                                .iter()
+                                .map(|accent| {
+                                    json!({
+                                        "op": "addClipAtFirstFree",
+                                        "mediaId": accent.media,
+                                        "start": accent.start,
+                                    })
+                                })
+                                .collect();
+                            return Some(call(
+                                "edit_apply",
+                                json!({
+                                    "path": revise_project,
+                                    "command": { "op": "batch", "commands": commands },
+                                }),
+                            ));
+                        }
+                    }
+                    if phase == 2 {
+                        phase = 3;
+                        if !accents.is_empty() {
+                            // The replays are placed: level each one to
+                            // the volume its own source placement carries,
+                            // read by media id and start from the view the
+                            // placement just minted. The SFX stage dances
+                            // this same dance around every accent it
+                            // places; the ids are all on the table here,
+                            // so the levelling is one batch.
+                            if let Some(view) = latest_view(log) {
+                                let commands: Vec<Value> = accents
+                                    .iter()
+                                    .filter_map(|accent| {
+                                        let clip = view["timeline"]["clips"]
+                                            .as_array()?
+                                            .iter()
+                                            .find(|clip| {
+                                                clip["media"].as_str()
+                                                    == Some(accent.media.as_str())
+                                                    && clip["kind"].as_str() == Some("audio")
+                                                    && (clip["start"].as_f64().unwrap_or(-1.0)
+                                                        - accent.start)
+                                                        .abs()
+                                                        < 0.01
+                                            })?;
+                                        let id = clip["id"].as_str()?;
+                                        Some(json!({
+                                            "op": "updateClip", "clipId": id,
+                                            "patch": { "volume": accent.volume },
+                                        }))
+                                    })
+                                    .collect();
+                                if !commands.is_empty() {
+                                    return Some(call(
+                                        "edit_apply",
+                                        json!({
+                                            "path": revise_project,
+                                            "command": { "op": "batch", "commands": commands },
+                                        }),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    if phase == 3 {
+                        phase = 4;
                         return Some(call(
                             "watch_render",
                             json!({
@@ -24682,8 +25195,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             }),
                         ));
                     }
-                    if phase == 2 {
-                        phase = 3;
+                    if phase == 4 {
+                        phase = 5;
                         // As in the preview: a sheet that named no pixels
                         // ends the re-critique rather than sending the
                         // critic an empty path.
@@ -30365,7 +30878,7 @@ mod tests {
             ],
         })];
         let run = [vec![view.clone()], log].concat();
-        let commands = revise_commands(&run, None);
+        let (commands, _) = revise_commands(&run, None);
         let ops: Vec<&str> = commands
             .iter()
             .filter_map(|command| command["op"].as_str())
@@ -31223,7 +31736,7 @@ mod tests {
             ],
         })];
         let run = [vec![view.clone()], log].concat();
-        let commands = revise_commands(&run, None);
+        let (commands, _) = revise_commands(&run, None);
         let shift = commands
             .iter()
             .find(|command| command["op"] == json!("setClipTransform"))
@@ -31532,7 +32045,7 @@ mod tests {
             }),
             view,
         ];
-        let commands = revise_commands(&log, None);
+        let (commands, _) = revise_commands(&log, None);
         let ops: Vec<&str> = commands
             .iter()
             .filter_map(|command| command["op"].as_str())
@@ -31681,7 +32194,7 @@ mod tests {
             }),
             view,
         ];
-        let commands = revise_commands(&log, None);
+        let (commands, _) = revise_commands(&log, None);
 
         // The keyed clip is re-framed: the ride is cleared and the fill
         // takes the frame, where the old fix refused to touch it.
@@ -42551,7 +43064,7 @@ mod tests {
             ]}
         });
         let log = vec![craft.clone(), view.clone()];
-        let commands = revise_commands(&log, None);
+        let (commands, accents) = revise_commands(&log, None);
         let keys: Vec<&Value> = commands
             .iter()
             .filter(|command| command["op"] == json!("setClipKey"))
@@ -42563,6 +43076,10 @@ mod tests {
         );
         assert_eq!(keys[0]["clipId"], "c2", "the clip covering the midpoint");
         assert_eq!(keys[1]["value"], 1.06, "the punch is deeper than the drift");
+        assert!(
+            accents.is_empty(),
+            "a punch-in is spent in the batch, never replayed after it"
+        );
 
         // A timeline that changes inside the law earns no interrupt.
         let obeying = json!({
@@ -42572,8 +43089,276 @@ mod tests {
                 { "id": "c3", "kind": "video", "start": 6.0, "duration": 3.0 }
             ]}
         });
-        let clean = revise_commands(&[craft, obeying], None);
+        let (clean, _) = revise_commands(&[craft, obeying], None);
         assert!(clean.is_empty(), "a cut that obeys the law is left alone");
+    }
+
+    /// The rotation walks its menu: the `.18` law's own punch-in is
+    /// the first rung, the speed ramp the second, the sticker the
+    /// third, and no two neighbouring interrupts share a kind. The
+    /// ramp is the engine's own speed op bent to an area of exactly
+    /// one, so the clip's span holds and the cut's voice keeps its
+    /// words.
+    #[test]
+    fn the_rotation_walks_the_menu_from_the_laws_own_first_rung() {
+        let craft = json!({
+            "craft": { "samples": 12, "letterboxedFrames": 0.0, "blackFrames": 0.0,
+                       "staticTransitions": 0.0 }
+        });
+        let view = json!({
+            "timeline": { "clips": [
+                { "id": "c1", "kind": "video", "start": 0.0, "duration": 4.0 },
+                { "id": "c2", "kind": "video", "start": 10.0, "duration": 4.0 },
+                { "id": "c3", "kind": "video", "start": 30.0, "duration": 4.0 },
+                { "id": "c4", "kind": "video", "start": 50.0, "duration": 4.0 },
+                { "id": "c5", "kind": "video", "start": 70.0, "duration": 4.0 },
+            ]}
+        });
+        let (commands, accents) = revise_commands(&[craft, view], None);
+        assert!(
+            accents.is_empty(),
+            "a run that placed no accent spends no accent rung"
+        );
+        let ops: Vec<&str> = commands
+            .iter()
+            .filter_map(|command| command["op"].as_str())
+            .collect();
+        assert_eq!(
+            ops,
+            vec![
+                "setClipKey",
+                "setClipKey",
+                "setClipSpeedCurve",
+                "addTextClip",
+                "setClipKey",
+                "setClipKey",
+            ],
+            "punch, ramp, sticker, then the walk wraps to punch: {commands:?}"
+        );
+        // The first rung is the law's own: the punch-in the `.18`
+        // edit spent, unchanged.
+        assert_eq!(
+            commands[0]["clipId"], "c1",
+            "the clip covering the first gap's midpoint"
+        );
+        assert_eq!(
+            commands[1]["value"], 1.06,
+            "the punch is deeper than the drift"
+        );
+        assert_eq!(
+            commands[4]["clipId"], "c4",
+            "the wrapped punch aims at its own gap"
+        );
+        // The ramp: the engine's own op, its area exactly one, its
+        // ripple off - a bend in time, never a change of length.
+        let ramp = commands
+            .iter()
+            .find(|command| command["op"] == "setClipSpeedCurve")
+            .expect("the ramp");
+        assert_eq!(ramp["clipId"], "c2");
+        assert_eq!(ramp["ripple"], json!(false), "the span holds itself");
+        let curve = ramp["curve"].as_array().expect("the time-bend's points");
+        let mut area = 0.0;
+        for stretch in curve.windows(2) {
+            let width = stretch[1]["at"].as_f64().unwrap() - stretch[0]["at"].as_f64().unwrap();
+            area += width
+                * (stretch[0]["speed"].as_f64().unwrap() + stretch[1]["speed"].as_f64().unwrap())
+                / 2.0;
+        }
+        assert!(
+            (area - 1.0).abs() < 1e-9,
+            "the bend covers the same source over the same span: {area}"
+        );
+        // The sticker: one glyph over the picture, above it, held the
+        // beat and a half a sticker reads in.
+        let sticker = commands
+            .iter()
+            .find(|command| command["op"] == "addTextClip")
+            .expect("the sticker");
+        assert_eq!(
+            sticker["start"],
+            json!(40.0),
+            "the third gap's own midpoint"
+        );
+        assert_eq!(sticker["duration"], json!(1.5));
+        assert_eq!(sticker["above"], json!(true));
+        assert_eq!(sticker["style"]["content"], json!(STICKER_SHELF[0]));
+        // No two neighbouring interrupts share a kind: the punch's pair
+        // of keys is one interrupt, collapsed.
+        let mut kinds: Vec<&str> = ops
+            .iter()
+            .map(|op| match *op {
+                "setClipKey" => "punch",
+                "setClipSpeedCurve" => "ramp",
+                "addTextClip" => "sticker",
+                "addMotionClip" => "card",
+                _ => "accent",
+            })
+            .collect();
+        kinds.dedup();
+        for pair in kinds.windows(2) {
+            assert_ne!(
+                pair[0], pair[1],
+                "no two neighbouring interrupts share a kind: {kinds:?}"
+            );
+        }
+    }
+
+    /// A rung the previous interrupt just spent is skipped, never
+    /// repeated: when the clips leave only the sticker servable, the
+    /// first gap takes it and the gaps after it go unanswered rather
+    /// than interrupt the same way twice running.
+    #[test]
+    fn a_rung_the_previous_interrupt_just_spent_is_skipped_never_repeated() {
+        let craft = json!({
+            "craft": { "samples": 12, "letterboxedFrames": 0.0, "blackFrames": 0.0,
+                       "staticTransitions": 0.0 }
+        });
+        let view = json!({
+            "timeline": { "clips": [
+                { "id": "c1", "kind": "video", "start": 0.0, "duration": 4.0,
+                  "keyframed": ["scale"], "speed": 2.0 },
+                { "id": "c2", "kind": "video", "start": 12.0, "duration": 4.0,
+                  "keyframed": ["scale"], "speed": 2.0 },
+                { "id": "c3", "kind": "video", "start": 24.0, "duration": 4.0,
+                  "keyframed": ["scale"], "speed": 2.0 },
+                { "id": "c4", "kind": "video", "start": 36.0, "duration": 4.0,
+                  "keyframed": ["scale"], "speed": 2.0 },
+                { "id": "c5", "kind": "video", "start": 48.0, "duration": 4.0,
+                  "keyframed": ["scale"], "speed": 2.0 },
+            ]}
+        });
+        let (commands, accents) = revise_commands(&[craft, view], None);
+        assert!(accents.is_empty());
+        let stickers: Vec<&Value> = commands
+            .iter()
+            .filter(|command| command["op"] == "addTextClip")
+            .collect();
+        assert_eq!(stickers.len(), 1, "the first gap takes the shelf's glyph");
+        assert_eq!(
+            stickers[0]["start"],
+            json!(6.0),
+            "the first gap's own midpoint"
+        );
+        assert!(
+            commands
+                .iter()
+                .all(|command| command["op"] != json!("setClipKey")
+                    && command["op"] != json!("setClipSpeedCurve")),
+            "the law would rather leave a gap unanswered than repeat its own interrupt: {commands:?}"
+        );
+    }
+
+    /// The budget bounds the interrupts by the cut's own runtime: one
+    /// per fifteen seconds at the most, never more than eight - the
+    /// same floor and ceiling the motion stage's own cards hold.
+    #[test]
+    fn the_budget_bounds_the_interrupts_by_the_cuts_own_runtime() {
+        let craft = json!({
+            "craft": { "samples": 12, "letterboxedFrames": 0.0, "blackFrames": 0.0,
+                       "staticTransitions": 0.0 }
+        });
+        // Thirteen cuts, a ten-second gap between each: twelve gaps
+        // past the law, a runtime that answers with a budget of eight.
+        let clips: Vec<Value> = (0..13)
+            .map(|index| {
+                json!({ "id": format!("c{index}"), "kind": "video",
+                        "start": index as f64 * 10.0, "duration": 4.0 })
+            })
+            .collect();
+        let view = json!({ "timeline": { "clips": clips } });
+        let (commands, _) = revise_commands(&[craft, view], None);
+        let punches = commands
+            .iter()
+            .filter(|command| command["op"] == "setClipKey")
+            .count()
+            / 2;
+        let ramps = commands
+            .iter()
+            .filter(|command| command["op"] == "setClipSpeedCurve")
+            .count();
+        let stickers = commands
+            .iter()
+            .filter(|command| command["op"] == "addTextClip")
+            .count();
+        assert_eq!(interrupt_budget(124.0), 8, "the runtime's own budget");
+        assert_eq!(
+            punches + ramps + stickers,
+            interrupt_budget(124.0),
+            "the count of interrupts is the budget and not one more: {commands:?}"
+        );
+        // The earliest gaps are the ones a viewer is guaranteed to see:
+        // the first interrupt is the law's own punch, on the first
+        // gap's own midpoint.
+        assert_eq!(commands[0]["op"], "setClipKey");
+        assert_eq!(commands[0]["clipId"], "c1");
+    }
+
+    /// The rotation serves every rung the run already paid for: the
+    /// comp the motion stage baked replays as the card rung, and the
+    /// accent the SFX stage placed replays at its own level - the one
+    /// interrupt a single batch cannot finish comes back beside the
+    /// commands, for the stage to place and level after it.
+    #[test]
+    fn the_rotation_serves_every_rung_the_run_already_paid_for() {
+        let craft = json!({
+            "craft": { "samples": 12, "letterboxedFrames": 0.0, "blackFrames": 0.0,
+                       "staticTransitions": 0.0 }
+        });
+        let view = json!({
+            "timeline": { "clips": [
+                { "id": "c1", "kind": "video", "start": 0.0, "duration": 4.0 },
+                { "id": "c2", "kind": "video", "start": 10.0, "duration": 4.0 },
+                { "id": "c3", "kind": "video", "start": 30.0, "duration": 4.0 },
+                { "id": "c4", "kind": "video", "start": 50.0, "duration": 4.0 },
+                { "id": "c5", "kind": "video", "start": 70.0, "duration": 4.0 },
+                { "id": "c6", "kind": "video", "start": 90.0, "duration": 4.0 },
+                { "id": "a1", "kind": "audio", "media": "m9", "start": 2.0,
+                  "duration": 1.8, "volume": 0.25 },
+            ]},
+            "media": [
+                { "id": "m9", "kind": "audio", "path": "/edits/Reel/audio/hit.ogg",
+                  "duration": 1.8 },
+            ],
+        });
+        let bake = json!({
+            "hash": "abc123def4567890",
+            "engine": "geneva",
+        });
+        let (commands, accents) = revise_commands(&[craft, bake, view], None);
+        let ops: Vec<&str> = commands
+            .iter()
+            .filter_map(|command| command["op"].as_str())
+            .collect();
+        assert_eq!(
+            ops,
+            vec![
+                "setClipKey",
+                "setClipKey",
+                "setClipSpeedCurve",
+                "addTextClip",
+                "addMotionClip",
+            ],
+            "punch, ramp, sticker, card: {commands:?}"
+        );
+        let card = commands
+            .iter()
+            .find(|command| command["op"] == "addMotionClip")
+            .expect("the card rung replays the baked comp");
+        assert_eq!(card["start"], json!(60.0), "the fourth gap's own midpoint");
+        assert_eq!(card["comp"], json!("abc123def4567890.json"));
+        assert_eq!(card["hash"], json!("abc123def4567890"));
+        assert_eq!(card["duration"], json!(2.0), "a signpost, not a beat");
+        assert_eq!(card["engine"], json!("geneva"));
+        // The accent rung: the run's own sound, replayed at the level
+        // its own placement carries.
+        assert_eq!(accents.len(), 1, "the fifth gap takes the accent");
+        assert_eq!(accents[0].media, "m9");
+        assert_eq!(accents[0].start, 80.0, "the fifth gap's own midpoint");
+        assert_eq!(
+            accents[0].volume, 0.25,
+            "the replay lands at the level the run already paid for"
+        );
     }
 
     /// A fetch reply names its local file whichever shelf spelled it:
@@ -42628,7 +43413,7 @@ mod tests {
                 { "id": "a1", "kind": "audio", "start": 0.0, "duration": 4.0 }
             ]}
         });
-        let commands = revise_commands(&[craft.clone(), speaking], None);
+        let (commands, _) = revise_commands(&[craft.clone(), speaking]);
         assert!(
             commands
                 .iter()
@@ -42643,7 +43428,7 @@ mod tests {
                 { "id": "a1", "kind": "audio", "start": 1.0, "duration": 3.0 }
             ]}
         });
-        let commands = revise_commands(&[craft, silent], None);
+        let (commands, _) = revise_commands(&[craft, silent], None);
         assert!(
             commands
                 .iter()

@@ -31,11 +31,24 @@ on:
   push:
     branches: [main]
   pull_request:
-    # Documentation cannot change a rendered frame, and this file's
-    # jobs are not among the branch-protection required checks, so a
-    # suppressed run leaves nothing pending: markdown and docs/ alone
-    # skip the sidecar lanes entirely.
-    paths-ignore: ['**.md', 'docs/**']
+    # This file's jobs are not among the branch-protection required
+    # checks, so a suppressed run leaves nothing pending. A pull request
+    # pays for the sidecar lanes only when it can move a frame: the
+    # motion crate, the adapter under it, the golden scripts, the pinned
+    # sidecar and the manifests that select them. Everything else is
+    # rendered on the main commit its merge produces.
+    paths:
+      - ".github/workflows/geneva.yml"
+      - ".github/workflows/release.yml"
+      - "scripts/motion/**"
+      - "scripts/ci/deps.lock"
+      - "scripts/ci/fetch.sh"
+      - "src/crates/concat-motion/**"
+      - "src/crates/geneva-adapter/**"
+      - "src/crates/concat-core/**"
+      - "src/Cargo.toml"
+      - "src/Cargo.lock"
+      - "src/rust-toolchain.toml"
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -44,12 +57,10 @@ on:
         required: false
         type: string
 
-
-# Keep every run for this ref: older commits finish and newer commits queue.
-concurrency:
-  group: geneva-${{ github.ref }}
-  cancel-in-progress: false
-  queue: max
+# No `concurrency` block on purpose: every run gets its own lane, so a
+# run never waits behind another run of the same ref and none is
+# cancelled to make room. The account's concurrent-job limit is the
+# only throttle.
 
 permissions:
   contents: read

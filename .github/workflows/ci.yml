@@ -27,11 +27,11 @@ on:
 
 # The tests and lints read the tree and post their results; nothing a
 # green run needs the token to write.
-# Keep every run for this ref: older commits finish and newer commits queue.
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: false
-  queue: max
+
+# No `concurrency` block on purpose: every run gets its own lane, so a
+# run never waits behind another run of the same ref and none is
+# cancelled to make room. The account's concurrent-job limit is the
+# only throttle.
 
 permissions:
   contents: read

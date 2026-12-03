@@ -39,8 +39,13 @@ on:
   push:
     branches: [main]
   # The window binary links the workspace crates, including concat-mcp
-  # and concat-director. Any crate can change the app that ships, so exercise
-  # both distributable architectures before merge, not only after the push.
+  # and concat-director. Before merge, a pull request pays for this lane
+  # only when it touches the packaging surface itself - the recipe, the
+  # pinned dependencies, the toolchain, the manifests. A crate change is
+  # still compiled and tested before merge by ci.yml's engine lane; the
+  # two-architecture bundle is built on every main commit, where a broken
+  # package is found by the next push rather than by the merge queue it
+  # would have stalled.
   pull_request:
     paths:
       - ".github/workflows/build-app.yml"
@@ -59,7 +64,6 @@ on:
       - "src/rust-toolchain.toml"
       - "src/Cargo.toml"
       - "src/Cargo.lock"
-      - "src/crates/**"
   workflow_call:
     inputs:
       ref:
@@ -70,11 +74,11 @@ on:
 # The bundles read the tree and fetch their pinned dependencies; the
 # token has nothing to write until the release workflow's own publish
 # job says otherwise.
-# Keep every run for this ref: older commits finish and newer commits queue.
-concurrency:
-  group: build-app-${{ github.ref }}
-  cancel-in-progress: false
-  queue: max
+
+# No `concurrency` block on purpose: every run gets its own lane, so a
+# run never waits behind another run of the same ref and none is
+# cancelled to make room. The account's concurrent-job limit is the
+# only throttle.
 
 permissions:
   contents: read

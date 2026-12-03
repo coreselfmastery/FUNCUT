@@ -1002,6 +1002,12 @@ pub struct ExportSpec {
     /// The x264 preset name. "medium" when absent.
     #[serde(default)]
     pub preset: Option<String>,
+    /// The keyframe interval - the GOP length - in frames. Two seconds
+    /// of the frame rate (60 at 30 fps) is what a seeking player and a
+    /// platform's chunker ask for; the encoder's own when absent, which
+    /// is x264's 250.
+    #[serde(default)]
+    pub keyint: Option<u32>,
     /// Output width; the timeline's when absent.
     #[serde(default)]
     pub width: Option<u32>,

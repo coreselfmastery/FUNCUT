@@ -400,6 +400,7 @@ mod tests {
         let options = EncodeOptions {
             codec: VideoCodec::Hevc,
             preset: "ultrafast".to_owned(),
+            keyint: None,
             crf: 28,
             rate_mode: RateMode::Vbr,
             bitrate_kbps: 0,

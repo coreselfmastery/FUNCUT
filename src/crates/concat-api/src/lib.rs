@@ -2990,6 +2990,7 @@ impl Api {
             let host_spec = export::ExportSpec {
                 output: spec.output.clone(),
                 crf: spec.crf.unwrap_or(DEFAULT_CRF),
+                keyint: spec.keyint,
                 preset: spec
                     .preset
                     .clone()

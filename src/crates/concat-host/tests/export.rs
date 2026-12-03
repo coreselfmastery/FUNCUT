@@ -87,6 +87,7 @@ fn picture(path: &Path, rate: FrameRate, seconds: u32, codec: VideoCodec) {
     let options = EncodeOptions {
         codec,
         preset: "ultrafast".to_owned(),
+        keyint: None,
         crf: 16,
         rate_mode: RateMode::Vbr,
         bitrate_kbps: 0,
@@ -120,6 +121,7 @@ fn quadrants(path: &Path) {
     let options = EncodeOptions {
         codec: VideoCodec::H264,
         preset: "ultrafast".to_owned(),
+        keyint: None,
         crf: 12,
         rate_mode: RateMode::Vbr,
         bitrate_kbps: 0,
@@ -580,6 +582,7 @@ impl Studio {
                 .into_owned(),
             crf: 18,
             preset: "ultrafast".to_owned(),
+            keyint: None,
             codec: VideoCodec::H264,
             ten_bit: false,
             rate_mode: RateMode::Vbr,
@@ -782,6 +785,7 @@ fn an_export_draws_on_a_lent_compositor() {
             .into_owned(),
         crf: 18,
         preset: "ultrafast".to_owned(),
+        keyint: None,
         codec: VideoCodec::H264,
         ten_bit: false,
         rate_mode: RateMode::Vbr,
@@ -1080,6 +1084,7 @@ fn solid(path: &Path, colour: [u8; 3]) {
     let options = EncodeOptions {
         codec: VideoCodec::H264,
         preset: "ultrafast".to_owned(),
+        keyint: None,
         crf: 12,
         rate_mode: RateMode::Vbr,
         bitrate_kbps: 0,
@@ -1213,6 +1218,7 @@ fn an_hlg_clip_exports_through_the_gpu_conversion() {
         let options = EncodeOptions {
             codec: VideoCodec::Hevc,
             preset: "ultrafast".to_owned(),
+            keyint: None,
             crf: 12,
             rate_mode: RateMode::Vbr,
             bitrate_kbps: 0,
@@ -1274,6 +1280,7 @@ fn an_hlg_timeline_exports_as_hdr_or_sdr() {
     let options = EncodeOptions {
         codec: VideoCodec::Hevc,
         preset: "ultrafast".to_owned(),
+        keyint: None,
         crf: 12,
         rate_mode: RateMode::Vbr,
         bitrate_kbps: 0,
@@ -1332,6 +1339,7 @@ fn an_hlg_timeline_exports_as_hdr_or_sdr() {
                 .into_owned(),
             crf: 12,
             preset: "ultrafast".to_owned(),
+            keyint: None,
             codec,
             ten_bit: false,
             rate_mode: RateMode::Vbr,

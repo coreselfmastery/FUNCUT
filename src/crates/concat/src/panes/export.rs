@@ -493,6 +493,15 @@ impl ExportPane {
         format!("{name} fps")
     }
 
+    /// The keyframe interval the platforms ask for: two seconds of the
+    /// rate, in frames - 60 at 30 fps - so a seek lands and a platform's
+    /// chunker has a keyframe often enough, rather than x264's own 250
+    /// (4+ s at 60 fps) (audit 5, A5-13).
+    fn keyint_of((num, den): (i64, i64)) -> u32 {
+        let fps = num as f64 / den.max(1) as f64;
+        (fps * 2.0).round().max(1.0) as u32
+    }
+
     /// The timeline's short side, in pixels.
     fn own_short(timeline: &Timeline) -> u32 {
         let video = timeline.video;
@@ -755,6 +764,10 @@ impl ExportPane {
             // [`ExportPane::rate_mode`].
             crf: EXPORT_CRF,
             preset: EXPORT_PRESET.into(),
+            // The platform GOP that dial ships under: two seconds of
+            // the rate the sheet renders at, so the seek lands and the
+            // chunker is fed (audit 5, A5-13).
+            keyint: Some(Self::keyint_of(self.rate(timeline))),
             codec: self.codec(timeline),
             ten_bit: self.deep(timeline),
             rate_mode: self.rate_mode(),
@@ -1468,6 +1481,18 @@ mod tests {
             concat_media::RateMode::Average,
             "a typed bitrate is the average the field promised"
         );
+    }
+
+    /// The platform GOP the one-click export ships: two seconds of the
+    /// rate the sheet renders at, in frames, for whole and NTSC rates
+    /// alike (audit 5, A5-13).
+    #[test]
+    fn the_keyframe_interval_is_two_seconds_of_the_rate() {
+        assert_eq!(ExportPane::keyint_of((30, 1)), 60);
+        assert_eq!(ExportPane::keyint_of((30000, 1001)), 60);
+        assert_eq!(ExportPane::keyint_of((25, 1)), 50);
+        assert_eq!(ExportPane::keyint_of((24, 1)), 48);
+        assert_eq!(ExportPane::keyint_of((1, 1)), 2);
     }
 
     /// The timeline's rate leads the list and is not offered twice; the

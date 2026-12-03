@@ -10976,12 +10976,17 @@ fn auto_plan(
         // The export block the Export stage renders, verbatim: the
         // professional dial - CRF 18, preset slow - a 1080p master's rung
         // rather than the consumer CRF 20 and medium the exporter fills
-        // in when nobody says (audit 5, A5-5/A5-6).
+       // in when nobody says (audit 5, A5-5/A5-6), and under it the
+        // platform GOP the same ask always meant - two seconds of the
+        // run's own rate, spelled the stage's way from the view the
+        // plan itself was read from, so the sheet the run writes says
+        // where the renderer's keyframes land (audit 5, A5-13).
         "export": {
             "output": source.export,
             "codec": "h264",
             "crf": 18,
             "preset": "slow",
+           "keyint": keyint_of(latest_view(log).map(rate_of).unwrap_or((30, 1))),
         },
     }))
 }
@@ -13144,6 +13149,14 @@ fn rate_of(view: &Value) -> (i64, i64) {
     let num = (fps * 1000.0).round() as i64;
     let divisor = gcd(num, 1000);
     (num / divisor, 1000 / divisor)
+}
+
+/// The platform GOP: two seconds of the rate, in frames - 60 at 30 fps,
+/// 48 at 23.976 - the interval a seeking player and a platform's chunker
+/// ask for, rather than x264's own 250 (4+ s at 60 fps) (audit 5, A5-13).
+fn keyint_of((num, den): (i64, i64)) -> u32 {
+    let fps = num as f64 / den.max(1) as f64;
+    (fps * 2.0).round().max(1.0) as u32
 }
 
 fn gcd(a: i64, b: i64) -> i64 {
@@ -24298,9 +24311,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // rung a 1080p master deserves, not the consumer
                             // CRF 20 and medium the exporter fills in when
                             // nobody says (audit 5, A5-5/A5-6). The 2-second
-                            // GOP is not this ask's to make: `export_start`'s
-                            // arguments carry no keyint, so the encoder's own
-                            // stands until the encoder writes one (A5-13).
+                            // GOP is this ask's to make (A5-13): two seconds
+                            // of the project's own rate, read the companion
+                            // frame-set's way from the view the run ends on.
+                        let keyint =
+                            keyint_of(latest_view(log).map(rate_of).unwrap_or((30, 1)));
+
                             return Some(call(
                                 "export_start",
                                 json!({
@@ -24309,6 +24325,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "codec": "h264",
                                     "crf": 18,
                                     "preset": "slow",
+                                    "keyint": keyint,
                                 }),
                             ));
                         }
@@ -24835,10 +24852,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         phase = 15;
                         pack_waits = 0;
                         // The master's own dial, again: the companion is
-                        // rendered at the same CRF 18 preset slow, so the
-                        // pack matches the master it ships beside rather
-                        // than quietly shipping the consumer file (audit
-                        // 5, A5-6).
+                        // rendered at the same CRF 18 preset slow under
+                        // the same platform GOP - two seconds of the
+                        // companion's own rate, read live from its own
+                        // read-back view - so the pack matches the master
+                        // it ships beside rather than quietly shipping
+                        // the consumer file (audit 5, A5-6, A5-13).
+                        let keyint = keyint_of(latest_view(log).map(rate_of).unwrap_or((30, 1)));
                         return Some(call(
                             "export_start",
                             json!({
@@ -24847,6 +24867,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 "codec": "h264",
                                 "crf": 18,
                                 "preset": "slow",
+                               "keyint": keyint,
                             }),
                         ));
                     }
@@ -27244,6 +27265,10 @@ mod tests {
             .expect("the render starts")
             .expect("the derive owed a call");
         assert_eq!(start.tool, "export_start");
+        assert_eq!(
+            start.arguments["keyint"], 60,
+            "a run that read no view keeps the platform GOP at two seconds of the 30 a fresh project is born with"
+        );
         log.push(json!({ "job": "j9", "output": rendered }));
         let wait = (step.next)(&log)
             .expect("the render is waited on")
@@ -27356,8 +27381,12 @@ mod tests {
 
         // The saved view the words-verify maps its expected takes
         // through, followed by every reply the render and its probes
-        // draw - the log the runner would hand the closure.
+        // draw - the log the runner would hand the closure. The
+        // project's own clock is NTSC film, so the platform GOP the
+        // render spends is 48 - two seconds of the rate the view keeps,
+        // not the 60 a view-less default spells.
         let view = json!({
+            "project": { "fps": 23.976 },
             "timeline": { "clips": [
                 { "id": "voice", "kind": "audio", "track": "t-voice", "media": "m-take",
                   "start": 0.0, "duration": 12.0, "sourceStart": 0.0, "speed": 1.0 },
@@ -27372,7 +27401,8 @@ mod tests {
         // The render is started on the fixed path, exactly as the plan's
         // own export block wrote it down: the professional dial - CRF 18,
         // preset slow - not the consumer CRF 20 and medium the exporter
-        // fills in when nobody says.
+        // fills in when nobody says, under the platform GOP the same
+        // block promises - two seconds of the view's own 23.976.
         let started = (step.next)(&log)
             .expect("the render is started")
             .expect("the derive owed a call");
@@ -27385,6 +27415,7 @@ mod tests {
                 "codec": "h264",
                 "crf": 18,
                 "preset": "slow",
+               "keyint": 48,
             })
         );
         log.push(json!({
@@ -27550,7 +27581,10 @@ mod tests {
     /// the professional one - CRF 18, preset slow - so the sheet the run
     /// writes promises the file the renderer makes, and neither quietly
     /// regresses to the consumer CRF 20 the exporter fills in when
-    /// nobody says (audit 5, A5-5/A5-6).
+    /// nobody says (audit 5, A5-5/A5-6). They agree on the GOP too: the
+    /// platform's two seconds of the run's own rate - 48 at 23.976, the
+    /// same word the stage's render spells from the same view - so the
+    /// sheet also says where the keyframes land (audit 5, A5-13).
     #[test]
     fn the_plans_export_block_promises_the_dial_the_stage_renders_at() {
         let takes = vec![TakePaths {
@@ -27562,6 +27596,7 @@ mod tests {
             "segments": [{ "start": 0.0, "end": 3.0, "text": "we found the wreck" }],
         });
         let view = json!({
+           "project": { "fps": 23.976 },
             "timeline": { "clips": [
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 3.0,
                   "sourceStart": 0.0, "speed": 1.0 },
@@ -27603,8 +27638,9 @@ mod tests {
                 "codec": "h264",
                 "crf": 18,
                 "preset": "slow",
+               "keyint": 48,
             }),
-            "the plan promises the dial the stage's export_start renders at"
+            "the plan promises the dial and the GOP the stage's export_start renders at"
         );
     }
 
@@ -40553,9 +40589,12 @@ mod tests {
             panic!("the deliver stage is derived");
         };
         // The log the pack reads: a master view whose frame is 16:9,
-        // so the 9:16 companion is a frame the master is not.
+        // so the 9:16 companion is a frame the master is not, and whose
+        // clock runs at 60 - the rate the companion's own read-back view
+        // keeps, so its render spends a GOP of its own: 120, two seconds
+        // of 60, not the view-less default's 60.
         let master_view = json!({
-            "project": { "fps": 30.0, "width": 1920, "height": 1080 },
+            "project": { "fps": 60.0, "width": 1920, "height": 1080 },
             "timeline": { "clips": [
                 { "id": "c1", "kind": "video", "start": 0.0, "duration": 4.0 }
             ]},
@@ -40565,6 +40604,7 @@ mod tests {
         let mut calls: Vec<String> = Vec::new();
         let mut frames: Vec<(i64, i64)> = Vec::new();
         let mut fills: usize = 0;
+        let mut gop: Option<u64> = None;
         while let Ok(Some(call)) = (deliver.next)(log.as_slice()) {
             calls.push(call.tool.clone());
             match call.tool.as_str() {
@@ -40600,6 +40640,7 @@ mod tests {
                     log.push(master_view.clone());
                 }
                 "export_start" => {
+                    gop = call.arguments["keyint"].as_u64();
                     log.push(json!({
                         "ok": true, "job": "pack-job", "state": "running",
                         "output": call.arguments["output"].as_str().unwrap_or_default(),
@@ -40632,6 +40673,11 @@ mod tests {
             "the pack walks one companion then comes home: {calls:?}"
         );
         assert_eq!(frames, vec![(1080, 1920)], "the companion's frame");
+        assert_eq!(
+            gop,
+            Some(120),
+            "the companion's GOP is two seconds of the rate its own read-back view keeps"
+        );
         assert_eq!(fills, 1, "the one picture clip is re-filled");
         // The companion exists on disk: its own project folder, with
         // its media, and without the master's export folder.

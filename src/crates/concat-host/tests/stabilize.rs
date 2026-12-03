@@ -68,6 +68,7 @@ fn shoot(path: &Path) {
     let options = EncodeOptions {
         codec: VideoCodec::H264,
         preset: "ultrafast".to_owned(),
+        keyint: None,
         crf: 14,
         rate_mode: RateMode::Vbr,
         bitrate_kbps: 0,
@@ -151,6 +152,7 @@ fn export_to(session: &Session, output: &Path) -> String {
         output: output.to_string_lossy().into_owned(),
         crf: 12,
         preset: "ultrafast".to_owned(),
+        keyint: None,
         codec: VideoCodec::H264,
         ten_bit: false,
         rate_mode: RateMode::Vbr,

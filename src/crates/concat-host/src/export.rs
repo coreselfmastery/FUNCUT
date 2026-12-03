@@ -28,6 +28,10 @@ pub struct ExportSpec {
     pub crf: u8,
     /// The x264 speed/size preset name, e.g. "medium".
     pub preset: String,
+    /// The keyframe interval - the GOP length - in frames. `None` leaves
+    /// it the encoder's own (x264's 250); two seconds of the rate is what
+    /// a platform and a seeking player ask for.
+    pub keyint: Option<u32>,
     /// What to encode to.
     pub codec: VideoCodec,
     /// Ten bits a channel rather than eight.
@@ -95,6 +99,7 @@ pub fn request_for_timeline(
         rate_den: video.rate_den,
         crf: spec.crf,
         preset: spec.preset.clone(),
+        keyint: spec.keyint,
         codec: spec.codec,
         ten_bit: spec.ten_bit,
         rate_mode: spec.rate_mode,

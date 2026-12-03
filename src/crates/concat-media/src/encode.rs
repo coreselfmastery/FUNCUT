@@ -295,6 +295,11 @@ pub struct EncodeOptions {
     /// x264's speed/size tradeoff, by x264's names; the other encoders
     /// are handed their own equivalent.
     pub preset: String,
+    /// The distance between keyframes - the GOP length - in frames. Two
+    /// seconds of the rate is what a seeking player and a platform's
+    /// chunker ask for; `None` leaves it the encoder's own, which is
+    /// x264's 250.
+    pub keyint: Option<u32>,
     /// Constant rate factor on x264's scale, lower being better quality
     /// and a bigger file; the other encoders are handed their own
     /// equivalent - MJPEG its qscale, on which two is near lossless and
@@ -340,6 +345,7 @@ impl Default for EncodeOptions {
         Self {
             codec: VideoCodec::H264,
             preset: "medium".to_owned(),
+            keyint: None,
             crf: 18,
             rate_mode: RateMode::Vbr,
             bitrate_kbps: 0,
@@ -374,6 +380,22 @@ fn svt_preset(preset: &str) -> u8 {
         .iter()
         .position(|name| *name == preset)
         .map_or(6, |index| SVT[index])
+}
+
+/// The GOP word an encoder takes, as a pair: the params key its family
+/// reads and the `keyint=N` to append there. The software encoders take
+/// their keyframe interval through their own params strings - x264's,
+/// x265's and SVT-AV1's own name for it is `keyint` - while the GPUs'
+/// and libaom's is the libavcodec context's own, which no caller of
+/// this crate names. `None` for an encoder that takes no such word.
+fn gop_param(encoder_name: &str, keyint: u32) -> Option<(&'static str, String)> {
+    let key = match encoder_name {
+        "libx264" => "x264-params",
+        "libx265" => "x265-params",
+        "libsvtav1" => "svtav1-params",
+        _ => return None,
+    };
+    Some((key, format!("keyint={keyint}")))
 }
 
 /// Which kind of encoder an FFmpeg encoder is: what it takes its pictures
@@ -990,6 +1012,22 @@ fn open_video(
             }
             _ => {}
         }
+    }
+    // The GOP the caller named, appended the way the HDR words are: into
+    // the software encoders' own params string, after anything the rate
+    // mode or the HDR block already wrote there. The GPUs' own and
+    // libaom keep the GOP the libavcodec context leaves them - H.264, the
+    // one codec a delivery export rides, always leads with x264 (see
+    // [`VideoCodec::encoders`]).
+    if let Some(keyint) = options.keyint
+        && let Some((key, value)) = gop_param(encoder_name, keyint)
+    {
+        let mut params = settings.get(key).map(str::to_owned).unwrap_or_default();
+        if !params.is_empty() {
+            params.push(':');
+        }
+        params.push_str(&value);
+        settings.set(key, &params);
     }
     // VAAPI's encoders take their pictures in the device's own memory:
     // the machine's device and a pool of frames in it are attached before
@@ -2208,6 +2246,7 @@ mod tests {
         let options = EncodeOptions {
             codec: VideoCodec::H264,
             preset: "ultrafast".to_owned(),
+            keyint: None,
             crf: 16,
             rate_mode: RateMode::Vbr,
             bitrate_kbps: 0,
@@ -2267,6 +2306,28 @@ mod tests {
         assert_eq!(svt_preset("veryfast"), 10);
         assert_eq!(svt_preset("nonsense"), 6);
         assert_eq!(fourcc(*b"hvc1"), 0x3163_7668);
+    }
+
+    /// The GOP rides the software encoders' own params, by their own
+    /// names, and no other encoder's: the GPUs and libaom keep the
+    /// context's, which no caller of this crate names.
+    #[test]
+    fn the_gop_rides_the_software_encoders_own_params() {
+        assert_eq!(
+            gop_param("libx264", 60),
+            Some(("x264-params", "keyint=60".to_owned()))
+        );
+        assert_eq!(
+            gop_param("libx265", 50),
+            Some(("x265-params", "keyint=50".to_owned()))
+        );
+        assert_eq!(
+            gop_param("libsvtav1", 48),
+            Some(("svtav1-params", "keyint=48".to_owned()))
+        );
+        assert_eq!(gop_param("h264_nvenc", 60), None);
+        assert_eq!(gop_param("h264_vaapi", 60), None);
+        assert_eq!(gop_param("libaom-av1", 60), None);
     }
 
     /// The tags a file carries, read back through libavformat.
@@ -2567,6 +2628,7 @@ mod tests {
                 let options = EncodeOptions {
                     codec,
                     preset: "ultrafast".to_owned(),
+                    keyint: None,
                     crf: 24,
                     rate_mode: RateMode::Vbr,
                     bitrate_kbps: 0,
@@ -2612,6 +2674,7 @@ mod tests {
         let options = |codec| EncodeOptions {
             codec,
             preset: "ultrafast".to_owned(),
+            keyint: None,
             crf: 16,
             rate_mode: RateMode::Vbr,
             bitrate_kbps: 0,

@@ -442,6 +442,11 @@ pub struct ExportRequest {
     pub crf: u8,
     /// The x264 speed/size preset name, e.g. "medium".
     pub preset: String,
+    /// The keyframe interval - the GOP length - in frames; two seconds of
+    /// the rate is what a platform and a seeking player ask for. The
+    /// encoder's own when a request does not say.
+    #[serde(default)]
+    pub keyint: Option<u32>,
     /// What to encode to, by name: "h264", "hevc" or "av1". H.264 when a
     /// request does not say.
     #[serde(default, deserialize_with = "codec_by_name")]
@@ -2186,6 +2191,7 @@ fn render_picture(
     let options = EncodeOptions {
         crf: request.crf,
         preset: request.preset.clone(),
+        keyint: request.keyint,
         codec: request.codec,
         rate_mode: request.rate_mode,
         bitrate_kbps: request.bitrate_kbps,
@@ -2963,6 +2969,7 @@ pub fn preview_plan(
         rate_den,
         crf: 18,
         preset: String::new(),
+        keyint: None,
         codec: VideoCodec::H264,
         ten_bit: false,
         rate_mode: RateMode::Vbr,
@@ -4032,6 +4039,7 @@ mod tests {
             rate_den: 1,
             crf: 30,
             preset: "ultrafast".into(),
+            keyint: None,
             codec: VideoCodec::H264,
             ten_bit: false,
             rate_mode: RateMode::Vbr,
@@ -4108,6 +4116,7 @@ mod tests {
             rate_den: 1,
             crf: 30,
             preset: "ultrafast".into(),
+            keyint: None,
             codec: VideoCodec::H264,
             ten_bit: false,
             rate_mode: RateMode::Vbr,
@@ -4551,6 +4560,7 @@ mod tests {
             rate_den: 1,
             crf: 30,
             preset: "ultrafast".into(),
+            keyint: None,
             codec: VideoCodec::H264,
             ten_bit: false,
             rate_mode: RateMode::Vbr,
@@ -4659,6 +4669,7 @@ mod tests {
             rate_den: 1,
             crf: 30,
             preset: "ultrafast".into(),
+            keyint: None,
             codec: VideoCodec::H264,
             ten_bit: false,
             rate_mode: RateMode::Vbr,

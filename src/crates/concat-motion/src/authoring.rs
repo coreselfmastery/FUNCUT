@@ -300,12 +300,15 @@ pub enum Op {
     /// Add a data-driven chart: any domain's numbers as columns, a trend,
     /// an area under it, shares of a whole around a ring, one measured
     /// value a point on a shared axis, two numbers a category as paired
-    /// columns, or a number against its target as a fill grown inside the
-    /// track the target draws - every height, slope, share and position
-    /// computed from the data, drawn as rectangles, ellipses and text the
-    /// default engine renders as they stand. The nodes are the root-level
-    /// `{id}.…` family, so a camera, a delete or
-    /// a retime reaches them without a group's transform in the way.
+    /// columns, a number against its target as a fill grown inside the
+    /// track the target draws, or the ranked rows of a bar race trading
+    /// places over the chart's own `frames` timeline - every height,
+    /// slope, share, position and rank computed from the data, drawn as
+    /// rectangles, ellipses and text the default engine renders as they
+    /// stand (a race rides the comp's own track model, and routes to the
+    /// native engine for it). The nodes are the root-level `{id}.…`
+    /// family, so a camera, a delete or a retime reaches them without a
+    /// group's transform in the way.
     AddChart {
         /// The family's id.
         id: String,

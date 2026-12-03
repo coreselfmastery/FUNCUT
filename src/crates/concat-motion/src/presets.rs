@@ -364,6 +364,20 @@ pub fn build(id: &str) -> Option<Comp> {
     }
 }
 
+/// Build a preset by id, authored for a `width` x `height` frame.
+///
+/// The library is authored on 1920x1080, the frame the markup's absolute
+/// pixels speak; a preset asked for on another frame is re-anchored onto
+/// it - the same card, the same *relative* place on the new frame - rather
+/// than landing near the right edge of a portrait one and clipping
+/// (the pattern [`scene3d_showcase`]'s `Scene::preset_at` set for 3D, and
+/// `captions.rs` set by hand for captions). A comp already authored on the
+/// asked-for frame is built as itself.
+pub fn build_at(id: &str, width: u32, height: u32) -> Option<Comp> {
+    let comp = build(id)?;
+    Some(crate::restyle::for_frame(&comp, width, height))
+}
+
 /// A 3D showcase: a box, a sphere and a torus over a floor, with a slow
 /// camera move. The scene is drawn by the native engine, so the preset is
 /// the library's native example rather than a markup one.

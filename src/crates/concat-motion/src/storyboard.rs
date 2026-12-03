@@ -370,8 +370,8 @@ fn finite_non_negative(value: f64) -> bool {
     value.is_finite() && value >= 0.0
 }
 
-/// The blend a name stands for, or `None` when it is not one of the nine
-/// the engine blends with.
+/// The blend a name stands for, or `None` when it is not one the engine
+/// blends with.
 fn blend_of(name: &str) -> Option<Blend> {
     match name {
         "normal" => Some(Blend::Normal),
@@ -383,6 +383,16 @@ fn blend_of(name: &str) -> Option<Blend> {
         "difference" => Some(Blend::Difference),
         "soft-light" => Some(Blend::SoftLight),
         "add" => Some(Blend::Add),
+        "hard-light" => Some(Blend::HardLight),
+        "color-dodge" => Some(Blend::ColorDodge),
+        "color-burn" => Some(Blend::ColorBurn),
+        "exclusion" => Some(Blend::Exclusion),
+        "pin-light" => Some(Blend::PinLight),
+        "vivid-light" => Some(Blend::VividLight),
+        "hue" => Some(Blend::Hue),
+        "saturation" => Some(Blend::Saturation),
+        "color" => Some(Blend::Color),
+        "luminosity" => Some(Blend::Luminosity),
         _ => None,
     }
 }
@@ -1079,11 +1089,22 @@ impl LayerCard {
                 "difference" => Blend::Difference,
                 "soft-light" => Blend::SoftLight,
                 "add" => Blend::Add,
+                "hard-light" => Blend::HardLight,
+                "color-dodge" => Blend::ColorDodge,
+                "color-burn" => Blend::ColorBurn,
+                "exclusion" => Blend::Exclusion,
+                "pin-light" => Blend::PinLight,
+                "vivid-light" => Blend::VividLight,
+                "hue" => Blend::Hue,
+                "saturation" => Blend::Saturation,
+                "color" => Blend::Color,
+                "luminosity" => Blend::Luminosity,
                 other => {
                     return Err(format!(
                         "scene {index}, the layer {:?}: the blend {other:?} is not one of \
                              normal, multiply, screen, overlay, darken, lighten, difference, \
-                             soft-light or add",
+                             soft-light, add, hard-light, color-dodge, color-burn, exclusion, \
+                             pin-light, vivid-light, hue, saturation, color or luminosity",
                         self.asset
                     ));
                 }

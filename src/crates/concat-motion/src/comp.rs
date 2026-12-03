@@ -415,6 +415,46 @@ pub enum Blend {
     SoftLight,
     /// Add the two, unclamped - glows and light leaks.
     Add,
+    /// Overlay with the roles swapped: the source decides, the backdrop
+    /// follows.
+    HardLight,
+    /// Divide the backdrop by the inverted source: brightening without
+    /// clipping, the dodged print.
+    ColorDodge,
+    /// The mirror of a dodge: invert the backdrop and divide by the
+    /// source - darkening that keeps the detail, the burned print.
+    ColorBurn,
+    /// Sum and take away the double-counted overlap: two greys that
+    /// cancel rather than add.
+    Exclusion,
+    /// Darken or lighten per channel by the source's own side of the
+    /// half: the pin that holds the highlights and the shadows each.
+    PinLight,
+    /// A dodge over a burn, switched by the source's side of the half:
+    /// the vivid's hard contrast.
+    VividLight,
+    /// The non-separable four - they mix whole colours, not channels:
+    /// the source's hue over the backdrop's saturation and light.
+    Hue,
+    /// The source's saturation over the backdrop's hue and light.
+    Saturation,
+    /// The source's hue and saturation over the backdrop's light.
+    Color,
+    /// The source's light over the backdrop's hue and saturation.
+    Luminosity,
+}
+
+impl Blend {
+    /// Whether the blend mixes channel by channel - the separable modes,
+    /// which both engines draw the same maths for. The four colour modes
+    /// ([`Blend::Hue`], [`Blend::Saturation`], [`Blend::Color`],
+    /// [`Blend::Luminosity`]) read the whole colour at once.
+    pub fn separable(self) -> bool {
+        !matches!(
+            self,
+            Blend::Hue | Blend::Saturation | Blend::Color | Blend::Luminosity
+        )
+    }
 }
 
 /// A mask on a node, in the node's own box.
@@ -2444,6 +2484,50 @@ mod tests {
         let json = serde_json::to_string(&comp).expect("serialises");
         let back: Comp = serde_json::from_str(&json).expect("parses");
         assert_eq!(back, comp);
+    }
+
+    /// The blend vocabulary a document speaks: every mode the engine
+    /// draws, each under the kebab name a storyboard or an agent writes,
+    /// round-tripped through the manifest's own serialiser so the table
+    /// and the spelling cannot drift apart.
+    #[test]
+    fn every_blend_round_trips_under_the_name_the_document_writes() {
+        for (word, blend) in [
+            ("normal", Blend::Normal),
+            ("multiply", Blend::Multiply),
+            ("screen", Blend::Screen),
+            ("overlay", Blend::Overlay),
+            ("darken", Blend::Darken),
+            ("lighten", Blend::Lighten),
+            ("difference", Blend::Difference),
+            ("soft-light", Blend::SoftLight),
+            ("add", Blend::Add),
+            ("hard-light", Blend::HardLight),
+            ("color-dodge", Blend::ColorDodge),
+            ("color-burn", Blend::ColorBurn),
+            ("exclusion", Blend::Exclusion),
+            ("pin-light", Blend::PinLight),
+            ("vivid-light", Blend::VividLight),
+            ("hue", Blend::Hue),
+            ("saturation", Blend::Saturation),
+            ("color", Blend::Color),
+            ("luminosity", Blend::Luminosity),
+        ] {
+            let written = serde_json::to_string(&blend).expect("a blend serialises");
+            assert_eq!(written, format!("{word:?}"), "the {word} spelling");
+            let back: Blend = serde_json::from_str(&written).expect("a blend parses");
+            assert_eq!(back, blend);
+            // And the four colour modes are the only ones that read the
+            // whole colour at once.
+            assert_eq!(
+                blend.separable(),
+                !matches!(
+                    blend,
+                    Blend::Hue | Blend::Saturation | Blend::Color | Blend::Luminosity
+                ),
+                "{word}"
+            );
+        }
     }
 
     #[test]

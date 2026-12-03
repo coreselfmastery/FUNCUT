@@ -68,6 +68,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::comp::{Length, Node, NodeKind, Stroke, TextNode, Word};
 use crate::curve::Curve;
+use crate::noise::splitmix;
 
 /// What the stagger walks: whole words, or single characters.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -79,13 +80,36 @@ pub enum Stagger {
     Char,
 }
 
+/// The order a stagger walks its units in (the audit's M3: the range
+/// selector's randomized order, the shuffle-in read).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Order {
+    /// Left to right, the reading order.
+    #[default]
+    Sequential,
+    /// A seeded shuffle: the units arrive in an order the line does not
+    /// spell - the shuffle-in. The seed is the whole of the randomness:
+    /// one seed is one shuffle on every machine, the same house rule the
+    /// noise field and the music shelf's decks keep. A word boundary
+    /// takes a beat in the reading order and none in the shuffle - there
+    /// is no arriving in a gap.
+    Random {
+        /// The shuffle's whole randomness.
+        seed: u64,
+    },
+}
+
 /// The named entrances, as presets rather than hand-written keyframes:
 /// the three every motion designer reaches for first, the two directional
-/// sweeps a third or a badge arrives on, and the tracking entrance the
-/// cinematic titles use. Every one is drawn by the pinned engine as
-/// written - the `letter-spacing` of `TrackIn` included, measured - and
-/// the rise and travel are in **pixels** computed from the style's own
-/// font size, because the engine's keyframes take `px` and `%` only.
+/// sweeps a third or a badge arrives on, the tracking entrance the
+/// cinematic titles use, and the three per-glyph entrances a kinetic
+/// caption reads as - a turn, a rattle and a gust, each spent on a
+/// character stagger so every glyph arrives in its own moment. Every one
+/// is drawn by the pinned engine as written - the `letter-spacing` of
+/// `TrackIn` included, measured - and the rise and travel are in
+/// **pixels** computed from the style's own font size, because the
+/// engine's keyframes take `px` and `%` only.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Entrance {
@@ -111,6 +135,23 @@ pub enum Entrance {
     /// keyframes (measured: a 90 px line's right edge travels 319 px
     /// from `0.6 × size` tracking to its rest).
     TrackIn,
+    /// Turns in from the side: `rotate` from -90deg with a small scale
+    /// under it - the per-glyph entrance a kinetic caption reads as, each
+    /// glyph quarter-turning into its place in its own moment. The
+    /// `rotate` is the individual transform property of the family
+    /// `translate` and `scale` already ride here, animated only inside
+    /// `@keyframes` as every transform this module writes is.
+    RotateIn,
+    /// Jitters in: a shake that settles - interior keyframe stops
+    /// wobbling sideways, each wobble smaller than the last, the
+    /// amplitude in pixels from the style's own font size. The one
+    /// entrance with interior stops, because a shake is not a from and a
+    /// to; the per-glyph read of it is a caption that rattles in.
+    JitterIn,
+    /// Blown in by a gust: oversized and out of focus, the scale from
+    /// 2.4 resolving to rest as the blur clears - the per-glyph entrance
+    /// that reads as wind through the line.
+    BlowIn,
 }
 
 /// A weight ramp across the stagger: the first unit at `from`, the last
@@ -137,6 +178,9 @@ pub struct Kinetic {
     pub stagger: Stagger,
     /// The delay between one unit and the next, in seconds.
     pub delay: f64,
+    /// The order the stagger walks its units in: reading order, or a
+    /// seeded shuffle.
+    pub order: Order,
     /// The named entrance every unit plays.
     pub entrance: Entrance,
     /// How long the entrance takes, in seconds.
@@ -154,6 +198,7 @@ impl Default for Kinetic {
         Kinetic {
             stagger: Stagger::Word,
             delay: 0.08,
+            order: Order::Sequential,
             entrance: Entrance::SlideUp,
             seconds: 0.5,
             curve: Curve::EMPHASIS,
@@ -192,6 +237,21 @@ impl Kinetic {
         }
     }
 
+    /// The library's per-glyph animator: character by character, 35 ms
+    /// apart, each glyph quarter-turning in from the side on the settle
+    /// curve - the AE text-animator read, the MrBeast-style caption the
+    /// audit's M3 named the backbone of kinetic typography. Chain
+    /// [`Kinetic::shuffled`] onto it for the shuffle-in.
+    pub fn glyphs() -> Kinetic {
+        Kinetic {
+            stagger: Stagger::Char,
+            delay: 0.035,
+            entrance: Entrance::RotateIn,
+            seconds: 0.5,
+            ..Kinetic::default()
+        }
+    }
+
     /// A paragraph's line rhythm: 180 ms between one line and the next,
     /// each rising on the settle curve - the editorial reveal a title
     /// sequence is. The stagger's own `Stagger` is not walked by
@@ -220,6 +280,15 @@ impl Kinetic {
     /// Set how the entrance travels.
     pub fn curved(mut self, curve: Curve) -> Kinetic {
         self.curve = curve;
+        self
+    }
+
+    /// Walk the units in a seeded shuffle instead of reading order: the
+    /// shuffle-in read, where the words (or the glyphs) arrive in an
+    /// order the line does not spell - the randomized range selector the
+    /// audit's M3 found missing.
+    pub fn shuffled(mut self, seed: u64) -> Kinetic {
+        self.order = Order::Random { seed };
         self
     }
 
@@ -316,16 +385,23 @@ pub fn paragraph(id: &str, lines: &[&str], style: &TextNode, kinetic: &Kinetic) 
         .filter(|line| !line.is_empty())
         .collect();
     let total = kept.len();
+    // A paragraph's lines can shuffle in too: the same order the word
+    // stagger's units walk, spent on the lines a manifesto counts.
+    let beats = shuffled_beats(kinetic, total);
     let mut divs = String::new();
     for (index, line) in kept.iter().enumerate() {
         let weight = unit_weight(kinetic, index, total)
             .map(|weight| format!("; font-weight: {weight}"))
             .unwrap_or_default();
+        let beat = match kinetic.order {
+            Order::Sequential => index,
+            Order::Random { .. } => beats[index],
+        };
         divs.push_str(&format!(
             "<div style=\"animation: kt-in {:.3}s {} {:.3}s both{}\">{}</div>",
             kinetic.seconds,
             kinetic.curve.css(),
-            index as f64 * kinetic.delay,
+            beat as f64 * kinetic.delay,
             weight,
             escape(line)
         ));
@@ -553,21 +629,28 @@ fn units_of(text: &str, stagger: Stagger) -> Vec<Unit> {
 }
 
 /// One span per unit, each carrying its own animation with its own
-/// delay: `i * delay`, written inline so nothing depends on `calc()`,
-/// custom properties or cascade order the engine may not share. A word
-/// boundary is a beat in the rhythm - the index counts it, so the
-/// character after it arrives one delay later, the way a typewriter's
-/// carriage passes over the space - but it is never animated: there is
-/// nothing to reveal, and its width is what makes the boundary read,
-/// a gap and a half beyond the letter gap the flex row already gives.
-/// A unit the weight ramp covers carries its weight statically: the
-/// engine snaps a static `font-weight` to the family's own instances,
-/// which is the one weight it draws.
+/// delay: `beat * delay`, written inline so nothing depends on `calc()`,
+/// custom properties or cascade order the engine may not share. The beat
+/// is the unit's place in the order the stagger walks - its index in the
+/// reading order, or its place in the seeded shuffle - so a shuffle
+/// spreads the arrivals as wide as the line without changing the set of
+/// moments they arrive in. A word boundary is a beat in the reading
+/// order - the index counts it, so the character after it arrives one
+/// delay later, the way a typewriter's carriage passes over the space -
+/// but it is never animated: there is nothing to reveal, and its width
+/// is what makes the boundary read, a gap and a half beyond the letter
+/// gap the flex row already gives. A unit the weight ramp covers
+/// carries its weight statically: the engine snaps a static `font-weight`
+/// to the family's own instances, which is the one weight it draws.
 fn staggered_spans(units: &[Unit], kinetic: &Kinetic, rule: &str) -> String {
     let texts = units
         .iter()
         .filter(|unit| matches!(unit, Unit::Text(_)))
         .count();
+    // The beat each drawn unit takes: its index, or its place in the
+    // seeded shuffle of the drawn units. Spaces take no beat in the
+    // shuffle - there is no arriving in a gap.
+    let beats = shuffled_beats(kinetic, texts);
     let mut drawn = 0usize;
     let mut spans = String::new();
     for (index, unit) in units.iter().enumerate() {
@@ -579,13 +662,17 @@ fn staggered_spans(units: &[Unit], kinetic: &Kinetic, rule: &str) -> String {
                 let weight = unit_weight(kinetic, drawn, texts)
                     .map(|weight| format!("; font-weight: {weight}"))
                     .unwrap_or_default();
+                let beat = match kinetic.order {
+                    Order::Sequential => index,
+                    Order::Random { .. } => beats[drawn],
+                };
                 drawn += 1;
                 spans.push_str(&format!(
                     "<span style=\"animation: {} {:.3}s {} {:.3}s both{}\">{}</span>",
                     rule,
                     kinetic.seconds,
                     kinetic.curve.css(),
-                    index as f64 * kinetic.delay,
+                    beat as f64 * kinetic.delay,
                     weight,
                     escape(text)
                 ));
@@ -593,6 +680,26 @@ fn staggered_spans(units: &[Unit], kinetic: &Kinetic, rule: &str) -> String {
         }
     }
     spans
+}
+
+/// The seeded shuffle's beats, when the order is a shuffle: the place
+/// each drawn unit takes in the arrival order, from a Fisher-Yates walk
+/// driven by SplitMix64 over the seed - the same engine the noise
+/// field's permutation table walks - so one seed is one shuffle on every
+/// machine. Empty in the reading order, where the index is the beat.
+fn shuffled_beats(kinetic: &Kinetic, texts: usize) -> Vec<usize> {
+    match kinetic.order {
+        Order::Sequential => Vec::new(),
+        Order::Random { seed } => {
+            let mut beats: Vec<usize> = (0..texts).collect();
+            let mut state = seed;
+            for index in (1..texts).rev() {
+                let pick = (splitmix(&mut state) % (index as u64 + 1)) as usize;
+                beats.swap(index, pick);
+            }
+            beats
+        }
+    }
 }
 
 /// The weight one unit of `total` carries in the ramp: the first at
@@ -711,6 +818,40 @@ fn entrance_keyframes(kinetic: &Kinetic, style: &TextNode) -> String {
                 0.15 * style.size,
                 style.letter_spacing
             )
+        }
+        Entrance::RotateIn => {
+            // The per-glyph turn: `rotate` from a quarter turn back,
+            // scaled small under it so the glyph arrives from its own
+            // corner. `rotate` is the individual transform property of
+            // the family `translate` and `scale` already ride here -
+            // animated only inside `@keyframes`, which is where this
+            // body writes it.
+            "from { opacity: 0; rotate: -90deg; scale: 0.7 }\n\
+             to { opacity: 1; rotate: 0deg; scale: 1 }"
+                .to_owned()
+        }
+        Entrance::JitterIn => {
+            // The per-glyph rattle: interior stops wobbling sideways,
+            // each wobble smaller than the last. The amplitudes are in
+            // pixels from the style's own size, like every rise - and
+            // the stops spell the decay a hand author would miscount.
+            format!(
+                "0% {{ opacity: 0; translate: -{:.1}px 0 }}\n\
+                 35% {{ opacity: 1; translate: {:.1}px 0 }}\n\
+                 70% {{ translate: -{:.1}px 0 }}\n\
+                 100% {{ opacity: 1; translate: 0 0 }}",
+                0.16 * style.size,
+                0.11 * style.size,
+                0.05 * style.size
+            )
+        }
+        Entrance::BlowIn => {
+            // The gust: oversized and out of focus, the blur clearing
+            // as the scale resolves to rest - the wind-through-the-line
+            // arrival, per glyph, each one its own gust.
+            "from { opacity: 0; scale: 2.4; filter: blur(16px) }\n\
+             to { opacity: 1; scale: 1; filter: blur(0px) }"
+                .to_owned()
         }
     };
     format!("@keyframes kt-in {{ {body} }}\n")
@@ -878,6 +1019,171 @@ mod tests {
         assert!(!spacer.contains("animation"), "{spacer}");
     }
 
+    /// The per-glyph animator: character by character, 35 ms apart, each
+    /// glyph quarter-turning in from the side in its own moment - the AE
+    /// text-animator read the audit's M3 named the backbone of kinetic
+    /// typography, which FUNCUT had at word level only.
+    #[test]
+    fn the_per_glyph_animator_turns_each_character_in_its_own_moment() {
+        let node = headline("headline", "Go!", &style(), &Kinetic::glyphs());
+        let markup = markup_of(&node);
+        // Three glyphs, three moments, 35 ms apart.
+        assert!(markup.contains("0.000s both"), "{markup}");
+        assert!(markup.contains("0.035s both"), "{markup}");
+        assert!(markup.contains("0.070s both"), "{markup}");
+        let css = css_of(&node);
+        assert!(css.contains("rotate: -90deg"), "the turn: {css}");
+        // And the turn is inside the rule, as every transform this
+        // module writes is - the engine skips a static one silently.
+        assert!(
+            crate::css::static_transforms(&css).is_empty(),
+            "a static transform in {css}"
+        );
+
+        // The other two per-glyph entrances rattle and blow in, each
+        // writing its own rule.
+        let rattle = headline(
+            "headline",
+            "Go!",
+            &style(),
+            &Kinetic::glyphs().entrance(Entrance::JitterIn),
+        );
+        let css = css_of(&rattle);
+        assert!(css.contains("35%"), "the rattle's interior stops: {css}");
+        assert!(css.contains("translate: -15.4px 0"), "{css}");
+        assert!(
+            css.contains("translate: -4.8px 0"),
+            "each wobble smaller: {css}"
+        );
+        let gust = headline(
+            "headline",
+            "Go!",
+            &style(),
+            &Kinetic::glyphs().entrance(Entrance::BlowIn),
+        );
+        let css = css_of(&gust);
+        assert!(css.contains("scale: 2.4"), "the gust: {css}");
+        assert!(css.contains("filter: blur(16px)"), "{css}");
+    }
+
+    /// The shuffle-in: the seeded order spreads the arrivals across the
+    /// same set of moments - every moment arrived at exactly once, none
+    /// left waiting - in an order the line does not spell. One seed is
+    /// one shuffle on every machine; another seed is another read.
+    #[test]
+    fn a_seeded_shuffle_orders_the_arrivals() {
+        let words = "one two three four";
+        let reading = headline("headline", words, &style(), &Kinetic::words());
+        let shuffled = headline("headline", words, &style(), &Kinetic::words().shuffled(7));
+        let reading_markup = markup_of(&reading);
+        let shuffled_markup = markup_of(&shuffled);
+
+        // The shuffle keeps the set of moments: every beat arrives once.
+        let delays = |markup: &str| -> Vec<f64> {
+            markup
+                .split("animation: kt-in")
+                .skip(1)
+                .filter_map(|rest| {
+                    // " 0.500s <curve> 0.080s both..." - the second time
+                    // in the shorthand is the delay.
+                    let tail = rest.split("s both").next().unwrap_or("");
+                    tail.split_whitespace()
+                        .rev()
+                        .find_map(|word| word.parse::<f64>().ok())
+                })
+                .collect()
+        };
+        let mut shuffled_delays = delays(&shuffled_markup);
+        shuffled_delays.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let mut reading_delays = delays(&reading_markup);
+        reading_delays.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(
+            shuffled_delays, reading_delays,
+            "the shuffle keeps the set of moments: {shuffled_markup}"
+        );
+
+        // And it shuffles: the arrival order is not the reading order,
+        // the same markup is rebuilt from the same seed, and a different
+        // seed reads differently.
+        assert_ne!(
+            shuffled_markup, reading_markup,
+            "the shuffle arrives in an order the line does not spell"
+        );
+        let again = headline("headline", words, &style(), &Kinetic::words().shuffled(7));
+        assert_eq!(markup_of(&again), shuffled_markup, "one seed, one shuffle");
+        let other = headline("headline", words, &style(), &Kinetic::words().shuffled(8));
+        assert_ne!(
+            markup_of(&other),
+            shuffled_markup,
+            "another seed, another read"
+        );
+    }
+
+    /// The order reads the JSON a document writes: reading order by
+    /// default, a seeded shuffle when the document says so - and the
+    /// shuffle's seed survives the round trip, so a saved macro replays
+    /// the same arrival order.
+    #[test]
+    fn the_order_reads_the_json_a_document_writes() {
+        let plain: Kinetic =
+            serde_json::from_str(r#"{"stagger": "word"}"#).expect("the default order");
+        assert_eq!(plain.order, Order::Sequential);
+        let shuffled: Kinetic =
+            serde_json::from_str(r#"{"stagger": "char", "order": {"kind": "random", "seed": 7}}"#)
+                .expect("a seeded shuffle parses");
+        assert_eq!(shuffled.order, Order::Random { seed: 7 });
+        assert_eq!(shuffled.stagger, Stagger::Char);
+        let round: Kinetic =
+            serde_json::from_str(&serde_json::to_string(&shuffled).expect("writes"))
+                .expect("round-trips");
+        assert_eq!(round, shuffled, "the seed survives the round trip");
+    }
+
+    /// A paragraph's lines can shuffle in too: the order the words walk,
+    /// spent on the lines a manifesto counts - and the weight ramp still
+    /// reads the line's own place in the document, not its place in the
+    /// shuffle, so the crescendo stays the text's while the arrival order
+    /// becomes the seed's.
+    #[test]
+    fn a_paragraph_shuffles_its_lines_in() {
+        let plain = paragraph(
+            "paragraph",
+            &["One", "Two", "Three"],
+            &style(),
+            &Kinetic::lines(),
+        );
+        let shuffled = paragraph(
+            "paragraph",
+            &["One", "Two", "Three"],
+            &style(),
+            &Kinetic::lines().flexing_weight(100, 900).shuffled(4),
+        );
+        let (plain_markup, shuffled_markup) = (markup_of(&plain), markup_of(&shuffled));
+        assert_eq!(
+            plain_markup.matches("<div").count(),
+            shuffled_markup.matches("<div").count(),
+            "the shuffle keeps every line"
+        );
+        assert_ne!(
+            plain_markup, shuffled_markup,
+            "and walks them in an order the page does not spell"
+        );
+        // The ramp is the document's, not the shuffle's: the first line
+        // light, the last heavy, wherever the seed walks them in.
+        assert!(
+            shuffled_markup.contains("font-weight: 100"),
+            "{shuffled_markup}"
+        );
+        assert!(
+            shuffled_markup.contains("font-weight: 500"),
+            "{shuffled_markup}"
+        );
+        assert!(
+            shuffled_markup.contains("font-weight: 900"),
+            "{shuffled_markup}"
+        );
+    }
+
     /// A heavy caption stays inside the range a face carries: the base
     /// style carries the style's own weight, and the karaoke rule animates
     /// colour and opacity only - the engine cannot animate a weight (E442),
@@ -1002,6 +1308,9 @@ mod tests {
             Entrance::SlideFromRight,
             Entrance::ScaleIn,
             Entrance::TrackIn,
+            Entrance::RotateIn,
+            Entrance::JitterIn,
+            Entrance::BlowIn,
         ] {
             let kinetic = Kinetic::words().entrance(entrance);
             let node = headline("headline", "Word", &style(), &kinetic);
@@ -1022,6 +1331,9 @@ mod tests {
                 Entrance::SlideFromRight => "translate: 52.8px 0",
                 Entrance::ScaleIn => "scale: 0.84",
                 Entrance::TrackIn => "letter-spacing: 57.6px",
+                Entrance::RotateIn => "rotate: -90deg",
+                Entrance::JitterIn => "translate: 10.6px 0",
+                Entrance::BlowIn => "scale: 2.4",
             };
             assert!(css.contains(expected), "{:?}: {css}", entrance);
             assert!(!css.contains("em }"), "{:?}: {css}", entrance);

@@ -245,7 +245,7 @@ fn parse_arguments(arguments: &Value) -> Result<Arguments, ApiError> {
     // calls. The unattended default is the licence-safe side: non-commercial
     // beds and the research-only OpenVid shelf stay refused unless a caller
     // explicitly opts into a personal/research edit with `monetized: false`.
-    let monetized = monetized_argument(&arguments);
+    let monetized = monetized_argument(arguments);
     // The voice a script-voiced run speaks with, when the caller picked
     // one: the engine's own index, spent on every section the speaking
     // stage generates. A negative number is no pick at all - the run is

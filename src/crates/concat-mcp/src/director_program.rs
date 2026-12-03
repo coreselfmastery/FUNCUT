@@ -6134,8 +6134,8 @@ fn motion_specs(
             // own seed's pick among them - the same deal the emphasis
             // pass gives the line it ranks, so the rescue card and the
             // card it stands in for read as one vocabulary.
-            let Some(preset) =
-                comp_for_line(line).and_then(|hand| dealt_card(hand, card_seed(project, index)))
+            let Some(preset) = comp_for_line(line)
+                .and_then(|hand| dealt_card(hand, card_seed(project, index)))
             else {
                 continue;
             };
@@ -11775,43 +11775,6 @@ fn fill_law_commands(pictures: &[(String, f64, f64, bool)]) -> Vec<Value> {
     commands
 }
 
-/// The visual-change law, measured on the timeline the run certified:
-/// when the picture first changes after the opening, the longest
-/// stretch between two visual events, and that stretch's own midpoint.
-/// A visual event is a picture clip opening, a card or caption landing,
-/// or a shape arriving - the moments a viewer's eye is handed something
-/// new. The opening itself is not a change (the viewer just arrived),
-/// so the first change is the first event after the first second; a
-/// timeline with one clip that never changes has no events past its
-/// opening and its whole runtime is the gap.
-///
-/// This is the retention engineer's own ruler. The craft critique can
-/// SEE a boring stretch, but the gap is the number a revise can act
-/// on: a stretch longer than the law allows gets a pattern interrupt
-/// at the measured midpoint, not wherever a fix happened to land.
-fn visual_change_gaps(view: &Value) -> (f64, f64, f64) {
-    let (runtime, events) = visual_events(view);
-    // The first change the viewer FEELS: an event inside the opening
-    // second is still the opening (the slate of a reel is its first
-    // shot, not a change from one), so the law starts counting after it.
-    let first_change = events
-        .iter()
-        .find(|at| **at > 1.0)
-        .copied()
-        .unwrap_or(runtime);
-    let mut longest_gap = 0.0_f64;
-    let mut gap_midpoint = 0.0_f64;
-    let mut previous = 0.0_f64;
-    for at in events.iter().copied().chain(std::iter::once(runtime)) {
-        if at > previous && at - previous > longest_gap {
-            longest_gap = at - previous;
-            gap_midpoint = (previous + at) / 2.0;
-        }
-        previous = at.max(previous);
-    }
-    (first_change, longest_gap, gap_midpoint)
-}
-
 /// The visual-change law's own bound: the longest stretch between two
 /// visual events a cut may hold before the retention engineer's own
 /// ruler says the viewer's eye was left idle in it. Six seconds, the
@@ -13280,7 +13243,7 @@ fn sticker_commands(at: f64, shelf: usize, glyph: Option<&str>) -> Vec<Value> {
     let glyph = glyph
         .filter(|glyph| !glyph.trim().is_empty())
         .unwrap_or(STICKER_SHELF[shelf % STICKER_SHELF.len()]);
-    let corner = if shelf % 2 == 0 { 0.24 } else { -0.2 };
+    let corner = if shelf.is_multiple_of(2) { 0.24 } else { -0.2 };
     vec![json!({
         "op": "addTextClip", "trackId": null, "above": true,
         "start": round3(at), "duration": 1.5,
@@ -15389,12 +15352,13 @@ fn section_delivery(arc: &[String], at: usize, sections: usize) -> String {
 }
 
 /// How far one picture clip's edge may be stretched to cover a narration
-/// span no picture plays over: the reach the coverage repair trusts. A
-/// hole that needs more of one shot than this is not a repair, it is a
-/// different edit - the shot would drag, or the file it plays would run
-/// dry - so the span is left to the receipt's coverage gate to name out
-/// loud instead of papered over with a stretched frame.
-const COVERAGE_REACH: f64 = 2.0;
+/// span no picture plays over: the reach the coverage repair trusts - the
+/// file it plays' own bounds, not a flat cap. A hole that needs more of
+/// one shot than the shot's file holds is not a repair, it is a different
+/// edit - the shot would drag, or the file it plays would run dry - so
+/// the span is left to the rescue ladder's card rung and the receipt's
+/// coverage gate to name out loud instead of papered over with a
+/// stretched frame.
 
 /// The one silence rule every ear the spine spends measures under: the
 /// survey's silence map, the voice profile's pause map and the Rust
@@ -15502,9 +15466,9 @@ struct CoverageGap {
 /// each narration span no picture plays over to the nearest picture clip
 /// (stretching that clip's edge across the hole), and the holes no honest
 /// stretch can reach - the rescue ladder's card rung spends those, so a
-/// hole longer than [`COVERAGE_REACH`] (or one whose lane or file bounds
+/// hole the file it plays cannot fill (or one whose lane or file bounds
 /// refuse the stretch) is never left black. Bounded and honest: an edge
-/// stretches at most [`COVERAGE_REACH`], never past the file it plays,
+/// stretches only inside the file it plays,
 /// never over a neighbour on its own lane, and never with ripple - the
 /// voiceover and every other clip stay exactly where the edit put them.
 /// A hole the stretch cannot honestly take is a hole the card must cover,
@@ -26197,8 +26161,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //     repairs what it can of a narration span playing over no picture
     //     - one bounded batch of edge stretches, issued before the final
     //     read-back so the view the stage lands is the view the export
-    //     renders. The holes the stretch cannot honestly reach (longer
-    //     than COVERAGE_REACH, or refused by a lane or a file bound) are
+    //     renders. The holes the stretch cannot honestly reach (past the
+    //     file it plays, or refused by a lane or a file bound) are
     //     never left black: the gather's rescue ladder already re-shopped
     //     them, and the last rung is spent here - a designed motion card
     //     baked over the span with the same library the motion stage bakes
@@ -44449,36 +44413,6 @@ mod tests {
             queries: Vec::new(),
             easing: default_ease(),
         }
-    }
-
-    /// The visual-change law measures the timeline it is handed: the
-    /// first change after the opening, the longest stretch between two
-    /// events, and that stretch's own midpoint - the number the
-    /// pattern-interrupt revise aims by.
-    #[test]
-    fn the_visual_change_law_measures_the_timeline() {
-        // A one-clip timeline that never changes: the whole runtime is
-        // the gap, and there is no change to name.
-        let still = json!({
-            "timeline": { "clips": [
-                { "id": "c1", "kind": "video", "start": 0.0, "duration": 10.0 }
-            ]}
-        });
-        assert_eq!(visual_change_gaps(&still), (10.0, 10.0, 5.0));
-
-        // A cut every two seconds: the law holds everywhere, and the
-        // first change is the second cut (the first clip is the
-        // opening, not a change from one).
-        let cutting = json!({
-            "timeline": { "clips": [
-                { "id": "c1", "kind": "video", "start": 0.0, "duration": 2.0 },
-                { "id": "c2", "kind": "video", "start": 2.0, "duration": 2.0 },
-                { "id": "c3", "kind": "video", "start": 4.0, "duration": 2.0 },
-                { "id": "t1", "kind": "text",   "start": 6.0, "duration": 2.0 },
-                { "id": "c4", "kind": "video", "start": 6.0, "duration": 4.0 }
-            ]}
-        });
-        assert_eq!(visual_change_gaps(&cutting), (2.0, 4.0, 8.0));
     }
 
     /// A stretch longer than the six-second law earns exactly one

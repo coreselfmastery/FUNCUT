@@ -298,7 +298,7 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
             ));
         }
         Msg::Media(MediaMsg::Imported(results)) => {
-            let failed = results.iter().filter(|(_, result)| result.is_err()).count();
+            let failed = results.iter().filter(|result| result.is_err()).count();
             return Some(Activity::once(
                 Info,
                 format!("import: {} added, {failed} failed", results.len() - failed),

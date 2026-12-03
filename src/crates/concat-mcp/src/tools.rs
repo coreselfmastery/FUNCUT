@@ -373,7 +373,7 @@ pub fn catalogue() -> Vec<Tool> {
         Tool {
             name: "auto_edit_status",
             title: "Watch a started auto edit",
-            description: "One started run's standing, read the way the window's own button reads it: the stage and state the runner holds, its latest progress reading, the stage lines that arrived since the last look, and - once it ended - the outcome, report and receipt the waiting call would have answered. `job` is the id auto_edit answered.",
+            description: "One started run's standing: stage, state, latest progress, the stage lines since the last look and - once it ended - the outcome, report and receipt. `job` is the id auto_edit answered.",
             read_only: true,
             destructive: false,
             idempotent: true,
@@ -382,7 +382,7 @@ pub fn catalogue() -> Vec<Tool> {
         Tool {
             name: "job_cancel",
             title: "Cancel a started auto edit",
-            description: "Ask a started auto edit to stop at the next stage boundary; the edits it applied are rolled back one undo at a time, the way the window's own stop button does it. A run that already ended is not refused: the reply says there was nothing to stop. `job` is the id auto_edit answered.",
+            description: "Stop a started auto edit at the next stage boundary; its edits roll back one undo at a time. A run that already ended is answered, not refused. `job` is the id auto_edit answered.",
             read_only: false,
             destructive: true,
             idempotent: true,
@@ -686,10 +686,8 @@ pub fn catalogue() -> Vec<Tool> {
             "clip_cut_spans",
             "Cut spans out of a clip",
             "Cut spans out of a clip across its lane - the dead-air remover. \
-             `paddingMs` keeps that much dead air at each end of every span - the \
-             breath rule analyze_silence reports but never applies - and the reply's \
-             `cut` names the spans actually removed, the numbers to retime later \
-             transcript segments by.",
+             `paddingMs` keeps that much air at both ends of every span; the \
+             reply's `cut` names the spans removed.",
             "removeSpans",
         ),
         command(

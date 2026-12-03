@@ -660,7 +660,12 @@ mod tests {
         // releases' words joined it; the room counts both, and the
         // timeline's read-back keys and the watched run's two doors
         // keep their own room in it. Function, not prose.
-        assert!(total < 292_000, "{total}: {sizes:?}");
+        // 292,000 -> 296,000: the release-19 merge - the merged pulls'
+        // own doors and fields rode the catalogue together - measured
+        // 295,589 on the merged tree, before three descriptions that
+        // had grown past their one line were trimmed back to it.
+        // Function, not prose.
+        assert!(total < 296_000, "{total}: {sizes:?}");
 
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
@@ -778,11 +783,15 @@ mod tests {
         // serves it (auto_edit_status, job_cancel) - both lines'
         // words on one surface; function, not prose.
         assert!(
-            director < 277_000,
+            director < 285_000,
             // 275,000 -> 277,000: the semantic pool the openvid shelf
             // serves (A8-4) rides the surface beside the sibling growths -
             // the words a query vector spells to join the first page by
             // cosine. Function, not prose.
+            // 277,000 -> 285,000: the release-19 merge's own words on the
+            // surface that serves the run - 283,892 measured on the merged
+            // tree, before three over-long descriptions were trimmed back
+            // to one line. Function, not prose.
             "the director's default surface is {director} characters - too much for an agent to hold"
         );
     }

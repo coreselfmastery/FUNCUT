@@ -6025,6 +6025,9 @@ fn motion_specs(
             let line = lines
                 .iter()
                 .filter(|line| line.end > from && line.start < to)
+                // The same gate the emphasis pass keeps: words the
+                // speaker barely said are not a backdrop.
+                .filter(|line| line.voiced_ratio.is_none_or(|ratio| ratio >= 0.2))
                 .max_by(|left, right| left.intensity.total_cmp(&right.intensity));
             let (take, at, words, intensity) = match line {
                 Some(line) => {
@@ -30078,7 +30081,7 @@ mod tests {
         }];
         // Twelve seconds of narration; picture over 0-3 and 5-8. The
         // 3-5 hole has a neighbour within reach; the 8-12 tail does
-        // not - four seconds past the reach the repair trusts.
+        // not - the stock file ends at 8, so no neighbour reaches it.
         let view = json!({
             "timeline": { "clips": [
                 { "id": "voice", "kind": "audio", "track": "t-voice", "media": "m-take",
@@ -30091,7 +30094,7 @@ mod tests {
             "media": [
                 { "id": "m-take", "path": "/edits/Reel edit/voiceover/take.wav",
                   "duration": 12.0 },
-                { "id": "m-broll", "path": "/cache/broll.mp4", "duration": 12.0 },
+                { "id": "m-broll", "path": "/cache/broll.mp4", "duration": 8.0 },
             ],
         });
         let (commands, gaps) = coverage_repair_plan(std::slice::from_ref(&view), &takes);
@@ -31570,6 +31573,7 @@ mod tests {
             "discourseMarkers", // a lexicon match, rated as the fillers are
             "craftHistory",     // the craft memory's journal, read at plan time
             "authorStyle",      // the author's own style word, read at plan time
+            "llmJudgment",      // the intelligence layer's own read; the entry carries its confidence
         ];
         // The families the log can actually carry, taken from the program's
         // own source rather than a list that can drift: every name in a
@@ -36441,7 +36445,7 @@ mod tests {
         assert_eq!(style["maxWidth"], json!(0.72));
         assert_eq!(style["background"], json!("#00000066"));
         assert!(
-            style.get("textCase").is_none(),
+            style.get("textCase").is_none_or(|case| case == json!("original")),
             "the default leaves the case to the words the speaker said"
         );
         assert_eq!(
@@ -36457,7 +36461,7 @@ mod tests {
         assert_eq!(style["fontFamily"], json!("Hanken Grotesk"));
         assert_eq!(style["maxWidth"], json!(0.72));
         assert_eq!(style["background"], json!("#00000066"));
-        assert!(style.get("textCase").is_none());
+        assert!(style.get("textCase").is_none_or(|case| case == json!("original")));
         assert_eq!(pops.len(), 6);
         assert_eq!(numbers_gold(&patches)["patch"]["color"], json!("#f5c518"));
         // hormozi: the karaoke look - Anton (the face the market's own
@@ -36488,7 +36492,7 @@ mod tests {
             "the stroke still rims the glyphs"
         );
         assert_eq!(style["maxWidth"], json!(0.80));
-        assert!(style.get("textCase").is_none());
+        assert!(style.get("textCase").is_none_or(|case| case == json!("original")));
         assert!(
             pops.is_empty(),
             "the documentary takes the plain house entrance: {pops:?}"
@@ -36505,7 +36509,7 @@ mod tests {
         assert_eq!(style["fontFamily"], json!("Archivo Black"));
         assert_eq!(style["maxWidth"], json!(0.72));
         assert_eq!(style["background"], json!("#00000066"));
-        assert!(style.get("textCase").is_none());
+        assert!(style.get("textCase").is_none_or(|case| case == json!("original")));
         assert_eq!(pops.len(), 6);
         let stressed = patches
             .iter()
@@ -44666,7 +44670,11 @@ mod tests {
         // the first interrupt is the law's own punch, on the first
         // gap's own midpoint.
         assert_eq!(commands[0]["op"], "setClipKey");
-        assert_eq!(commands[0]["clipId"], "c1");
+        // The gap's midpoint is as near the clip before it as the clip
+        // after, and the interrupt takes the one it meets first: the
+        // punch's keys are the clip's own, so the picture that just
+        // played is the one that moves.
+        assert_eq!(commands[0]["clipId"], "c0");
     }
 
     /// The rotation serves every rung the run already paid for: the

@@ -190,13 +190,28 @@ fn composite_pixel(blend: Blend, backdrop: Linear, source: Linear, opacity: f32)
 /// for same-size layers - the shape layers, the mask products, the glow
 /// and shadow underlays - so every one of them mixes the way the GPU
 /// compositor mixes.
+///
+/// Transparent ink fast-path: a pixel of `source` with no alpha is a
+/// no-op whatever the blend says (source-over with nothing over it is
+/// the backdrop), so the pixel is left exactly as it lies - no
+/// unpremultiply, no blend, no re-encode to nudge it a quantisation
+/// step - and a source with no ink anywhere composites nothing at all.
+/// A layer is mostly nothing more often than not (a particle's mote in
+/// a frame of clear), and walking nothing is what the per-pixel blend
+/// math used to cost.
 pub(crate) fn composite(destination: &mut Pixmap, source: &Pixmap, blend: Blend, opacity: f32) {
     let opacity = opacity.clamp(0.0, 1.0);
     if opacity <= 0.0 {
         return;
     }
+    if source.data().chunks_exact(4).all(|pixel| pixel[3] == 0) {
+        return;
+    }
     let (from, into) = (source.data(), destination.data_mut());
     for (below, above) in into.chunks_exact_mut(4).zip(from.chunks_exact(4)) {
+        if above[3] == 0 {
+            continue;
+        }
         let backdrop = Linear::from_premultiplied(below[0], below[1], below[2], below[3]);
         let source = Linear::from_premultiplied(above[0], above[1], above[2], above[3]);
         let out = composite_pixel(blend, backdrop, source, opacity).to_premultiplied();
@@ -963,6 +978,49 @@ mod tests {
         composite(&mut destination, &source, Blend::Normal, 1.0);
         assert_eq!(destination.pixel(2, 2).unwrap().red(), 255);
         assert_eq!(destination.pixel(2, 2).unwrap().alpha(), 255);
+    }
+
+    #[test]
+    fn a_source_with_no_ink_composites_nothing() {
+        let mut destination = pixmap_of(4, 4, tiny_skia::Color::from_rgba8(30, 60, 90, 255));
+        let before = destination.data().to_vec();
+        let clear = pixmap_of(4, 4, tiny_skia::Color::TRANSPARENT);
+        composite(&mut destination, &clear, Blend::Normal, 1.0);
+        assert_eq!(destination.data(), before.as_slice());
+        // The fast path holds for every blend, not just the normal one:
+        // source-over with nothing over it is the backdrop whatever the
+        // mode would have mixed.
+        let mut multiplied = pixmap_of(4, 4, tiny_skia::Color::from_rgba8(30, 60, 90, 255));
+        let before = multiplied.data().to_vec();
+        composite(&mut multiplied, &clear, Blend::Multiply, 0.8);
+        assert_eq!(multiplied.data(), before.as_slice());
+    }
+
+    #[test]
+    fn the_clear_pixels_of_a_partly_drawn_layer_leave_the_backdrop_untouched() {
+        let mut destination = pixmap_of(4, 4, tiny_skia::Color::from_rgba8(10, 20, 30, 255));
+        let mut source = pixmap_of(4, 4, tiny_skia::Color::TRANSPARENT);
+        fill_rect(
+            &mut source,
+            tiny_skia::Rect::from_xywh(1.0, 1.0, 2.0, 2.0).unwrap(),
+        );
+        let before = destination.clone();
+        composite(&mut destination, &source, Blend::Normal, 1.0);
+        // Outside the source's ink: the destination byte for byte, no
+        // round-trip through the transfer tables to nudge it.
+        for (x, y) in [(0u32, 0u32), (3, 3), (2, 0), (0, 2)] {
+            let left = before.pixel(x, y).unwrap();
+            let right = destination.pixel(x, y).unwrap();
+            let moved = format!("the pixel at ({x}, {y}) moved");
+            assert_eq!(left.red(), right.red(), "{moved}");
+            assert_eq!(left.green(), right.green(), "{moved}");
+            assert_eq!(left.blue(), right.blue(), "{moved}");
+            assert_eq!(left.alpha(), right.alpha(), "{moved}");
+        }
+        // Under the ink: the opaque white source covers the backdrop.
+        let covered = destination.pixel(2, 2).unwrap();
+        assert_eq!(covered.alpha(), 255);
+        assert_eq!(covered.red(), 255);
     }
 
     #[test]

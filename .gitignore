@@ -80,6 +80,7 @@ check/
 # that script's --debs unpacks: both machine-built, never committed.
 /sherpa/
 /sysroot/
+/sysroot2/
 
 
 # The apt packages setup-build-env.sh unpacks and the cmake/clang tree it
@@ -94,6 +95,7 @@ check/
 /onnxruntime-linux-x64-*/
 /sherpa/
 /sysroot/
+/sysroot2/
 /sysroot-extra/
 
 # the onnxruntime shared libs extracted for local builds

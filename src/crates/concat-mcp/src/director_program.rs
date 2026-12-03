@@ -8365,12 +8365,7 @@ fn authored_brief(project: &str, monetized: bool) -> Value {
 /// same facts the local plan stands on, so the model's judgment competes
 /// with the heuristics on equal information rather than beating them on
 /// context the run never gave them.
-fn enrich_arguments(
-    log: &[Value],
-    source: &[TakePaths],
-    project: &str,
-    monetized: bool,
-) -> Value {
+fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetized: bool) -> Value {
     let lines: Vec<Value> = emotion_lines(log, source)
         .into_iter()
         .map(|line| {
@@ -14487,7 +14482,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 phase = 5;
                                 return Some(call(
                                     "llm_enrich",
-                                    enrich_arguments(log, &plan_source, &plan_project, plan_settings.monetized),
+                                    enrich_arguments(
+                                        log,
+                                        &plan_source,
+                                        &plan_project,
+                                        plan_settings.monetized,
+                                    ),
                                 ));
                             }
                         }
@@ -24714,12 +24714,16 @@ mod tests {
 
         assert_eq!(breaks, vec![2.0, 4.25]);
         assert_eq!(signal_log.len(), 2);
-        assert!(signal_log[0]["note"]
-            .as_str()
-            .is_some_and(|note| note.contains("interrupt the repeated list")));
-        assert!(signal_log[1]["note"]
-            .as_str()
-            .is_some_and(|note| note.contains("counterexample sooner")));
+        assert!(
+            signal_log[0]["note"]
+                .as_str()
+                .is_some_and(|note| note.contains("interrupt the repeated list"))
+        );
+        assert!(
+            signal_log[1]["note"]
+                .as_str()
+                .is_some_and(|note| note.contains("counterexample sooner"))
+        );
     }
 
     #[test]

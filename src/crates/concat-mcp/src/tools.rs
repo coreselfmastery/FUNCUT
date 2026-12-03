@@ -800,9 +800,8 @@ pub fn catalogue() -> Vec<Tool> {
             "export_start",
             "Start an export",
             "Start rendering the timeline to a movie; a job whose progress export_status reports. \
-             With audioOnly true, writes the timeline's mix alone (.m4a, or .wav as PCM) - the loudness \
-             probe measure_loudness reads, at the cost of the mix and not the whole picture; the \
-             picture's knobs are refused.",
+             With audioOnly true, writes the timeline's mix alone (.m4a, or .wav as PCM), without \
+             the picture's knobs.",
             "export.run",
             Raw,
         ),

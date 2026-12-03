@@ -787,6 +787,18 @@ fn start(
         }};
     }
 
+    // The dock's arrangement, remembered the way every other preference
+    // is: written into the settings file the moment it changes, and read
+    // back by the next launch's own startup (A7-8). The compact dock is
+    // not the wide dock - the wide arrangement is what the codec carries,
+    // so a change made while compact waits for the wide one to show it.
+    fn save_dock(state: &mut crate::studio::Studio) {
+        if !state.compact {
+            state.prefs.dock = Some(state.dock.encoded());
+            state.prefs.save(&state.host.dirs);
+        }
+    }
+
     let editor = app.global::<Editor>();
 
     // ── the launch screen ──
@@ -869,6 +881,7 @@ fn start(
         if let Dock::Leaf(held) = state.dock.at_mut(&path) {
             *held = kind;
         }
+        save_dock(&mut state);
     }));
     editor.on_dock_dropped(on_dock!(|state, from: i32, onto: i32, side: DockSide| {
         let (from, onto) = (from.max(0) as usize, onto.max(0) as usize);
@@ -897,9 +910,11 @@ fn start(
         };
         state.dock.split_leaf(&onto_path, taken, side);
         state.dock.remove_leaf(&from_path);
+        save_dock(&mut state);
     }));
     editor.on_dock_add(on_dock!(|state, kind: PaneKind| {
         add_pane(&mut state, kind);
+        save_dock(&mut state);
     }));
     // Not on a phone or in the compact dock: there the two seats are the
     // monitor and the timeline, and a third would squeeze both.
@@ -913,6 +928,7 @@ fn start(
             return;
         };
         state.dock.remove_leaf(&path);
+        save_dock(&mut state);
     }));
     editor.on_divider_pressed(on_dock!(|state, index: i32| {
         let index = index.max(0) as usize;
@@ -941,6 +957,7 @@ fn start(
             SEAT_MIN_GRAB.min(extent / 2.0)
         } / extent;
         *ratio = (from + delta / extent).clamp(floor, 1.0 - floor);
+        save_dock(&mut state);
     }));
 
     // ── the bin ──

@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """The Studio: the editor's own face, served from a Kaggle cell.
 
-One Gradio app, six panes, every one of them the same machine the desktop
+One Gradio app, seven panes, every one of them the same machine the desktop
 editor is — driven through `concat --mcp headless` on the notebook's own
-disk. The AUTO EDIT pane walks the 22-stage register from a script and a
-brief; the Image Forge spends both T4s on Apache-licensed Z-Image stills and
-files them into the project's bin where the gather finds them; the Director
-pane holds the author's seat (treatments, plan.json, the watcher); Export
-ships the master on NVENC with the house dial; Models and System keep the
-shelves stocked and the machine honest.
+disk. The AUTO EDIT pane walks the 22-stage register from a script, a brief
+and a voice the caller picks (spoken before the run, the same walk the
+engine's own script-voice stage makes); the Image Forge spends both T4s on
+Apache-licensed Z-Image stills and files them into the project's bin where
+the gather finds them; the Director pane holds the author's seat
+(treatments, plan.json, the watcher); Deliver packages the run's whole
+project folder — the editable deliverable, the Premiere-shaped hand-off;
+Export ships the master on NVENC with the house dial; Models and System
+keep the shelves stocked and the machine honest.
 
 The log below the tabs is the server's own voice — the notifications it
 sends while it works, one line at a time, nothing paraphrased.
@@ -23,22 +26,23 @@ import threading
 import time
 from typing import Any
 
+from . import deliver as deliver_mod
 from . import gpu as gpu_mod
 from . import vlm
 from .brand import CSS, header_html, kicker_html
-from .driver import (CODECS, PRESETS, TREATMENT_KINDS, FuncutSession)
+from .driver import (CODECS, DELIVERIES, PRESETS, TREATMENT_KINDS, FuncutSession)
 from .imagen import ASPECTS, STYLE_PRESETS, ImageForge, beat_as_prompt, _beats
 from .mcp import McpError
 from .paths import disk_report, layout
-
-DELIVERIES = ["neutral", "conversational", "urgent", "excited", "calm", "awed", "somber", "authoritative"]
 
 
 class Studio:
     """The app, its session, its forge, and the log they share."""
 
     def __init__(self, session: FuncutSession | None = None, forge: ImageForge | None = None) -> None:
-        self.lay = layout()
+        # The session's layout wins when one is handed in, so a Studio built
+        # on a session that lives in a test tree delivers into that tree.
+        self.lay = (session.lay if session is not None else None) or layout()
         self.session = session or FuncutSession(lay=self.lay)
         self.forge = forge or ImageForge()
         self._log_lock = threading.Lock()
@@ -102,9 +106,9 @@ class Studio:
                       thesis, curiosity_gap, payoff, arc, tone, reference_style,
                       constraints, avoid, treatments):
         if self._spine_running.is_set():
-            return ("A run is already walking the register — one spine at a time.", None, "")
+            return ("A run is already walking the register — one spine at a time.", None, "", None, "")
         if not (script or "").strip():
-            return ("The register edits narration. Paste a script — the run voices it, then cuts it.", None, "")
+            return ("The register edits narration. Paste a script — the run voices it, then cuts it.", None, "", None, "")
         keys = self._api_keys()
         if stock_provider == "none":
             provider = "pexels"
@@ -138,25 +142,40 @@ class Studio:
             if rows:
                 brief["director"] = rows
                 self.say(f"{len(rows)} treatment row(s) take their seats on their spans")
-            if voice:
-                brief["voiceover"] = {"voice": int(voice), "delivery": delivery,
-                                      "speed": float(speed)}
+            self.say(f"the voice is spoken first — Kokoro {int(voice)}, delivery {delivery}, speed {speed}")
             self.say("the register walks — preflight first, the models before the words")
             result = session.auto_edit(project_path, script=script.strip(),
                                        stock_provider=provider, monetized=bool(monetized),
-                                       brief=brief, orientation=None)
+                                       brief=brief, orientation=orientation,
+                                       voice=int(voice), delivery=delivery,
+                                       speed=float(speed),
+                                       on_each=lambda line: self.say(f"voice: {line}"))
             outcome = result.get("outcome", "unknown")
             self.say(f"the run answered: {outcome}")
             self._last_result = result
-            master = os.path.join(result.get("project", project_path), "export", "auto-edit.mp4")
+            run_project = result.get("project", project_path)
+            master = os.path.join(run_project, "export", "auto-edit.mp4")
             video = master if os.path.exists(master) else None
             summary = _outcome_markdown(result, project_path)
-            receipts = json.dumps({k: v for k, v in session.read_receipt(result.get("project", project_path)).items()},
+            # The editable project, packaged beside the master: the
+            # Premiere-shaped hand-off — unzip on the PC, File → Open,
+            # every clip and caption where the run left it.
+            archive, archive_note = None, ""
+            try:
+                packed = deliver_mod.package(run_project, lay=self.lay)
+                archive = packed.archive
+                archive_note = packed.as_markdown()
+                self.say(f"packaged the project: {packed.archive} "
+                         f"({packed.bytes / 1e6:.0f} MB)")
+                summary = summary + "\n\n" + archive_note
+            except (OSError, FileNotFoundError) as error:
+                self.say(f"packaging refused: {error}")
+            receipts = json.dumps(session.read_receipt(run_project),
                                   indent=2, ensure_ascii=False)[:20000]
-            return summary, video, receipts
+            return summary, video, receipts, archive, self._deliveries_markdown()
         except (McpError, RuntimeError) as error:
             self.say(f"the run stopped: {error}")
-            return (f"The run stopped with its own words:\n\n```\n{error}\n```", None, "")
+            return (f"The run stopped with its own words:\n\n```\n{error}\n```", None, "", None, "")
         finally:
             self._spine_running.clear()
 
@@ -292,6 +311,44 @@ class Studio:
                 f"A draft — paste rows you like into the treatments table, spans in seconds. "
                 f"Card vocabulary: {', '.join(TREATMENT_KINDS)}.")
 
+    # -- DELIVER -----------------------------------------------------------------
+
+    def _deliveries_markdown(self) -> str:
+        """The deliveries tree as the table both tabs show."""
+        rows = deliver_mod.list_deliveries(self.lay)
+        if not rows:
+            return ("No deliveries yet. An AUTO EDIT run packages its project "
+                    "automatically; the DELIVER tab packages any project by hand.")
+        head = "| archive | size | when |\n|---|---|---|\n"
+        body = "\n".join(f"| `{r['name']}` | {r['mb']} MB | {r['when']} |" for r in rows)
+        return head + body + "\n\nThe zips live in `/kaggle/working/deliveries` — the notebook's Output tab serves them too."
+
+    def deliver_package(self, project_path, archive_name):
+        """One project into one zip, on demand."""
+        if not project_path:
+            return "Pick the project to package.", None, self._deliveries_markdown()
+        try:
+            packed = deliver_mod.package(project_path, name=(archive_name or None) or None,
+                                         lay=self.lay)
+            self.say(f"packaged: {packed.archive} ({packed.bytes / 1e6:.0f} MB)")
+            return packed.as_markdown(), packed.archive, self._deliveries_markdown()
+        except (OSError, FileNotFoundError) as error:
+            return f"The packaging refused:\n\n```\n{error}\n```", None, self._deliveries_markdown()
+
+    def deliver_download(self, choice):
+        """A delivery from the table, as a file the browser takes."""
+        if not choice:
+            return None
+        path = choice if os.path.isabs(choice) else os.path.join(
+            deliver_mod.deliveries_dir(self.lay), choice)
+        return path if os.path.exists(path) else None
+
+    def deliver_sweep(self, keep):
+        dropped = deliver_mod.sweep(keep=int(keep), lay=self.lay)
+        self.say(f"deliveries swept: {dropped} archive(s) dropped, newest {int(keep)} kept")
+        return (f"{dropped} archive(s) dropped; the newest {int(keep)} stay.",
+                self._deliveries_markdown())
+
     # -- EXPORT ---------------------------------------------------------------
 
     def run_export(self, project_path, output_name, codec, crf, preset):
@@ -316,7 +373,7 @@ class Studio:
                     None, "")
         except (McpError, RuntimeError) as error:
             self.say(f"export stopped: {error}")
-            return f"```\"\n{error}\n```", None, ""
+            return f"```\n{error}\n```", None, ""
 
     # -- MODELS ----------------------------------------------------------------
 
@@ -325,7 +382,7 @@ class Studio:
             session = self._require_server()
             models = session.models_list()
         except (McpError, RuntimeError) as error:
-            return f"```\"\n{error}\n```"
+            return f"```\n{error}\n```"
         rows = []
         for kind in ("tts", "transcriber", "sound", "visual", "vlm"):
             for item in models.get(kind, []):
@@ -370,7 +427,7 @@ class Studio:
             self.say(f"models: {kind_name}/{model_id} answered {state}")
             return f"{kind_name}/{model_id}: **{state}** — the shelf is read again below."
         except (McpError, RuntimeError) as error:
-            return f"```\"\n{error}\n```"
+            return f"```\n{error}\n```"
 
     def openvid(self, action):
         try:
@@ -395,7 +452,7 @@ class Studio:
             tools = len(session.tool_names()) if session.alive else 0
         except Exception:
             pass
-        return (f"```\"\nconcat {info.get('concat', 'not started')}\n"
+        return (f"```\nconcat {info.get('concat', 'not started')}\n"
                 f"mode {info.get('mcp', {}).get('mode', '-')} | writes under {info.get('mcp', {}).get('writesUnder', self.lay.edits)}\n"
                 f"tools served: {tools}\n\n"
                 + gpu_mod.report() + "\n\n" + disk_report() + "\n\n"
@@ -439,8 +496,9 @@ class Studio:
                     script = gr.Textbox(label="The script — the run voices it, then cuts it", lines=7,
                                         placeholder="Paste the narration. Every sentence is a beat.")
                     with gr.Row():
-                        voice = gr.Slider(0, 52, value=10, step=1, label="Voice (Kokoro 0-52)")
-                        delivery = gr.Dropdown(DELIVERIES, value="conversational", label="Delivery")
+                        voice = gr.Slider(0, 52, value=8, step=1, label="Voice (Kokoro 0-52)")
+                        delivery = gr.Dropdown(["auto"] + list(DELIVERIES), value="auto",
+                                               label="Delivery (auto = the arc the engine reads)")
                         speed = gr.Slider(0.5, 2.0, value=1.0, step=0.05, label="Speed")
                     with gr.Row():
                         stock_provider = gr.Radio(["pexels", "pixabay", "none"], value="pexels",
@@ -473,14 +531,10 @@ class Studio:
                     start_btn = gr.Button("Start the edit", variant="primary")
                     outcome = gr.Markdown("The agent's words appear here while it works.")
                     master_video = gr.Video(label="The master")
+                    project_zip = gr.File(label="The project file — unzip, open in FUNCUT, tweak it",
+                                          file_count="single")
                     with gr.Accordion("The receipts — report and receipt JSON", open=False):
                         receipts = gr.Code(language="json", label="auto-edit report / receipt")
-                    start_btn.click(self.run_auto_edit,
-                                    inputs=[name, orientation, aspects, voice, delivery, speed,
-                                            stock_provider, monetized, script, audience, platform,
-                                            goal, thesis, curiosity_gap, payoff, emotional_arc,
-                                            tone, reference_style, constraints, avoid, treatments],
-                                    outputs=[outcome, master_video, receipts])
 
                 # ---------------- IMAGE FORGE ----------------
                 with gr.Tab("IMAGE FORGE"):
@@ -527,6 +581,54 @@ class Studio:
                         bin_btn = gr.Button("Send to the bin")
                     bin_note = gr.Markdown()
                     bin_btn.click(self.forge_send_to_bin, inputs=[bin_project], outputs=[bin_note])
+
+                # ---------------- DELIVER ----------------
+                with gr.Tab("DELIVER"):
+                    gr.HTML(kicker_html("the edit as a project, not only a movie — the Premiere-shaped hand-off"))
+                    gr.Markdown("Every run's folder is the editable deliverable: `concat.json` is the "
+                                "timeline the way a `.prproj` is, the bins carry the media the cut "
+                                "spends, and the master rides inside its `export/`. Unzip on the PC, "
+                                "FUNCUT → File → Open — every clip, caption, treatment and key is "
+                                "where the run left it. An AUTO EDIT run packages itself; this tab "
+                                "packages any project by hand, and the table lists everything the "
+                                "session has delivered.")
+                    deliveries_table_auto = gr.Markdown(self._deliveries_markdown(),
+                                                        visible=True)
+                    with gr.Row():
+                        deliver_project = gr.Dropdown(choices=self._projects(), label="Project to package")
+                        deliver_name = gr.Textbox(label="Archive name (optional)",
+                                                  placeholder="My Reel — blank stamps it")
+                        deliver_btn = gr.Button("Package the project", variant="primary")
+                    deliver_note = gr.Markdown()
+                    deliver_file = gr.File(label="The project file", file_count="single")
+                    deliver_btn.click(self.deliver_package,
+                                      inputs=[deliver_project, deliver_name],
+                                      outputs=[deliver_note, deliver_file, deliveries_table_auto])
+                    with gr.Accordion("Take one from the table", open=False):
+                        take_choice = gr.Dropdown(
+                            choices=[row["name"] for row in deliver_mod.list_deliveries(self.lay)],
+                            label="Archive")
+                        take_btn = gr.Button("Serve it")
+                        take_file = gr.File(label="The archive", file_count="single")
+                        take_btn.click(self.deliver_download, inputs=[take_choice], outputs=[take_file])
+                    with gr.Accordion("Sweep — keep the newest, drop the rest", open=False):
+                        with gr.Row():
+                            sweep_keep = gr.Slider(1, 40, value=12, step=1, label="Keep the newest")
+                            sweep_btn = gr.Button("Sweep")
+                        sweep_note = gr.Markdown()
+                        sweep_btn.click(self.deliver_sweep, inputs=[sweep_keep],
+                                        outputs=[sweep_note, deliveries_table_auto])
+
+                    # The AUTO EDIT run's own wiring, made once every
+                    # component it touches exists — the run packages the
+                    # project, so its outputs reach into this tab's table.
+                    start_btn.click(self.run_auto_edit,
+                                    inputs=[name, orientation, aspects, voice, delivery, speed,
+                                            stock_provider, monetized, script, audience, platform,
+                                            goal, thesis, curiosity_gap, payoff, emotional_arc,
+                                            tone, reference_style, constraints, avoid, treatments],
+                                    outputs=[outcome, master_video, receipts, project_zip,
+                                             deliveries_table_auto])
 
                 # ---------------- DIRECTOR ----------------
                 with gr.Tab("DIRECTOR"):

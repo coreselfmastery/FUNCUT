@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
-"""The one-shot demo: a script in, a faceless short out, no clicking.
+"""The one-shot demo: a script in, both cuts out, every file delivered.
 
-The Studio is the front door; this is the tradesman's entrance — one call
-that walks the same 22-stage register the GUI walks. A script about the
-notebook's own GPUs, voiced by the shipped TTS, cut vertical, exported with
-the house dial, and answered with the master's path.
+The Studio is the front door; this is the tradesman's entrance. One script
+is spoken once with the voice the caller picked, and the same take is
+spent twice: a **9:16 short** (1080x1920, the reel) and a **16:9 cut**
+(1920x1080, the long-form frame) — two registers, two gathers, two
+masters, because a horizontal edit is a different edit, not a crop.
+
+And the delivery is the project, not only the movie: each run's folder —
+timeline, bins, media, export, report, receipt, covers — is packaged into
+one zip a FUNCUT desktop install opens with File → Open and tweaks, the
+Premiere-shaped hand-off. The masters ride inside; the zips land in
+`/kaggle/working/deliverables`, where the notebook's Output tab and the
+Studio's DELIVER tab both serve them.
 """
 
 from __future__ import annotations
@@ -12,26 +20,47 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from . import deliver
 from .driver import FuncutSession
 from .paths import layout
 
 DEMO_SCRIPT = (
     "Two graphics cards sit inside this notebook, and until today they were "
-    "furniture. The transformer of a six-billion-parameter image model takes "
-    "the first card. Its text encoder and decoder take the second. Every "
-    "image this machine makes now carries both of them. Eight steps is all "
-    "the distilled model needs, and a vertical short renders in one pass, "
-    "no crop, no pillarbox. The editor that cut this video is free, "
-    "open source, and running on a machine that costs nothing to rent."
+    "furniture.\n\n"
+    "The transformer of a six-billion-parameter image model takes the first "
+    "card. Its text encoder and decoder take the second. Every image this "
+    "machine makes now carries both of them. Eight steps is all the "
+    "distilled model needs, and a vertical short renders in one pass, no "
+    "crop, no pillarbox.\n\n"
+    "The editor that cut this video is free, open source, and running on a "
+    "machine that costs nothing to rent. Download the project it left "
+    "beside the movie, open it on your own machine, and move any clip you "
+    "like. It is your edit now."
+)
+
+# The two cuts the demo ships: the reel and the long-form frame. Each is
+# a whole register run on its own project — its own gather, its own
+# captions, its own export.
+CUTS = (
+    {"key": "short", "orientation": "vertical", "suffix": "Short",
+     "platform": "shorts"},
+    {"key": "long", "orientation": "horizontal", "suffix": "Long",
+     "platform": "long-form"},
 )
 
 
 def run(session: FuncutSession | None = None, script: str = DEMO_SCRIPT,
-        name: str = "Forge Demo", orientation: str = "vertical",
+        name: str = "Forge Demo", voice: int = 8, delivery: str = "auto",
+        speed: float = 1.0, formats: tuple[str, ...] = ("short", "long"),
         stock_provider: str = "pexels", monetized: bool = True,
-        verbose: bool = True) -> dict[str, Any]:
-    """One script to one master, the whole register, in one call."""
-    lay = layout()
+        package_projects: bool = True, verbose: bool = True,
+        lay: Any = None) -> dict[str, Any]:
+    """One script to two masters and two editable projects, in one call.
+
+    `formats` picks the cuts ("short" 9:16, "long" 16:9); the script is
+    spoken once and both projects spend the same take.
+    """
+    lay = lay or (session.lay if session is not None else None) or layout()
     session = session or FuncutSession(lay=lay)
     if not session.alive:
         session.start()
@@ -40,34 +69,77 @@ def run(session: FuncutSession | None = None, script: str = DEMO_SCRIPT,
         print(f"concat {info.get('concat', '?')} — mode {info.get('mcp', {}).get('mode', 'headless')}")
         print(f"the server writes under: {info.get('mcp', {}).get('writesUnder', lay.edits)}")
 
-    project = session.project_create(name, orientation=orientation)
-    project_path = project.get("path") or os.path.join(lay.edits, name)
+    # The script is spoken once — the voice is the caller's — and both
+    # cuts spend the same wavs, so the demo pays the TTS once.
     if verbose:
-        print(f"project: {project_path}")
+        print(f"speaking the script once — voice {voice}, delivery {delivery}")
+    wavs = session.speak_sections(script, voice=voice, delivery=delivery,
+                                  speed=speed,
+                                  on_each=(lambda line: print(f"  {line}")) if verbose else None)
 
-    result = session.auto_edit(
-        project_path, script=script, stock_provider=stock_provider,
-        monetized=monetized,
-        brief={"audience": "creators who rent their GPUs",
-               "tone": "confident, concrete, no hype",
-               "thesis": "the two T4s are not furniture",
-               "platform": "shorts"},
-    )
-    outcome = result.get("outcome", "unknown")
-    report_path = result.get("report", "")
-    receipt_path = result.get("receipt", "")
-    master = os.path.join(result.get("project", project_path), "export", "auto-edit.mp4")
-    if verbose:
-        print(f"outcome: {outcome}")
-        if report_path:
-            print(f"report:  {report_path}")
-        if receipt_path:
-            print(f"receipt: {receipt_path}")
-        if os.path.exists(master):
-            print(f"master:  {master}")
-    return {"outcome": outcome, "master": master if os.path.exists(master) else None,
-            "report": report_path, "receipt": receipt_path, "project": result.get("project", project_path)}
+    results: dict[str, Any] = {"cuts": {}, "deliveries": {}}
+    for cut in CUTS:
+        if cut["key"] not in formats:
+            continue
+        project_name = f"{name} {cut['suffix']}"
+        project = session.project_create(project_name, orientation=cut["orientation"])
+        project_path = project.get("path") or os.path.join(lay.edits, project_name)
+        if verbose:
+            print(f"[{cut['key']}] project: {project_path} ({cut['orientation']})")
+        if wavs:
+            session.place_takes(project_path, wavs,
+                                on_each=(lambda line: print(f"  [{cut['key']}] {line}")) if verbose else None)
+        result = session.auto_edit(
+            project_path, script=script, stock_provider=stock_provider,
+            monetized=monetized,
+            brief={"audience": "creators who rent their GPUs",
+                   "tone": "confident, concrete, no hype",
+                   "thesis": "the two T4s are not furniture",
+                   "platform": cut["platform"]},
+        )
+        outcome = result.get("outcome", "unknown")
+        run_project = result.get("project", project_path)
+        master = os.path.join(run_project, "export", "auto-edit.mp4")
+        entry: dict[str, Any] = {
+            "outcome": outcome,
+            "project": run_project,
+            "report": result.get("report", ""),
+            "receipt": result.get("receipt", ""),
+            "master": master if os.path.exists(master) else None,
+        }
+        if package_projects:
+            try:
+                packed = deliver.package(run_project, name=f"{project_name}", lay=lay)
+                entry["archive"] = packed.archive
+                entry["archive_mb"] = round(packed.bytes / 1e6, 1)
+                results["deliveries"][cut["key"]] = packed.archive
+                if verbose:
+                    print(f"[{cut['key']}] packaged: {packed.archive} "
+                          f"({packed.bytes / 1e6:.0f} MB)")
+            except (OSError, FileNotFoundError) as error:
+                if verbose:
+                    print(f"[{cut['key']}] packaging refused: {error}")
+        if verbose:
+            print(f"[{cut['key']}] outcome: {outcome}")
+            if entry["master"]:
+                print(f"[{cut['key']}] master:  {entry['master']}")
+        results["cuts"][cut["key"]] = entry
+
+    results["outcome"] = "/".join(cut["outcome"] for cut in results["cuts"].values()) or "unknown"
+    return results
+
+
+def summary(results: dict[str, Any]) -> str:
+    """The demo's answer as one printable block, paths and all."""
+    lines = [f"outcome: {results.get('outcome')}"]
+    for key, cut in (results.get("cuts") or {}).items():
+        lines.append(f"[{key}] project: {cut.get('project')}")
+        lines.append(f"[{key}] master:  {cut.get('master')}")
+        archive = cut.get("archive")
+        if archive:
+            lines.append(f"[{key}] project file (open in FUNCUT, tweak it): {archive}")
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":
-    run()
+    print(summary(run()))

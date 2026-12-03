@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from typing import Any
 
@@ -36,6 +37,13 @@ TREATMENT_KINDS = [
 ]
 
 ORIENTATIONS = {"vertical": "vertical", "horizontal": "horizontal", "square": "square"}
+
+DELIVERIES = ("neutral", "conversational", "urgent", "excited", "calm",
+              "awed", "somber", "authoritative")
+
+# The arc the engine's own script-voice stage reads: the opening section is
+# the hook, the close the call, the middle the story. "auto" spends this.
+ARC_DELIVERY = ("urgent", "conversational", "authoritative")
 
 CODECS = ("h264", "hevc", "av1")
 
@@ -172,12 +180,122 @@ class FuncutSession:
             time.sleep(1.0)
         return {}
 
+    # -- the voice, spoken before the run (real voice control) ------------------
+
+    def ensure_tts_models(self) -> list[str]:
+        """Every missing voice row downloaded; returns the ids spent."""
+        models = self.models_list()
+        missing = [row.get("id") for row in models.get("tts", [])
+                   if isinstance(row, dict) and row.get("missingBytes")]
+        for target in missing:
+            self.models_download("tts", target)
+        return [m for m in missing if m]
+
+    def speak_sections(self, script: str, voice: int = 8,
+                       delivery: str = "auto", speed: float = 1.0,
+                       ensure_models: bool = True,
+                       on_each=None) -> list[str]:
+        """The script spoken, one wav per section — the caller's own voice.
+
+        The register's own script-voice stage speaks a script with voice 8
+        and a delivery it derives from the arc; this is the same walk with
+        the voice, delivery and speed the caller picked, so a Kaggle run
+        answers the same knob the GUI's speech pane answers. The sections
+        split the way the engine splits them — a blank line is the
+        boundary — and "auto" spends the engine's own arc rule.
+
+        Returns the wav paths, in order; an empty list means nothing was
+        worth speaking.
+        """
+        sections = [s.strip() for s in (script or "").split("\n\n") if s.strip()]
+        if not sections:
+            return []
+        if ensure_models:
+            self.ensure_tts_models()
+        if delivery not in ("auto",) + DELIVERIES:
+            raise McpError(f"unknown delivery {delivery!r}; choose auto or one of "
+                           + ", ".join(DELIVERIES))
+        speed = float(speed)
+        if not 0.5 <= speed <= 2.0:
+            raise McpError("speed must be a number from 0.5 to 2")
+        lay = self.lay
+        wavs: list[str] = []
+        for at, section in enumerate(sections):
+            if delivery == "auto":
+                if len(sections) > 1 and at == 0:
+                    section_delivery = ARC_DELIVERY[0]
+                elif len(sections) > 1 and at + 1 == len(sections):
+                    section_delivery = ARC_DELIVERY[2]
+                else:
+                    section_delivery = ARC_DELIVERY[1]
+            else:
+                section_delivery = delivery
+            if on_each:
+                on_each(f"section {at + 1}/{len(sections)} — voice {voice}, "
+                        f"{section_delivery}: {section[:60]}")
+            out = self.tts_generate(lay.edits, section, voice=voice,
+                                    speed=speed, delivery=section_delivery)
+            wav = _spoken_wav(out)
+            if not wav:
+                raise McpError(f"tts_generate answered without a wav path: {out}")
+            wavs.append(wav)
+        return wavs
+
+    def place_takes(self, project_path: str, wavs: list[str],
+                    on_each=None) -> list[str]:
+        """Wavs onto the timeline's own voiceover lane — the run's take.
+
+        The same calls the register's script-voice stage makes, in the same
+        order: probe (the file's own duration is the truth the butt-join
+        needs), import (the bin), the lane (once, at the bottom), the clip.
+        A wav the reader cannot open raises with its own words.
+        """
+        placed: list[str] = []
+        lane = ""
+        cursor = 0.0
+        for wav in wavs:
+            probe = self._call("media_probe", {"path": wav})
+            duration = _probe_duration(probe)
+            if duration is None or duration <= 0:
+                raise McpError(f"the probe did not report a positive duration for {wav}")
+            imported = self._call("media_import", {"path": project_path, "file": wav})
+            media_id = (imported or {}).get("createdId") if isinstance(imported, dict) else None
+            if not media_id:
+                raise McpError(f"media_import answered without a createdId for {wav}: {imported}")
+            if not lane:
+                added = self._call("track_add", {"path": project_path, "bottom": True})
+                lane = (added or {}).get("createdId") if isinstance(added, dict) else None
+                if not lane:
+                    raise McpError(f"track_add answered without a createdId: {added}")
+            clip = self._call("clip_add", {"path": project_path, "mediaId": media_id,
+                                            "trackId": lane, "start": round(cursor, 3)})
+            clip_id = (clip or {}).get("createdId") if isinstance(clip, dict) else None
+            if not clip_id:
+                raise McpError(f"clip_add answered without a createdId: {clip}")
+            placed.append(clip_id)
+            cursor += duration
+            if on_each:
+                on_each(f"take placed at {cursor - duration:.1f}s ({duration:.1f}s)")
+        return placed
+
+    def voice_project(self, project_path: str, script: str, voice: int = 8,
+                      delivery: str = "auto", speed: float = 1.0,
+                      on_each=None) -> list[str]:
+        """Speak the script and land it as the project's narration take."""
+        wavs = self.speak_sections(script, voice=voice, delivery=delivery,
+                                   speed=speed, on_each=on_each)
+        if not wavs:
+            return []
+        return self.place_takes(project_path, wavs, on_each=on_each)
+
     # -- the spine ----------------------------------------------------------------
 
     def auto_edit(self, project_path: str, script: str | None = None,
                   stock_provider: str = "pexels", copy: bool = True,
                   monetized: bool = True, brief: dict[str, Any] | None = None,
-                  orientation: str | None = None) -> dict[str, Any]:
+                  orientation: str | None = None,
+                  voice: int | None = None, delivery: str = "auto",
+                  speed: float = 1.0, on_each=None) -> dict[str, Any]:
         """One call, the whole 22-stage register.
 
         The brief is merged field-by-field into creative-brief.json before the
@@ -185,13 +303,21 @@ class FuncutSession:
         blocks for as long as the run takes — the server's own budget for it
         is 3600 s — so the Studio runs it on a worker thread and reads the
         notifications for the live log.
+
+        A `voice` numbered (the Kokoro shelf is 0-52) speaks the script into
+        the project as its narration take *before* the register walks — the
+        same tts/probe/import/lane/clip walk the engine's own script-voice
+        stage makes, with the caller's own dial — and the register then
+        spends the take it finds (`voice=None` lets the register speak with
+        its own defaults, exactly the GUI's one-click behaviour).
         """
+        if voice is not None and script and script.strip():
+            self.voice_project(project_path, script, voice=int(voice),
+                               delivery=delivery, speed=speed, on_each=on_each)
         arguments: dict[str, Any] = {"path": project_path, "copy": copy}
         if script:
             arguments["script"] = script
-            arguments["stockProvider"] = stock_provider
-        else:
-            arguments["stockProvider"] = stock_provider
+        arguments["stockProvider"] = stock_provider
         if orientation:
             arguments["orientation"] = ORIENTATIONS[orientation]
         if brief:
@@ -318,6 +444,43 @@ def _job_output(reply: Any) -> Any:
     if isinstance(reply, dict):
         return reply.get("output", reply)
     return reply
+
+
+def _spoken_wav(out: Any) -> str | None:
+    """The wav path in a speech job's output (SpeakResult carries
+    {path, duration}; an older server answers the bare path)."""
+    if isinstance(out, dict):
+        path = out.get("path") or out.get("wav") or out.get("file")
+        if isinstance(path, str) and path:
+            return path
+        text = out.get("output")
+        if isinstance(text, str):
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                return text if text.strip().endswith(".wav") else None
+            return _spoken_wav(parsed)
+        return None
+    if isinstance(out, str):
+        try:
+            return _spoken_wav(json.loads(out))
+        except ValueError:
+            return out if out.strip().endswith(".wav") else None
+    return None
+
+
+def _probe_duration(probe: Any) -> float | None:
+    """The reader's own duration, wherever the report carries it."""
+    if not isinstance(probe, dict):
+        return None
+    for holder in (probe.get("probe"), probe):
+        if not isinstance(holder, dict):
+            continue
+        for field in ("duration", "durationSeconds", "seconds", "length"):
+            value = holder.get(field)
+            if isinstance(value, (int, float)) and value > 0:
+                return float(value)
+    return None
 
 
 def _clean_brief(brief: dict[str, Any]) -> dict[str, Any]:

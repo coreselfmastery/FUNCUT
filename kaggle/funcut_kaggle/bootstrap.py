@@ -3,15 +3,18 @@
 
 Two ways to put `concat` on a Kaggle machine, and the promise each makes:
 
-- **release** (the default): `install-linux.sh --bin-dir` drops the newest
-  published release beside the notebook, FUSE or no FUSE, and pre-fetches
-  the core model set a one-click AUTO EDIT spends. Minutes, not tens of
-  them, and every later session skips straight past it.
-- **edge**: the same machine builds `concat` from this repository's `main`
-  — the work that is not in a release yet — with sccache warmth kept in
+- **source** (the default): the same machine builds `concat` from this
+  repository's `main` — the work that is not in a release yet, which is
+  the work the notebook exists to spend — with sccache warmth kept in
   `/kaggle/working` so a later edge session links in a fraction of the
   first. The CI-proven recipe, run where the CI runs it: thin LTO, pinned
-  natives, staged libraries, Geneva beside the binary.
+  natives, staged libraries, Geneva beside the binary. After the build,
+  one MCP session pre-fetches the core model set, so the first run does
+  not pay the downloads inside its own preflight.
+- **release**: `install-linux.sh --bin-dir` drops the newest published
+  release beside the notebook, FUSE or no FUSE, and pre-fetches the core
+  model set a one-click AUTO EDIT spends. Minutes, not tens of them, and
+  every later session skips straight past it.
 
 What survives a *Save Version* is `/kaggle/working` and nothing else, so
 the launcher, the models and the build warmth live there, and the session
@@ -323,9 +326,18 @@ def smoke(lay: Layout | None = None) -> str | None:
     return version
 
 
-def setup(mode: str = "release", models: str = "core", ref: str = "main",
-          verbose: bool = False) -> dict[str, Any]:
+def setup(mode: str = "source", models: str = "core", ref: str = "main",
+          verbose: bool = False, refresh: bool = False) -> dict[str, Any]:
     """The one call the notebook's first cell makes.
+
+    The default is the **edge** install: `concat` built from this
+    repository's `main`, because the work that is not in a release yet is
+    the work the notebook exists to spend (a saved session with the edge
+    install already staged skips straight past the build). "release"
+    takes the newest published build instead, for a cold start in
+    minutes. `refresh=True` rebuilds the edge even when a saved session
+    already staged one — new commits on `main` are a choice, not a tax
+    on every session.
 
     A later session with the install already in `/kaggle/working` skips the
     work and only re-applies the env; the honest answer is printed either way.
@@ -334,19 +346,59 @@ def setup(mode: str = "release", models: str = "core", ref: str = "main",
     if restore_session_env(lay):
         print("session env restored from a saved session")
     existing = installed_version(lay)
+    if existing and mode == "source" and not refresh:
+        banner(f"concat already installed — {existing} (the edge from a saved session)")
+        smoke(lay)
+        return {"version": existing, "mode": "source", "reused": True}
     if existing and mode == "release":
         banner(f"concat already installed — {existing}")
         smoke(lay)
         return {"version": existing, "mode": "release", "reused": True}
     if mode == "source":
         info = install_source(lay, ref=ref, verbose=verbose)
+        if models != "none":
+            _prefetch_models(lay, verbose=verbose)
     else:
         info = install_release(lay, models=models, verbose=verbose)
     banner(f"concat is ready — {info.get('version')}")
     return info
 
 
+def _prefetch_models(lay: Layout, verbose: bool = False) -> list[str]:
+    """The core model set over the wire, after a source build stages the binary.
+
+    A release install pre-fetches through the installer; a source build
+    has no installer, so the register's own preflight would pay the
+    downloads inside the first run. One MCP session spends them here
+    instead: whisper base, the picture shelf, the sound readers, every
+    voice the TTS shelf wants — the same set the installer's core mode
+    fetches.
+    """
+    from .driver import FuncutSession  # late: the driver imports nothing heavy
+
+    try:
+        session = FuncutSession(lay=lay)
+        session.start()
+    except (OSError, RuntimeError) as error:
+        if verbose:
+            print(f"model pre-fetch skipped — the server would not start: {error}")
+        return []
+    try:
+        spent = session.ensure_tts_models()
+        session.models_download("whisper", "base")
+        session.models_download("picture", "picture-models")
+        models = session.models_list()
+        for row in models.get("sound", []):
+            if isinstance(row, dict) and row.get("missingBytes"):
+                session.models_download("sound", row["id"])
+        if verbose:
+            print(f"models on disk: the core set ({len(spent)} voice row(s) fetched)")
+        return spent
+    finally:
+        session.close()
+
+
 if __name__ == "__main__":
-    # `python -m funcut_kaggle.bootstrap` runs the release install directly.
-    setup(mode=os.environ.get("FUNCUT_KAGGLE_MODE", "release"),
+    # `python -m funcut_kaggle.bootstrap` runs the edge install directly.
+    setup(mode=os.environ.get("FUNCUT_KAGGLE_MODE", "source"),
           models=os.environ.get("FUNCUT_KAGGLE_MODELS", "core"))

@@ -158,6 +158,99 @@ fn plain_layers_match_the_cpu_reference_to_the_pixel() {
     }
 }
 
+/// The resolve's eight-bit write in plain arithmetic, its dither mirrored:
+/// `level` an encoded colour in `0..1`, `(x, y)` the pixel the write lands
+/// on, and what comes back the code the unorm write rounds the dithered
+/// level into - the same numbers `dither_wgsl` hands the shader.
+fn resolved_code(level: f32, x: u32, y: u32) -> u8 {
+    let threshold = (f32::from(BAYER[(y % 8) as usize][(x % 8) as usize]) + 0.5) / 64.0;
+    let dithered = level + (threshold - 0.5) / 255.0;
+    (dithered.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// The dither's stair is honest: every threshold exactly once in the tile,
+/// so no level is pushed one way any oftener than another, and one whole
+/// tile spends no net step at all.
+#[test]
+fn the_dither_tile_walks_every_step_once() {
+    let mut seen = [false; 64];
+    for row in BAYER {
+        for step in row {
+            assert!(
+                !seen[step as usize],
+                "the step {step} sits in the tile twice"
+            );
+            seen[step as usize] = true;
+        }
+    }
+    assert!(
+        seen.iter().all(|&step| step),
+        "every step 0..64 sits in the tile once"
+    );
+}
+
+/// What a dither is for: over one whole tile the codes average to the level
+/// the bare round would have flattened into one value - the band a smooth
+/// gradient would show, spent as a pattern the eye averages instead.
+#[test]
+fn a_dithered_tile_averages_to_its_level() {
+    for level in [0.0f32, 63.75 / 255.0, 127.4 / 255.0, 191.25 / 255.0, 1.0] {
+        let expected = level * 255.0;
+        let tile = (0..64)
+            .map(|index| f32::from(resolved_code(level, index % 8, index / 8)))
+            .sum::<f32>()
+            / 64.0;
+        assert!(
+            (tile - expected).abs() <= 0.1,
+            "level {expected}: the tile averages {tile:.3}, not {expected:.3}"
+        );
+    }
+}
+
+/// The dither never lies by a whole step: every pixel's code stays within
+/// one of the code the bare round would write, so the pixel-for-pixel
+/// margin the parity suite holds the GPU to holds as it did.
+#[test]
+fn a_dithered_pixel_stays_within_one_code_of_the_round() {
+    for step in 0..=255u32 {
+        let level = f32::from(step as u8) / 255.0;
+        for index in 0..64u32 {
+            let code = resolved_code(level, index % 8, index / 8);
+            assert!(
+                code.abs_diff(step as u8) <= 1,
+                "level {step}: the dither wrote {code}, not {step} or beside it"
+            );
+        }
+    }
+}
+
+/// The shader's dither and the matrix are the one thing: the WGSL the
+/// pipelines take spells every threshold, and both eight-bit resolves -
+/// the SDR one and the HDR one rolled off for an SDR screen - take the
+/// step, while the upload and the sixteen-bit resolves keep out of it.
+#[test]
+fn the_shader_dithers_with_the_matrix_itself() {
+    let dither = dither_wgsl();
+    assert!(
+        dither.contains("var<private> bayer"),
+        "the matrix is declared"
+    );
+    for row in BAYER {
+        for step in row {
+            let threshold = (f32::from(step) + 0.5) / 64.0;
+            assert!(
+                dither.contains(&format!("{threshold:?}")),
+                "the threshold for {step} is spelled in the shader"
+            );
+        }
+    }
+    assert_eq!(
+        COPY_SHADER.matches("dither_of").count(),
+        2,
+        "both eight-bit resolves take the dither's step"
+    );
+}
+
 /// A stabilized frame is its source resampled through the correction: a
 /// warp of a whole number of pixels draws each pixel from that far over,
 /// to the level, and the edge it pulls into view holds the source's last

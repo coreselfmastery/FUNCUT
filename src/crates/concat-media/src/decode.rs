@@ -554,7 +554,9 @@ fn deep_output(options: &DecodeOptions, color: Option<&ColorSignal>) -> Option<S
 /// picture is brought into BT.709; then the effect chain at output
 /// resolution (cheaper than filtering the source size, and parameters mean
 /// the same thing at every export size); then the guard scale that pins the
-/// frame size the caller was promised; then RGBA.
+/// frame size the caller was promised; then RGBA. The scales are lanczos: a
+/// fit is nearly always a downscale - a 4K source in a 1080p export - and
+/// bilinear's two taps alias one; the price is a little CPU a frame.
 fn video_filter(
     rotation: i64,
     options: &DecodeOptions,
@@ -586,10 +588,10 @@ fn video_filter(
         }
         _ => String::new(),
     };
-    parts.push(format!("scale={width}:{height}:flags=bilinear{convert}"));
+    parts.push(format!("scale={width}:{height}:flags=lanczos{convert}"));
     if let Some(chain) = &options.filter_chain {
         parts.push(chain.clone());
-        parts.push(format!("scale={width}:{height}:flags=bilinear"));
+        parts.push(format!("scale={width}:{height}:flags=lanczos"));
     }
     parts.push(
         if deep.is_some() {
@@ -1698,7 +1700,7 @@ mod tests {
             .filtered("hue=s=0");
         assert_eq!(
             video_filter(0, &options, 640, 360, None),
-            "scale=640:360:flags=bilinear,hue=s=0,scale=640:360:flags=bilinear,format=rgba",
+            "scale=640:360:flags=lanczos,hue=s=0,scale=640:360:flags=lanczos,format=rgba",
         );
     }
 
@@ -1723,7 +1725,7 @@ mod tests {
         assert!(!sdr.is_wide());
         assert_eq!(
             video_filter(0, &options, 640, 360, Some(&sdr)),
-            "scale=640:360:flags=bilinear,format=rgba"
+            "scale=640:360:flags=lanczos,format=rgba"
         );
         let hdr = ColorSignal {
             primaries: Primaries::BT2020,
@@ -1735,7 +1737,7 @@ mod tests {
         assert!(hdr.is_wide() && hdr.is_hdr());
         let spec = video_filter(0, &options, 640, 360, Some(&hdr));
         if COLOR_TERMS {
-            assert!(spec.starts_with("scale=640:360:flags=bilinear:in_primaries=bt2020:in_transfer=smpte2084:in_color_matrix=bt2020:in_range=tv:out_primaries=bt709"), "{spec}");
+            assert!(spec.starts_with("scale=640:360:flags=lanczos:in_primaries=bt2020:in_transfer=smpte2084:in_color_matrix=bt2020:in_range=tv:out_primaries=bt709"), "{spec}");
             assert!(spec.contains("intent=perceptual,format=rgba"), "{spec}");
         } else {
             // FFmpeg 7's floor: matrix and range named, BT.709 out, and
@@ -1743,7 +1745,7 @@ mod tests {
             // none of the three.
             assert!(
                 spec.starts_with(
-                    "scale=640:360:flags=bilinear:in_color_matrix=bt2020:in_range=tv\
+                    "scale=640:360:flags=lanczos:in_color_matrix=bt2020:in_range=tv\
                      :out_color_matrix=bt709:out_range=tv"
                 ),
                 "{spec}"
@@ -1828,20 +1830,20 @@ mod tests {
         };
         assert_eq!(
             video_filter(0, &options, 640, 360, Some(&signal(Range::JPEG, true))),
-            "scale=640:360:flags=bilinear:in_range=pc,format=rgba"
+            "scale=640:360:flags=lanczos:in_range=pc,format=rgba"
         );
         assert_eq!(
             video_filter(0, &options, 640, 360, Some(&signal(Range::MPEG, true))),
-            "scale=640:360:flags=bilinear,format=rgba"
+            "scale=640:360:flags=lanczos,format=rgba"
         );
         assert_eq!(
             video_filter(0, &options, 640, 360, Some(&signal(Range::JPEG, false))),
-            "scale=640:360:flags=bilinear,format=rgba"
+            "scale=640:360:flags=lanczos,format=rgba"
         );
         let limited = options.clone().in_range(Some(ColorRange::Limited));
         assert_eq!(
             video_filter(0, &limited, 640, 360, Some(&signal(Range::JPEG, true))),
-            "scale=640:360:flags=bilinear:in_range=tv,format=rgba"
+            "scale=640:360:flags=lanczos:in_range=tv,format=rgba"
         );
     }
 
@@ -1865,19 +1867,19 @@ mod tests {
             .in_range(Some(ColorRange::Full));
         assert_eq!(
             video_filter(0, &full, 640, 360, Some(&sdr)),
-            "scale=640:360:flags=bilinear:in_range=pc,format=rgba"
+            "scale=640:360:flags=lanczos:in_range=pc,format=rgba"
         );
         let limited = DecodeOptions::default()
             .scaled_to(640, 360)
             .in_range(Some(ColorRange::Limited));
         assert_eq!(
             video_filter(0, &limited, 640, 360, Some(&sdr)),
-            "scale=640:360:flags=bilinear:in_range=tv,format=rgba"
+            "scale=640:360:flags=lanczos:in_range=tv,format=rgba"
         );
         let untold = DecodeOptions::default().scaled_to(640, 360);
         assert_eq!(
             video_filter(0, &untold, 640, 360, Some(&sdr)),
-            "scale=640:360:flags=bilinear,format=rgba",
+            "scale=640:360:flags=lanczos,format=rgba",
             "with no override the filter says nothing about range"
         );
         // On a wide picture the override has already replaced the signal's

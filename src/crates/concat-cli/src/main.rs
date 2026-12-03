@@ -170,6 +170,23 @@ enum Command {
         /// platform, goal, tone and the rest.
         #[arg(long)]
         brief: Option<String>,
+        /// The TTS voice a script-voiced run speaks with, as the engine's
+        /// own voice index. Absent keeps the stock voice.
+        #[arg(long)]
+        voice: Option<u32>,
+        /// The caption look: auto (the delivery's own verdict per line),
+        /// pop (the viral look on every line) or classic (the calm read
+        /// end to end). Absent is auto.
+        #[arg(long, value_parser = ["auto", "classic", "pop"])]
+        caption_style: Option<String>,
+        /// How hard the edit leans into pattern interrupts, motion cards
+        /// and SFX accents: max, balanced or safe. Absent is balanced.
+        #[arg(long, value_parser = ["max", "balanced", "safe"])]
+        creative: Option<String>,
+        /// Stop at the certified timeline: no render, no waits - the
+        /// saved project is the deliverable, for iteration loops.
+        #[arg(long)]
+        no_export: bool,
     },
 
     /// Record one effect as a short clip - the effect in motion, at speed:
@@ -269,6 +286,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             orientation,
             monetized,
             brief,
+            voice,
+            caption_style,
+            creative,
+            no_export,
         } => auto_edit(
             &path,
             script.as_deref(),
@@ -277,6 +298,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             orientation.as_deref(),
             monetized,
             brief.as_deref(),
+            voice,
+            caption_style.as_deref(),
+            creative.as_deref(),
+            no_export,
         ),
     }
 }
@@ -745,6 +770,10 @@ fn auto_edit(
     orientation: Option<&str>,
     monetized: bool,
     brief: Option<&str>,
+    voice: Option<u32>,
+    caption_style: Option<&str>,
+    creative: Option<&str>,
+    no_export: bool,
 ) -> Result<(), Box<dyn Error>> {
     // The path is spoken to the tools as JSON, which is UTF-8: a folder
     // whose name is not is refused here, by its real spelling, rather
@@ -805,6 +834,22 @@ fn auto_edit(
             .into());
         }
         arguments["brief"] = parsed;
+    }
+    // The .18 dials, threaded straight through to the tool's own door:
+    // the voice a script-voiced run speaks with, the caption look, the
+    // creativity dial, and the timeline-only flag. Each is absent by
+    // default - the command the .17 operator typed runs byte-identical.
+    if let Some(voice) = voice {
+        arguments["voice"] = serde_json::json!(voice);
+    }
+    if let Some(style) = caption_style {
+        arguments["captionStyle"] = serde_json::json!(style);
+    }
+    if let Some(dial) = creative {
+        arguments["creative"] = serde_json::json!(dial);
+    }
+    if no_export {
+        arguments["noExport"] = serde_json::json!(true);
     }
     // The run's own stage lines, on the error stream: the JSON reply on
     // standard out stays machine-readable while a person watching the

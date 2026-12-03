@@ -591,6 +591,21 @@ mod tests {
         // the "vlm" word in the download's kind description - so the
         // one preflight call a cold machine makes names every family
         // it fetches.
+        // 282,000 -> 284,000: the creative first draft's plan
+        // carries the author's own words - the caption look and
+        // the creativity dial on the plan schema, the craft
+        // memory's journal read at plan time - 282,701 measured
+        // on the .18 creative tree; function, not prose.
+        // 284,000 -> 286,000: the craft line's own doors ride the
+        // same budget - the optional intelligence layer's own ask
+        // (llm_enrich: the transcript and lines and brief it
+        // reads, the treatments the local detectors name), the
+        // ranker's whitelist (openvid_rank_for_slot's
+        // exclude_sources and the likeness guard's own fields),
+        // and the auto_edit surface's voice, no_export and
+        // revise doors - 284,851 measured on the merged tree,
+        // the timeline reader's own line trimmed back to its
+        // function at 195 after: 284,745; function, not prose.
         // 282,000 -> 288,000: the words the merged releases wrote while
         // the budget was not looking. The Creative Cut's per-sentence
         // treatments (edit_apply's card vocabulary, the seeded query
@@ -609,7 +624,16 @@ mod tests {
         // the sticker's words and the journal landed; the words after
         // the measurement keep their own room in the number. Function,
         // not prose.
-        assert!(total < 288_000, "{total}: {sizes:?}");
+        // 288,000 -> 292,000: the creative first draft's own doors ride
+        // the merged budget - the optional intelligence layer's ask
+        // (llm_enrich and the words its whole-measured context carries),
+        // the plan schema's author dials (captionStyle, creative), the
+        // craft memory's journal at plan time, the ranker's whitelist,
+        // and the auto_edit surface's voice and no_export doors -
+        // 284,851 measured on the union tree before the merged
+        // releases' words joined it; the room counts both. Function,
+        // not prose.
+        assert!(total < 292_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
         }
@@ -703,15 +727,25 @@ mod tests {
         // and the silence on the same take after it transcribed, and
         // the newest job of any kind is not the words. 268,227 measured
         // with the field's doc at one line; function, not prose.
-        // 269,000 -> 270,000 at 109: the Creative Cut's own contract
-        // rides the surface - the server's instructions teach
-        // `director.treatments` and `aspects` beside the creative loop,
-        // and the brief's own field docs spell the kinds a treatment
-        // may name. The words a director must spell to direct are
-        // function, not prose; 269,075 measured with the teaching at
-        // its terse form.
+        // 269,000 -> 270,000 at 109 for the Creative Cut's own contract
+        // (the server's instructions teach `director.treatments` and
+        // `aspects` beside the creative loop), then -> 270,500 as
+        // `llm_enrich` rides the surface (109 -> 110) with its eight
+        // whole-measured-context fields, and -> 272,000 for the creative
+        // first draft's own words - the caption look, the creativity
+        // dial, the craft memory's journal read at plan time. The
+        // reconciliation keeps every rung: the union's surface is the
+        // ladder both lines climbed, function, not prose.
+        // 272,000 -> 274,000: the craft line's own words ride the
+        // same surface - the auto_edit door's voice (the TTS voice a
+        // script-voiced run speaks with) and its no_export switch (the
+        // iterating agent's own deliverable, the certified timeline
+        // without the render) - the two words a run that speaks its
+        // script and an agent that iterates on the cut must be able
+        // to spell; 273,048 measured after the timeline reader's
+        // trim rode the same surface down 106; function, not prose.
         assert!(
-            director < 270_000,
+            director < 274_000,
             "the director's default surface is {director} characters - too much for an agent to hold"
         );
     }

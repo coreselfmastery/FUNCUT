@@ -55,10 +55,14 @@ pub(super) fn apply(
                 .active()
                 .clip(&clip_id)
                 .map(|clip| clip.media_id.clone());
-            let duration = project
+            // How much source the clip consumes: its timeline span at its
+            // rate, which a curve's clip carries as its mean - the window
+            // `split_source` cuts and `SetClipSpeed` holds constant, not
+            // the timeline span alone.
+            let span = project
                 .active()
                 .clip(&clip_id)
-                .map(|clip| clip.duration)
+                .map(|clip| clip.duration * clip.speed)
                 .unwrap_or(0.0);
             let source_length = media_id
                 .as_deref()
@@ -67,7 +71,7 @@ pub(super) fn apply(
                 .unwrap_or(0.0);
             // The in-point may not push the clip past the media's end:
             // the last frame on the timeline is the last frame the file has.
-            let limit = (source_length - duration).max(0.0);
+            let limit = (source_length - span).max(0.0);
             let timeline = project.active_mut();
             let Some(clip) = timeline.clip_mut(&clip_id) else {
                 return Ok(Outcome::default());
@@ -1094,12 +1098,13 @@ pub(crate) enum Ripple {
 /// against. A clip on another lane that starts at or after an insertion
 /// moves along by its length, and one after a removal moves back by what
 /// was taken out before it - landing where the cut is when it started
-/// inside what went. A clip that runs across the edit stays: a music bed
-/// is not cut up or dragged. Words wholly inside footage that went - a
-/// caption, a title - go with it, as they would have been spoken over
-/// nothing. `main` is the timeline's main lane as it stood before the
-/// edit; a ripple on any other lane, or with linkage off, moves only its
-/// own lane, as it always did.
+/// inside what went, and never past the end of the clip before it on its
+/// own lane, so a pull cannot land one clip on top of another. A clip that
+/// runs across the edit stays: a music bed is not cut up or dragged. Words
+/// wholly inside footage that went - a caption, a title - go with it, as
+/// they would have been spoken over nothing. `main` is the timeline's main
+/// lane as it stood before the edit; a ripple on any other lane, or with
+/// linkage off, moves only its own lane, as it always did.
 pub(crate) fn follow_main(timeline: &mut Timeline, main: Option<&str>, lane: &str, ripple: Ripple) {
     if !timeline.linkage || main != Some(lane) {
         return;
@@ -1129,10 +1134,45 @@ pub(crate) fn follow_main(timeline: &mut Timeline, main: Option<&str>, lane: &st
                     })
             };
             timeline.clips.retain(|clip| !spoken_over_nothing(clip));
-            for clip in timeline.clips_where(|clip| {
+            let pulled = |clip: &Clip| {
                 clip.track_id != lane && spans.iter().any(|&(start, _)| start < clip.start)
-            }) {
-                clip.start = (clip.start - removed_before(&spans, clip.start)).max(0.0);
+            };
+            // Each pulled lane, walked front to back: the pull takes a clip
+            // back by everything the main lane lost before it, but a clip
+            // that ran across the loss - a music bed - stays where it is,
+            // and one that only started inside what went moves back by
+            // part of it. The pull must not land the clip behind on top of
+            // the one before it, so each is stopped at its predecessor's
+            // end, after the predecessor's own stop: the lane keeps the law
+            // `placement.rs` states, that no two clips share a span of it.
+            let mut lanes: Vec<String> = timeline
+                .clips
+                .iter()
+                .filter(|clip| pulled(clip))
+                .map(|clip| clip.track_id.clone())
+                .collect();
+            lanes.sort();
+            lanes.dedup();
+            for track in lanes {
+                let mut on_lane: Vec<(f64, String)> = timeline
+                    .clips
+                    .iter()
+                    .filter(|clip| clip.track_id == track)
+                    .map(|clip| (clip.start, clip.id.clone()))
+                    .collect();
+                on_lane.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let mut behind = 0.0;
+                for (_, id) in on_lane {
+                    let Some(clip) = timeline.clip_mut(&id) else {
+                        continue;
+                    };
+                    if pulled(clip) {
+                        clip.start = (clip.start - removed_before(&spans, clip.start))
+                            .max(0.0)
+                            .max(behind);
+                    }
+                    behind = clip.start + clip.duration;
+                }
             }
         }
     }
@@ -1430,6 +1470,18 @@ pub fn why_not_merge(timeline: &Timeline, clip_ids: &[String]) -> Option<String>
         .any(|clip| clip.audio_stream != clips[0].audio_stream)
     {
         return Some("Merged clips must play the same audio track.".to_owned());
+    }
+    // The merge keeps only the first piece's id, so a piece whose sound is
+    // detached would orphan it: the sound's link would name a clip that is
+    // gone, and neither side of the reattach would find the other.
+    // consolidation_clips refuses exactly this; the merge agrees.
+    let selected: HashSet<&str> = clip_ids.iter().map(String::as_str).collect();
+    if timeline.clips.iter().any(|clip| {
+        clip.detached_from
+            .as_deref()
+            .is_some_and(|source| selected.contains(source))
+    }) {
+        return Some("Reattach detached audio before merging its video clips.".to_owned());
     }
 
     let mut ordered = clips.clone();

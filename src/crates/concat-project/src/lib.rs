@@ -1112,8 +1112,9 @@ mod tests {
 
     /// Linkage: a ripple delete on the main lane pulls the other lanes
     /// with it. What started inside the footage that went lands where the
-    /// cut is, what is after it moves back by as much, and words wholly
-    /// over the footage that went go with it.
+    /// cut is, what is after it moves back by as much, words wholly over
+    /// the footage that went go with it, and none of it lands on the clip
+    /// before it on its lane.
     #[test]
     fn ripple_delete_on_the_main_lane_pulls_the_linked_lanes() {
         let (mut editor, media_id, first) = fixture();
@@ -1133,8 +1134,16 @@ mod tests {
             })
             .expect("removes");
         assert_eq!(start_of(&editor, &rest[1]), 10.0, "the main lane closes up");
-        assert_eq!(start_of(&editor, &other[0]), 10.0, "started in what went");
-        assert_eq!(start_of(&editor, &other[1]), 15.0, "follows its footage");
+        assert_eq!(
+            start_of(&editor, &other[0]),
+            12.0,
+            "started in what went, and stopped at the words that ran across the cut"
+        );
+        assert_eq!(
+            start_of(&editor, &other[1]),
+            22.0,
+            "follows its footage, and stops at the clip before it on its lane"
+        );
         assert_eq!(
             start_of(&editor, &over_the_kept),
             12.0,
@@ -1150,6 +1159,45 @@ mod tests {
             "words over footage that went go with it"
         );
         assert_eq!(start_of(&editor, &first), 0.0);
+    }
+
+    /// The pull never lands a clip on the one before it on its lane: a
+    /// bed that ran across what went stays, and what was behind what went
+    /// is pulled back onto the bed and stopped at its end. The lane keeps
+    /// the law `placement.rs` states - no two clips share a span of it -
+    /// which the pull once broke, and a save in between would have kept.
+    #[test]
+    fn ripple_delete_pulls_a_linked_lane_no_further_than_the_clip_before_it() {
+        let (mut editor, media_id, first) = fixture();
+        let (video, sound) = {
+            let tracks = &editor.project().active().tracks;
+            (tracks[0].id.clone(), tracks[1].id.clone())
+        };
+        let rest = lane(&mut editor, &media_id, &video, &[10.0, 20.0]);
+        // A bed 5→12 running across the doomed footage, and two sounds
+        // behind the cut.
+        let bed = lane(&mut editor, &media_id, &sound, &[5.0, 20.0, 35.0]);
+        editor
+            .apply(trim(&bed[0], TrimEdge::End, -3.0, false))
+            .expect("shortens the bed to 5→12");
+        editor
+            .apply(Command::RemoveClips {
+                clip_ids: vec![rest[0].clone(), rest[1].clone()],
+                ripple: true,
+            })
+            .expect("removes [10, 30)");
+        assert_eq!(start_of(&editor, &first), 0.0);
+        assert_eq!(start_of(&editor, &bed[0]), 5.0, "ran across: stays");
+        assert_eq!(
+            start_of(&editor, &bed[1]),
+            12.0,
+            "pulled by the ten seconds that went before it, but stopped at the bed's end"
+        );
+        assert_eq!(
+            start_of(&editor, &bed[2]),
+            22.0,
+            "pulled by its own share, and stopped behind the stopped clip"
+        );
     }
 
     /// With linkage off a ripple delete closes its own lane and no other.
@@ -1989,6 +2037,73 @@ mod tests {
         assert_eq!(
             clip.source_start, 6.0,
             "a 4 s clip on 10 s of media may start no later than 6 s"
+        );
+    }
+
+    /// A slow clip eats more source a timeline second than it shows, so
+    /// the ceiling on its in-point is the source the clip consumes: five
+    /// timeline seconds at twice the rate are the whole file, and no
+    /// in-point past zero can keep the last frame on the timeline the last
+    /// frame the file has.
+    #[test]
+    fn a_slow_clips_in_point_cannot_run_off_the_end_of_the_file() {
+        let (mut editor, _, first) = fixture();
+        editor
+            .apply(Command::SetClipSpeed {
+                clip_id: first.clone(),
+                ripple: false,
+                speed: 2.0,
+            })
+            .expect("slows to 5 s of timeline");
+        editor
+            .apply(Command::SetClipSource {
+                clip_id: first.clone(),
+                source_start: 4.0,
+            })
+            .expect("re-points");
+        let clip = editor
+            .project()
+            .active()
+            .clip(&first)
+            .expect("kept")
+            .clone();
+        assert_eq!(
+            clip.source_start, 0.0,
+            "5 s at twice the rate is the whole file: nothing to start later at"
+        );
+    }
+
+    /// A fast clip eats less source than its timeline span shows, so the
+    /// ceiling is the source it consumes there too: an in-point the plain
+    /// span would refuse is still inside the file the clip plays.
+    #[test]
+    fn a_fast_clips_in_point_may_sit_in_the_tail_the_plain_span_refused() {
+        let (mut editor, _, first) = fixture();
+        editor
+            .apply(Command::SetClipSpeed {
+                clip_id: first.clone(),
+                ripple: false,
+                speed: 0.5,
+            })
+            .expect("doubles to 20 s of timeline");
+        editor
+            .apply(trim(&first, TrimEdge::End, -16.0, false))
+            .expect("shortens to 4 s");
+        editor
+            .apply(Command::SetClipSource {
+                clip_id: first.clone(),
+                source_start: 7.5,
+            })
+            .expect("re-points");
+        let clip = editor
+            .project()
+            .active()
+            .clip(&first)
+            .expect("kept")
+            .clone();
+        assert_eq!(
+            clip.source_start, 7.5,
+            "4 s at half the rate eats 2 s of file: 7.5 leaves half a second to spare"
         );
     }
 
@@ -3631,6 +3746,44 @@ mod tests {
         );
     }
 
+    /// A merge whose pieces carry detached sound is refused, the same way
+    /// consolidation refuses it: the merge keeps only the first piece's
+    /// id, so a later piece's sound would be left pointing at a clip that
+    /// is gone, with no side left to reattach from (audit Deep Dive 4,
+    /// Bug 4 / A4-4).
+    #[test]
+    fn pieces_with_detached_audio_refuse_to_merge() {
+        let (mut editor, _, clip_id) = fixture();
+        editor
+            .apply(Command::SplitClips {
+                clip_ids: vec![clip_id.clone()],
+                time: 4.0,
+            })
+            .expect("splits");
+        let tail = editor.project().active().clips[1].id.clone();
+        editor
+            .apply(Command::DetachAudio {
+                clip_id: tail.clone(),
+            })
+            .expect("detaches the tail's sound");
+        let refused = editor.apply(Command::MergeClips {
+            clip_ids: vec![clip_id, tail],
+        });
+        assert!(
+            refused
+                .unwrap_err()
+                .to_string()
+                .contains("Reattach detached audio before merging"),
+            "the two merge validators agree"
+        );
+        let timeline = editor.project().active();
+        assert_eq!(
+            timeline.clips.len(),
+            3,
+            "the pieces and the sound are all still there"
+        );
+    }
+
     #[test]
     fn a_head_trim_moves_the_in_point_with_speed() {
         let (mut editor, _, clip_id) = fixture();
@@ -3825,6 +3978,110 @@ mod tests {
         );
     }
 
+    /// Reattach gives the video back the chain every detached sound
+    /// carries, not only the first one's: the detach handed each stream's
+    /// sound a copy of the video's own chain, a copy that is still
+    /// another's comes back once, and a chain a sound made its own comes
+    /// back after it, in stream order.
+    #[test]
+    fn reattaching_takes_every_streams_chain_back() {
+        use crate::model::AppliedFilter;
+        let mut editor = Editor::new();
+        let media_id = editor
+            .apply(two_track_media("/rec.mkv"))
+            .expect("adds")
+            .created_id
+            .expect("id");
+        let track_id = editor.project().active().tracks[0].id.clone();
+        let clip_id = editor
+            .apply(Command::AddClip {
+                media_id,
+                track_id,
+                start: 0.0,
+                ripple: false,
+            })
+            .expect("adds")
+            .created_id
+            .expect("id");
+        editor
+            .apply(Command::UpdateClip {
+                clip_id: clip_id.clone(),
+                patch: ClipPatch {
+                    filters: Some(vec![AppliedFilter::new("concat.gain")]),
+                    ..Default::default()
+                },
+            })
+            .expect("carries a chain");
+        let sound_id = editor
+            .apply(Command::DetachAudio {
+                clip_id: clip_id.clone(),
+            })
+            .expect("detaches")
+            .created_id
+            .expect("first sound");
+        let second_stream = editor
+            .project()
+            .active()
+            .clips
+            .iter()
+            .find(|clip| clip.kind == ClipKind::Audio && clip.audio_stream == Some(2))
+            .map(|clip| clip.id.clone())
+            .expect("a sound per stream");
+        // The second stream's lane makes its own chain of the copy.
+        editor
+            .apply(Command::UpdateClip {
+                clip_id: second_stream,
+                patch: ClipPatch {
+                    filters: Some(vec![AppliedFilter::new("concat.noise-gate")]),
+                    ..Default::default()
+                },
+            })
+            .expect("edits its copy");
+        editor
+            .apply(Command::ReattachAudio { clip_id: sound_id })
+            .expect("reattaches");
+        let ids: Vec<&str> = editor
+            .project()
+            .active()
+            .clip(&clip_id)
+            .expect("video")
+            .filters
+            .iter()
+            .map(|filter| filter.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            ["concat.gain", "concat.noise-gate"],
+            "the first stream's copy and the second stream's own"
+        );
+
+        // A chain the sounds still share comes back once, not once each.
+        let again = editor
+            .apply(Command::DetachAudio {
+                clip_id: clip_id.clone(),
+            })
+            .expect("detaches")
+            .created_id
+            .expect("first sound");
+        editor
+            .apply(Command::ReattachAudio { clip_id: again })
+            .expect("reattaches");
+        let ids: Vec<&str> = editor
+            .project()
+            .active()
+            .clip(&clip_id)
+            .expect("video")
+            .filters
+            .iter()
+            .map(|filter| filter.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            ["concat.gain", "concat.noise-gate"],
+            "a copy that is still another's is the same chain"
+        );
+    }
+
     #[test]
     fn timelines_add_switch_and_delete_with_a_floor_of_one() {
         let mut editor = Editor::new();
@@ -3944,6 +4201,113 @@ mod tests {
         assert!(
             editor.project().media.is_empty(),
             "all the way back to empty"
+        );
+    }
+
+    /// Undo steps back through what changed the picture, not through what
+    /// the person was looking at: a switch of tabs is never a step, and a
+    /// step recorded while another tab was showing does not take the
+    /// person back to it. The showing tab stays showing while the
+    /// restored project still holds it, so the view the window keeps for
+    /// it - zoom, locks, playhead - never lands over another timeline's
+    /// picture (audit Deep Dive 4, Bug 5 / A4-5).
+    #[test]
+    fn undo_keeps_the_showing_timeline_showing() {
+        let (mut editor, _, clip_id) = fixture();
+        let first = editor.project().timelines[0].id.clone();
+        let _second = editor
+            .apply(Command::AddTimeline)
+            .expect("adds")
+            .created_id
+            .expect("id");
+        // An edit on the second timeline, made while it is showing.
+        editor
+            .apply(Command::AddTextClip {
+                track_id: None,
+                above: true,
+                start: 0.0,
+                style: None,
+                duration: Some(2.0),
+                offset_y: None,
+            })
+            .expect("adds to the second");
+        // Back to the first, and an edit there: the step the undo takes
+        // back next holds the second as the showing tab, recorded before
+        // the switch the history never saw.
+        editor
+            .apply(Command::SelectTimeline {
+                timeline_id: first.clone(),
+            })
+            .expect("switches");
+        editor
+            .apply(Command::SplitClips {
+                clip_ids: vec![clip_id],
+                time: 5.0,
+            })
+            .expect("splits on the first");
+        assert!(editor.undo(), "the split");
+        assert!(editor.undo(), "the step recorded on the second timeline");
+        assert_eq!(
+            editor.project().active_timeline_id,
+            first,
+            "the person is still looking at the first: undo does not switch tabs"
+        );
+        assert_eq!(
+            editor.project().timelines[1].clips.len(),
+            1,
+            "the edit on the second timeline still came back"
+        );
+        assert!(editor.redo());
+        assert_eq!(
+            editor.project().active_timeline_id,
+            first,
+            "redo does not switch tabs either"
+        );
+    }
+
+    /// A timeline the undone step took away is not one the tab can keep
+    /// showing: undoing the making of a timeline follows the tab back to
+    /// the one that was showing before it, and bringing the timeline back
+    /// does not jump the tab to it.
+    #[test]
+    fn undo_of_a_made_timeline_takes_the_tab_back_with_it() {
+        let mut editor = Editor::new();
+        let first = editor.project().timelines[0].id.clone();
+        let second = editor
+            .apply(Command::AddTimeline)
+            .expect("adds")
+            .created_id
+            .expect("id");
+        let third = editor
+            .apply(Command::AddTimeline)
+            .expect("adds")
+            .created_id
+            .expect("id");
+        assert_eq!(editor.project().active_timeline_id, third);
+        editor
+            .apply(Command::SelectTimeline {
+                timeline_id: second.clone(),
+            })
+            .expect("switches to the second");
+        assert!(editor.undo());
+        assert_eq!(
+            editor.project().active_timeline_id,
+            second,
+            "the second still exists: it stays showing"
+        );
+        assert!(editor.undo());
+        assert_eq!(
+            editor.project().active_timeline_id,
+            first,
+            "the second went with the step: the tab follows back"
+        );
+        assert_eq!(editor.project().timelines.len(), 1);
+        assert!(editor.redo());
+        assert_eq!(editor.project().timelines.len(), 2, "the second is back");
+        assert_eq!(
+            editor.project().active_timeline_id,
+            first,
+            "the timeline returns; the tab does not jump to it"
         );
     }
 

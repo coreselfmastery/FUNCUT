@@ -81,11 +81,20 @@ def banner(title: str) -> None:
 
 
 def ensure_repo(lay: Layout | None = None, ref: str = "main") -> Layout:
-    """The clone: present, or cloned; on Kaggle it stays in working."""
+    """The clone: present and on `ref`, or cloned; on Kaggle it stays in working.
+
+    A clone that exists is synced, not trusted: a saved session can hand
+    back any ref's tree, and an install that reads the wrong one builds
+    the wrong engine. The fetch is cheap; the confusion is not.
+    """
     lay = lay or layout()
-    if not os.path.isdir(os.path.join(lay.repo, ".git")):
+    repo = os.path.join(lay.repo, ".git")
+    if not os.path.isdir(repo):
         banner(f"cloning FUNCUT ({ref}) into {lay.repo}")
         sh(f"git clone --depth 1 --branch {ref} {REPO_URL} {lay.repo!r}", timeout=1800)
+    else:
+        sh(f"git -C {lay.repo!r} fetch -q --depth 1 origin {ref} && "
+           f"git -C {lay.repo!r} checkout -q -f FETCH_HEAD", timeout=1800)
     return lay
 
 

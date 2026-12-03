@@ -252,13 +252,14 @@ pub(crate) fn passes(
 enum FitDecision {
     /// The line fit; the node is its own answer.
     Unchanged,
-    /// The fitted node.
-    Fitted(TextNode),
+    /// The fitted node (boxed: the node is half a kilobyte, and the
+    /// decision lives in a map keyed for every node and frame).
+    Fitted(Box<TextNode>),
 }
 
 /// The fit decisions one bake has already made, keyed by the node and
 /// the frame they were made for. A fit is a pure function of those two
-/// - the faces are fixed for the bake's life - and a bake asks the
+/// (the faces are fixed for the bake's life), and a bake asks the
 /// same question frame after frame, so the first frame pays for the
 /// measurement and the rest read the answer (audit A6-02: the solver
 /// used to re-shape the whole text block once per removed word, per
@@ -325,7 +326,7 @@ fn solve_fit(
                 if mode == TextFit::Ellipsis {
                     *plain = node.text.clone();
                 }
-                node.clone()
+                (**node).clone()
             }
         };
     }
@@ -352,7 +353,7 @@ fn solve_fit(
                 let size = (text.size * factor).clamp(floor.min(text.size), text.size);
                 probe.size = size;
                 probe.letter_spacing *= size / text.size;
-                FitDecision::Fitted(probe)
+                FitDecision::Fitted(Box::new(probe))
             }
             TextFit::Ellipsis => {
                 // Cut at the last whole word that fits, then the ellipsis -
@@ -384,13 +385,13 @@ fn solve_fit(
                 let candidate: String = chars[..kept].iter().collect();
                 probe.text = format!("{candidate}…");
                 *plain = probe.text.clone();
-                FitDecision::Fitted(probe)
+                FitDecision::Fitted(Box::new(probe))
             }
         }
     };
     let solved = match &decision {
         FitDecision::Unchanged => text.clone(),
-        FitDecision::Fitted(node) => node.clone(),
+        FitDecision::Fitted(node) => (**node).clone(),
     };
     if let Some(key) = key {
         memo.solved.insert(key, decision);

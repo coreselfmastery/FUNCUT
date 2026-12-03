@@ -318,7 +318,11 @@ impl PropRule {
 /// right, bottom, left - so even indices run down the frame and odd ones
 /// across it, whatever the count of values said.
 fn box_side(index: usize, scale: Scale) -> f64 {
-    if index % 2 == 0 { scale.y } else { scale.x }
+    if index.is_multiple_of(2) {
+        scale.y
+    } else {
+        scale.x
+    }
 }
 
 /// Rewrite every `<number>px` token in a value, asking `factor` where each
@@ -358,13 +362,12 @@ fn scale_px_tokens(value: &str, factor: &mut dyn FnMut(usize) -> f64) -> String 
                 .chars()
                 .next()
                 .is_some_and(|after| after.is_ascii_alphanumeric() || after == '-')
+            && let Ok(number) = value[start..read].parse::<f64>()
         {
-            if let Ok(number) = value[start..read].parse::<f64>() {
-                out.push_str(&reanchored(number, factor(index)));
-                index += 1;
-                read += 2;
-                continue;
-            }
+            out.push_str(&reanchored(number, factor(index)));
+            index += 1;
+            read += 2;
+            continue;
         }
         out.push_str(&value[start..read]);
     }
@@ -379,12 +382,12 @@ fn scale_transform(value: &str, scale: Scale) -> String {
     while let Some(at) = rest.find("translate") {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let (name, arguments) = if rest.starts_with("translateX") {
-            ("translateX", &rest["translateX".len()..])
-        } else if rest.starts_with("translateY") {
-            ("translateY", &rest["translateY".len()..])
-        } else if rest.starts_with("translate(") {
-            ("translate", &rest["translate".len()..])
+        let (name, arguments) = if let Some(arguments) = rest.strip_prefix("translateX") {
+            ("translateX", arguments)
+        } else if let Some(arguments) = rest.strip_prefix("translateY") {
+            ("translateY", arguments)
+        } else if let Some(arguments) = rest.strip_prefix("translate(") {
+            ("translate", arguments)
         } else {
             // Not a translate this pass knows; keep the word and go on
             // looking from after it.
@@ -538,8 +541,9 @@ fn plain(number: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::comp::{Key, Point, TextNode, Track, Transform};
+    use crate::comp::{Point, TextNode, Transform};
     use crate::curve::Curve;
+    use crate::track::{Key, Track};
 
     /// 1920x1080 onto a shorts frame: half the width, twice the height.
     fn shorts() -> Scale {

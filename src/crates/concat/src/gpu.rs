@@ -18,9 +18,23 @@ use std::sync::OnceLock;
 /// before the About sheet is built.
 static ADAPTER: OnceLock<String> = OnceLock::new();
 
+/// Whether [`Gpu::acquire`]'s adapter is a software rasteriser - Mesa's
+/// lavapipe - rather than a GPU. Written once beside [`ADAPTER`]: the
+/// adapter itself is moved into the monitor before any pane is built, and
+/// the panes that must draw gentler for it - see `panes::monitor` - have
+/// only this line to ask.
+static SOFTWARE: OnceLock<bool> = OnceLock::new();
+
 /// What [`Gpu::acquire`] found, or `None` when it found nothing.
 pub fn adapter_description() -> Option<&'static str> {
     ADAPTER.get().map(String::as_str)
+}
+
+/// Whether the adapter this run opened is a software rasteriser rather
+/// than a GPU: everything still draws, only slower, and on the CPU.
+/// `false` when no adapter was opened at all.
+pub fn adapter_is_software() -> bool {
+    SOFTWARE.get().copied().unwrap_or(false)
 }
 
 /// The shared device and what it was created from.
@@ -78,7 +92,12 @@ impl Gpu {
             info.backend,
             driver_of(&info)
         );
-        let _ = ADAPTER.set(if info.device_type == wgpu::DeviceType::Cpu {
+        // The adapter's nature, beside its name: the panes ask this of a
+        // device they no longer hold, and draw gentler for the answer
+        // (see `adapter_is_software`).
+        let software_adapter = info.device_type == wgpu::DeviceType::Cpu;
+        let _ = SOFTWARE.set(software_adapter);
+        let _ = ADAPTER.set(if software_adapter {
             format!("{} · {} · software rasteriser", info.name, info.backend)
         } else {
             format!("{} · {}", info.name, info.backend)
@@ -151,5 +170,19 @@ pub fn driver_of(info: &wgpu::AdapterInfo) -> String {
         "driver unknown".to_owned()
     } else {
         format!("driver {named}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Gpu::acquire` never ran - no test opens a device - so the panes'
+    /// question answers "not software" rather than panicking on a slot
+    /// nobody filled: their gentler drawing stays off until a run has an
+    /// adapter to speak of.
+    #[test]
+    fn without_an_adapter_nothing_is_software() {
+        assert!(!adapter_is_software());
     }
 }

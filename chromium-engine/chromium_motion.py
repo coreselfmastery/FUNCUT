@@ -444,13 +444,25 @@ def shell_document(frameworks, need_babel, base=""):
 
     scripts = []
     wanted = set()
+    umd_rows = []
     for name in frameworks:
         row = resolve_framework(name)
         if row is None:
             continue
         wanted.add(row["name"])
         if row.get("kind") in ("umd", "umd-plugin"):
-            scripts.append('<script src="%s/gc-vendor/%s"></script>' % (base, row["file"]))
+            umd_rows.append(row)
+    # Cores before plugins, files deduped: a plugin (gsap/TextPlugin) grabs
+    # window.gsap the moment it evaluates and registers itself into it, and
+    # a set's iteration order is not a promise anyone should render by -
+    # a plugin that loads before its core registers into nothing.
+    umd_rows.sort(key=lambda r: 0 if r.get("kind") == "umd" else 1)
+    seen_files = set()
+    for row in umd_rows:
+        if row["file"] in seen_files:
+            continue
+        seen_files.add(row["file"])
+        scripts.append('<script src="%s/gc-vendor/%s"></script>' % (base, row["file"]))
     if need_babel:
         babel = next((r for r in rows if r.get("name") == "@babel/standalone"), None)
         if babel:
@@ -1527,6 +1539,11 @@ GUIDES = {
                "GSAP/anime timelines seek to t; Tone's clock is the virtual clock; three/pixi/curtains render under software GL, "
                "byte-deterministic; rapier steps a fixed dt from 0; d3/p5/paper/opentype draw from t. GLSL shaders run on webgl2 "
                "canvases; WGSL runs when navigator.gpu exists (probe first, fall back to webgl2).",
+    "presets": "A motion preset is a ready-made module from the engine's own shelf - real code that spends the vendored "
+               "frameworks (three, gsap + Text/MotionPath, d3, matter-js, curtains.gl, tone) and animates by the seek law. "
+               "`scene presets` lists the catalog; `scene preset <id>` emits the same module twice: a scene `code` track "
+               "(sceneTrack) and a timeline html clip's `module` source (timelineClip) - paste either verbatim. Beat and "
+               "emphasis times arrive as params (seconds the editor measured), so the motion stays a pure function of t.",
 }
 
 
@@ -1703,12 +1720,55 @@ def kind_of(path):
 
 def scene_cli(rest):
     if not rest:
-        die("scene needs a verb: list | render | demo", code="E101")
+        die("scene needs a verb: list | render | demo | presets | preset", code="E101")
     verb, args = rest[0], rest[1:]
     if verb == "list":
         catalog = scene_catalog()
         print(json.dumps({"ok": True, "engine": "chromium", "engineVersion": ENGINE_VERSION,
                           "templates": catalog}, indent=2))
+        return
+    if verb == "presets":
+        # the framework-backed preset library: ready-made module tracks
+        # that spend the vendored shelf (docs/FRAMEWORKS.md is the law)
+        from motion_presets import preset_catalog
+        catalog = preset_catalog()
+        print(json.dumps({"ok": True, "engine": "chromium", "engineVersion": ENGINE_VERSION,
+                          "presets": catalog,
+                          "summary": {"presets": len(catalog),
+                                      "frameworks": sorted({fw for c in catalog for fw in c["frameworks"]})}},
+                         indent=2))
+        return
+    if verb == "preset":
+        # one preset, both doors: the scene `code` track and the timeline
+        # html clip's `module` source - the same module rides either
+        preset_id = args[0] if args else die("scene preset needs an id (scene presets lists them)", code="E101")
+        out = None
+        at = 0.0
+        duration = 5.0
+        i = 1
+        while i < len(args):
+            if args[i] in ("-o", "--output") and i + 1 < len(args):
+                out = args[i + 1]; i += 2; continue
+            if args[i] == "--at" and i + 1 < len(args):
+                at = parse_secs(args[i + 1]); i += 2; continue
+            if args[i] == "--duration" and i + 1 < len(args):
+                duration = parse_secs(args[i + 1]); i += 2; continue
+            i += 1
+        from motion_presets import preset_track, preset_timeline_clip
+        try:
+            report = {
+                "ok": True,
+                "sceneTrack": preset_track(preset_id, at=at, duration=duration, z=10),
+                "timelineClip": preset_timeline_clip(preset_id, at=at, duration=duration),
+            }
+        except KeyError as exc:
+            die(str(exc.args[0]) if exc.args else "unknown preset", code="E101")
+            return
+        if out:
+            Path(out).write_text(json.dumps(report, indent=2))
+            print(json.dumps({"ok": True, "summary": {"out": out, "preset": preset_id}}))
+        else:
+            print(json.dumps(report, indent=2))
         return
     if verb == "demo":
         out = "showreel.json"
@@ -1832,14 +1892,20 @@ def scene_catalog():
 
 
 def demo_scene():
-    """A 20-second sampler of the template library, horizontal 1080p."""
+    """A 58-second sampler of the whole template library, horizontal 1080p.
+
+    Act one is the founding families; act two walks every one of the 16
+    newer templates (kinetic type II, data II, generative backgrounds II,
+    beat-synced physics, CSS-3D camera moves, SVG craft) in its own slot.
+    """
     return {
-        "width": 1920, "height": 1080, "fps": 30, "duration": 20, "background": "#07070c",
+        "width": 1920, "height": 1080, "fps": 30, "duration": 58, "background": "#07070c",
         "theme": {
             "colors": ["#6ee7ff", "#a78bfa", "#f472b6"],
             "font": "Inter", "text": "#f8fafc", "accent": "#6ee7ff",
         },
         "tracks": [
+            # ---- act one: the founding families (0 - 20s)
             {"template": "gradient-mesh", "at": 0, "duration": 20, "z": 0, "params": {"speed": 0.4}},
             {"template": "particle-field", "at": 0, "duration": 20, "z": 1, "params": {"count": 90}},
             {"template": "cinematic-title", "at": 0.5, "duration": 4.5, "z": 10,
@@ -1852,6 +1918,30 @@ def demo_scene():
              "params": {"text": "ZERO COMPROMISES"}},
             {"template": "cta-subscribe", "at": 17.4, "duration": 2.6, "z": 10,
              "params": {"text": "FUNCUT x CHROMIUM"}},
+            # ---- act two: the newer families (20 - 58s)
+            {"template": "contour-lines", "at": 20, "duration": 8, "z": 0, "params": {"speed": 0.5}},
+            {"template": "word-cascade", "at": 20.2, "duration": 3.8, "z": 10,
+             "params": {"words": ["EVERY", "WORD", "LANDS"]}},
+            {"template": "split-flap", "at": 24.4, "duration": 3.8, "z": 10,
+             "params": {"text": "SECOND ACT"}},
+            {"template": "parallax-depth", "at": 28, "duration": 8, "z": 1, "params": {"speed": 0.32}},
+            {"template": "glyph-wave", "at": 28.6, "duration": 3.6, "z": 10, "params": {"text": "ON A WAVE"}},
+            {"template": "write-on", "at": 32.8, "duration": 3.8, "z": 10,
+             "params": {"text": "funcut", "caption": "written by the engine itself"}},
+            {"template": "dot-wave", "at": 36, "duration": 8, "z": 0, "params": {"gap": 72}},
+            {"template": "line-draw", "at": 36.2, "duration": 3.8, "z": 10,
+             "params": {"label": "RENDERS PER MINUTE"}},
+            {"template": "bar-race", "at": 40.4, "duration": 3.8, "z": 10},
+            {"template": "hex-plexus", "at": 44, "duration": 8, "z": 0, "params": {"size": 96}},
+            {"template": "radial-gauge", "at": 44.2, "duration": 3.6, "z": 10,
+             "params": {"label": "GPU DUTY CYCLE", "to": 86, "suffix": "%"}},
+            {"template": "orbit-cards", "at": 48.2, "duration": 3.6, "z": 10, "params": {"speed": 26}},
+            {"template": "bokeh-drift", "at": 52, "duration": 6, "z": 0, "params": {"count": 22}},
+            {"template": "morph-blob", "at": 52, "duration": 6, "z": 1, "params": {"speed": 0.5}},
+            {"template": "beat-pulse", "at": 52.2, "duration": 5.6, "z": 10,
+             "params": {"beats": [0, 0.55, 1.1, 1.65, 2.2, 2.75, 3.3, 3.85, 4.4, 4.95], "energy": 1.1}},
+            {"template": "bounce-stickers", "at": 52.4, "duration": 5.4, "z": 11,
+             "params": {"beats": [0.1, 0.65, 1.2, 1.75, 2.3, 2.85]}},
         ],
     }
 

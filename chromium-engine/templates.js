@@ -31,6 +31,42 @@
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
   function lerp(a, b, u) { return a + (b - a) * u; }
   function append(root, node) { root.appendChild(node); return node; }
+  function svgEl(tag, attrs, parent) {
+    var e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    if (attrs) for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+
+  // Beat times, spent by the templates that move to music: an explicit
+  // list of emphasis markers (params.beats, seconds) wins; otherwise a
+  // bpm turns into a grid from `at`. Either way the motion is a pure
+  // function of t - the beats arrive as data, never via the wall clock.
+  function beatTimes(p, d) {
+    if (p && Array.isArray(p.beats) && p.beats.length) {
+      var list = [];
+      for (var i = 0; i < p.beats.length; i++) {
+        var b = Number(p.beats[i]);
+        if (isFinite(b)) list.push(b);
+      }
+      list.sort(function (a, b2) { return a - b2; });
+      return list.length ? list : [0];
+    }
+    var bpm = Number(p && p.bpm) || 0;
+    if (bpm <= 0) return [0];
+    var at = Number(p && p.at) || 0, step = 60 / bpm, out = [];
+    for (var t = at; t < (d || 0) + 1e-9; t += step) out.push(t);
+    return out.length ? out : [at];
+  }
+  // The emphasis envelope: a decaying pulse after every beat, capped at 1.
+  function beatEnv(t, beats, decay) {
+    var k = decay || 7, v = 0;
+    for (var i = 0; i < beats.length; i++) {
+      var dt = t - beats[i];
+      if (dt >= 0) v += Math.exp(-k * dt);
+    }
+    return Math.min(1, v);
+  }
 
   // Easing library (t in [0,1])
   var E = {
@@ -1150,6 +1186,895 @@
         ring.style.transform = 'rotate(' + (t * 140) + 'deg)';
         var dash = Math.floor(t * 2) % 2 ? '▮▮▮' : '▮▯▮';
         label.textContent = (p.label || '') + ' ' + dash;
+      });
+    },
+  });
+
+  // ================================================ KINETIC TYPOGRAPHY II
+
+  reg({
+    id: 'word-cascade', name: 'Word Cascade', tags: ['title', 'type'],
+    params: { words: ['EVERY', 'WORD', 'LANDS'], stagger: 0.17 },
+    build: function (ctx) {
+      var p = ctx.params;
+      var colors = themeColors(ctx.theme);
+      var words = p.words && p.words.length ? p.words : ['WORDS'];
+      var stagger = Math.max(0.05, p.stagger === undefined ? 0.17 : p.stagger);
+      var wrap = el('div', {
+        position: 'absolute', inset: '0', display: 'flex', 'align-items': 'center',
+        'justify-content': 'center', 'font-family': themeFont(ctx.theme),
+      }, ctx.root);
+      var line = el('div', {
+        display: 'flex', 'flex-wrap': 'wrap', 'justify-content': 'center',
+        'align-items': 'baseline', 'font-weight': '900', 'font-size': px(ctx.H * 0.14),
+        'text-transform': 'uppercase', 'letter-spacing': '-0.01em',
+      }, wrap);
+      var spans = words.map(function (w, i) {
+        var s = el('span', { display: 'inline-block', margin: '0 0.16em', position: 'relative' }, line);
+        s.textContent = w;
+        s.style.color = colors[i % colors.length];
+        var bar = el('div', {
+          position: 'absolute', left: '4%', right: '4%', bottom: px(-ctx.H * 0.02),
+          height: px(Math.max(3, ctx.H * 0.008)), 'border-radius': px(4), background: colors[i % colors.length],
+          'transform-origin': '0 50%',
+        }, s);
+        return { s: s, bar: bar };
+      });
+      ctx.api.onFrame(function (t) {
+        var d = ctx.duration;
+        var outU = 1 - E.inCubic(seg(t, d - 0.5, d));
+        wrap.style.opacity = String(outU);
+        for (var i = 0; i < spans.length; i++) {
+          var start = 0.18 + i * stagger;
+          var u = E.outExpo(seg(t, start, start + 0.55));
+          var dir = i % 2 ? 1 : -1;
+          // alternating mask reveals: odd words fall in from the top,
+          // even words climb in from below - every word its own curtain
+          spans[i].s.style.clipPath = 'inset(' + ((1 - u) * 100) * (i % 2 ? 0 : 1) + '% 0 ' + ((1 - u) * 100) * (i % 2 ? 1 : 0) + '% 0)';
+          spans[i].s.style.transform = 'translateY(' + dir * (1 - u) * ctx.H * 0.14 + 'px) rotate(' + dir * (1 - u) * 4 + 'deg)';
+          var bU = E.outCubic(seg(t, start + 0.22, start + 0.75));
+          spans[i].bar.style.transform = 'scaleX(' + bU + ')';
+          spans[i].bar.style.opacity = String(0.85 * outU);
+        }
+      });
+    },
+  });
+
+  reg({
+    id: 'split-flap', name: 'Split-Flap Board', tags: ['title', 'type'],
+    params: { text: 'DEPARTURES', speed: 10, glyph: 0.052 },
+    build: function (ctx) {
+      var p = ctx.params;
+      var colors = themeColors(ctx.theme);
+      var accent = (ctx.theme && ctx.theme.accent) || colors[0];
+      var text = String(p.text || 'FLAP').toUpperCase();
+      var glyph = clamp(p.glyph === undefined ? 0.052 : p.glyph, 0.02, 0.2);
+      var tileW = ctx.H * glyph * 0.74, tileH = ctx.H * glyph;
+      var wrap = el('div', {
+        position: 'absolute', inset: '0', display: 'flex', 'flex-direction': 'column',
+        'align-items': 'center', 'justify-content': 'center', gap: px(ctx.H * 0.03),
+        'font-family': themeFont(ctx.theme),
+      }, ctx.root);
+      var board = el('div', { display: 'flex', gap: px(Math.max(3, tileW * 0.1)) }, wrap);
+      var ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+      var tiles = [];
+      for (var i = 0; i < text.length; i++) {
+        var ch = text.charAt(i);
+        var space = ch === ' ';
+        var tile = el('div', {
+          position: 'relative', width: px(space ? tileW * 0.4 : tileW), height: px(tileH),
+          display: 'flex', 'align-items': 'center', 'justify-content': 'center',
+          'border-radius': px(Math.max(3, tileH * 0.09)), overflow: 'hidden',
+        }, board);
+        if (!space) {
+          tile.style.background = 'linear-gradient(180deg,#232a3a,#0b0d14)';
+          tile.style.borderBottom = px(3) + ' solid #00000077';
+          tile.style.boxShadow = '0 2px 0 #00000066 inset';
+        }
+        var face = el('div', {
+          width: '100%', 'text-align': 'center', color: '#f8fafc',
+          'font-weight': '800', 'font-size': px(tileH * 0.56), 'line-height': '1',
+        }, tile);
+        if (!space) el('div', {
+          position: 'absolute', left: '0', right: '0', top: '50%', height: px(2),
+          background: '#00000066',
+        }, tile);
+        tiles.push({ face: face, ch: space ? ' ' : ch, settle: 0.35 + i * 0.13 + 0.45, delay: i * 0.13 });
+      }
+      var caption = el('div', {
+        'font-size': px(ctx.H * 0.024), 'letter-spacing': '0.4em', color: accent,
+        'text-transform': 'uppercase', 'font-weight': '700', opacity: '0',
+      }, wrap);
+      caption.textContent = 'NOW BOARDING';
+      ctx.api.onFrame(function (t) {
+        var d = ctx.duration;
+        var speed = Math.max(2, p.speed || 10);
+        for (var j = 0; j < tiles.length; j++) {
+          var tr = tiles[j];
+          if (tr.ch === ' ') continue;
+          if (t >= tr.settle) {
+            tr.face.textContent = tr.ch;
+            tr.face.style.transform = 'scaleY(1)';
+            tr.face.style.color = tr.ch ? '#f8fafc' : '#f8fafc';
+          } else {
+            // the flap: each glyph spins through the alphabet on its own
+            // clock and flips (scaleY follows the spin phase) until its
+            // settle time lands it - pure function of t and the index
+            var spin = Math.max(0, (t - tr.delay) * speed);
+            var frac = spin - Math.floor(spin);
+            tr.face.textContent = ALPHA[Math.floor(spin) % ALPHA.length];
+            tr.face.style.transform = 'scaleY(' + (0.22 + 0.78 * Math.abs(Math.cos(frac * Math.PI))) + ')';
+            tr.face.style.color = '#f8fafc';
+          }
+        }
+        var settled = 0;
+        for (var k = 0; k < tiles.length; k++) if (tiles[k].ch === ' ' || t >= tiles[k].settle) settled++;
+        caption.style.opacity = String(E.outCubic(seg(t, 0.3 + text.length * 0.13, 0.9 + text.length * 0.13)) * (settled === tiles.length ? 1 : 0.25));
+        caption.style.letterSpacing = lerp(0.7, 0.4, E.outCubic(seg(t, 0.2, 1.1))) + 'em';
+        board.style.opacity = String(1 - E.inCubic(seg(t, d - 0.45, d)));
+      });
+    },
+  });
+
+  reg({
+    id: 'glyph-wave', name: 'Glyph Wave', tags: ['title', 'type'],
+    params: { text: 'ON A WAVE', amp: 0.42, freq: 1.15 },
+    build: function (ctx) {
+      var p = ctx.params;
+      var colors = themeColors(ctx.theme);
+      var glyphs = String(p.text || 'WAVE').split('');
+      var canvas = el('canvas', { width: px(ctx.W), height: px(ctx.H), position: 'absolute', inset: '0' }, ctx.root);
+      var g = canvas.getContext('2d');
+      var font = '900 ' + px(ctx.H * 0.15) + ' ' + themeFont(ctx.theme);
+      g.font = font;
+      var widths = [], total = 0;
+      for (var i = 0; i < glyphs.length; i++) {
+        var w = g.measureText(glyphs[i]).width;
+        widths.push(w); total += w;
+      }
+      var track = total * 1.12;
+      if (track > ctx.W * 0.92) {
+        var squeeze = ctx.W * 0.92 / track;
+        for (var k = 0; k < widths.length; k++) widths[k] *= squeeze;
+        total *= squeeze; track *= squeeze;
+      }
+      ctx.api.onFrame(function (t) {
+        var d = ctx.duration;
+        var amp = (p.amp === undefined ? 0.42 : p.amp), freq = (p.freq === undefined ? 1.15 : p.freq);
+        g.clearRect(0, 0, ctx.W, ctx.H);
+        g.font = font;
+        var x = ctx.W / 2 - track / 2;
+        var appear = E.outCubic(seg(t, 0.1, 0.9));
+        var outU = 1 - E.inCubic(seg(t, d - 0.45, d));
+        for (var i = 0; i < glyphs.length; i++) {
+          var cx = x + widths[i] / 2;
+          x += widths[i] * 1.12;
+          var phase = t * freq * Math.PI * 2 + i * 0.6;
+          var bob = Math.sin(phase) * amp * ctx.H * 0.055;
+          var tilt = Math.cos(phase) * 6;
+          var sc = (1 + 0.06 * Math.sin(phase + 1.2)) * appear;
+          // the shadow rides the glyph: it shrinks as the glyph rises
+          g.fillStyle = 'rgba(0,0,0,0.28)';
+          g.beginPath();
+          g.ellipse(cx, ctx.H * 0.66 + ctx.H * 0.03, widths[i] * 0.42 * sc * (1 - bob / (ctx.H * 0.06) * 0.25), ctx.H * 0.012, 0, 0, Math.PI * 2);
+          g.fill();
+          g.save();
+          g.translate(cx, ctx.H * 0.5 + bob);
+          g.rotate(tilt * Math.PI / 180);
+          g.scale(sc, sc);
+          g.globalAlpha = outU;
+          g.fillStyle = colors[i % colors.length];
+          g.textAlign = 'center';
+          g.textBaseline = 'middle';
+          g.fillText(glyphs[i], 0, 0);
+          g.restore();
+        }
+        g.globalAlpha = 1;
+      });
+    },
+  });
+
+  // ================================================================ DATA II
+
+  reg({
+    id: 'bar-race', name: 'Bar Race', tags: ['data'],
+    params: {
+      bars: [{ label: 'HTML', from: 34, to: 96 }, { label: 'CSS', from: 61, to: 88 },
+             { label: 'SVG', from: 78, to: 82 }, { label: 'CANVAS', from: 90, to: 74 },
+             { label: 'WEBGL', from: 22, to: 93 }, { label: 'WASM', from: 12, to: 64 }],
+      unit: '%',
+    },
+    build: function (ctx) {
+      var p = ctx.params;
+      var colors = themeColors(ctx.theme);
+      var accent = (ctx.theme && ctx.theme.accent) || colors[0];
+      var bars = (p.bars && p.bars.length >= 2) ? p.bars.slice(0, 8)
+        : [{ label: 'A', from: 20, to: 80 }, { label: 'B', from: 70, to: 40 }];
+      var canvas = el('canvas', { width: px(ctx.W), height: px(ctx.H), position: 'absolute', inset: '0' }, ctx.root);
+      var g = canvas.getContext('2d');
+      var font = '700 ' + px(ctx.H * 0.028) + ' ' + themeFont(ctx.theme);
+      // the final order: value descends; each bar slides from its given
+      // order to its rank across the middle of the track - the race
+      var order = bars.map(function (_, i) { return i; });
+      var final = order.slice().sort(function (a, b) { return bars[b].to - bars[a].to; });
+      var slotStart = {}, slotFinal = {};
+      for (var s = 0; s < final.length; s++) slotFinal[final[s]] = s;
+      for (var s0 = 0; s0 < order.length; s0++) slotStart[order[s0]] = s0;
+      ctx.api.onFrame(function (t) {
+        var d = ctx.duration;
+        g.clearRect(0, 0, ctx.W, ctx.H);
+        var laneL = ctx.W * 0.2, laneR = ctx.W * 0.94;
+        var top = ctx.H * 0.18, bottom = ctx.H * 0.9;
+        var n = bars.length, rowH = (bottom - top) / n;
+        var barH = rowH * 0.52;
+        var rankU = E.inOutCubic(seg(t, d * 0.42, d * 0.78));
+        var maxTo = Math.max.apply(null, bars.map(function (b) { return b.to; })) || 1;
+        g.font = font;
+        g.textBaseline = 'middle';
+        for (var i = 0; i < n; i++) {
+          var grow = E.outCubic(seg(t, 0.35 + i * 0.1, Math.max(1.0, d - 0.55)));
+          var v = lerp(Number(bars[i].from) || 0, Number(bars[i].to) || 0, grow);
+          var slot = lerp(slotStart[i], slotFinal[i], rankU);
+          var y = top + slot * rowH + rowH / 2;
+          var w = Math.max(2, (laneR - laneL) * (v / (maxTo * 1.02)));
+          var lead = final[0] === i && grow > 0.9;
+          // the label holds its lane on the left, fixed
+          g.fillStyle = lead ? accent : 'rgba(248,250,252,0.82)';
+          g.textAlign = 'right';
+          g.font = font;
+          g.fillText(String(bars[i].label || '').toUpperCase(), laneL - ctx.W * 0.012, y);
+          g.beginPath();
+          g.roundRect(laneL, y - barH / 2, w, barH, barH / 2);
+          g.fillStyle = lead ? accent : colors[(i + 1) % colors.length];
+          g.globalAlpha = 0.92;
+          g.fill();
+          g.globalAlpha = 1;
+          g.fillStyle = lead ? '#ffffff' : 'rgba(248,250,252,0.9)';
+          g.textAlign = 'left';
+          g.font = '800 ' + px(ctx.H * 0.026) + ' ' + themeFont(ctx.theme);
+          g.fillText(Math.round(v) + (p.unit || ''), laneL + w + ctx.W * 0.012, y);
+        }
+        g.strokeStyle = 'rgba(255,255,255,0.14)';
+        g.lineWidth = 2;
+        g.beginPath(); g.moveTo(laneL, top - ctx.H * 0.04); g.lineTo(laneL, bottom); g.stroke();
+      });
+    },
+  });
+
+  reg({
+    id: 'line-draw', name: 'Line Draw Chart', tags: ['data'],
+    params: { points: [12, 38, 24, 55, 41, 68, 58, 82, 74, 95], label: 'RENDERS PER MINUTE', unit: '' },
+    build: function (ctx) {
+      var p = ctx.params;
+      var colors = themeColors(ctx.theme);
+      var W = ctx.W, H = ctx.H;
+      var svg = svgEl('svg', { width: W, height: H, viewBox: '0 0 ' + W + ' ' + H }, ctx.root);
+      var pts = (p.points && p.points.length >= 2) ? p.points : [10, 40, 25, 60, 80];
+      var padL = W * 0.15, padR = W * 0.07, padT = H * 0.26, padB = H * 0.16;
+      var maxV = Math.max.apply(null, pts) * 1.1 || 1;
+      var fx = function (i) { return padL + (W - padL - padR) * (i / (pts.length - 1)); };
+      var fy = function (v) { return H - padB - (H - padT - padB) * (v / maxV); };
+      for (var gr = 0; gr <= 4; gr++) {
+        var gy = padT + (H - padT - padB) * gr / 4;
+        svgEl('line', { x1: padL, x2: W - padR, y1: gy, y2: gy, stroke: 'rgba(255,255,255,0.08)', 'stroke-width': 1 }, svg);
+      }
+      var label = svgEl('text', {
+        x: padL, y: H * 0.15, fill: 'rgba(248,250,252,0.72)', 'font-size': H * 0.028,
+        'font-family': themeFont(ctx.theme), 'letter-spacing': '0.22em',
+      }, svg);
+      label.textContent = (p.label || '').toUpperCase();
+      var d = '';
+      for (var i = 0; i < pts.length; i++) d += (i ? 'L' : 'M') + fx(i).toFixed(2) + ' ' + fy(pts[i]).toFixed(2);
+      var clip = svgEl('clipPath', { id: 'gc-ld-clip' }, svgEl('defs', {}, svg));
+      var clipRect = svgEl('rect', { x: 0, y: 0, width: 0, height: H }, clip);
+      var area = svgEl('path', {
+        d: d + 'L' + fx(pts.length - 1).toFixed(2) + ' ' + (H - padB) + 'L' + fx(0).toFixed(2) + ' ' + (H - padB) + 'Z',
+        fill: colors[0] + '22',
+        'clip-path': 'url(#gc-ld-clip)',
+      }, svg);
+      var line = svgEl('path', {
+        d: d, fill: 'none', stroke: colors[0], 'stroke-width': Math.max(3, H * 0.007),
+        'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+      }, svg);
+      var len = 1;
+      try { len = line.getTotalLength() || 1; } catch (e) { len = W; }
+      line.setAttribute('stroke-dasharray', String(len));
+      line.setAttribute('stroke-dashoffset', String(len));
+      var dots = pts.map(function (v, i) {
+        return svgEl('circle', { r: 0, cx: fx(i), cy: fy(v), fill: colors[1] || colors[0] }, svg);
+      });
+      var head = svgEl('circle', { r: 0, cx: 0, cy: 0, fill: '#ffffff' }, svg);
+      ctx.api.onFrame(function (t) {
+        var dur = ctx.duration;
+        var t0 = 0.55, t1 = Math.max(1.4, dur - 0.7);
+        var draw = E.outCubic(seg(t, t0, t1));
+        line.setAttribute('stroke-dashoffset', String(len * (1 - draw)));
+        clipRect.setAttribute('width', String(padL + (W - padL - padR) * draw));
+        // pass times: where along the eased draw each dot's x is crossed
+        for (var i = 0; i < pts.length; i++) {
+          var frac = i / (pts.length - 1);
+          var inv = 1 - Math.pow(1 - frac, 1 / 3);   // inverse of outCubic
+          var pt = t0 + inv * (t1 - t0);
+          var pop = E.outBack(seg(t, pt, pt + 0.3));
+          dots[i].setAttribute('r', String(pop * Math.max(3, H * 0.008)));
+        }
+        var cx = padL + (W - padL - padR) * draw;
+        var idx = Math.min(pts.length - 1, Math.max(0, Math.round(draw * (pts.length - 1))));
+        head.setAttribute('cx', String(fx(idx)));
+        head.setAttribute('cy', String(fy(pts[idx])));
+        head.setAttribute('r', String(draw > 0 && draw < 1 ? Math.max(3, H * 0.009) : 0));
+        label.textContent = (p.label || '').toUpperCase() + '  ' + Math.round(pts[idx]) + (p.unit || '');
+      });
+    },
+  });
+
+  reg({
+    id: 'radial-gauge', name: 'Radial Gauge', tags: ['data'],
+    params: { label: 'GPU DUTY CYCLE', to: 86, from: 0, suffix: '%' },
+    build: function (ctx) {
+      var p = ctx.params;
+      var colors = themeColors(ctx.theme);
+      var canvas = el('canvas', { width: px(ctx.W), height: px(ctx.H), position: 'absolute', inset: '0' }, ctx.root);
+      var g = canvas.getContext('2d');
+      var wrap = el('div', {
+        position: 'absolute', inset: '0', display: 'flex', 'flex-direction': 'column',
+        'align-items': 'center', 'justify-content': 'center', 'font-family': themeFont(ctx.theme),
+      }, ctx.root);
+      var num = el('div', {
+        'font-size': px(ctx.H * 0.16), 'font-weight': '900', 'line-height': '1',
+        'font-variant-numeric': 'tabular-nums', color: '#f8fafc',
+      }, wrap);
+      var lab = el('div', {
+        'font-size': px(ctx.H * 0.026), 'letter-spacing': '0.3em', color: colors[0],
+        'text-transform': 'uppercase', 'font-weight': '700', 'margin-top': px(ctx.H * 0.02),
+      }, wrap);
+      lab.textContent = p.label || '';
+      var from = Number(p.from) || 0, to = Number(p.to) || 100;
+      ctx.api.onFrame(function (t) {
+        var d = ctx.duration;
+        var u = E.outExpo(seg(t, 0.45, Math.max(1.2, d - 0.6)));
+        var pct = clamp(lerp(from, to, u), 0, 100);
+        num.textContent = Math.round(pct) + (p.suffix || '');
+        num.style.transform = 'scale(' + lerp(0.86, 1, E.outBack(seg(t, 0.2, 0.9))) + ')';
+        wrap.style.opacity = String(1 - E.inCubic(seg(t, d - 0.45, d)));
+        var cx = ctx.W / 2, cy = ctx.H * 0.52;
+        var r = Math.min(ctx.W, ctx.H) * 0.3, lw = Math.max(10, r * 0.16);
+        g.clearRect(0, 0, ctx.W, ctx.H);
+        g.lineCap = 'round';
+        // the tick ring: forty small ticks, every fifth one longer
+        for (var k = 0; k < 40; k++) {
+          var a = -Math.PI * 1.25 + (Math.PI * 1.5) * k / 39;
+          var tr1 = r + lw * 0.85, tr2 = r + lw * (k % 5 === 0 ? 1.35 : 1.1);
+          g.strokeStyle = 'rgba(248,250,252,' + (k % 5 === 0 ? 0.4 : 0.16) + ')';
+          g.lineWidth = k % 5 === 0 ? 2.4 : 1.2;
+          g.beginPath();
+          g.moveTo(cx + Math.cos(a) * tr1, cy + Math.sin(a) * tr1);
+          g.lineTo(cx + Math.cos(a) * tr2, cy + Math.sin(a) * tr2);
+          g.stroke();
+        }
+        g.strokeStyle = 'rgba(255,255,255,0.09)';
+        g.lineWidth = lw;
+        g.beginPath();
+        g.arc(cx, cy, r, -Math.PI * 1.25, Math.PI * 0.25);
+        g.stroke();
+        var grad = g.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+        grad.addColorStop(0, colors[0]);
+        grad.addColorStop(1, colors[1] || colors[0]);
+        g.strokeStyle = grad;
+        g.beginPath();
+        g.arc(cx, cy, r, -Math.PI * 1.25, -Math.PI * 1.25 + (Math.PI * 1.5) * (pct / 100));
+        g.stroke();
+      });
+    },
+  });
+
+  // ========================================================== BACKGROUNDS II
+
+  reg({
+    id: 'contour-lines', name: 'Contour Lines', tags: ['background'],
+    params: { rings: 9, speed: 0.4, opacity: 0.8 },
+    build: function (ctx) {
+      var p = ctx.params;
+      var colors = themeColors(ctx.theme);
+      var canvas = el('canvas', { width: px(ctx.W), height: px(ctx.H), position: 'absolute', inset: '0', opacity: String(p.opacity === undefined ? 0.8 : p.opacity) }, ctx.root);
+      var g = canvas.getContext('2d');
+      var rings = Math.max(3, Math.min(16, p.rings || 9));
+      var speed = p.speed === undefined ? 0.4 : p.speed;
+      ctx.api.onFrame(function (t) {
+        var w = ctx.W, h = ctx.H, cx = w * 0.62, cy = h * 0.42;
+        var reach = Math.min(w, h) * 0.42;
+        g.clearRect(0, 0, w, h);
+        // a topographic map that breathes: each ring walks its own wobble
+        // harmonics around the center, every ring phase-shifted from its
+        // neighbours - contours without a height map, pure function of t
+        for (var k = 0; k < rings; k++) {
+          var base = reach * (k + 1) / rings;
+          var c = colors[k % colors.length];
+          g.strokeStyle = c;
+          g.globalAlpha = 0.16 + 0.30 * (1 - k / rings);
+          g.lineWidth = 1.6;
+          g.beginPath();
+          for (var a = 0; a <= 64; a++) {
+            var th = a / 64 * Math.PI * 2;
+            var r = base * (1
+              + 0.055 * Math.sin(3 * th + t * speed * 1.4 + k * 0.8)
+              + 0.035 * Math.cos(5 * th - t * speed + k * 1.9)
+              + 0.02 * Math.sin(8 * th + t * speed * 0.6 - k));
+            var x = cx + Math.cos(th) * r, y = cy + Math.sin(th) * r * 0.92;
+            if (a === 0) g.moveTo(x, y); else g.lineTo(x, y);
+          }
+          g.closePath();
+          g.stroke();
+        }
+        g.globalAlpha = 1;
+      });
+    },
+  });
+
+  reg({
+    id: 'hex-plexus', name: 'Hex Plexus', tags: ['background'],
+    params: { size: 92, speed: 0.5, opacity: 0.65 },
+    build: function (ctx) {
+      var p = ctx.params;
+      var colors = themeColors(ctx.theme);
+      var canvas = el('canvas', { width: px(ctx.W), height: px(ctx.H), position: 'absolute', inset: '0', opacity: String(p.opacity === undefined ? 0.65 : p.opacity) }, ctx.root);
+      var g = canvas.getContext('2d');
+      var size = Math.max(36, Math.min(240, p.size || 92));
+      var speed = p.speed === undefined ? 0.5 : p.speed;
+      // flat-top hex lattice: nodes at (i*1.5s, j*hs) + the odd offset
+      var dx = size * 1.5, dy = size * Math.sqrt(3) / 2;
+      var cols = Math.ceil(ctx.W / dx) + 2, rows = Math.ceil(ctx.H / dy) + 2;
+      ctx.api.onFrame(function (t) {
+        var w = ctx.W, h = ctx.H;
+        g.clearRect(0, 0, w, h);
+        var accent = (ctx.theme && ctx.theme.accent) || colors[0];
+        for (var i = -1; i < cols; i++) {
+          for (var j = -1; j < rows; j++) {
+            var x = i * dx + (j % 2 ? dx / 2 : 0);
+            var y = j * dy;
+            // a pulse travelling diagonally across the lattice
+            var pulse = Math.sin(x * 0.004 + y * 0.003 + t * speed * 2.2);
+            var glow = 0.5 + 0.5 * pulse;
+            g.fillStyle = accent;
+            g.globalAlpha = 0.10 + 0.42 * glow * glow;
+            g.beginPath();
+            g.arc(x, y, 1.6 + 2.2 * glow, 0, Math.PI * 2);
+            g.fill();
+            // the three lattice bonds, drawn once per node
+            g.strokeStyle = accent;
+            g.globalAlpha = 0.05 + 0.22 * glow;
+            g.lineWidth = 1;
+            g.beginPath();
+            g.moveTo(x, y); g.lineTo(x + dx / 2, y - dy);
+            g.moveTo(x, y); g.lineTo(x + dx, y);
+            g.moveTo(x, y); g.lineTo(x + dx / 2, y + dy);
+            g.stroke();
+          }
+        }
+        g.globalAlpha = 1;
+      });
+    },
+  });
+
+  reg({
+    id: 'bokeh-drift', name: 'Bokeh Drift', tags: ['background'],
+    params: { count: 24, speed: 0.5, opacity: 0.8 },
+    build: function (ctx) {
+      var p = ctx.params;
+      var colors = themeColors(ctx.theme);
+      var canvas = el('canvas', { width: px(ctx.W), height: px(ctx.H), position: 'absolute', inset: '0', opacity: String(p.opacity === undefined ? 0.8 : p.opacity) }, ctx.root);
+      var g = canvas.getContext('2d');
+      var N = Math.max(6, Math.min(60, p.count || 24));
+      var discs = [];
+      for (var i = 0; i < N; i++) {
+        discs.push({
+          x: ((i * 97.13) % 991) / 991,
+          y: ((i * 57.7) % 883) / 883,
+          // depth: near discs are small, bright and fast; far ones big,
+          // dim and slow - the parallax a real lens gives a night city
+          depth: 0.25 + 0.75 * (((i * 31) % 17) / 17),
+          drift: 0.4 + 0.6 * (((i * 53) % 13) / 13),
+          c: colors[i % colors.length],
+        });
+      }
+      ctx.api.onFrame(function (t) {
+        var w = ctx.W, h = ctx.H;
+        g.clearRect(0, 0, w, h);
+        g.globalCompositeOperation = 'lighter';
+        for (var i = 0; i < discs.length; i++) {
+          var d = discs[i];
+          var speed = (p.speed === undefined ? 0.5 : p.speed) * d.drift * (1.4 - d.depth);
+          var x = (((d.x + t * 0.014 * speed) % 1) + 1) % 1 * w;
+          var y = (((d.y + t * 0.008 * speed) % 1) + 1) % 1 * h;
+          var r = (0.03 + 0.085 * d.depth) * Math.min(w, h);
+          var rad = g.createRadialGradient(x, y, 0, x, y, r);
+          rad.addColorStop(0, d.c + 'bb');
+          rad.addColorStop(0.72, d.c + '38');
+          rad.addColorStop(1, d.c + '00');
+          g.fillStyle = rad;
+          g.beginPath();
+          g.arc(x, y, r, 0, Math.PI * 2);
+          g.fill();
+        }
+        g.globalCompositeOperation = 'source-over';
+      });
+    },
+  });
+
+  reg({
+    id: 'dot-wave', name: 'Dot Wave Grid', tags: ['background'],
+    params: { gap: 64, speed: 0.8, opacity: 0.85 },
+    build: function (ctx) {
+      var p = ctx.params;
+      var colors = themeColors(ctx.theme);
+      var canvas = el('canvas', { width: px(ctx.W), height: px(ctx.H), position: 'absolute', inset: '0', opacity: String(p.opacity === undefined ? 0.85 : p.opacity) }, ctx.root);
+      var g = canvas.getContext('2d');
+      var gap = Math.max(28, Math.min(180, p.gap || 64));
+      var speed = p.speed === undefined ? 0.8 : p.speed;
+      ctx.api.onFrame(function (t) {
+        var w = ctx.W, h = ctx.H;
+        g.clearRect(0, 0, w, h);
+        for (var x = gap / 2; x < w + gap; x += gap) {
+          for (var y = gap / 2; y < h + gap; y += gap) {
+            // two crossing wavefronts: the amplitude field a point grid
+            // would show if a stone had been thrown in from off-screen
+            var a = Math.sin(x * 0.006 + t * speed * 2.4) * Math.cos(y * 0.005 - t * speed * 1.7);
+            var u = (a + 1) / 2;
+            var r = gap * (0.05 + 0.13 * u);
+            var ci = Math.floor(u * colors.length * 0.999);
+            g.fillStyle = colors[ci];
+            g.globalAlpha = 0.18 + 0.62 * u;
+            g.beginPath();
+            g.arc(x, y, r, 0, Math.PI * 2);
+            g.fill();
+          }
+        }
+        g.globalAlpha = 1;
+      });
+    },
+  });
+
+  // ====================================================== PHYSICS + BEATS
+
+  reg({
+    id: 'bounce-stickers', name: 'Bounce Stickers', tags: ['effect'],
+    params: { stickers: ['BOOM', 'WOW', 'NICE', 'GO!', 'YES!'], beats: null, at: 0.1, restitution: 0.55 },
+    build: function (ctx) {
+      var p = ctx.params;
+      var colors = themeColors(ctx.theme);
+      var beats = beatTimes(p, ctx.duration);
+      var items = (p.stickers && p.stickers.length) ? p.stickers.slice(0, 12) : ['BOOM'];
+      var restitution = clamp(p.restitution === undefined ? 0.55 : p.restitution, 0.1, 0.9);
+      var floorY = ctx.H * 0.86;
+      var chips = items.map(function (txt, i) {
+        var c = el('div', {
+          position: 'absolute', top: '0', left: '0', padding: px(ctx.H * 0.012) + ' ' + px(ctx.H * 0.024),
+          'border-radius': px(ctx.H * 0.02), 'font-family': themeFont(ctx.theme),
+          'font-weight': '900', 'font-size': px(ctx.H * 0.042), color: '#0b0d14',
+          'background-image': 'linear-gradient(135deg,' + colors[i % colors.length] + ',#ffffff)',
+          'box-shadow': '0 ' + px(ctx.H * 0.012) + ' ' + px(ctx.H * 0.03) + ' rgba(0,0,0,0.4)',
+          'text-transform': 'uppercase', 'white-space': 'nowrap',
+        }, ctx.root);
+        c.textContent = String(txt);
+        return {
+          e: c,
+          rel: beats.length > 1 ? beats[i % beats.length] : (Number(p.at) || 0.1) + i * 0.22,
+          x: ctx.W * (0.12 + 0.76 * (((i * 61.7) % 97) / 97)),
+          w: 0, spin: (((i * 17) % 12) - 6) * 40,
+          y: 0, vy: 0, last: null,
+        };
+      });
+      // widths are read once after layout settles - chips never reflow
+      var measured = false;
+      function measure() {
+        for (var i = 0; i < chips.length; i++) {
+          chips[i].w = chips[i].e.offsetWidth || ctx.W * 0.1;
+          chips[i].e.style.transformOrigin = '50% 50%';
+        }
+        measured = true;
+      }
+      var dt = 1 / 120, grav = ctx.H * 2.6;
+      ctx.api.onFrame(function (t) {
+        if (!measured) measure();
+        for (var i = 0; i < chips.length; i++) {
+          var s = chips[i];
+          if (t < s.rel) { s.e.style.opacity = '0'; continue; }
+          // the seek law, self-contained: the drop is replayed from its
+          // own zero to t every frame at a fixed dt - any frame, any
+          // order, the same bounce (a chip never remembers the last frame)
+          var y = -ctx.H * 0.25, vy = 0, lastHit = -1;
+          for (var step = 0; step < 9000; step++) {
+            var tt = s.rel + (step + 1) * dt;
+            if (tt > t) break;
+            vy += grav * dt;
+            y += vy * dt;
+            if (y >= floorY && vy > 0) {
+              y = floorY; vy = -vy * restitution; lastHit = tt;
+              if (Math.abs(vy) < grav * 0.02) { vy = 0; y = floorY; }
+            }
+          }
+          var since = t - lastHit;
+          var squash = lastHit > 0 && vy !== 0 ? Math.exp(-since * 12) : 0;
+          var rest = (vy === 0 && y === floorY);
+          s.e.style.opacity = '1';
+          s.e.style.transform = 'translate(' + (s.x - s.w / 2) + 'px,' + (y - ctx.H * 0.02) + 'px)' +
+            ' rotate(' + (rest ? 0 : (s.spin * (t - s.rel) * 0.25)) + 'deg)' +
+            ' scaleY(' + (1 - 0.22 * squash) + ') scaleX(' + (1 + 0.22 * squash) + ')';
+        }
+      });
+    },
+  });
+
+  reg({
+    id: 'beat-pulse', name: 'Beat Pulse Rings', tags: ['effect', 'data'],
+    params: { beats: null, bpm: 120, energy: 1, life: 1.05, at: 0 },
+    build: function (ctx) {
+      var p = ctx.params;
+      var colors = themeColors(ctx.theme);
+      var accent = (ctx.theme && ctx.theme.accent) || colors[0];
+      var beats = beatTimes(p, ctx.duration).slice(0, 48);
+      var life = Math.max(0.3, p.life || 1.05);
+      var energy = clamp(p.energy === undefined ? 1 : p.energy, 0.2, 2.4);
+      var wrap = el('div', {
+        position: 'absolute', inset: '0', display: 'flex', 'align-items': 'center',
+        'justify-content': 'center', 'pointer-events': 'none',
+      }, ctx.root);
+      var core = el('div', {
+        width: px(ctx.H * 0.1), height: px(ctx.H * 0.1), 'border-radius': '50%',
+        'background-image': 'radial-gradient(circle at 34% 30%,#ffffff,' + accent + ' 58%,' + (colors[1] || accent) + ')',
+        'box-shadow': '0 0 ' + px(ctx.H * 0.05) + ' ' + accent + '77',
+      }, wrap);
+      var rings = beats.map(function () {
+        return el('div', {
+          position: 'absolute', 'border-radius': '50%',
+          'border': px(2.5) + ' solid ' + accent, opacity: '0', 'pointer-events': 'none',
+        }, wrap);
+      });
+      var R = ctx.H * 0.12;
+      ctx.api.onFrame(function (t) {
+        // the emphasis envelope drives the core; every beat owns a ring
+        // that only exists inside its own decay window - stateless
+        var env = beatEnv(t, beats, 4.5) * energy;
+        core.style.transform = 'scale(' + (0.86 + 0.34 * Math.min(1, env)) + ')';
+        core.style.boxShadow = '0 0 ' + px(ctx.H * 0.04 * (1 + env)) + ' ' + px(ctx.H * 0.02 * env) + ' ' + accent + 'aa';
+        for (var i = 0; i < rings.length; i++) {
+          var age = t - beats[i];
+          if (age < 0 || age > life) { rings[i].style.opacity = '0'; continue; }
+          var u = age / life;
+          var rr = R * (0.9 + u * (2.6 + 1.2 * energy));
+          rings[i].style.width = rings[i].style.height = px(rr * 2);
+          rings[i].style.opacity = String((1 - u) * 0.85);
+          rings[i].style.borderWidth = px(Math.max(1, 2.5 * (1 - u)));
+        }
+      });
+    },
+  });
+
+  // ============================================= 3D CSS + SVG CRAFT (new)
+
+  reg({
+    id: 'parallax-depth', name: 'Parallax Depth Layers', tags: ['background'],
+    params: { layers: 5, speed: 0.3, spread: 260 },
+    build: function (ctx) {
+      var p = ctx.params;
+      var colors = themeColors(ctx.theme);
+      var N = Math.max(2, Math.min(7, p.layers || 5));
+      var speed = p.speed === undefined ? 0.3 : p.speed;
+      var spread = p.spread === undefined ? 260 : p.spread;
+      // the camera is CSS 3D: a perspective viewport, a preserve-3d
+      // world, and planes parked at their own translateZ. The world
+      // orbits and dollies on t - the whole parallax a browser gives
+      // for free, deterministically, with no library at all.
+      var wrap = el('div', {
+        position: 'absolute', inset: '0', perspective: px(ctx.W * 0.6),
+        'perspective-origin': '50% 50%', overflow: 'hidden',
+      }, ctx.root);
+      var world = el('div', {
+        position: 'absolute', inset: '0', 'transform-style': 'preserve-3d',
+      }, wrap);
+      for (var i = 0; i < N; i++) {
+        var depth = i / Math.max(1, N - 1);
+        var plane = el('div', {
+          position: 'absolute', left: px(ctx.W * (0.06 + 0.05 * (i % 2))),
+          top: px(ctx.H * (0.08 + 0.66 * ((i * 37 % 91) / 91))),
+          width: px(ctx.W * (0.5 - 0.18 * depth)), height: px(ctx.H * (0.16 + 0.1 * (i % 3))),
+          'border-radius': px(ctx.H * 0.03),
+          'border': px(1.5) + ' solid ' + colors[i % colors.length] + '66',
+          'background-image': 'linear-gradient(120deg,' + colors[i % colors.length] + '30,' + colors[(i + 1) % colors.length] + '18)',
+          'backdrop-filter': 'blur(3px)',
+        }, world);
+        plane.style.transform = 'translateZ(' + (-depth * spread) + 'px) scale(' + (1 + depth * 0.5) + ') rotate(' + (i % 2 ? 4 : -3) + 'deg)';
+      }
+      var glow = el('div', {
+        position: 'absolute', left: '50%', top: '50%', width: px(ctx.W * 0.5),
+        height: px(ctx.W * 0.5), 'border-radius': '50%',
+        'background-image': 'radial-gradient(circle,' + colors[0] + '30,transparent 65%)',
+      }, world);
+      glow.style.transform = 'translate(-50%,-50%) translateZ(' + (-spread) + 'px)';
+      ctx.api.onFrame(function (t) {
+        var d = ctx.duration;
+        var s = t * speed;
+        var orbitY = Math.sin(s) * 11;
+        var orbitX = Math.cos(s * 0.8) * 6;
+        var dolly = Math.sin(s * 0.6) * spread * 0.16;
+        var enter = E.outExpo(seg(t, 0, 1.2));
+        world.style.transform =
+          'rotateY(' + (orbitY * enter) + 'deg) rotateX(' + (orbitX * enter) + 'deg) translateZ(' + (dolly * enter) + 'px)';
+        wrap.style.opacity = String(1 - E.inCubic(seg(t, d - 0.5, d)));
+      });
+    },
+  });
+
+  reg({
+    id: 'orbit-cards', name: 'Orbit Cards', tags: ['title'],
+    params: { items: ['HTML', 'CSS', 'JS', 'SVG', 'CANVAS', 'WEBGL', 'WASM', 'GLSL'], speed: 22, radius: 0.30 },
+    build: function (ctx) {
+      var p = ctx.params;
+      var colors = themeColors(ctx.theme);
+      var items = (p.items && p.items.length >= 3) ? p.items.slice(0, 12) : ['HTML', 'CSS', 'JS', 'SVG'];
+      var speed = p.speed === undefined ? 22 : p.speed;
+      var R = ctx.W * (p.radius === undefined ? 0.30 : p.radius);
+      var wrap = el('div', {
+        position: 'absolute', inset: '0', display: 'flex', 'align-items': 'center',
+        'justify-content': 'center', perspective: px(ctx.W * 0.9), 'font-family': themeFont(ctx.theme),
+      }, ctx.root);
+      var ring = el('div', { position: 'absolute', width: '0', height: '0', 'transform-style': 'preserve-3d' }, wrap);
+      var step = 360 / items.length;
+      var cards = items.map(function (txt, i) {
+        var card = el('div', {
+          position: 'absolute', left: '0', top: '0', 'transform-style': 'preserve-3d',
+        }, ring);
+        var face = el('div', {
+          display: 'flex', 'align-items': 'center', 'justify-content': 'center',
+          padding: px(ctx.H * 0.022) + ' ' + px(ctx.W * 0.014), 'border-radius': px(ctx.H * 0.02),
+          'font-weight': '900', 'font-size': px(ctx.H * 0.05), 'text-transform': 'uppercase',
+          color: '#f8fafc', 'letter-spacing': '0.06em',
+          'background-image': 'linear-gradient(140deg,' + colors[i % colors.length] + '44,rgba(10,13,20,0.9))',
+          'border': px(1.5) + ' solid ' + colors[i % colors.length] + 'aa',
+          'box-shadow': '0 ' + px(ctx.H * 0.02) + ' ' + px(ctx.H * 0.05) + ' rgba(0,0,0,0.45)',
+          'white-space': 'nowrap',
+        }, card);
+        face.textContent = String(txt);
+        return { card: card, a: i * step, bob: i * 0.9 };
+      });
+      ctx.api.onFrame(function (t) {
+        var d = ctx.duration;
+        var tilt = lerp(52, 8, E.outExpo(seg(t, 0.1, 1.4)));
+        var ringAngle = t * speed;
+        var outU = 1 - E.inCubic(seg(t, d - 0.5, d));
+        ring.style.transform = 'rotateX(' + tilt + 'deg) rotateZ(' + (-6 + Math.sin(t * 0.7) * 4) + 'deg)';
+        for (var i = 0; i < cards.length; i++) {
+          var c = cards[i];
+          // park the card on the ring, then un-spin it so it faces the
+          // camera while it orbits - a billboard that never loses the lens
+          c.card.style.transform =
+            'rotateY(' + (c.a + ringAngle) + 'deg) translateZ(' + R + 'px)' +
+            ' rotateY(' + (-(c.a + ringAngle)) + 'deg)' +
+            ' translateY(' + (Math.sin(t * 2 + c.bob) * ctx.H * 0.012) + 'px)';
+          c.card.style.opacity = String(outU * E.outCubic(seg(t, 0.2 + i * 0.07, 0.8 + i * 0.07)));
+        }
+      });
+    },
+  });
+
+  reg({
+    id: 'write-on', name: 'Write-On Signature', tags: ['title', 'effect'],
+    params: { text: 'funcut', caption: 'written by the engine itself' },
+    build: function (ctx) {
+      var p = ctx.params;
+      var colors = themeColors(ctx.theme);
+      var accent = (ctx.theme && ctx.theme.accent) || colors[0];
+      var W = ctx.W, H = ctx.H;
+      var svg = svgEl('svg', { width: W, height: H, viewBox: '0 0 ' + W + ' ' + H }, ctx.root);
+      var y = H * 0.46;
+      // the ghost: a faint outline that is always there, the way pencil
+      // guides sit under a signature
+      var ghost = svgEl('text', {
+        x: W / 2, y: y, 'text-anchor': 'middle', fill: 'none',
+        stroke: 'rgba(248,250,252,0.14)', 'stroke-width': 1,
+        'font-size': H * 0.16, 'font-family': 'Georgia, ' + themeFont(ctx.theme),
+        'font-style': 'italic', 'font-weight': '900',
+      }, svg);
+      ghost.textContent = p.text || 'funcut';
+      var defs = svgEl('defs', {}, svg);
+      var mask = svgEl('mask', { id: 'gc-wo-mask' }, defs);
+      // the pen edge is soft: a gradient instead of a hard rect, so the
+      // reveal reads as ink still drying rather than a sliding door
+      var grad = svgEl('linearGradient', { id: 'gc-wo-edge', x1: 0, x2: 1, y1: 0, y2: 0 }, defs);
+      svgEl('stop', { offset: '0', 'stop-color': '#fff' }, grad);
+      svgEl('stop', { offset: '0.86', 'stop-color': '#fff' }, grad);
+      svgEl('stop', { offset: '1', 'stop-color': '#000' }, grad);
+      var wipe = svgEl('rect', {
+        x: 0, y: 0, width: 0, height: H, fill: 'url(#gc-wo-edge)',
+      }, mask);
+      var ink = svgEl('text', {
+        x: W / 2, y: y, 'text-anchor': 'middle', fill: accent,
+        'font-size': H * 0.16, 'font-family': 'Georgia, ' + themeFont(ctx.theme),
+        'font-style': 'italic', 'font-weight': '900', mask: 'url(#gc-wo-mask)',
+        'paint-order': 'stroke', stroke: '#0b0d14', 'stroke-width': 2,
+      }, svg);
+      ink.textContent = p.text || 'funcut';
+      var pen = svgEl('circle', { r: 0, cx: 0, cy: 0, fill: '#ffffff' }, svg);
+      var cap = el('div', {
+        position: 'absolute', left: '0', right: '0', top: px(H * 0.62), 'text-align': 'center',
+        'font-family': themeFont(ctx.theme), 'font-size': px(H * 0.026),
+        'letter-spacing': '0.3em', 'text-transform': 'uppercase', color: 'rgba(248,250,252,0.6)',
+        'font-weight': '600', opacity: '0',
+      }, ctx.root);
+      cap.textContent = p.caption || '';
+      ctx.api.onFrame(function (t) {
+        var d = ctx.duration;
+        var t0 = 0.4, t1 = Math.max(1.5, d * 0.62);
+        var write = E.inOutCubic(seg(t, t0, t1));
+        // the pen rides the baseline with a hand's wobble, ahead of the
+        // drying edge by exactly the gradient's soft zone
+        wipe.setAttribute('width', String(W * write + 2));
+        var px2 = W / 2 + (write - 0.5) * (W * 0.92);
+        var penOn = write > 0.001 && write < 0.999;
+        pen.setAttribute('cx', String(px2 + 4));
+        pen.setAttribute('cy', String(y + Math.sin(t * 11) * 3));
+        pen.setAttribute('r', String(penOn ? Math.max(2.5, H * 0.006) : 0));
+        cap.style.opacity = String(E.outCubic(seg(t, t1 + 0.15, t1 + 0.8)) * (1 - E.inCubic(seg(t, d - 0.4, d))));
+      });
+    },
+  });
+
+  reg({
+    id: 'morph-blob', name: 'Morph Blob', tags: ['background', 'effect'],
+    params: { speed: 0.45, complexity: 3, scale: 0.86 },
+    build: function (ctx) {
+      var p = ctx.params;
+      var colors = themeColors(ctx.theme);
+      var W = ctx.W, H = ctx.H;
+      var svg = svgEl('svg', { width: W, height: H, viewBox: '0 0 ' + W + ' ' + H }, ctx.root);
+      var defs = svgEl('defs', {}, svg);
+      var grad = svgEl('radialGradient', { id: 'gc-mb-fill', cx: '42%', cy: '38%', r: '72%' }, defs);
+      svgEl('stop', { offset: '0', 'stop-color': colors[0] }, grad);
+      svgEl('stop', { offset: '0.6', 'stop-color': colors[1] || colors[0] }, grad);
+      svgEl('stop', { offset: '1', 'stop-color': colors[2] || colors[1] || colors[0] }, grad);
+      var blur = svgEl('filter', { id: 'gc-mb-blur', x: '-40%', y: '-40%', width: '180%', height: '180%' }, defs);
+      svgEl('feGaussianBlur', { stdDeviation: H * 0.02 }, blur);
+      var glow = svgEl('path', {
+        fill: colors[0] + '55', filter: 'url(#gc-mb-blur)',
+      }, svg);
+      var body = svgEl('path', { fill: 'url(#gc-mb-fill)' }, svg);
+      var K = Math.max(1, Math.min(5, p.complexity || 3));
+      // two harmonic states the blob melts between, each k its own
+      // amplitude and phase - a morph with no keyframes, just a crossfade
+      var A = [], B = [];
+      for (var k = 1; k <= K; k++) {
+        A.push({ a: 0.05 + 0.045 * ((k * 37 % 11) / 11), p: k * 1.7 + (k % 3) });
+        B.push({ a: 0.04 + 0.055 * ((k * 53 % 13) / 13), p: k * 2.9 + (k % 4) });
+      }
+      var R = Math.min(W, H) * 0.3 * (p.scale || 0.86);
+      function blobPath(t) {
+        var m = (1 - Math.cos(t * (p.speed || 0.45) * Math.PI * 0.5)) / 2;
+        var d = '';
+        for (var a = 0; a <= 72; a++) {
+          var th = a / 72 * Math.PI * 2;
+          var r = R;
+          for (var k = 1; k <= K; k++) {
+            var hA = A[k - 1], hB = B[k - 1];
+            var amp = lerp(hA.a, hB.a, m);
+            var ph = lerp(hA.p, hB.p, m);
+            r += R * amp * Math.sin(k * th + ph + t * 0.35 * k);
+          }
+          var x = W / 2 + Math.cos(th) * r, y = H / 2 + Math.sin(th) * r * 0.96;
+          d += (a ? 'L' : 'M') + x.toFixed(2) + ' ' + y.toFixed(2);
+        }
+        return d + 'Z';
+      }
+      ctx.api.onFrame(function (t) {
+        var path = blobPath(t);
+        glow.setAttribute('d', path);
+        body.setAttribute('d', path);
+        var appear = E.outBack(seg(t, 0.05, 1.1));
+        body.style.transformOrigin = '50% 50%';
+        body.style.transform = 'scale(' + appear + ')';
+        glow.style.transformOrigin = '50% 50%';
+        glow.style.transform = 'scale(' + (appear * 1.04) + ')';
+        var d = ctx.duration;
+        svg.style.opacity = String(1 - E.inCubic(seg(t, d - 0.5, d)));
       });
     },
   });

@@ -165,7 +165,14 @@ def main():
     # scene system
     proc = run("scene", "list")
     catalog = json.loads(proc.stdout or "{}").get("templates", [])
-    check("scene catalog lists templates", len(catalog) >= 20, "%d templates" % len(catalog))
+    check("scene catalog lists templates", len(catalog) >= 44, "%d templates" % len(catalog))
+    # the newer families must all be present - the catalog is the contract
+    # the AI director prompts from, so an id that went missing matters
+    ids = {t.get("id") for t in catalog}
+    newer = {"word-cascade", "split-flap", "glyph-wave", "bar-race", "line-draw", "radial-gauge",
+             "contour-lines", "hex-plexus", "bokeh-drift", "dot-wave", "bounce-stickers", "beat-pulse",
+             "parallax-depth", "orbit-cards", "write-on", "morph-blob"}
+    check("catalog carries the newer template families", newer <= ids, "missing: %s" % sorted(newer - ids))
     demo = work / "demo.json"
     run("scene", "demo", "-o", str(demo))
     # a compact 4s slice of the demo keeps the suite fast on slow machines

@@ -6129,8 +6129,14 @@ fn motion_specs(
     // strip would sit on top of is not a rescue, it is a pile-up.
     if let (Some(view), Some(media)) = (&view, &media) {
         let pictures = coverage_pictures(view);
-        for line in lines {
-            let Some(preset) = comp_for_line(line) else {
+        for (index, line) in lines.iter().enumerate() {
+            // The line's own hand of fitting presets, and the project's
+            // own seed's pick among them - the same deal the emphasis
+            // pass gives the line it ranks, so the rescue card and the
+            // card it stands in for read as one vocabulary.
+            let Some(preset) =
+                comp_for_line(line).and_then(|hand| dealt_card(hand, card_seed(project, index)))
+            else {
                 continue;
             };
             let words = card_words(&line.text);
@@ -6182,7 +6188,7 @@ fn motion_specs(
             let low = low_band(spec.preset);
             let crowded = kept.iter().any(|other| {
                 let spacing = if low_band(other.preset) == low {
-                    SPACING
+                    spacing_floor
                 } else {
                     CROSS_BAND_SPACING
                 };

@@ -1607,7 +1607,7 @@ impl Toolbox {
                 "invalid arguments: {why}"
             ))));
         }
-        Some(match run(tool, arguments, context) {
+        Some(match run(self, tool, arguments, context) {
             Ok(outcome) => outcome,
             Err(error) => Outcome::error(&error),
         })
@@ -2209,10 +2209,9 @@ fn canonical_plan_schema() -> Option<Value> {
 /// copy (the default) or the project itself, the optional orientation
 /// the edit is built for - absent, the frame the project already has -
 /// the voice a script-voiced run speaks with, the caption look and the
-/// creativity dial (both merged into the creative brief), and whether
-/// the run renders at all./// and the optional sibling a prior run edited, which this run reuses
-/// instead of making a fresh copy.
-
+/// creativity dial (both merged into the creative brief), whether the
+/// run renders at all, and the optional sibling a prior run edited,
+/// which this run reuses instead of making a fresh copy.
 fn auto_edit_schema() -> Value {
     json!({
         "type": "object",

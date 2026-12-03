@@ -13028,6 +13028,88 @@ fn probed_wav_duration(reply: &Value) -> Option<f64> {
         })
 }
 
+/// The hook's bake-off words: the arc's own word for the hook first -
+/// the channel's ask, and the take the pick falls back to when the
+/// readings cannot tell the takes apart - then the house's own
+/// alternates for an opening, the excited reach and the plain
+/// conversational read, so the bake-off compares genuinely different
+/// reads rather than one word three times. Deduplicated, so a hook
+/// whose arc word is already an alternate draws one fewer take.
+fn hook_take_words(hook: &str) -> Vec<String> {
+    let mut words = vec![hook.to_owned()];
+    for alternate in ["excited", "conversational"] {
+        if !words.iter().any(|word| word == alternate) {
+            words.push(alternate.to_owned());
+        }
+    }
+    words
+}
+
+/// The reading one hook take's health is asked by: the same door the
+/// repair stage reads every take with (`classify_recording_quality` -
+/// the verdict, the SNR, the clipped runs, the hum tones), spent here
+/// on the bake-off's own question, which of these wavs is the
+/// healthiest recording. It writes nothing: a reading, never a repair.
+fn hook_reading(take: &str) -> ToolCall {
+    ToolCall {
+        tool: "sense_voice_quality".to_owned(),
+        arguments: json!({
+            "action": "classify_recording_quality",
+            "audio": take,
+        }),
+    }
+}
+
+/// One hook take's reading folded into the order the pick reads: the
+/// verdict first (broadcast over clean over home over rough), then the
+/// SNR the measures read, then the faults - clipped runs, hum tones -
+/// each folded so the bigger tuple is the healthier take. These are
+/// the honest signals at this point in the program: the words are not
+/// transcribed yet, so duration fit is the only other measurable, and
+/// it has no target to fit at this point either. A reply without a
+/// verdict the judge knows is no reading at all.
+fn hook_take_rank(reply: &Value) -> Option<(u8, f64, u64, u64)> {
+    let rank = match reply.pointer("/verdict").and_then(Value::as_str)? {
+        "broadcast" => 3,
+        "clean" => 2,
+        "home" => 1,
+        "rough" => 0,
+        _ => return None,
+    };
+    let snr = reply
+        .pointer("/measures/snrDb")
+        .and_then(Value::as_f64)
+        .filter(|snr| snr.is_finite())
+        .unwrap_or(f64::NEG_INFINITY);
+    let clipped = reply
+        .pointer("/measures/clippedRuns")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let hums = reply
+        .pointer("/measures/humTones")
+        .and_then(Value::as_array)
+        .map_or(0, |tones| tones.len() as u64);
+    Some((rank, snr, u64::MAX - clipped, u64::MAX - hums))
+}
+
+/// The hook's surviving take: the one whose reading reads healthiest.
+/// A take the door never measured loses to any measured one -
+/// unmeasured is not a verdict - and a bake-off whose readings cannot
+/// tell the takes apart keeps the first take drawn, which is the arc's
+/// own word for the hook: the channel's ask stands when the
+/// measurements cannot choose.
+fn best_hook_take(takes: &[(String, String, f64)], log: &[Value]) -> usize {
+    let mut best = 0;
+    for at in 1..takes.len() {
+        let better = classify_of(log, &takes[at].1).and_then(hook_take_rank);
+        let than = classify_of(log, &takes[best].1).and_then(hook_take_rank);
+        if better > than {
+            best = at;
+        }
+    }
+    best
+}
+
 /// Where the timeline the log's latest view carries ends, in its own
 /// seconds: the butt-join position the script's next section lands at.
 fn timeline_end(log: &[Value]) -> f64 {
@@ -14185,6 +14267,134 @@ fn look_with_brand(brand: &Option<Value>, decided: &'static str) -> String {
     }
 }
 
+/// The delivery words the speech engine itself accepts - the tts call's
+/// own vocabulary, mirrored from the speech API's own refusal (its
+/// `delivery_preset`). Every word a brand kit's `voice.arc` may name is
+/// one of these, and a word that is not is refused by name below, before
+/// a single wav is paid for.
+const DELIVERY_WORDS: [&str; 8] = [
+    "neutral",
+    "conversational",
+    "urgent",
+    "excited",
+    "calm",
+    "awed",
+    "somber",
+    "authoritative",
+];
+
+/// The house delivery arc, spoken when the brand's voice names none: the
+/// hook urgent, the story conversational, the close authoritative - the
+/// Director's own phase-2 shape, kept as the default so a kit-less run
+/// keeps the read it always had.
+const HOUSE_DELIVERY_ARC: [&str; 3] = ["urgent", "conversational", "authoritative"];
+
+/// The delivery arc the run speaks with: the brand's own when its voice
+/// names one (`voice.arc`, one word per shape of the script - hook,
+/// story, close), the house shape when it does not. Every word is
+/// normalised the way the engine normalises it itself (trimmed,
+/// lower-cased) and refused by name when the engine would refuse it - a
+/// typo in the kit is one honest round trip, not a job that starts and
+/// fails, and never a silently ignored word.
+fn delivery_arc_of(brand: &Option<Value>) -> Result<Vec<String>, String> {
+    let house = || {
+        HOUSE_DELIVERY_ARC
+            .iter()
+            .map(|word| (*word).to_owned())
+            .collect::<Vec<String>>()
+    };
+    let Some(words) = brand
+        .as_ref()
+        .and_then(|kit| kit.pointer("/voice/arc"))
+        .and_then(Value::as_array)
+        .filter(|words| !words.is_empty())
+    else {
+        return Ok(house());
+    };
+    let mut arc = Vec::new();
+    for word in words {
+        let Some(word) = word.as_str() else {
+            return Err(format!(
+                "the brand kit's voice.arc carries a word that is not a string: {word}"
+            ));
+        };
+        let word = word.trim().to_ascii_lowercase();
+        if !DELIVERY_WORDS.contains(&word.as_str()) {
+            return Err(format!(
+                "the brand kit's voice.arc names the delivery `{word}`, which the speech engine \
+                 does not speak: choose from {}",
+                DELIVERY_WORDS.join(", ")
+            ));
+        }
+        arc.push(word);
+    }
+    Ok(arc)
+}
+
+/// The speaker the house speaks with when the brand names none: the
+/// af_river voice the stage has always asked for, so a kit-less run
+/// keeps the voice it always had.
+const HOUSE_SPEAKER: i32 = 8;
+
+/// The speaker the run speaks with: the brand's own when its voice
+/// names one (`voice.speaker` - the Kokoro voice number the tts call's
+/// own `voice` argument takes), the house voice when it does not. A
+/// voice the engine cannot speak is refused here, by name, before a
+/// single job is booked - mirroring the speech API's own refusal so a
+/// typo in the kit is one round trip, not a job that starts and fails.
+fn delivery_speaker_of(brand: &Option<Value>) -> Result<i32, String> {
+    let Some(named) = brand.as_ref().and_then(|kit| kit.pointer("/voice/speaker")) else {
+        return Ok(HOUSE_SPEAKER);
+    };
+    // A voice number is the tts call's own shape: a number, or a string
+    // a channel wrote digits into. Anything else - a name, a boolean -
+    // is not a voice the engine can speak.
+    let speaker = match named {
+        Value::Number(number) => number.as_i64(),
+        Value::String(word) => word.trim().parse::<i64>().ok(),
+        _ => None,
+    };
+    match speaker {
+        // The Kokoro family is numbered 0-52, the speech API's own
+        // door refuses the rest, and this one refuses them before a
+        // job is booked on a voice the engine cannot speak.
+        Some(speaker) if (0..=52).contains(&speaker) => Ok(speaker as i32),
+        _ => Err(format!(
+            "the brand kit's voice.speaker names a speaker the speech engine does not speak: \
+             {named} - a Kokoro voice is numbered 0-52; the models_list reply says which voice \
+             models are on disk"
+        )),
+    }
+}
+
+/// The word one section is spoken with: the arc's first word for the
+/// hook, its last for the close, and the interior words walked in order
+/// (and repeated when the story is longer than the arc names) over
+/// every section between them. A lone section is neither hook nor close,
+/// so it wears the story's own word. The house arc over any script
+/// length reads exactly the arc the stage always spoke.
+fn section_delivery(arc: &[String], at: usize, sections: usize) -> String {
+    if sections > 1 && at == 0 {
+        return arc[0].clone();
+    }
+    if sections > 1 && at + 1 == sections {
+        return arc[arc.len() - 1].clone();
+    }
+    // The story's words: the arc's interior, or - an arc with no
+    // interior of its own - its last word, so a one-word arc reads the
+    // whole script in the one voice it named.
+    let interior: &[String] = if arc.len() >= 3 {
+        &arc[1..arc.len() - 1]
+    } else {
+        &[]
+    };
+    match (interior.is_empty(), at) {
+        (true, _) => arc[arc.len() - 1].clone(),
+        (false, 0) => interior[0].clone(),
+        (false, at) => interior[(at - 1) % interior.len()].clone(),
+    }
+}
+
 /// How far one picture clip's edge may be stretched to cover a narration
 /// span no picture plays over: the reach the coverage repair trusts. A
 /// hole that needs more of one shot than this is not a repair, it is a
@@ -14766,21 +14976,36 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //     single call - the stage is the script's door, not a tax on
     //     every run.
     //
-    //     The delivery follows the section's place in the arc the way the
-    //     Director's own phase 2 teaches: the opening section is the hook
-    //     (urgent), the closing one the call (authoritative), and the
-    //     middle carries the story (conversational) - a read with an arc
-    //     instead of one flat pace, which is the single most common
-    //     difference between a faceless edit that sounds cheap and one
-    //     that does not. Each wav is imported into the bin and placed
-    //     butt-joined on its own lane; the timeline is read back so every
-    //     later stage resolves the take the run just made.
+    //     The delivery follows the section's place in an arc: the
+    //     channel's own when its brand kit names one (voice.arc - one
+    //     word per shape of the script, hook/story/close), and the
+    //     Director's own phase-2 shape when it does not - the opening
+    //     section is the hook (urgent), the closing one the call
+    //     (authoritative), and the middle carries the story
+    //     (conversational) - a read with an arc instead of one flat
+    //     pace, which is the single most common difference between a
+    //     faceless edit that sounds cheap and one that does not. Each
+    //     wav is imported into the bin and placed butt-joined on its
+    //     own lane; the timeline is read back so every later stage
+    //     resolves the take the run just made. The speaker is the
+    //     channel's own when the kit names one (voice.speaker - the
+    //     Kokoro voice number the tts call itself takes), and the
+    //     house af_river when it does not. The hook - the first, most
+    //     important section - is not spoken once but baked off: two
+    //     or three takes in different deliveries, each read by the
+    //     voice-quality door, and the healthiest reading is the take
+    //     that survives, so one bad take never ships as the opening.
     let script_voice_script = source.script.clone();
     let script_voice_project = project.clone();
     // The voice the caller picked, when they did: the engine's own
     // index, spent on every section the stage speaks. `None` keeps the
-    // stock voice the spine always spoke with.
+    // voice the brand kit names, and a kit-less run the house voice the
+    // spine always spoke with - a run's own ask outranks the channel's.
     let script_voice_voice = source.voice;
+    // The channel's own brand kit, read by the speaking stage the way
+    // the captions and the grade read it: the voice its sections wear.
+    let script_voice_brand = brand.clone();
+
     let script_voice_carried = !takes.is_empty();
     // Whether the stage will speak at all, known where the step is
     // built: the gate below is the speaking stage's own contract, and a
@@ -14802,7 +15027,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // The state machine's own position: which ask the stage
                 // makes next. 0 generates, 1 waits the job, 2 probes the
                 // wav, 3 imports it, 4 makes the lane (once), 5 places
-                // the clip, 6 reads the timeline back.
+                // the clip, 6 reads the timeline back, and 8 - the
+                // hook's bake-off - asks the next take's reading and
+                // then picks the survivor.
                 let mut phase = 0u8;
                 // The section in flight and the lane the clips land on.
                 let mut at = 0usize;
@@ -14810,6 +15037,19 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // The wav the job wrote, and the media id its import
                 // returned.
                 let mut wav = String::new();
+                // The hook's bake-off: the delivery words the hook is
+                // drawn in (empty on a resumed run that has already
+                // placed its hook, or any section past the first), the
+                // takes those words drew - the word, the wav its job
+                // wrote, the length it claimed - and how many readings
+                // have been asked. The takes the bake-off rejects are
+                // never imported or placed: they stay in the project's
+                // audio folder as the bake-off's own record, and the
+                // repair stage below repairs only the take the timeline
+                // plays.
+                let mut hook_words: Vec<String> = Vec::new();
+                let mut hook_takes: Vec<(String, String, f64)> = Vec::new();
+                let mut hook_scored = 0usize;
                 // The butt-join cursor: where the next section lands, in
                 // the timeline's own seconds. It starts where the
                 // timeline already ends and advances by each placed
@@ -14849,6 +15089,32 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     if sections.is_empty() {
                         return Ok(None);
                     }
+                    // The arc the sections are spoken with: the brand's
+                    // own when its voice names one, the house
+                    // hook/story/close shape when it does not. Refused
+                    // here, by name, on the stage's first breath - a
+                    // word the engine does not speak is a typo in the
+                    // kit, and the honest answer is one round trip
+                    // naming it, never a job that starts and fails, and
+                    // never a word silently swapped for the house's.
+                    let arc = delivery_arc_of(&script_voice_brand).map_err(|message| ToolError {
+                        message,
+                        retryable: Some(false),
+                        retry_after: None,
+                        code: None,
+                    })?;
+                    // The speaker the sections are spoken by: the
+                    // brand's own when its voice names one, the house
+                    // af_river when it does not - refused here, by
+                    // name, the same breath the arc is, so a voice the
+                    // engine cannot speak never books a job.
+                    let speaker =
+                        delivery_speaker_of(&script_voice_brand).map_err(|message| ToolError {
+                            message,
+                            retryable: Some(false),
+                            retry_after: None,
+                            code: None,
+                        })?;
                     // A resumed run speaks only the sections it has not
                     // placed: the takes the run's own replies carry count
                     // the sections already landed.
@@ -14861,14 +15127,19 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             at = spoken;
                             // The delivery follows the section's place in
                             // the arc: the opening is the hook, the close
-                            // the call, the middle the story.
-                            let delivery = if at == 0 && sections.len() > 1 {
-                                "urgent"
-                            } else if at + 1 == sections.len() && sections.len() > 1 {
-                                "authoritative"
-                            } else {
-                                "conversational"
-                            };
+                            // the call, the middle the story - the
+                            // channel's own arc when its kit named one.
+                            let delivery = section_delivery(&arc, at, sections.len());
+                            // The hook - the first, most important
+                            // section - is not one take but a bake-off:
+                            // the arc's own word for it first, then the
+                            // house's own alternates, so a bad take
+                            // never ships as the opening. Every other
+                            // section keeps the single take it always
+                            // had.
+                            if at == 0 {
+                                hook_words = hook_take_words(&delivery);
+                            }
                             phase = 1;
                             waits = 0;
                             Some(call(
@@ -14876,7 +15147,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 json!({
                                     "project": script_voice_project,
                                     "text": sections[at],
-                                    "voice": script_voice_voice.unwrap_or(8),
+                                    "voice": script_voice_voice.map(|voice| voice as i32).unwrap_or(speaker),
                                     "delivery": delivery,
                                 }),
                             ))
@@ -14931,6 +15202,65 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 wav = output;
                                 length = 0.0;
                             }
+                            // The hook's bake-off, mid-draw: the take its
+                            // word drew is recorded, and the next word is
+                            // spoken at once - the same wait loop above
+                            // draws each job to its own done state. When
+                            // every word is drawn the readings begin:
+                            // the door reads each wav, and only the
+                            // healthiest reading is imported and placed.
+                            // The word list is the hook's alone: it is
+                            // spent while `at` still names the hook, and
+                            // every later section's single take walks the
+                            // ordinary probe path below.
+                            if at == 0 && !hook_words.is_empty() {
+                                hook_takes.push((
+                                    hook_words[hook_takes.len()].to_owned(),
+                                    wav.clone(),
+                                    length,
+                                ));
+                                if hook_takes.len() < hook_words.len() {
+                                    waits = 0;
+                                    return Ok(Some(call(
+                                        "tts_generate",
+                                        json!({
+                                            "project": script_voice_project,
+                                            "text": sections[at],
+                                            "voice": speaker,
+                                            "delivery": hook_words[hook_takes.len()],
+                                        }),
+                                    )));
+                                }
+                                // Every take drawn: the first reading is
+                                // asked here, the rest by the pick phase
+                                // below, one per turn so each reply lands
+                                // in the log before the next is spent.
+                                phase = 8;
+                                hook_scored = 1;
+                                return Ok(Some(hook_reading(&hook_takes[0].1)));
+                            }
+                            phase = 2;
+                            Some(call("media_probe", json!({ "path": wav })))
+                        }
+                        8 => {
+                            // The next take's reading, asked one at a time
+                            // so each reply lands in the log before the
+                            // next is spent; the last reading's reply is
+                            // the log the pick reads.
+                            if hook_scored < hook_takes.len() {
+                                let take = hook_takes[hook_scored].1.clone();
+                                hook_scored += 1;
+                                return Ok(Some(hook_reading(&take)));
+                            }
+                            // The pick: the healthiest reading survives -
+                            // or, the readings unable to choose, the
+                            // first take drawn, which is the arc's own
+                            // word for the hook. The winner is probed
+                            // and placed exactly as a single take always
+                            // was; the losers were never imported.
+                            let winner = best_hook_take(&hook_takes, log);
+                            wav = hook_takes[winner].1.clone();
+                            length = hook_takes[winner].2;
                             phase = 2;
                             Some(call("media_probe", json!({ "path": wav })))
                         }
@@ -15076,17 +15406,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             }
                             phase = 1;
                             waits = 0;
-                            let delivery = if at + 1 == sections.len() {
-                                "authoritative"
-                            } else {
-                                "conversational"
-                            };
+                            let delivery = section_delivery(&arc, at, sections.len());
                             Some(call(
                                 "tts_generate",
                                 json!({
                                     "project": script_voice_project,
                                     "text": sections[at],
-                                    "voice": script_voice_voice.unwrap_or(8),
+                                    "voice": script_voice_voice.map(|voice| voice as i32).unwrap_or(speaker),
                                     "delivery": delivery,
                                 }),
                             ))
@@ -25431,6 +25757,387 @@ mod tests {
         assert_eq!(look_with_brand(&kit, "concat.cool"), "concat.cool");
     }
 
+    /// The delivery arc wears the sections' own places: the house arc
+    /// (spoken when the brand names none) keeps the exact read the stage
+    /// always spoke over every script length, and the brand's own arc
+    /// re-shapes it - the hook its first word, the close its last, the
+    /// story its interior, repeated when the story outgrows the arc.
+    #[test]
+    fn the_delivery_arc_wears_the_sections_own_place() {
+        let house = delivery_arc_of(&None).expect("a kit-less run keeps the house arc");
+        assert_eq!(house, vec!["urgent", "conversational", "authoritative"]);
+        // The house arc over a five-section script: the hook urgent, the
+        // story conversational all the way through, the close
+        // authoritative - the arc the stage always spoke.
+        let words: Vec<String> = (0..5).map(|at| section_delivery(&house, at, 5)).collect();
+        assert_eq!(
+            words,
+            vec![
+                "urgent",
+                "conversational",
+                "conversational",
+                "conversational",
+                "authoritative"
+            ]
+        );
+        // Two sections: the hook and the close, no story between them.
+        assert_eq!(section_delivery(&house, 0, 2), "urgent");
+        assert_eq!(section_delivery(&house, 1, 2), "authoritative");
+        // A lone section is neither hook nor close: it wears the
+        // story's own word.
+        assert_eq!(section_delivery(&house, 0, 1), "conversational");
+
+        // The brand's own arc, worn over its own script: the exact
+        // words the channel named, one per shape, over more sections
+        // than the arc names by repeating the story's word.
+        let kit = Some(json!({ "voice": { "arc": ["calm", "excited", "somber"] } }));
+        let arc = delivery_arc_of(&kit).expect("the brand's own arc is spoken");
+        assert_eq!(
+            (0..3)
+                .map(|at| section_delivery(&arc, at, 3))
+                .collect::<Vec<String>>(),
+            vec!["calm", "excited", "somber"]
+        );
+        assert_eq!(
+            (0..5)
+                .map(|at| section_delivery(&arc, at, 5))
+                .collect::<Vec<String>>(),
+            vec!["calm", "excited", "excited", "excited", "somber"]
+        );
+        // A one-word arc reads the whole script in the one voice it
+        // named; a two-word arc gives the story the close's word.
+        let one = delivery_arc_of(&Some(json!({ "voice": { "arc": ["awed"] } })))
+            .expect("a one-word arc is an arc");
+        assert_eq!(section_delivery(&one, 0, 4), "awed");
+        assert_eq!(section_delivery(&one, 3, 4), "awed");
+        let two = delivery_arc_of(&Some(json!({ "voice": { "arc": ["urgent", "calm"] } })))
+            .expect("a two-word arc is an arc");
+        assert_eq!(
+            (0..4)
+                .map(|at| section_delivery(&two, at, 4))
+                .collect::<Vec<String>>(),
+            vec!["urgent", "calm", "calm", "calm"]
+        );
+    }
+
+    /// The brand's own arc is spoken, and a word the engine does not
+    /// speak is refused by name on the stage's first breath - before a
+    /// single wav is paid for, never swapped for the house word and
+    /// never left to the job to fail.
+    #[test]
+    fn an_unknown_arc_word_is_refused_by_name() {
+        let folder = tempfile::tempdir().expect("a scratch folder");
+        let project = folder.path().join("Reel");
+        std::fs::create_dir_all(&project).expect("the project folder");
+        let timeline = json!({ "timeline": { "clips": [] }, "media": [] });
+
+        // The channel's own arc, worn by the hook's very first call.
+        std::fs::write(
+            project.join("creative-brief.json"),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "brandKit": { "voice": { "arc": ["calm", "conversational", "somber"] } }
+            }))
+            .unwrap(),
+        )
+        .expect("the brief");
+        let source = AutoEditProgramSource {
+            project: project.to_string_lossy().into_owned(),
+            takes: Vec::new(),
+            placements: Vec::new(),
+            export: project
+                .join("export/auto-edit.mp4")
+                .to_string_lossy()
+                .into_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some("The hook.\n\nThe body.\n\nThe call.".to_owned()),
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(script_voice) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage() == Stage::ScriptVoice)
+            .expect("the script voice stage is in the program")
+        else {
+            panic!("the script voice stage is derived");
+        };
+        let first = (script_voice.next)(std::slice::from_ref(&timeline))
+            .expect("the brand's own arc is spoken, not refused")
+            .expect("the hook is spoken");
+        assert_eq!(first.tool, "tts_generate");
+        assert_eq!(
+            first.arguments["delivery"], "calm",
+            "the brand's own arc word is spoken, not the house's"
+        );
+
+        // A word the engine does not speak is refused by name, before
+        // any job is booked.
+        std::fs::write(
+            project.join("creative-brief.json"),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "brandKit": { "voice": { "arc": ["urgent", "melodramatic"] } }
+            }))
+            .unwrap(),
+        )
+        .expect("the brief");
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(script_voice) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage() == Stage::ScriptVoice)
+            .expect("the script voice stage is in the program")
+        else {
+            panic!("the script voice stage is derived");
+        };
+        let error = (script_voice.next)(std::slice::from_ref(&timeline))
+            .expect_err("an unknown arc word refuses the stage");
+        assert!(
+            error.message.contains("melodramatic"),
+            "the refusal names the unknown word: {}",
+            error.message
+        );
+        assert!(
+            error.message.contains("authoritative"),
+            "the refusal teaches the words the engine speaks: {}",
+            error.message
+        );
+        assert_eq!(error.retryable, Some(false), "a typo is never retried");
+
+        // A word that is not a word at all - a number in the arc's seat
+        // - is refused for the shape it is, not silently skipped.
+        std::fs::write(
+            project.join("creative-brief.json"),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "brandKit": { "voice": { "arc": ["urgent", 3] } }
+            }))
+            .unwrap(),
+        )
+        .expect("the brief");
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(script_voice) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage() == Stage::ScriptVoice)
+            .expect("the script voice stage is in the program")
+        else {
+            panic!("the script voice stage is derived");
+        };
+        let error = (script_voice.next)(std::slice::from_ref(&timeline))
+            .expect_err("a word that is not a string refuses the stage");
+        assert!(
+            error.message.contains("not a string"),
+            "the refusal names the shape it saw: {}",
+            error.message
+        );
+    }
+
+    /// The brand's own speaker flows into every speech call the stage
+    /// makes, and a voice the engine cannot speak is refused by name
+    /// before a single job is booked - the channel's voice, not
+    /// whatever the installed TTS default says.
+    #[test]
+    fn the_brand_kits_own_speaker_flows_into_every_speech_call() {
+        // A kit-less run keeps the house af_river; a kit's own number -
+        // a number or a string of digits - is the voice every call
+        // asks for; a voice the engine cannot speak is refused by name.
+        assert_eq!(
+            delivery_speaker_of(&None).expect("a kit-less run keeps the house voice"),
+            8
+        );
+        for (named, speaker) in [
+            (json!(11), 11),
+            (json!("14"), 14),
+            (json!(0), 0),
+            (json!(52), 52),
+        ] {
+            let kit = Some(json!({ "voice": { "speaker": named } }));
+            assert_eq!(
+                delivery_speaker_of(&kit)
+                    .unwrap_or_else(|error| panic!("a numbered voice is spoken: {error}")),
+                speaker
+            );
+        }
+        for named in [
+            json!(87),
+            json!(-1),
+            json!("eight"),
+            json!(8.5),
+            json!(true),
+        ] {
+            let kit = Some(json!({ "voice": { "speaker": named } }));
+            let error =
+                delivery_speaker_of(&kit).expect_err("a voice the engine cannot speak is refused");
+            assert!(
+                error.contains("0-52"),
+                "the refusal names the Kokoro range: {error}"
+            );
+        }
+
+        // The channel's own speaker, worn by every tts call the stage
+        // makes - the hook's first and the close's last.
+        let folder = tempfile::tempdir().expect("a scratch folder");
+        let project = folder.path().join("Reel");
+        std::fs::create_dir_all(&project).expect("the project folder");
+        std::fs::write(
+            project.join("creative-brief.json"),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "brandKit": { "voice": { "speaker": 11, "arc": ["calm", "somber"] } }
+            }))
+            .unwrap(),
+        )
+        .expect("the brief");
+        let source = AutoEditProgramSource {
+            project: project.to_string_lossy().into_owned(),
+            takes: Vec::new(),
+            placements: Vec::new(),
+            export: project
+                .join("export/auto-edit.mp4")
+                .to_string_lossy()
+                .into_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some("The hook.\n\nThe call.".to_owned()),
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(script_voice) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage() == Stage::ScriptVoice)
+            .expect("the script voice stage is in the program")
+        else {
+            panic!("the script voice stage is derived");
+        };
+        let timeline = json!({ "timeline": { "clips": [] }, "media": [] });
+        // The run's own log, grown the way the runner grows it.
+        let mut log = vec![timeline.clone()];
+        let hook = (script_voice.next)(&log)
+            .expect("the brand's speaker is spoken, not refused")
+            .expect("the hook is spoken");
+        assert_eq!(hook.tool, "tts_generate");
+        assert_eq!(hook.arguments["voice"], 11, "the channel's own voice");
+        log.push(json!({ "job": "hook-calm", "state": "running" }));
+        (script_voice.next)(&log).expect("the ScriptVoice derivation did not fail");
+        log.push(json!({
+            "job": "hook-calm",
+            "state": "done",
+            "output": "{\"path\":\"/reel/hook.wav\",\"duration\":3.0}"
+        }));
+        // The hook bakes off: the alternates are drawn with the
+        // channel's voice too.
+        let excited = (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the hook's next take is drawn");
+        assert_eq!(excited.tool, "tts_generate");
+        assert_eq!(excited.arguments["voice"], 11, "the channel's own voice");
+        log.push(json!({
+            "job": "hook-excited",
+            "state": "done",
+            "output": "{\"path\":\"/reel/hook-excited.wav\",\"duration\":2.9}"
+        }));
+        let plain = (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the hook's last take is drawn");
+        assert_eq!(plain.tool, "tts_generate");
+        assert_eq!(plain.arguments["voice"], 11, "the channel's own voice");
+        log.push(json!({
+            "job": "hook-conversational",
+            "state": "done",
+            "output": "{\"path\":\"/reel/hook-conversational.wav\",\"duration\":3.1}"
+        }));
+        // The readings: three identical reads - a tie the arc's own
+        // word wins, so the take the rest of the drive speaks is the
+        // arc's own.
+        (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the first take is read");
+        log.push(json!({
+            "action": "classify_recording_quality",
+            "audio": "/reel/hook.wav",
+            "verdict": "clean",
+            "measures": { "snrDb": 30.0 }
+        }));
+        (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the second take is read");
+        log.push(json!({
+            "action": "classify_recording_quality",
+            "audio": "/reel/hook-excited.wav",
+            "verdict": "clean",
+            "measures": { "snrDb": 30.0 }
+        }));
+        (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the third take is read");
+        log.push(json!({
+            "action": "classify_recording_quality",
+            "audio": "/reel/hook-conversational.wav",
+            "verdict": "clean",
+            "measures": { "snrDb": 30.0 }
+        }));
+        (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the winning WAV is probed");
+        log.push(json!({ "file": "/reel/hook.wav", "probe": { "duration": 3.0 } }));
+        (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the hook is imported");
+        log.push(json!({ "createdId": "hook-media" }));
+        (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the lane is minted");
+        log.push(json!({ "createdId": "voice-lane" }));
+        (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the hook is placed");
+        log.push(json!({
+            "createdId": "hook-clip",
+            "timeline": { "clips": [
+                { "id": "hook-clip", "kind": "audio", "duration": 3.0 }
+            ]},
+        }));
+        let close = (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the close is spoken");
+        assert_eq!(close.tool, "tts_generate");
+        assert_eq!(
+            close.arguments["voice"], 11,
+            "the channel's own voice, on every call the stage makes"
+        );
+
+        // A voice the engine cannot speak never books a job: the
+        // refusal arrives on the stage's first breath.
+        std::fs::write(
+            project.join("creative-brief.json"),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "brandKit": { "voice": { "speaker": 87 } }
+            }))
+            .unwrap(),
+        )
+        .expect("the brief");
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(script_voice) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage() == Stage::ScriptVoice)
+            .expect("the script voice stage is in the program")
+        else {
+            panic!("the script voice stage is derived");
+        };
+        let error = (script_voice.next)(std::slice::from_ref(&timeline))
+            .expect_err("a speaker the engine cannot speak refuses the stage");
+        assert!(
+            error.message.contains("0-52"),
+            "the refusal names the Kokoro range: {}",
+            error.message
+        );
+    }
+
     /// The fixed-spine source an agent's call is built from: narration
     /// audio only, the bed skipped, takes de-duplicated in first-play
     /// order, and every placement carrying its file span and rate.
@@ -26003,7 +26710,10 @@ mod tests {
 
     /// Older speech servers return only the WAV path. The media reader's
     /// wrapped probe duration must advance the cursor so sections are
-    /// placed consecutively rather than all at the same timestamp.
+    /// placed consecutively rather than all at the same timestamp. The
+    /// hook is a bake-off now: three deliveries drawn, each read by the
+    /// voice-quality door, and the healthiest reading is the take the
+    /// probe measures - the others are never imported.
     #[test]
     fn legacy_speech_paths_use_the_media_probe_duration_for_section_placement() {
         use concat_director::ProgramStep;
@@ -26032,83 +26742,150 @@ mod tests {
             panic!("the script voice stage is driven by the generated take");
         };
         let timeline = json!({ "timeline": { "clips": [] }, "media": [] });
+        // The run's own log, grown the way the runner grows it: every
+        // reply the stage has been answered with stays in it, so the
+        // pick can read the readings the turns before it drew.
+        let mut log = vec![timeline.clone()];
 
-        let first = (script_voice.next)(std::slice::from_ref(&timeline))
+        // The hook's bake-off opens with the arc's own word.
+        let first = (script_voice.next)(&log)
             .expect("the ScriptVoice derivation did not fail")
             .expect("the hook is spoken");
         assert_eq!(first.tool, "tts_generate");
-        let wait = (script_voice.next)(&[
-            timeline.clone(),
-            json!({ "job": "hook", "state": "running" }),
-        ])
-        .expect("the ScriptVoice derivation did not fail")
-        .expect("the hook job is waited");
+        assert_eq!(first.arguments["delivery"], "urgent");
+        log.push(json!({ "job": "hook-1", "state": "running" }));
+        let wait = (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the hook job is waited");
         assert_eq!(wait.tool, "export_wait");
-        let probe = (script_voice.next)(&[
-            timeline.clone(),
-            json!({
-                "job": "hook",
-                "state": "done",
-                "output": "/edits/Scripted/audio/legacy-hook.wav"
-            }),
-        ])
-        .expect("the ScriptVoice derivation did not fail")
-        .expect("the legacy WAV path is probed");
+        // The first take lands (a legacy bare path), and the next word
+        // is drawn at once.
+        log.push(json!({
+            "job": "hook-1",
+            "state": "done",
+            "output": "/edits/Scripted/audio/legacy-hook.wav"
+        }));
+        let second = (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the hook's next take is drawn");
+        assert_eq!(second.tool, "tts_generate");
+        assert_eq!(second.arguments["delivery"], "excited");
+        log.push(json!({
+            "job": "hook-2",
+            "state": "done",
+            "output": "/edits/Scripted/audio/legacy-hook-excited.wav"
+        }));
+        let third = (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the hook's last take is drawn");
+        assert_eq!(third.tool, "tts_generate");
+        assert_eq!(third.arguments["delivery"], "conversational");
+        log.push(json!({
+            "job": "hook-3",
+            "state": "done",
+            "output": "/edits/Scripted/audio/legacy-hook-conversational.wav"
+        }));
+        // Every take drawn: the door reads each wav, one per turn.
+        let reading = (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the first take is read");
+        assert_eq!(reading.tool, "sense_voice_quality");
+        assert_eq!(
+            reading.arguments["audio"],
+            "/edits/Scripted/audio/legacy-hook.wav"
+        );
+        log.push(json!({
+            "action": "classify_recording_quality",
+            "audio": "/edits/Scripted/audio/legacy-hook.wav",
+            "verdict": "clean",
+            "measures": { "snrDb": 30.0 }
+        }));
+        let reading = (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the second take is read");
+        assert_eq!(
+            reading.arguments["audio"],
+            "/edits/Scripted/audio/legacy-hook-excited.wav"
+        );
+        log.push(json!({
+            "action": "classify_recording_quality",
+            "audio": "/edits/Scripted/audio/legacy-hook-excited.wav",
+            "verdict": "clean",
+            "measures": { "snrDb": 31.5 }
+        }));
+        let reading = (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the third take is read");
+        assert_eq!(
+            reading.arguments["audio"],
+            "/edits/Scripted/audio/legacy-hook-conversational.wav"
+        );
+        log.push(json!({
+            "action": "classify_recording_quality",
+            "audio": "/edits/Scripted/audio/legacy-hook-conversational.wav",
+            "verdict": "clean",
+            "measures": { "snrDb": 29.0 }
+        }));
+        // The pick: equal verdicts, and the excited take's SNR reads
+        // the healthiest - the survivor is probed, the losers were
+        // never imported.
+        let probe = (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the winning WAV is probed");
         assert_eq!(probe.tool, "media_probe");
-        let import = (script_voice.next)(&[
-            timeline.clone(),
-            json!({
-                "file": "/edits/Scripted/audio/legacy-hook.wav",
-                "probe": { "duration": 3.25 }
-            }),
-        ])
-        .expect("the ScriptVoice derivation did not fail")
-        .expect("the measured WAV is imported");
+        assert_eq!(
+            probe.arguments["path"], "/edits/Scripted/audio/legacy-hook-excited.wav",
+            "the healthiest reading is the take that survives"
+        );
+        log.push(json!({
+            "file": "/edits/Scripted/audio/legacy-hook-excited.wav",
+            "probe": { "duration": 3.25 }
+        }));
+        let import = (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the measured WAV is imported");
         assert_eq!(import.tool, "media_import");
-        let track = (script_voice.next)(&[timeline.clone(), json!({ "createdId": "hook-media" })])
+        log.push(json!({ "createdId": "hook-media" }));
+        let track = (script_voice.next)(&log)
             .expect("the ScriptVoice derivation did not fail")
             .expect("the voice lane is created");
         assert_eq!(track.tool, "track_add");
-        let place_first =
-            (script_voice.next)(&[timeline.clone(), json!({ "createdId": "voice-lane" })])
-                .expect("the ScriptVoice derivation did not fail")
-                .expect("the hook is placed");
+        log.push(json!({ "createdId": "voice-lane" }));
+        let place_first = (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the hook is placed");
         assert_eq!(place_first.tool, "clip_add");
         assert_eq!(place_first.arguments["start"], 0.0);
 
-        let second = (script_voice.next)(&[timeline.clone(), json!({ "createdId": "hook-clip" })])
+        log.push(json!({ "createdId": "hook-clip" }));
+        let second = (script_voice.next)(&log)
             .expect("the ScriptVoice derivation did not fail")
             .expect("the body is spoken after the hook");
         assert_eq!(second.tool, "tts_generate");
-        let wait = (script_voice.next)(&[
-            timeline.clone(),
-            json!({ "job": "body", "state": "running" }),
-        ])
-        .expect("the ScriptVoice derivation did not fail")
-        .expect("the body job is waited");
+        log.push(json!({ "job": "body", "state": "running" }));
+        let wait = (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the body job is waited");
         assert_eq!(wait.tool, "export_wait");
-        let probe = (script_voice.next)(&[
-            timeline.clone(),
-            json!({
-                "job": "body",
-                "state": "done",
-                "output": "/edits/Scripted/audio/legacy-body.wav"
-            }),
-        ])
-        .expect("the ScriptVoice derivation did not fail")
-        .expect("the body WAV is probed");
+        log.push(json!({
+            "job": "body",
+            "state": "done",
+            "output": "/edits/Scripted/audio/legacy-body.wav"
+        }));
+        let probe = (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the body WAV is probed");
         assert_eq!(probe.tool, "media_probe");
-        let import = (script_voice.next)(&[
-            timeline.clone(),
-            json!({
-                "file": "/edits/Scripted/audio/legacy-body.wav",
-                "probe": { "duration": 2.5 }
-            }),
-        ])
-        .expect("the ScriptVoice derivation did not fail")
-        .expect("the measured body is imported");
+        log.push(json!({
+            "file": "/edits/Scripted/audio/legacy-body.wav",
+            "probe": { "duration": 2.5 }
+        }));
+        let import = (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the measured body is imported");
         assert_eq!(import.tool, "media_import");
-        let place_second = (script_voice.next)(&[timeline, json!({ "createdId": "body-media" })])
+        log.push(json!({ "createdId": "body-media" }));
+        let place_second = (script_voice.next)(&log)
             .expect("the ScriptVoice derivation did not fail")
             .expect("the body is placed after the hook");
         assert_eq!(place_second.tool, "clip_add");
@@ -26121,7 +26898,10 @@ mod tests {
     /// claimed 3.1 seconds for a WAV the reader measured at 3.6, and
     /// the cursor that trusted the claim landed the next section half
     /// a second inside its neighbour - the collision the verify stage
-    /// then failed the whole run for.
+    /// then failed the whole run for. The hook bakes off three takes,
+    /// and the under-reporting take wins its bake-off (a broadcast
+    /// verdict over the clean reads) - so the claim the probe must
+    /// correct belongs to the take that survived.
     #[test]
     fn a_speech_job_that_under_reports_its_duration_loses_to_the_probe() {
         use concat_director::ProgramStep;
@@ -26150,47 +26930,93 @@ mod tests {
             panic!("the script voice stage is driven by the generated take");
         };
         let timeline = json!({ "timeline": { "clips": [] }, "media": [] });
+        let mut log = vec![timeline.clone()];
 
-        let first = (script_voice.next)(std::slice::from_ref(&timeline))
+        let first = (script_voice.next)(&log)
             .expect("the ScriptVoice derivation did not fail")
             .expect("the hook is spoken");
         assert_eq!(first.tool, "tts_generate");
-        (script_voice.next)(&[
-            timeline.clone(),
-            json!({ "job": "hook", "state": "running" }),
-        ])
-        .expect("the ScriptVoice derivation did not fail");
+        log.push(json!({ "job": "hook", "state": "running" }));
+        (script_voice.next)(&log).expect("the ScriptVoice derivation did not fail");
         // The modern job's own answer: a path AND a duration claim the
-        // file itself will not honour.
-        (script_voice.next)(&[
-            timeline.clone(),
-            json!({
-                "job": "hook",
-                "state": "done",
-                "output": "{\"path\":\"/edits/Scripted/audio/hook.wav\",\"duration\":3.1}"
-            }),
-        ])
-        .expect("the ScriptVoice derivation did not fail")
-        .expect("the claimed WAV is still probed");
+        // file itself will not honour - the take the bake-off opens
+        // with, and the one the door will grade broadcast.
+        log.push(json!({
+            "job": "hook",
+            "state": "done",
+            "output": "{\"path\":\"/edits/Scripted/audio/hook.wav\",\"duration\":3.1}"
+        }));
+        (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the hook's next take is drawn");
+        log.push(json!({
+            "job": "hook-excited",
+            "state": "done",
+            "output": "{\"path\":\"/edits/Scripted/audio/hook-excited.wav\",\"duration\":3.3}"
+        }));
+        (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the hook's last take is drawn");
+        log.push(json!({
+            "job": "hook-conversational",
+            "state": "done",
+            "output": "{\"path\":\"/edits/Scripted/audio/hook-conversational.wav\",\"duration\":3.2}"
+        }));
+        (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the first take is read");
+        // The readings: the broadcast verdict crowns the under-reporter
+        // whatever its claim - the two clean reads lose to it.
+        log.push(json!({
+            "action": "classify_recording_quality",
+            "audio": "/edits/Scripted/audio/hook.wav",
+            "verdict": "broadcast",
+            "measures": { "snrDb": 25.0 }
+        }));
+        (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the second take is read");
+        log.push(json!({
+            "action": "classify_recording_quality",
+            "audio": "/edits/Scripted/audio/hook-excited.wav",
+            "verdict": "clean",
+            "measures": { "snrDb": 30.0 }
+        }));
+        (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the third take is read");
+        log.push(json!({
+            "action": "classify_recording_quality",
+            "audio": "/edits/Scripted/audio/hook-conversational.wav",
+            "verdict": "clean",
+            "measures": { "snrDb": 31.0 }
+        }));
+        let probe = (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the claimed WAV is still probed");
+        assert_eq!(probe.tool, "media_probe");
+        assert_eq!(
+            probe.arguments["path"], "/edits/Scripted/audio/hook.wav",
+            "the broadcast verdict crowns the under-reporting take"
+        );
         // The probe's own measurement: half a second longer than the
         // job claimed. THIS is the duration the next section owes.
-        let import = (script_voice.next)(&[
-            timeline.clone(),
-            json!({
-                "file": "/edits/Scripted/audio/hook.wav",
-                "probe": { "duration": 3.6 }
-            }),
-        ])
-        .expect("the ScriptVoice derivation did not fail")
-        .expect("the measured WAV is imported");
+        log.push(json!({
+            "file": "/edits/Scripted/audio/hook.wav",
+            "probe": { "duration": 3.6 }
+        }));
+        let import = (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the measured WAV is imported");
         assert_eq!(import.tool, "media_import");
-        (script_voice.next)(&[timeline.clone(), json!({ "createdId": "hook-media" })])
+        log.push(json!({ "createdId": "hook-media" }));
+        (script_voice.next)(&log)
             .expect("the ScriptVoice derivation did not fail")
             .expect("the voice lane is minted");
-        let place_hook =
-            (script_voice.next)(&[timeline.clone(), json!({ "createdId": "voice-lane" })])
-                .expect("the ScriptVoice derivation did not fail")
-                .expect("the hook is placed");
+        log.push(json!({ "createdId": "voice-lane" }));
+        let place_hook = (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the hook is placed");
         assert_eq!(place_hook.tool, "clip_add");
         assert_eq!(place_hook.arguments["start"], 0.0);
         // The hook's placement reply ends its section, and the reply
@@ -26198,42 +27024,34 @@ mod tests {
         // clip's own duration in the timeline's own truth, a hair off
         // the probe's word. The cursor owes the NEXT section the
         // view's number, not the probe's.
-        (script_voice.next)(&[
-            timeline.clone(),
-            json!({
-                "createdId": "hook-clip",
-                "timeline": { "clips": [
-                    { "id": "hook-clip", "kind": "audio", "duration": 3.57 }
-                ]},
-            }),
-        ])
-        .expect("the ScriptVoice derivation did not fail")
-        .expect("the second section is spoken");
-        (script_voice.next)(&[
-            timeline.clone(),
-            json!({ "job": "body", "state": "running" }),
-        ])
-        .expect("the ScriptVoice derivation did not fail");
-        (script_voice.next)(&[
-            timeline.clone(),
-            json!({
-                "job": "body",
-                "state": "done",
-                "output": "{\"path\":\"/edits/Scripted/audio/body.wav\",\"duration\":9.4}"
-            }),
-        ])
-        .expect("the ScriptVoice derivation did not fail")
-        .expect("the second WAV is probed");
-        (script_voice.next)(&[
-            timeline.clone(),
-            json!({
-                "file": "/edits/Scripted/audio/body.wav",
-                "probe": { "duration": 9.9 }
-            }),
-        ])
-        .expect("the ScriptVoice derivation did not fail")
-        .expect("the second WAV is imported");
-        let place_second = (script_voice.next)(&[timeline, json!({ "createdId": "body-media" })])
+        log.push(json!({
+            "createdId": "hook-clip",
+            "timeline": { "clips": [
+                { "id": "hook-clip", "kind": "audio", "duration": 3.57 }
+            ]},
+        }));
+        (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the second section is spoken");
+        log.push(json!({ "job": "body", "state": "running" }));
+        (script_voice.next)(&log).expect("the ScriptVoice derivation did not fail");
+        log.push(json!({
+            "job": "body",
+            "state": "done",
+            "output": "{\"path\":\"/edits/Scripted/audio/body.wav\",\"duration\":9.4}"
+        }));
+        (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the second WAV is probed");
+        log.push(json!({
+            "file": "/edits/Scripted/audio/body.wav",
+            "probe": { "duration": 9.9 }
+        }));
+        (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the second WAV is imported");
+        log.push(json!({ "createdId": "body-media" }));
+        let place_second = (script_voice.next)(&log)
             .expect("the ScriptVoice derivation did not fail")
             .expect("the second section is placed");
         assert_eq!(place_second.tool, "clip_add");
@@ -26245,7 +27063,8 @@ mod tests {
 
     /// A legacy speech job whose WAV probe cannot report duration is a
     /// ScriptVoice failure, not a successful stage that silently drops
-    /// the section before it is imported.
+    /// the section before it is imported. The hook bakes off first -
+    /// and the winner's probe is the one that must answer a duration.
     #[test]
     fn a_legacy_speech_probe_without_duration_fails_script_voice() {
         use concat_director::ProgramStep;
@@ -26274,32 +27093,184 @@ mod tests {
             panic!("the script voice stage is derived");
         };
         let timeline = json!({ "timeline": { "clips": [] }, "media": [] });
+        let mut log = vec![timeline.clone()];
 
-        let speak = (script_voice.next)(std::slice::from_ref(&timeline))
+        let speak = (script_voice.next)(&log)
             .expect("the first derivation succeeds")
             .expect("the script is spoken");
         assert_eq!(speak.tool, "tts_generate");
-        let probe = (script_voice.next)(&[
-            timeline.clone(),
-            json!({
-                "job": "hook",
-                "state": "done",
-                "output": "/edits/Scripted/audio/legacy-hook.wav"
-            }),
-        ])
-        .expect("the completed speech job is read")
-        .expect("the legacy WAV is probed");
+        // A lone section speaks its story word, so the hook's bake-off
+        // draws two takes: the story word first, the house's excited
+        // alternate after it - and the drive below walks exactly that
+        // list, one job reply per take the derive asks for.
+        log.push(json!({
+            "job": "hook",
+            "state": "done",
+            "output": "/edits/Scripted/audio/legacy-hook.wav"
+        }));
+        (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the hook's next take is drawn");
+        log.push(json!({
+            "job": "hook-excited",
+            "state": "done",
+            "output": "/edits/Scripted/audio/legacy-hook-excited.wav"
+        }));
+        (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the first take is read");
+        // The readings: the excited take reads the healthiest.
+        log.push(json!({
+            "action": "classify_recording_quality",
+            "audio": "/edits/Scripted/audio/legacy-hook.wav",
+            "verdict": "clean",
+            "measures": { "snrDb": 30.0 }
+        }));
+        (script_voice.next)(&log)
+            .expect("the ScriptVoice derivation did not fail")
+            .expect("the second take is read");
+        log.push(json!({
+            "action": "classify_recording_quality",
+            "audio": "/edits/Scripted/audio/legacy-hook-excited.wav",
+            "verdict": "clean",
+            "measures": { "snrDb": 31.5 }
+        }));
+        let probe = (script_voice.next)(&log)
+            .expect("the completed speech job is read")
+            .expect("the winning WAV is probed");
         assert_eq!(probe.tool, "media_probe");
+        assert_eq!(
+            probe.arguments["path"], "/edits/Scripted/audio/legacy-hook-excited.wav",
+            "the healthiest reading is the take that survives"
+        );
 
-        let error = (script_voice.next)(&[
-            timeline,
-            json!({ "probe": { "path": "/edits/Scripted/audio/legacy-hook.wav" } }),
-        ])
-        .expect_err("a duration-less probe must fail the stage");
+        log.push(json!({ "probe": { "path": "/edits/Scripted/audio/legacy-hook-excited.wav" } }));
+        let error =
+            (script_voice.next)(&log).expect_err("a duration-less probe must fail the stage");
         assert!(
             error.message.contains("positive duration"),
             "the refusal names the missing measurement: {}",
             error.message
+        );
+    }
+
+    /// The hook's bake-off keeps the take the readings crown: the
+    /// verdict first, then the SNR, then the faults - and a door that
+    /// measured nothing crowns no take, so the arc's own word stands.
+    /// The words themselves are the arc's own hook word first, then
+    /// the house's alternates, deduplicated.
+    #[test]
+    fn the_hooks_best_take_is_chosen_by_the_readings_own_rule() {
+        // The bake-off's words: the arc's own first, the house's
+        // alternates after, and an arc word that is already an
+        // alternate draws one fewer take.
+        assert_eq!(
+            hook_take_words("urgent"),
+            vec!["urgent", "excited", "conversational"]
+        );
+        assert_eq!(
+            hook_take_words("excited"),
+            vec!["excited", "conversational"]
+        );
+        assert_eq!(
+            hook_take_words("calm"),
+            vec!["calm", "excited", "conversational"]
+        );
+
+        // The readings, one per take, as the door echoes them.
+        let reading = |audio: &str, verdict: &str, snr: f64| {
+            json!({
+                "action": "classify_recording_quality",
+                "audio": audio,
+                "verdict": verdict,
+                "measures": { "snrDb": snr }
+            })
+        };
+        let takes = vec![
+            ("calm".to_owned(), "/reel/take-calm.wav".to_owned(), 3.0),
+            (
+                "excited".to_owned(),
+                "/reel/take-excited.wav".to_owned(),
+                2.8,
+            ),
+            (
+                "conversational".to_owned(),
+                "/reel/take-plain.wav".to_owned(),
+                3.1,
+            ),
+        ];
+
+        // The verdict crowns first: a broadcast read beats a clean one
+        // whatever the SNR says.
+        let log = vec![
+            reading("/reel/take-calm.wav", "clean", 40.0),
+            reading("/reel/take-excited.wav", "broadcast", 20.0),
+            reading("/reel/take-plain.wav", "clean", 35.0),
+        ];
+        assert_eq!(best_hook_take(&takes, &log), 1, "the verdict crowns first");
+
+        // Equal verdicts: the SNR decides.
+        let log = vec![
+            reading("/reel/take-calm.wav", "clean", 28.0),
+            reading("/reel/take-excited.wav", "clean", 33.0),
+            reading("/reel/take-plain.wav", "clean", 30.0),
+        ];
+        assert_eq!(
+            best_hook_take(&takes, &log),
+            1,
+            "the SNR breaks the verdict's tie"
+        );
+
+        // Verdict and SNR equal: the faults decide - clipped runs,
+        // then hum tones.
+        let log = vec![
+            json!({
+                "action": "classify_recording_quality",
+                "audio": "/reel/take-calm.wav",
+                "verdict": "clean",
+                "measures": { "snrDb": 30.0, "clippedRuns": 0, "humTones": [] }
+            }),
+            json!({
+                "action": "classify_recording_quality",
+                "audio": "/reel/take-excited.wav",
+                "verdict": "clean",
+                "measures": { "snrDb": 30.0, "clippedRuns": 2, "humTones": [] }
+            }),
+            json!({
+                "action": "classify_recording_quality",
+                "audio": "/reel/take-plain.wav",
+                "verdict": "clean",
+                "measures": { "snrDb": 30.0, "clippedRuns": 0, "humTones": [{ "hz": 50.0 }] }
+            }),
+        ];
+        assert_eq!(
+            best_hook_take(&takes, &log),
+            0,
+            "the fewest faults break the SNR's tie"
+        );
+
+        // A take the door never measured loses to any measured one -
+        // even a rough one: unmeasured is not a verdict.
+        let log = vec![reading("/reel/take-excited.wav", "rough", 5.0)];
+        assert_eq!(
+            best_hook_take(&takes, &log),
+            1,
+            "a rough reading still beats no reading"
+        );
+
+        // A bake-off where nothing was measured - or the readings
+        // cannot tell the takes apart - keeps the first take drawn,
+        // which is the arc's own word for the hook.
+        assert_eq!(best_hook_take(&takes, &[]), 0, "the arc's own word stands");
+        let log = vec![
+            reading("/reel/take-calm.wav", "clean", 30.0),
+            reading("/reel/take-excited.wav", "clean", 30.0),
+            reading("/reel/take-plain.wav", "clean", 30.0),
+        ];
+        assert_eq!(
+            best_hook_take(&takes, &log),
+            0,
+            "a perfect tie keeps the first take drawn"
         );
     }
 

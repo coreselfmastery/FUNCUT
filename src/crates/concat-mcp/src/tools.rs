@@ -671,7 +671,11 @@ pub fn catalogue() -> Vec<Tool> {
         command(
             "clip_cut_spans",
             "Cut spans out of a clip",
-            "Cut spans out of a clip across its lane - the dead-air remover.",
+            "Cut spans out of a clip across its lane - the dead-air remover. \
+             `paddingMs` keeps that much dead air at each end of every span - the \
+             breath rule analyze_silence reports but never applies - and the reply's \
+             `cut` names the spans actually removed, the numbers to retime later \
+             transcript segments by.",
             "removeSpans",
         ),
         command(
@@ -1408,12 +1412,43 @@ pub struct Outcome {
     pub is_error: bool,
 }
 
+/// How much of a reply's text half is shown before the structured half
+/// takes over: a page of JSON, past which the biggest replies - the
+/// whole project `project_get` hands back, a full `voice_signals`
+/// profile, an eight-search `openvid_search_batch` - stop travelling
+/// twice on the wire. Under it the text half is what it always was,
+/// whole (A9-14).
+const TEXT_SHOWN: usize = 64 * 1024;
+
+/// How many top-level fields a cut text half names before it says how
+/// many more there are: the summary is bounded the way the reply it
+/// stands in for is not, and a reply of ten thousand keys names them
+/// thirty-two at a time.
+const FIELDS_NAMED: usize = 32;
+
 impl Outcome {
     pub(crate) fn json(value: Value) -> Outcome {
-        let text = serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
+        // The structured half carries the whole reply wherever there is
+        // one - an object serialises into it - so the text half is its
+        // page: the same JSON under [`TEXT_SHOWN`], a short summary
+        // naming what the full reply is and where it lives over it. A
+        // reply with no object to be structuredContent - rare; the
+        // callers wrap their arrays - has no second half to carry it,
+        // and its text stays whole (A9-14).
+        let is_object = value.is_object();
+        let text = if is_object {
+            let whole = serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
+            if whole.len() > TEXT_SHOWN {
+                text_summary(&value, whole.len())
+            } else {
+                whole
+            }
+        } else {
+            serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string())
+        };
         Outcome {
             content: vec![json!({ "type": "text", "text": text })],
-            structured: value.is_object().then_some(value),
+            structured: is_object.then_some(value),
             is_error: false,
         }
     }
@@ -1431,6 +1466,43 @@ impl Outcome {
             is_error: true,
         }
     }
+}
+
+/// The text half of a reply too big to be one: what the reply is, how
+/// big, and where the whole of it lives - the structured half this same
+/// message carries - with the top-level fields named and each list's
+/// rows counted, so a client that reads only text knows what it missed
+/// and a client that reads structure never notices the page was cut. The
+/// sense layer's own image replies set the precedent the other way
+/// round: the megabyte of PNG rides the image block alone, and every
+/// measurement travels structured - this is the same mercy for the text
+/// half (A9-14).
+fn text_summary(value: &Value, whole: usize) -> String {
+    let mut fields: Vec<String> = value
+        .as_object()
+        .map(|fields| {
+            fields
+                .iter()
+                .map(|(name, field)| match field.as_array() {
+                    Some(rows) => format!("{name} ({} rows)", rows.len()),
+                    None => name.to_owned(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let named = fields.len();
+    if named > FIELDS_NAMED {
+        fields.truncate(FIELDS_NAMED);
+        fields.push(format!("and {} more", named - FIELDS_NAMED));
+    }
+    let fields = fields.join(", ");
+    format!(
+        "This reply is {whole} bytes of JSON and travels whole as this message's \
+         structuredContent; the text half stops at {TEXT_SHOWN} bytes so the biggest \
+         replies are not sent twice on the wire. Top-level fields: {fields}. A \
+         text-only client should ask a smaller view - timeline_read rather than \
+         project_get - or read structuredContent."
+    )
 }
 
 /// What a call may use besides its arguments.
@@ -1522,7 +1594,7 @@ impl Toolbox {
                 "invalid arguments: {why}"
             ))));
         }
-        Some(match run(self, tool, arguments, context) {
+        Some(match run(tool, arguments, context) {
             Ok(outcome) => outcome,
             Err(error) => Outcome::error(&error),
         })
@@ -1607,6 +1679,30 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
         } => openvid_search_schema(schemas),
         Action::Method { method, .. } => schemas.method(method),
         Action::ModelsDownload => models_download_schema(schemas),
+        // The dead-air remover's own option beside removeSpans' fields:
+        // the padding rule is this layer's, applied here, never
+        // forwarded - `removeSpans` does not know it (A9-10).
+        Action::Command { op } if tool.name == "clip_cut_spans" => {
+            let mut schema = schemas.command(op)?;
+            if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+                properties.insert(
+                    "paddingMs".to_owned(),
+                    json!({
+                        "type": "integer",
+                        "minimum": 0,
+                        "default": 0,
+                        "description": "The padding rule the skill made the LLM do by hand: \
+                                        keep this many milliseconds of dead air at each end of \
+                                        every span, so the breath at a sentence end survives \
+                                        the cut (analyze_silence's own recommendation is 80). \
+                                        Each span shrinks by it on both sides before anything \
+                                        is cut, a span it erases whole is kept uncut, and the \
+                                        reply's `cut` names the spans actually removed.",
+                    }),
+                );
+            }
+            Some(schema)
+        }
         Action::Command { op } => schemas.command(op),
         Action::Version => schemas.method("version"),
         // `project.get`'s own arguments - the path - plus this layer's
@@ -2922,6 +3018,99 @@ fn edit(op: &str, mut arguments: Value) -> Result<Request, ApiError> {
     request("edit.apply", json!({ "path": path, "command": arguments }))
 }
 
+/// `clip_cut_spans`'s own half of the padding rule: `analyze_silence`
+/// reports its spans with a `paddingMs` it keeps rather than applies -
+/// the breath-preserving margin the skill made the LLM subtract by hand,
+/// span by span, the most error-prone arithmetic in the loop (A9-10).
+/// With it, the engine owns the subtraction: every span shrinks by the
+/// padding on both sides before anything is cut, so the breath at each
+/// end survives; a span the padding erases whole is kept uncut rather
+/// than cut to nothing; and what was actually cut is answered back - the
+/// padded spans, the total removed, the padding - so a later transcript
+/// is retimed on the numbers the engine used, never the caller's own
+/// subtraction. Without it the call is what it always was, untouched.
+///
+/// The field is this layer's, not `removeSpans`': it is taken out of
+/// the arguments before the request is built, the way `timeline_read`
+/// takes out `detail`, and the API never sees a field it does not know.
+fn cut_spans_padded(mut arguments: Value) -> Result<(Value, Option<Value>), ApiError> {
+    let Some(fields) = arguments.as_object_mut() else {
+        return Err(ApiError::invalid("the arguments are an object"));
+    };
+    let padding_ms = match fields.remove("paddingMs") {
+        None | Some(Value::Null) => None,
+        Some(value) => match value.as_u64() {
+            Some(padding) => Some(padding),
+            None => return Err(ApiError::invalid("`paddingMs` is whole milliseconds")),
+        },
+    };
+    let Some(padding_ms) = padding_ms else {
+        return Ok((arguments, None));
+    };
+    let pad = padding_ms as f64 / 1000.0;
+    // Clip times round to four places, the summary's own precision: the
+    // spans a measurement reports carry three, and a millisecond
+    // padding keeps that, without f64's trailing dust landing in a
+    // document.
+    let round = |value: f64| (value * 10_000.0).round() / 10_000.0;
+    let spans = fields
+        .remove("spans")
+        .ok_or_else(|| ApiError::invalid("invalid arguments: missing field `spans`"))?;
+    let Some(list) = spans.as_array() else {
+        return Err(ApiError::invalid("`spans` is a list of [from, to] pairs"));
+    };
+    let mut padded = Vec::with_capacity(list.len());
+    let mut removed: Vec<Value> = Vec::with_capacity(list.len());
+    let mut removed_seconds = 0.0_f64;
+    let mut kept_whole = 0_usize;
+    for (index, span) in list.iter().enumerate() {
+        let pair = span.as_array().filter(|pair| pair.len() == 2);
+        let read = |value: Option<&Value>| {
+            value
+                .and_then(Value::as_f64)
+                .filter(|value| value.is_finite())
+        };
+        let Some((from, to)) =
+            pair.and_then(|pair| Some((read(pair.first())?, read(pair.get(1))?)))
+        else {
+            return Err(ApiError::invalid(format!(
+                "`spans[{index}]` is a [from, to] pair of numbers"
+            )));
+        };
+        // The rule: the padding is kept, not cut, at each end. A head
+        // that pads before the clip's own zero floors there, the
+        // document's own grid.
+        let (from, to) = ((from + pad).max(0.0), to - pad);
+        if to > from {
+            removed.push(json!([round(from), round(to)]));
+            removed_seconds += to - from;
+            padded.push(json!([round(from), round(to)]));
+        } else {
+            // The padding ate the span whole: nothing is cut, and the
+            // breath the rule exists to save is saved.
+            kept_whole += 1;
+        }
+    }
+    if !list.is_empty() && padded.is_empty() {
+        return Err(ApiError::invalid(format!(
+            "paddingMs {padding_ms} keeps every span whole - nothing to cut"
+        )));
+    }
+    let fields = arguments
+        .as_object_mut()
+        .expect("the arguments were an object");
+    fields.insert("spans".to_owned(), Value::Array(padded));
+    let mut cut = json!({
+        "paddingMs": padding_ms,
+        "removed": removed,
+        "removedSeconds": round(removed_seconds),
+    });
+    if kept_whole > 0 {
+        cut["keptWhole"] = json!(kept_whole);
+    }
+    Ok((arguments, Some(cut)))
+}
+
 /// `models_download`'s arguments as the API's request: one model when an
 /// id names it, or the whole registry when the kind is "all". The API's
 /// own request requires the id, so the whole-registry spelling - which
@@ -3067,6 +3256,19 @@ fn run(
                 }
                 whole => whole,
             }))
+        }
+        // The dead-air remover's own option: the padding rule is applied
+        // here, by the engine, never by the LLM's hand - the spans the
+        // caller asked for are the spans the reply names back, and the
+        // API sees only the padded ones (A9-10).
+        Action::Command { op } if tool.name == "clip_cut_spans" => {
+            let (arguments, cut) = cut_spans_padded(arguments)?;
+            let result = backend.call(edit(op, arguments)?)?;
+            let mut shown = summary::view(&result);
+            if let Some(cut) = cut {
+                shown["cut"] = cut;
+            }
+            Ok(Outcome::json(shown))
         }
         Action::Command { op } => {
             let result = backend.call(edit(op, arguments)?)?;
@@ -5775,7 +5977,7 @@ mod tests {
             ),
             (
                 "clip_cut_spans",
-                json!({ "path": "/tmp/Cut", "clipId": "c1", "spans": [[1.0, 2.0], [4.0, 5.5]], "ripple": true }),
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "spans": [[1.0, 2.0], [4.0, 5.5]], "ripple": true, "paddingMs": 80 }),
             ),
             (
                 "timeline_background",
@@ -6196,6 +6398,14 @@ mod tests {
             check(schema, &sample, schema, name).unwrap_or_else(|why| panic!("{why}"));
             let built = match tool.action {
                 Action::Method { method, .. } => request(method, sample.clone()),
+                // The sample carries this layer's own option; the request
+                // the tool builds takes it out first and pads the spans,
+                // the way the run arm does.
+                Action::Command { op } if name == "clip_cut_spans" => {
+                    let (sample, _) =
+                        cut_spans_padded(sample.clone()).expect("the sample's spans pad");
+                    edit(op, sample)
+                }
                 Action::Command { op } => edit(op, sample.clone()),
                 Action::Version => request("version", sample.clone()),
                 // The sample carries this layer's own option; the request
@@ -7306,6 +7516,237 @@ mod tests {
         assert!(
             refused_backend.0.borrow().is_empty(),
             "nothing reached the API"
+        );
+    }
+
+    /// The whole-registry download: the id-less spelling a cold machine's
+    /// setup writes reaches the API as the request its own schema
+    /// requires, and the reply carries the vision critic's preflight -
+    /// the one model the job cannot fetch, said in one sentence rather
+    /// than left as the craft critique's silent fallback to measured
+    /// pixels. The backend is a fake, the way this file's other tool
+    /// tests fake one: the contract under test is what reaches the API
+    /// and what rides back on the reply, not the download itself.
+    /// `clip_cut_spans {paddingMs}`: the breath rule the engine now owns
+    /// - each span shrinks by the padding on both sides before anything
+    /// is cut, the API sees only the padded spans (never the option),
+    /// and the reply's `cut` names the spans that were actually removed
+    /// and the total, the numbers to retime later transcript segments
+    /// by instead of the caller's own subtraction (A9-10).
+    #[test]
+    fn clip_cut_spans_pads_the_spans_and_names_what_it_actually_cut() {
+        let toolbox = Toolbox::new();
+        let view = json!({
+            "project": {
+                "media": [{ "id": "m1", "name": "take.wav", "kind": "audio", "path": "/a.wav" }],
+                "activeTimelineId": "tl1",
+                "timelines": [
+                    { "id": "tl1", "name": "One",
+                      "tracks": [{ "id": "t1", "visible": true, "muted": false }],
+                      "clips": [
+                        { "id": "c1", "kind": "audio", "trackId": "t1", "start": 0.0,
+                          "duration": 10.0, "mediaId": "m1" }
+                      ] }
+                ]
+            },
+            "canUndo": true, "canRedo": false,
+            "settings": { "name": "P", "width": 1080, "height": 1920, "rateNum": 30, "rateDen": 1 }
+        });
+        let mut backend = Answers(std::cell::RefCell::new(Vec::new()), [view].into());
+        let cancelled = AtomicBool::new(false);
+        let outcome = toolbox
+            .call(
+                "clip_cut_spans",
+                json!({ "path": "/tmp/Cut", "clipId": "c1",
+                        "spans": [[1.0, 2.0], [4.0, 5.5]], "ripple": true, "paddingMs": 80 }),
+                Context {
+                    backend: &mut backend,
+                    cancelled: &cancelled,
+                    progress: None,
+                },
+            )
+            .expect("the tool exists");
+        assert!(!outcome.is_error, "{:?}", outcome.content);
+        let said = outcome.structured.expect("structured");
+        // The reply names the spans it actually cut: the padded ones,
+        // never the caller's own unpadded ask.
+        assert_eq!(
+            said["cut"]["removed"],
+            json!([[1.08, 1.92], [4.08, 5.42]]),
+            "the padded result, not the ask: {said}"
+        );
+        assert_eq!(said["cut"]["paddingMs"], json!(80));
+        assert_eq!(said["cut"]["removedSeconds"], json!(2.18), "{said}");
+        assert!(said["cut"].get("keptWhole").is_none(), "{said}");
+        // The request that reached the API: the padded spans, and no
+        // option the command does not know.
+        let calls = backend.0.borrow();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["method"], "edit.apply");
+        assert_eq!(calls[0]["command"]["op"], "removeSpans");
+        assert_eq!(
+            calls[0]["command"]["spans"],
+            json!([[1.08, 1.92], [4.08, 5.42]]),
+            "the API sees the padded spans"
+        );
+        assert!(
+            calls[0]["command"].get("paddingMs").is_none(),
+            "the option is this layer's, never forwarded"
+        );
+    }
+
+    /// Without the padding the call is what it always was: the spans go
+    /// through untouched, and the reply grows nothing unasked - the
+    /// default stays the default, the way `timeline_read`'s detail does.
+    #[test]
+    fn clip_cut_spans_without_padding_is_the_call_it_always_was() {
+        let toolbox = Toolbox::new();
+        let view = json!({
+            "project": { "media": [], "activeTimelineId": "tl1",
+                         "timelines": [{ "id": "tl1", "name": "One", "tracks": [], "clips": [] }] },
+            "canUndo": true, "canRedo": false,
+            "settings": { "name": "P", "width": 1080, "height": 1920, "rateNum": 30, "rateDen": 1 }
+        });
+        let mut backend = Answers(std::cell::RefCell::new(Vec::new()), [view].into());
+        let cancelled = AtomicBool::new(false);
+        let outcome = toolbox
+            .call(
+                "clip_cut_spans",
+                json!({ "path": "/tmp/Cut", "clipId": "c1",
+                        "spans": [[1.0, 2.0]], "ripple": true }),
+                Context {
+                    backend: &mut backend,
+                    cancelled: &cancelled,
+                    progress: None,
+                },
+            )
+            .expect("the tool exists");
+        assert!(!outcome.is_error, "{:?}", outcome.content);
+        let said = outcome.structured.expect("structured");
+        assert!(said.get("cut").is_none(), "nothing grows unasked: {said}");
+        let calls = backend.0.borrow();
+        assert_eq!(calls[0]["command"]["spans"], json!([[1.0, 2.0]]));
+    }
+
+    /// A span the padding erases whole is kept uncut and said so: the
+    /// breath the rule exists to save is saved, the rest still cut, and a
+    /// padding that leaves nothing to cut is refused outright - an honest
+    /// no rather than an empty edit that records an undo step for
+    /// nothing (A9-10).
+    #[test]
+    fn a_span_the_padding_erases_whole_is_kept_uncut_and_said() {
+        let (arguments, cut) = cut_spans_padded(json!({
+            "path": "/tmp/Cut", "clipId": "c1",
+            "spans": [[1.0, 2.0], [4.0, 4.1]], "ripple": true, "paddingMs": 80
+        }))
+        .expect("the mixed case cuts what survives");
+        // The 100 ms span the padding erases whole is not sent at all.
+        assert_eq!(
+            arguments["spans"],
+            json!([[1.08, 1.92]]),
+            "only the span that survives the padding is cut"
+        );
+        let cut = cut.expect("the reply names the cut");
+        assert_eq!(cut["removed"], json!([[1.08, 1.92]]));
+        assert_eq!(
+            cut["keptWhole"],
+            json!(1),
+            "the erasure is said, not silent"
+        );
+        assert_eq!(cut["removedSeconds"], json!(0.84));
+
+        // A padding that keeps every span whole refuses rather than
+        // cutting nothing as an edit.
+        let error = cut_spans_padded(json!({
+            "path": "/tmp/Cut", "clipId": "c1",
+            "spans": [[1.0, 1.1]], "ripple": true, "paddingMs": 80
+        }))
+        .expect_err("nothing survives the padding");
+        assert!(
+            error.message.contains("nothing to cut"),
+            "the refusal names the arithmetic: {error:?}"
+        );
+    }
+
+    /// A small reply is what it always was: the same JSON in the text
+    /// block and in structuredContent, twice on the wire, because nobody
+    /// asked for half of it (A9-14).
+    #[test]
+    fn a_small_reply_travels_twice_as_it_always_did() {
+        let reply = json!({ "job": "j1", "state": "running", "percent": 40 });
+        let outcome = Outcome::json(reply.clone());
+        let text = outcome.content[0]["text"].as_str().expect("the text half");
+        assert!(
+            text.contains("\"state\": \"running\""),
+            "the small reply's text half is the whole JSON: {text}"
+        );
+        assert_eq!(outcome.structured, Some(reply));
+    }
+
+    /// A large reply travels once: the structured half carries it whole,
+    /// and the text half is a page that names what the reply is, how
+    /// big it is, and where the whole of it lives - the biggest replies
+    /// (the whole project project_get hands back, a full voice_signals
+    /// profile, an eight-search batch) are no longer sent twice on the
+    /// wire, and a client that reads only text knows what it missed
+    /// (A9-14).
+    #[test]
+    fn a_large_reply_travels_once_with_a_page_in_place_of_the_text() {
+        let rows: Vec<Value> = (0..1000)
+            .map(|index| {
+                json!({
+                    "id": format!("c{index}"), "kind": "video", "track": "t1",
+                    "start": index as f64, "duration": 1.5, "end": index as f64 + 1.5,
+                })
+            })
+            .collect();
+        let reply = json!({ "project": { "name": "P" }, "clips": rows });
+        let outcome = Outcome::json(reply);
+        assert!(!outcome.is_error);
+        let text = outcome.content[0]["text"].as_str().expect("the page");
+        assert!(
+            text.contains("clips (1000 rows)"),
+            "the rows are counted, not carried: {text}"
+        );
+        assert!(
+            text.contains("structuredContent"),
+            "the page says where the whole reply lives: {text}"
+        );
+        assert!(
+            text.contains("bytes of JSON"),
+            "the page says how big the whole reply is: {text}"
+        );
+        assert!(
+            !text.contains("c777"),
+            "a row from deep in the list does not travel in the text half"
+        );
+        assert!(text.len() < 1024, "the page itself stays a page: {text}");
+        let whole = outcome.structured.expect("the structured half carries it");
+        assert_eq!(
+            whole["clips"].as_array().map(Vec::len),
+            Some(1000),
+            "every row travels structured"
+        );
+    }
+
+    /// The page is bounded the way the reply it stands in for is not:
+    /// the fields past the cap are counted, not named, so a reply of a
+    /// thousand keys gets a page, not a list (A9-14).
+    #[test]
+    fn the_page_names_the_fields_and_says_how_many_more() {
+        let rows: Vec<Value> = (0..1500)
+            .map(|index| json!({ "row": index, "words": "a caption sentence of an honest length" }))
+            .collect();
+        let mut reply = json!({ "rows": rows });
+        for extra in 0..40 {
+            reply[format!("z_field{extra:02}")] = json!(extra);
+        }
+        let outcome = Outcome::json(reply);
+        let text = outcome.content[0]["text"].as_str().expect("the page");
+        assert!(text.contains("rows (1500 rows)"), "{text}");
+        assert!(
+            text.contains("and 9 more"),
+            "the fields past the cap are counted, not named: {text}"
         );
     }
 

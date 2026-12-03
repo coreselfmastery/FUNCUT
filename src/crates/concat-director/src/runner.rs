@@ -2188,9 +2188,13 @@ mod tests {
                 DerivedStep::react(
                     Stage::ScriptVoice,
                     // A closure that never reads the log: the same call,
-                    // forever, whatever the runner shows it.
-                    Box::new(|_: &[Value]| Some(call_with("stock_search", json!({ "slot": 0 }))))
-                        as Box<dyn FnMut(&[Value]) -> Option<ToolCall> + Send>,
+                    // forever, whatever the runner shows it. The
+                    // parameter carries its own type so the closure
+                    // keeps the higher-ranked signature the trait
+                    // object asks of it.
+                    Box::new(|_: &[Value]| {
+                        Some(call_with("stock_search", json!({ "slot": 0 })))
+                    }) as Box<dyn FnMut(&[Value]) -> Option<ToolCall> + Send>,
                 )
                 .into(),
             ],

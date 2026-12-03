@@ -299,7 +299,7 @@ mod tests {
         // No entry twice: a duplicate is a seat a real tool never got.
         for (at, name) in RETRYABLE_TOOLS.iter().enumerate() {
             assert!(
-                !RETRYABLE_TOOLS[..at].contains(&name),
+                !RETRYABLE_TOOLS[..at].contains(name),
                 "{name} sits in the table twice"
             );
         }

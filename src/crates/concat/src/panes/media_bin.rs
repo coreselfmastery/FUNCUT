@@ -388,6 +388,11 @@ impl MediaBin {
                     audible.sort_by(|(_, one), (_, two)| two.total_cmp(one));
                     audible.dedup();
                     for (path, duration) in audible {
+                        // Each queued warm-up owns its own copy of the
+                        // path: the first `move` closure must not eat the
+                        // string the second one maps (audit A2-20's own
+                        // second import would not warm without this).
+                        let project = project.clone();
                         concat_host::scheduler()
                             .submit(concat_media::Priority::Waveform, move || {
                                 prewarm_pcm(&project, &path, duration)

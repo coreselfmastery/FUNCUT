@@ -229,8 +229,8 @@ fn clip_of(clip: &Value, detail: Detail) -> Value {
 const KEYS_SHOWN: usize = 64;
 
 /// One clip's rides: each keyed property to its keys, `{at, value, ease}`
-/// - the same numbers `setClipKey` placed, rounded like the rest of the
-/// summary. A property keyed past [`KEYS_SHOWN`] is cut and counted in
+/// (the same numbers `setClipKey` placed, rounded like the rest of the
+/// summary). A property keyed past [`KEYS_SHOWN`] is cut and counted in
 /// the second value, so the read-back stays bounded and honest.
 fn keys_of(keys: &[Value]) -> (Value, Option<Value>) {
     let mut rides: Map<String, Value> = Map::new();
@@ -258,7 +258,7 @@ fn keys_of(keys: &[Value]) -> (Value, Option<Value>) {
     }
     (
         Value::Object(rides),
-        (!cut.is_empty()).then(|| Value::Object(cut)),
+        (!cut.is_empty()).then_some(Value::Object(cut)),
     )
 }
 

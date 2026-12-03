@@ -606,6 +606,11 @@ mod tests {
         // revise doors - 284,851 measured on the merged tree,
         // the timeline reader's own line trimmed back to its
         // function at 195 after: 284,745; function, not prose.
+        // The same room holds the read-back keys and the watched
+        // run's two doors on the merged tree (A9-6 with
+        // auto_edit_status and job_cancel): two lines' growth, one
+        // ladder - function, not prose.
+
         // 282,000 -> 288,000: the words the merged releases wrote while
         // the budget was not looking. The Creative Cut's per-sentence
         // treatments (edit_apply's card vocabulary, the seeded query
@@ -631,9 +636,11 @@ mod tests {
         // craft memory's journal at plan time, the ranker's whitelist,
         // and the auto_edit surface's voice and no_export doors -
         // 284,851 measured on the union tree before the merged
-        // releases' words joined it; the room counts both. Function,
-        // not prose.
+        // releases' words joined it; the room counts both, and the
+        // timeline's read-back keys and the watched run's two doors
+        // keep their own room in it. Function, not prose.
         assert!(total < 292_000, "{total}: {sizes:?}");
+
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
         }
@@ -744,8 +751,14 @@ mod tests {
         // script and an agent that iterates on the cut must be able
         // to spell; 273,048 measured after the timeline reader's
         // trim rode the same surface down 106; function, not prose.
+        // 274,000 -> 275,000: the timeline's placed keys, readable
+        // (A9-6, 270,153 measured with them on their own line), and
+        // the two doors a watched run needs on the surface that
+        // serves it (auto_edit_status, job_cancel) - both lines'
+        // words on one surface; function, not prose.
         assert!(
-            director < 274_000,
+            director < 275_000,
+
             "the director's default surface is {director} characters - too much for an agent to hold"
         );
     }

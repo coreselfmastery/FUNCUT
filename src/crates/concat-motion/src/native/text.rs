@@ -51,6 +51,7 @@ pub(crate) fn passes(
     frame: (f64, f64),
     scale: f64,
     fonts: &Fonts,
+    fits: &mut FitMemo,
 ) -> TextPasses {
     let local = at - node.start;
     let current = Node::current_word(text, at, node.start);
@@ -70,7 +71,7 @@ pub(crate) fn passes(
     // The fit solver answers a max_width with the mode the node names:
     // measure once unwrapped, then shrink the size, cut the line, or
     // leave the wrapping to the renderer below.
-    let text = solve_fit(text, &mut plain, &spans, frame, fonts);
+    let text = solve_fit(text, &mut plain, &spans, frame, fonts, fits);
     let content = if text.words.is_empty() {
         plain.clone()
     } else {
@@ -244,18 +245,72 @@ pub(crate) fn passes(
     }
 }
 
+/// What the fit solver decided for one node: the line fit as written,
+/// or the node it became - shrunk, or cut and ellipsed. A plain
+/// `TextNode` cannot say "unchanged" (a fitted node can equal its
+/// source), so the distinction rides in the variant.
+enum FitDecision {
+    /// The line fit; the node is its own answer.
+    Unchanged,
+    /// The fitted node (boxed: the node is half a kilobyte, and the
+    /// decision lives in a map keyed for every node and frame).
+    Fitted(Box<TextNode>),
+}
+
+/// The fit decisions one bake has already made, keyed by the node and
+/// the frame they were made for. A fit is a pure function of those two
+/// (the faces are fixed for the bake's life), and a bake asks the
+/// same question frame after frame, so the first frame pays for the
+/// measurement and the rest read the answer (audit A6-02: the solver
+/// used to re-shape the whole text block once per removed word, per
+/// frame, with no memory between frames).
+#[derive(Default)]
+pub(crate) struct FitMemo {
+    /// The decisions, by node-and-frame key.
+    solved: std::collections::HashMap<u64, FitDecision>,
+    /// How many measurements have been taken - the number a test can
+    /// watch to prove a decision came from memory and not the shaper.
+    measures: usize,
+}
+
+/// The key a fit is remembered under: the whole node and the frame,
+/// hashed. Every field that reaches the measure - the words, the size,
+/// the width, the mode - is in the node, so two nodes that measure the
+/// same are the same node.
+fn key_of(text: &TextNode, frame: (f64, f64)) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let serialised = serde_json::to_string(text).ok()?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    serialised.hash(&mut hasher);
+    frame.0.to_bits().hash(&mut hasher);
+    frame.1.to_bits().hash(&mut hasher);
+    Some(hasher.finish())
+}
+
+/// The last cut in `cuts` whose candidate still fits, `None` when none
+/// does. A shorter cut is a narrower line, so the ones that fit are a
+/// prefix of the list - the answer is found in logarithmically many
+/// measurements rather than the one-per-word walk the cut used to be.
+fn last_fitting(cuts: &[usize], fits: &mut dyn FnMut(usize) -> bool) -> Option<usize> {
+    let fitting = cuts.partition_point(|cut| fits(*cut));
+    (fitting > 0).then(|| cuts[fitting - 1])
+}
+
 /// The fit solver: measure the line unwrapped, and when it runs past
 /// `max_width` do what the node's mode says - step the size down
 /// (bounded by `min_size`), cut the line at the last full word and end
 /// it with an ellipsis, or leave it to the wrapping the renderer below
-/// already does. A line that fits keeps everything it had.
+/// already does. A line that fits keeps everything it had. The answer
+/// is remembered in `fits` for the frames that ask the same question.
 fn solve_fit(
     text: &TextNode,
     plain: &mut String,
     spans: &[crate::typography::Span],
     frame: (f64, f64),
     fonts: &Fonts,
+    memo: &mut FitMemo,
 ) -> TextNode {
+    let _ = spans;
     let Some(max_width) = text.max_width else {
         return text.clone();
     };
@@ -263,56 +318,85 @@ fn solve_fit(
     if mode == TextFit::Wrap || text.words.is_empty() && text.text.trim().is_empty() {
         return text.clone();
     }
+    let key = key_of(text, frame);
+    if let Some(solved) = key.and_then(|key| memo.solved.get(&key)) {
+        return match solved {
+            FitDecision::Unchanged => text.clone(),
+            FitDecision::Fitted(node) => {
+                if mode == TextFit::Ellipsis {
+                    *plain = node.text.clone();
+                }
+                (**node).clone()
+            }
+        };
+    }
     // The measure: the same style, unwrapped, so the answer is one
     // number - how wide the line is as a single run.
     let mut probe = text.clone();
     probe.max_width = None;
-    let measured = |probe: &TextNode| {
+    let measured = |probe: &TextNode, memo: &mut FitMemo| {
+        memo.measures += 1;
         let style = base_style(probe, frame);
         concat_text::render_frame(fonts, &style, frame.0 as u32, frame.1 as u32)
             .map(|rendered| f64::from(rendered.block_width))
             .unwrap_or(f64::INFINITY)
     };
-    let width = measured(&probe);
-    if width <= max_width {
-        return text.clone();
-    }
-    match mode {
-        TextFit::Wrap => text.clone(),
-        TextFit::ShrinkToFit => {
-            let factor = max_width / width;
-            let floor = text.min_size.unwrap_or(text.size * 0.25);
-            let size = (text.size * factor).clamp(floor.min(text.size), text.size);
-            probe.size = size;
-            probe.letter_spacing *= size / text.size;
-            probe
-        }
-        TextFit::Ellipsis => {
-            // Cut at the last whole word that fits, then the ellipsis -
-            // a line that cannot fit its own first word keeps the word
-            // and the ellipsis both, cut mid-word, because a caption
-            // that shows nothing is worse than one that shows a break.
-            let chars: Vec<char> = plain.chars().collect();
-            let mut kept = chars.len();
-            let fits;
-            loop {
+    let width = measured(&probe, memo);
+    let decision = if width <= max_width {
+        FitDecision::Unchanged
+    } else {
+        match mode {
+            TextFit::Wrap => FitDecision::Unchanged,
+            TextFit::ShrinkToFit => {
+                let factor = max_width / width;
+                let floor = text.min_size.unwrap_or(text.size * 0.25);
+                let size = (text.size * factor).clamp(floor.min(text.size), text.size);
+                probe.size = size;
+                probe.letter_spacing *= size / text.size;
+                FitDecision::Fitted(Box::new(probe))
+            }
+            TextFit::Ellipsis => {
+                // Cut at the last whole word that fits, then the ellipsis -
+                // a line that cannot fit its own first word keeps the word
+                // and the ellipsis both, cut mid-word, because a caption
+                // that shows nothing is worse than one that shows a break.
+                let chars: Vec<char> = plain.chars().collect();
+                // The admissible cuts, ascending: every space (each word
+                // end the old loop stepped down through), then the whole
+                // text.
+                let mut cuts: Vec<usize> =
+                    (0..chars.len()).filter(|&at| chars[at] == ' ').collect();
+                cuts.push(chars.len());
+                let mut fits = |kept: usize| {
+                    let candidate: String = chars[..kept].iter().collect();
+                    probe.text = format!("{candidate}…");
+                    measured(&probe, memo) <= max_width
+                };
+                let kept = match last_fitting(&cuts, &mut fits) {
+                    Some(kept) => kept,
+                    None => {
+                        // Not even the first word fits: cut mid-word, down
+                        // to the character - the same last fit, searched
+                        // rather than stepped one at a time.
+                        let head: Vec<usize> = (0..cuts[0]).collect();
+                        last_fitting(&head, &mut fits).unwrap_or(0)
+                    }
+                };
                 let candidate: String = chars[..kept].iter().collect();
                 probe.text = format!("{candidate}…");
-                if measured(&probe) <= max_width || kept == 0 {
-                    fits = probe.text.clone();
-                    break;
-                }
-                kept = chars[..kept]
-                    .iter()
-                    .rposition(|c| *c == ' ')
-                    .unwrap_or(kept - 1);
+                *plain = probe.text.clone();
+                FitDecision::Fitted(Box::new(probe))
             }
-            let _ = spans;
-            probe.text = fits;
-            *plain = probe.text.clone();
-            probe
         }
+    };
+    let solved = match &decision {
+        FitDecision::Unchanged => text.clone(),
+        FitDecision::Fitted(node) => (**node).clone(),
+    };
+    if let Some(key) = key {
+        memo.solved.insert(key, decision);
     }
+    solved
 }
 
 /// The runs a span list adds to the block render: each span's answers
@@ -871,4 +955,132 @@ fn word_rect(rendered: &RenderedFrame, index: usize) -> Option<(i32, i32, u32, u
 fn empty(frame: (f64, f64)) -> Pixmap {
     Pixmap::new(frame.0.max(1.0) as u32, frame.1.max(1.0) as u32)
         .unwrap_or_else(|| Pixmap::new(1, 1).expect("a 1x1 pixmap always allocates"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::comp::TextFit;
+
+    /// The faces, loaded once for the module: the bundled set and the
+    /// machine's own, the same ones the engine itself shapes with.
+    fn fonts() -> &'static Fonts {
+        static FONTS: std::sync::OnceLock<Fonts> = std::sync::OnceLock::new();
+        FONTS.get_or_init(Fonts::new)
+    }
+
+    /// A line that runs well past its width, the way the solver's tests
+    /// need it to: four words at a size that cannot fit them.
+    fn wide_line(mode: TextFit, max_width: f64) -> TextNode {
+        TextNode {
+            text: "ONE TWO THREE FOUR".into(),
+            font: "Bebas Neue".into(),
+            size: 48.0,
+            max_width: Some(max_width),
+            fit: Some(mode),
+            ..TextNode::default()
+        }
+    }
+
+    #[test]
+    fn an_ellipsis_fit_cuts_at_a_word_and_ends_with_one() {
+        let text = wide_line(TextFit::Ellipsis, 200.0);
+        let mut plain = text.text.clone();
+        let mut memo = FitMemo::default();
+        let solved = solve_fit(&text, &mut plain, &[], (640.0, 480.0), fonts(), &mut memo);
+        assert!(
+            solved.text.ends_with('…') && solved.text.chars().count() < text.text.chars().count(),
+            "the line was cut: {}",
+            solved.text
+        );
+        // The cut is a whole-word prefix: no space before the ellipsis,
+        // and the words it keeps are the first words of the line.
+        let cut = solved.text.trim_end_matches('…');
+        assert!(!cut.ends_with(' '), "the cut dropped its space: {cut:?}");
+        assert!(text.text.starts_with(cut), "the cut is a prefix: {cut:?}");
+    }
+
+    #[test]
+    fn the_fit_is_answered_from_memory_the_second_time_around() {
+        let text = wide_line(TextFit::Ellipsis, 200.0);
+        let mut memo = FitMemo::default();
+        let mut first_plain = text.text.clone();
+        let first = solve_fit(
+            &text,
+            &mut first_plain,
+            &[],
+            (640.0, 480.0),
+            fonts(),
+            &mut memo,
+        );
+        let measures = memo.measures;
+        assert!(measures >= 1, "the first solve measured the line");
+        let mut second_plain = text.text.clone();
+        let second = solve_fit(
+            &text,
+            &mut second_plain,
+            &[],
+            (640.0, 480.0),
+            fonts(),
+            &mut memo,
+        );
+        assert_eq!(
+            memo.measures, measures,
+            "the second solve read the memo, not the shaper"
+        );
+        assert_eq!(first, second);
+        assert_eq!(
+            first_plain, second_plain,
+            "the plain text followed the remembered decision"
+        );
+    }
+
+    #[test]
+    fn a_shrunk_fit_is_remembered_too() {
+        let text = wide_line(TextFit::ShrinkToFit, 200.0);
+        let mut memo = FitMemo::default();
+        let mut plain = text.text.clone();
+        let first = solve_fit(&text, &mut plain, &[], (640.0, 480.0), fonts(), &mut memo);
+        assert!(first.size < text.size, "the size stepped down");
+        let measures = memo.measures;
+        let second = solve_fit(&text, &mut plain, &[], (640.0, 480.0), fonts(), &mut memo);
+        assert_eq!(memo.measures, measures, "the second solve read the memo");
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn a_different_question_is_measured_anew() {
+        let mut memo = FitMemo::default();
+        let text = wide_line(TextFit::Ellipsis, 200.0);
+        let mut plain = text.text.clone();
+        solve_fit(&text, &mut plain, &[], (640.0, 480.0), fonts(), &mut memo);
+        let measures = memo.measures;
+        // A different width is a different question.
+        let mut tighter = text.clone();
+        tighter.max_width = Some(120.0);
+        let mut plain = tighter.text.clone();
+        solve_fit(
+            &tighter,
+            &mut plain,
+            &[],
+            (640.0, 480.0),
+            fonts(),
+            &mut memo,
+        );
+        assert!(memo.measures > measures, "a new node was measured");
+        // And so is a different frame.
+        let mut plain = text.text.clone();
+        solve_fit(&text, &mut plain, &[], (1280.0, 720.0), fonts(), &mut memo);
+        assert!(memo.measures > measures + 1, "a new frame was measured too");
+    }
+
+    #[test]
+    fn a_line_that_fits_keeps_everything_it_had() {
+        let text = wide_line(TextFit::Ellipsis, 4000.0);
+        let mut plain = text.text.clone();
+        let mut memo = FitMemo::default();
+        let solved = solve_fit(&text, &mut plain, &[], (640.0, 480.0), fonts(), &mut memo);
+        assert_eq!(solved.text, text.text);
+        assert_eq!(plain, text.text, "nothing was cut");
+    }
 }

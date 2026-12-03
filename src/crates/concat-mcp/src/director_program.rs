@@ -4422,8 +4422,8 @@ fn segment_content_terms(
 /// The words the rerank ranks the candidates' frames against: the
 /// segment's own subjects first, then the slot's own query, then the
 /// register the emotional read named for the line the slot plays under
-/// - the same vocabulary the search shopped with, judged now against
-/// what the pixels actually show. The register says how a shot should
+/// (the same vocabulary the search shopped with, judged now against
+/// what the pixels actually show). The register says how a shot should
 /// FEEL ("dark abandoned corridor"); the segment's own subjects - the
 /// entities the NER timed in the span and the chapter headline the
 /// tiling measured - say what the segment is ABOUT, and they come first
@@ -12230,14 +12230,6 @@ fn coverage_repair_plan(log: &[Value], takes: &[TakePaths]) -> (Vec<Value>, Vec<
     (commands, gaps)
 }
 
-/// The commands half of the repair plan, on its own: every `trimClip` the
-/// bounded stretch can honestly issue, exactly the repair the stage always
-/// made. The holes the stretch cannot reach are the plan's other half -
-/// the rescue ladder's card rung spends them.
-fn coverage_repair(log: &[Value], takes: &[TakePaths]) -> Vec<Value> {
-    coverage_repair_plan(log, takes).0
-}
-
 /// The preset library's own shape, read from a `motion_presets` reply:
 /// each preset's id, first text slot, every slot label, and duration - the
 /// rows a bake's slot fills are named by. A reply that carries no preset
@@ -12285,7 +12277,10 @@ fn coverage_card_bake(
     to: f64,
     labels: Option<&[MotionPresetShape]>,
 ) -> Option<Value> {
-    if !(to - at > 0.4) {
+    // A hole NaN wide is no hole a card can sit in, and a span under
+    // the minimum bake is no card at all.
+    let span = to - at;
+    if span.is_nan() || span <= 0.4 {
         return None;
     }
     let lines = emotion_lines(log, takes);
@@ -23535,7 +23530,7 @@ mod tests {
         // them - and the tie between the two equidistant neighbours goes
         // to the earlier clip, so the incoming shot's entrance is the
         // one left alone. The unreachable tail earns no command at all.
-        let commands = coverage_repair(std::slice::from_ref(&view), &takes);
+        let commands = coverage_repair_plan(std::slice::from_ref(&view), &takes).0;
         assert_eq!(
             commands,
             vec![json!({

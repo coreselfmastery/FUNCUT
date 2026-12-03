@@ -40559,7 +40559,11 @@ mod tests {
         );
         assert_ne!(
             reel, sister,
-            "two projects of the same mood deal different cards"    /// The re-query rung (A8-3) spends the line's own alternates in the
+            "two projects of the same mood deal different cards"
+        );
+    }
+
+    /// The re-query rung (A8-3) spends the line's own alternates in the
     /// extract's priority order - the empty query the extract sometimes
     /// pads with is skipped, the query the walk already spent is skipped,
     /// and a line with no untried alternate answers None.

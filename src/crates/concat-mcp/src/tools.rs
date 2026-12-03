@@ -2257,7 +2257,12 @@ fn job_cancel_schema() -> Value {
         "properties": {
             "job": { "type": "string", "minLength": 1, "description": "The id auto_edit answered when it started the run." },
         },
-        "required": ["job"],/// `project_file_write`'s inputs: written by hand, because the write is
+        "required": ["job"],
+        "additionalProperties": false,
+    })
+}
+
+/// `project_file_write`'s inputs: written by hand, because the write is
 /// this layer's own - no API method behind it. Terse by the same budget
 /// every hand-written schema answers to: the allowlist is the function,
 /// the rest is the contract a caller needs.
@@ -6477,7 +6482,11 @@ mod tests {
             schema["properties"]["resumeFrom"]["description"]
                 .as_str()
                 .is_some_and(|text| text.contains("re-run")),
-            "the schema says which stages a resume runs again"    /// A backend that answers nothing and draws its write line where the
+            "the schema says which stages a resume runs again"
+        );
+    }
+
+    /// A backend that answers nothing and draws its write line where the
     /// test says: the shape `project_file_write` reads. The roots are
     /// the headless session's half of the confinement; the window's
     /// (empty roots) is the `NoRoots` shape the sense layer's own tests

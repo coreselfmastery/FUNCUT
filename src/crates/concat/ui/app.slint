@@ -84,7 +84,11 @@ export {
 }
 
 export component App inherits Window {
-    title: "Concat";
+    // The product's own name at the OS level (A7-5): the fork still named
+    // the upstream project in every taskbar, window list and Alt-Tab -
+    // the one place the editor's own identity is spelled to the user's
+    // system while every other surface already says FUNCUT.
+    title: "FUNCUT";
     // The taskbar's and Alt-Tab's picture on Windows, and the window
     // list's on X11. A Mac takes its Dock icon from the bundle and ignores
     // this; the .exe's own, for Explorer, is embedded by build.rs.
@@ -566,6 +570,11 @@ export component App inherits Window {
                     if (!root.start.busy) { root.start-dismiss(); }
                     return accept;
                 }
+                // The voiceover card, under the sheets with the tool
+                // cards: Escape closes it as its own × does (A7-4) - the
+                // one floating card the key once passed over, so Back on
+                // a phone underneath it quit the app instead.
+                if (root.voiceover.open) { root.voiceover-closed(); return accept; }
                 // The tool cards, under the sheets: the one in front first.
                 // A floating card closes with its job running, which goes
                 // on and is there again when it is opened; a phone's sheet

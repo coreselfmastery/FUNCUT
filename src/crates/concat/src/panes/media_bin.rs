@@ -19,7 +19,7 @@ use concat_project::Command;
 use concat_project::model::{self, MediaItem, MediaOrigin, Project};
 
 use crate::format::wave_path;
-use crate::host::{probe_error, spawn_in_project};
+use crate::host::{probe_error, probe_errors, spawn_in_project};
 use crate::i18n::{t, tf};
 use crate::panes::Msg;
 use crate::studio::Studio;
@@ -49,8 +49,10 @@ pub enum MediaMsg {
     RemoveSelected,
     /// Files picked, dropped or handed over by the platform.
     Import(Vec<PathBuf>),
-    /// The import's worker is done probing.
-    Imported(Vec<Result<MediaSummary, String>>),
+    /// The import's worker is done probing: each file's own name beside
+    /// its result (A7-3), so a failure is named and none of a batch's is
+    /// dropped from the report.
+    Imported(Vec<(String, Result<MediaSummary, String>)>),
     /// Everything selected goes on the timeline at the playhead.
     AddSelectedAtPlayhead,
 }
@@ -155,7 +157,18 @@ impl MediaBin {
                     move || {
                         paths
                             .iter()
-                            .map(|path| media::probe(&path.to_string_lossy()))
+                            // Each file's own name rides beside its
+                            // result (A7-3): a failure the message cannot
+                            // name is a message about nothing, and the
+                            // batch's second failure was never shown at
+                            // all.
+                            .map(|path| {
+                                let name = path
+                                    .file_name()
+                                    .map(|name| name.to_string_lossy().to_string())
+                                    .unwrap_or_else(|| path.to_string_lossy().to_string());
+                                (name, media::probe(&path.to_string_lossy()))
+                            })
                             .collect::<Vec<_>>()
                     },
                     |studio, _, _, results| studio.handle(Msg::Media(MediaMsg::Imported(results))),
@@ -164,20 +177,24 @@ impl MediaBin {
             MediaMsg::Imported(results) => {
                 let mut commands = Vec::new();
                 let mut failures = Vec::new();
-                for result in results {
+                for (name, result) in results {
                     match result {
                         Ok(summary) => commands.push(Command::AddMedia {
                             item: summary.to_new_media(),
                         }),
-                        Err(error) => failures.push(error),
+                        Err(error) => failures.push((name, error)),
                     }
                 }
                 let added = commands.len();
                 if !commands.is_empty() {
                     studio.apply(Command::Batch { commands });
                 }
-                if let Some(error) = failures.first() {
-                    studio.notify(&probe_error(error), true);
+                if !failures.is_empty() {
+                    // Every failed file, named (A7-3): the batch once
+                    // showed only the FIRST failure, and that without the
+                    // file's name - a drop of 3 of 20 reported one file,
+                    // or none.
+                    studio.notify(&probe_errors(&failures), true);
                 } else if added > 0 {
                     studio.notify(
                         &if added == 1 {

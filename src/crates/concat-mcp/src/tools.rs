@@ -348,7 +348,7 @@ pub fn catalogue() -> Vec<Tool> {
         Tool {
             name: "auto_edit",
             title: "Auto Edit a narration timeline",
-            description: "Start the one-click AUTO EDIT spine on narration audio, or a script the run speaks: the call lays the groundwork - a sibling copy by default, the brief, the runner - and answers a job id at once, and the edit goes on without the call. Watch it with auto_edit_status, stop it with job_cancel; the reply's `project` is the `resumeFrom` a later run can reuse. `copy` and `monetized` default true.",
+            description: "Start the one-click AUTO EDIT on narration audio or a script: a job id answers at once and the edit runs on. Watch with auto_edit_status, stop with job_cancel; `project` is the `resumeFrom`.",
             read_only: false,
             destructive: true,
             idempotent: false,

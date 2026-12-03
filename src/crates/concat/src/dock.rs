@@ -3,6 +3,11 @@
 
 //! The workspace's arrangement: a tree of splits and views, walked flat
 //! for Slint, which has no recursion.
+//!
+//! The tree as one small line, for the settings file to remember the
+//! arrangement by between runs: [`Dock::encoded`] writes it and
+//! [`Dock::decode`] reads it back, and a line that does not read is the
+//! caller's default arrangement, never a half-remembered one.
 
 use crate::ui::{DockDivider, DockSide, PaneKind, SeatBox};
 
@@ -15,6 +20,44 @@ pub const SEAT_MIN_GRAB: f32 = 64.0;
 /// The gutter between the halves of a split, and the margin round the lot.
 pub const SEAT_GAP: f32 = 8.0;
 
+/// The deepest tree a line is read back as: far past anything a window
+/// can show - a seat is at least 240 px one way and 140 the other, so a
+/// 4K window nests no more than about thirty deep - which makes this
+/// the hand-edit defence the settings file is owed, not a limit a
+/// person could meet.
+const DECODE_DEPTH: usize = 64;
+
+/// The most splits a line is read back as, with it 256 views, which no
+/// arrangement a person makes reaches: the other half of the hand-edit
+/// defence, for a line that grows wide instead of deep.
+const DECODE_SPLITS: usize = 255;
+
+/// A pane's name in the encoded line, which is the settings file - read
+/// by people, so the word is the pane's own.
+fn kind_as_word(kind: PaneKind) -> &'static str {
+    match kind {
+        PaneKind::Media => "media",
+        PaneKind::Preview => "preview",
+        PaneKind::Inspector => "inspector",
+        PaneKind::Timeline => "timeline",
+        PaneKind::Keyframes => "keyframes",
+    }
+}
+
+/// The pane a word names back, or `None` for one no window has - a pane
+/// a newer build offers, a word a hand edit made up.
+fn word_as_kind(word: &str) -> Option<PaneKind> {
+    Some(match word {
+        "media" => PaneKind::Media,
+        "preview" => PaneKind::Preview,
+        "inspector" => PaneKind::Inspector,
+        "timeline" => PaneKind::Timeline,
+        "keyframes" => PaneKind::Keyframes,
+        _ => return None,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Dock {
     /// One view, filling its box.
     Leaf(PaneKind),
@@ -183,6 +226,118 @@ impl Dock {
         };
         *parent = survivor;
     }
+
+    /// The tree as one small line, for the settings file to remember the
+    /// arrangement by between runs: each split its direction - `c`, side
+    /// by side, or `r`, one over the other - and its share of the room,
+    /// each view its pane's own name. The window opens with
+    /// `c0.780[r0.600[c0.320[media,preview],timeline],inspector]`, which
+    /// is this line's own `default_dock`. Read back by [`Dock::decode`].
+    pub fn encoded(&self) -> String {
+        fn walk(node: &Dock, out: &mut String) {
+            match node {
+                Dock::Leaf(kind) => out.push_str(kind_as_word(*kind)),
+                Dock::Split {
+                    columns,
+                    ratio,
+                    first,
+                    second,
+                } => {
+                    out.push_str(if *columns { "c" } else { "r" });
+                    out.push_str(&format!("{ratio:.3}"));
+                    out.push('[');
+                    walk(first, out);
+                    out.push(',');
+                    walk(second, out);
+                    out.push(']');
+                }
+            }
+        }
+        let mut out = String::new();
+        walk(self, &mut out);
+        out
+    }
+
+    /// The tree a line of [`Dock::encoded`] holds, or `None` for one
+    /// that is not the tree it was: a pane the window no longer has, a
+    /// ratio no drag can leave (a half of no width at all has no handle
+    /// to give it one back), brackets without their pair, words after
+    /// the end, a tree too deep or too wide to be anything but a hand
+    /// edit. `None` is the caller's default dock, never a
+    /// half-remembered arrangement.
+    pub fn decode(text: &str) -> Option<Dock> {
+        /// The tree from where `read` stands, `depth` nodes down.
+        fn walk(
+            read: &mut std::iter::Peekable<std::str::Chars>,
+            depth: usize,
+            splits: &mut usize,
+        ) -> Option<Dock> {
+            if depth > DECODE_DEPTH {
+                return None;
+            }
+            let head = *read.peek()?;
+            if head == 'c' || head == 'r' {
+                read.next();
+                let columns = head == 'c';
+                *splits += 1;
+                if *splits > DECODE_SPLITS {
+                    return None;
+                }
+                let mut number = String::new();
+                while let Some(&next) = read.peek() {
+                    if next.is_ascii_digit() || next == '.' {
+                        number.push(next);
+                        read.next();
+                    } else {
+                        break;
+                    }
+                }
+                let ratio: f32 = number.parse().ok()?;
+                // Within the halves, never one of them: the drag floors
+                // each side at a seat's minimum, so no line the window
+                // wrote carries a share of nothing or of all.
+                if !ratio.is_finite() || ratio <= 0.0 || ratio >= 1.0 {
+                    return None;
+                }
+                if read.next()? != '[' {
+                    return None;
+                }
+                let first = Box::new(walk(read, depth + 1, splits)?);
+                if read.next()? != ',' {
+                    return None;
+                }
+                let second = Box::new(walk(read, depth + 1, splits)?);
+                if read.next()? != ']' {
+                    return None;
+                }
+                Some(Dock::Split {
+                    columns,
+                    ratio,
+                    first,
+                    second,
+                })
+            } else {
+                let mut word = String::new();
+                while let Some(&next) = read.peek() {
+                    if next.is_ascii_alphanumeric() {
+                        word.push(next);
+                        read.next();
+                    } else {
+                        break;
+                    }
+                }
+                Some(Dock::Leaf(word_as_kind(&word)?))
+            }
+        }
+        let (mut read, mut splits) = (text.chars().peekable(), 0);
+        let dock = walk(&mut read, 0, &mut splits)?;
+        // The line is the whole tree and nothing else: words after the
+        // end say something the window cannot show.
+        if read.next().is_some() {
+            return None;
+        }
+        Some(dock)
+    }
 }
 
 /// The tree walked flat: a box per view, a box per gutter.
@@ -329,4 +484,83 @@ pub fn nearest_row(heights: &[f32], y: f32) -> i32 {
         top += height;
     }
     best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The arrangements the window can hold round-trip whole: what the
+    /// line holds, read back, is the same line again - the default dock,
+    /// the compact one, and an edited tree of every kind and direction.
+    #[test]
+    fn the_arrangements_round_trip() {
+        let docks = [
+            default_dock(),
+            compact_dock(),
+            Dock::Split {
+                columns: false,
+                ratio: 0.25,
+                first: Dock::leaf(PaneKind::Keyframes),
+                second: Box::new(Dock::Split {
+                    columns: true,
+                    ratio: 0.9,
+                    first: Dock::leaf(PaneKind::Media),
+                    second: Dock::leaf(PaneKind::Timeline),
+                }),
+            },
+            // The one view the corner buttons can leave: the whole tree.
+            Dock::Leaf(PaneKind::Preview),
+        ];
+        for dock in &docks {
+            let line = dock.encoded();
+            assert_eq!(Dock::decode(&line).map(|read| read.encoded()), Some(line));
+        }
+        // The window's own first arrangement, named: what the module doc
+        // says the line is.
+        assert_eq!(
+            default_dock().encoded(),
+            "c0.780[r0.600[c0.320[media,preview],timeline],inspector]"
+        );
+    }
+
+    /// A line that is not the tree it was is nobody's arrangement: the
+    /// hand edit, the older build, and the copy that stopped halfway all
+    /// fall back to the caller's default rather than a half-remembered
+    /// workspace.
+    #[test]
+    fn a_line_that_is_not_a_tree_is_nobody_s() {
+        for bad in [
+            "",
+            "   ",
+            "media preview",
+            "media,",
+            "nostalgia",
+            "c[media,preview]",
+            "c0.5[media]",
+            "c0.5[media,preview",
+            "c0.5(media,preview)",
+            "c1.0[media,preview]",
+            "c0.0[media,preview]",
+            "c0.5[media,preview]preview",
+            "r0.5[media]",
+        ] {
+            assert_eq!(Dock::decode(bad), None, "{bad:?}");
+        }
+    }
+
+    /// A tree too deep or too wide to be anything but a hand edit is
+    /// refused: about thirty deep is the most a 4K window can nest, and
+    /// sixty is well past it while still a tree a person could read.
+    #[test]
+    fn a_tree_too_deep_is_not_an_arrangement() {
+        fn chain(depth: usize) -> String {
+            match depth {
+                0 => "media".to_owned(),
+                other => format!("c0.5[{},preview]", chain(other - 1)),
+            }
+        }
+        assert!(Dock::decode(&chain(60)).is_some());
+        assert!(Dock::decode(&chain(DECODE_DEPTH + 1)).is_none());
+    }
 }

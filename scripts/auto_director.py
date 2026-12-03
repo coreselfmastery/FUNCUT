@@ -180,6 +180,11 @@ RETRYABLE_TOOLS = frozenset({
     "enhance_speech", "remove_hiss_hum_rumble", "normalize_loudness",
     "sense_discourse", "sense_voice_quality", "sense_prosody_style",
     "sense_captions", "motion_probe", "export_wait",
+    # The three sense doors the Rust side added beside their family
+    # (the same seam): the spine's most-used calls - the pictures the
+    # gather reads, the sounds the shelf measures - must not die on one
+    # transient refusal here while the Rust runner retries them there.
+    "sense_visual", "sense_sound", "sense_sound_model",
 })
 
 _RETRYABLE_MARKERS = (

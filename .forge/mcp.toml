@@ -8,19 +8,25 @@
 #
 # call_timeout_secs is the CLIENT-side bound, and it stays one number:
 # the SERVER bounds each tool by its own limit instead (concat-mcp's
-# Tool::timeout_secs - the VLM download, the overlay encode and a reel
-# render 1200 s, transcribe 900 s, exports, the sense family and the
-# network-bound library tools 600 s, the renders and the watches 300 s,
-# everything else 60 s), so 1200 s is the ceiling over all of them rather
-# than the answer for each. A tool that outlives its own limit is
-# cancelled and answered for at the deadline.
+# Tool::timeout_secs - the spine's single auto_edit call may take up to
+# an hour 3600 s, one unattended edit carried whole from the preflight
+# downloads to the verified export; the VLM download, the overlay encode
+# and a reel render 1200 s, transcribe 900 s, exports, the sense family
+# and the network-bound library tools 600 s, the renders and the watches
+# 300 s, everything else 60 s), so 3600 s is the ceiling over all of
+# them rather than the answer for each. The spine is why the ceiling is
+# that high: at 1200 s, a Forge-driven run's reply was dropped at twenty
+# minutes while the server kept running it - the one caller watching
+# the edit abandoned it exactly while it was doing its longest work
+# (A9-2). A tool that outlives its own limit is cancelled and answered
+# for at the deadline.
 #
 # This file is valid TOML: the active allowlist lives in the
 # [servers.transport.env] table below (a table is valid TOML; a bare
 # `NAME=value` line at the top level is not, which is why the
 # paste-ready copies further down are comments).
 
-call_timeout_secs = 1200
+call_timeout_secs = 3600
 
 [[servers]]
 name = "funcut"

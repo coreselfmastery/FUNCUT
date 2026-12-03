@@ -16,14 +16,14 @@ use crate::stage::Stage;
 /// repair writes (which overwrite a fixed `out` path). Mutating timeline
 /// calls are never here - an ambiguous `clip_add` must stop, not
 /// double-place. This is the watcher's own list
-/// (`scripts/auto_director.py`), word for word, beside the seven family
+/// (`scripts/auto_director.py`), word for word, beside all eight family
 /// doors the server now serves those same readings through
 /// (`sense_audio_repair {action: "enhance_speech", ...}` and its
 /// siblings): a door and the member it opens are the same work, and a
 /// retry means the same thing through either. The licensed stock search
 /// sits here beside its openvid twin: a transient network hiccup during
 /// the gather must not cost the run its B-roll.
-const RETRYABLE_TOOLS: [&str; 38] = [
+const RETRYABLE_TOOLS: [&str; 41] = [
     "transcribe",
     "analysis_wait",
     "project_get",
@@ -60,6 +60,15 @@ const RETRYABLE_TOOLS: [&str; 38] = [
     "sense_prosody_style",
     "sense_audio_repair",
     "sense_captions",
+    // The three doors the spine leans on most - the picture's reader,
+    // the sound shelf's index, the sound model's generate - and the
+    // longest calls it makes: a transient failure under a long sense
+    // call is the most expensive moment to fail non-retryably, where
+    // one dropped connection killed the whole run and the minutes the
+    // call had already spent with it (audit A9).
+    "sense_visual",
+    "sense_sound",
+    "sense_sound_model",
     // The verify stage's last call: a transient refusal AFTER the render
     // was paid for used to kill the whole run with no retry - the most
     // expensive moment to fail non-retryably.
@@ -223,6 +232,22 @@ mod tests {
         // The message sounds transient, but the call mutates: a retry
         // could double-place what the first attempt already placed.
         assert!(!is_retryable("clip_add", "the connection was reset"));
+        // The three doors the spine leans on most are the family's too:
+        // a transient failure under a long sense call is the most
+        // expensive moment to fail non-retryably - one dropped
+        // connection inside one used to kill the whole run (audit A9).
+        assert!(is_retryable("sense_visual", "the connection was reset"));
+        assert!(is_retryable("sense_sound", "the connection was reset"));
+        assert!(is_retryable(
+            "sense_sound_model",
+            "the connection was reset"
+        ));
+        // The doors joined the table, not a blanket over it: a refusal
+        // the network did not make still stops the run.
+        assert!(!is_retryable(
+            "sense_visual",
+            "the timeline has no video track"
+        ));
     }
 
     #[test]

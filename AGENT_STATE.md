@@ -1,5 +1,17 @@
 # AGENT_STATE.md — the mission's running state
 
+## Addendum — 2026-12-03, the kaggle shelf (PR #309)
+
+Branch `feat/kaggle-2026-12-03` carries `kaggle/` - the Studio notebook
+(engine room in `funcut_kaggle/`, the notebook itself, the kernel
+metadata). The MCP client is tested against a mock server speaking the
+same wire; the Studio panes are the same calls. Auto-merge is armed on
+the PR (squash); when the three checks answer, it lands. Open next:
+the T4-class acceptance run from inside the notebook (KNOWN_ISSUES #21's
+`.19` list is the honest measure), and the Z-Image fp16 smoke at
+1080x1920 on real hardware with the component split - estimated 20-40 s
+per image, the estimate is not the measurement.
+
 ## Addendum — 2026-12-01, the Creative Cut (`.18`)
 
 PR #259 (branch `feat/creative-cut-2026-12-01`) carries the Creative

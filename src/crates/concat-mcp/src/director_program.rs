@@ -31573,7 +31573,7 @@ mod tests {
             "discourseMarkers", // a lexicon match, rated as the fillers are
             "craftHistory",     // the craft memory's journal, read at plan time
             "authorStyle",      // the author's own style word, read at plan time
-            "llmJudgment",      // the intelligence layer's own read; the entry carries its confidence
+            "llmJudgment", // the intelligence layer's own read; the entry carries its confidence
         ];
         // The families the log can actually carry, taken from the program's
         // own source rather than a list that can drift: every name in a
@@ -36444,8 +36444,9 @@ mod tests {
         assert_eq!(style["fontFamily"], json!("Hanken Grotesk"));
         assert_eq!(style["maxWidth"], json!(0.72));
         assert_eq!(style["background"], json!("#00000066"));
+            let spoken = style.get("textCase").is_none_or(|case| case == json!("original"));
         assert!(
-            style.get("textCase").is_none_or(|case| case == json!("original")),
+            spoken,
             "the default leaves the case to the words the speaker said"
         );
         assert_eq!(
@@ -36461,7 +36462,8 @@ mod tests {
         assert_eq!(style["fontFamily"], json!("Hanken Grotesk"));
         assert_eq!(style["maxWidth"], json!(0.72));
         assert_eq!(style["background"], json!("#00000066"));
-        assert!(style.get("textCase").is_none_or(|case| case == json!("original")));
+        let spoken = style.get("textCase").is_none_or(|case| case == json!("original"));
+        assert!(spoken);
         assert_eq!(pops.len(), 6);
         assert_eq!(numbers_gold(&patches)["patch"]["color"], json!("#f5c518"));
         // hormozi: the karaoke look - Anton (the face the market's own
@@ -36492,7 +36494,8 @@ mod tests {
             "the stroke still rims the glyphs"
         );
         assert_eq!(style["maxWidth"], json!(0.80));
-        assert!(style.get("textCase").is_none_or(|case| case == json!("original")));
+        let spoken = style.get("textCase").is_none_or(|case| case == json!("original"));
+        assert!(spoken);
         assert!(
             pops.is_empty(),
             "the documentary takes the plain house entrance: {pops:?}"
@@ -36509,7 +36512,8 @@ mod tests {
         assert_eq!(style["fontFamily"], json!("Archivo Black"));
         assert_eq!(style["maxWidth"], json!(0.72));
         assert_eq!(style["background"], json!("#00000066"));
-        assert!(style.get("textCase").is_none_or(|case| case == json!("original")));
+        let spoken = style.get("textCase").is_none_or(|case| case == json!("original"));
+        assert!(spoken);
         assert_eq!(pops.len(), 6);
         let stressed = patches
             .iter()

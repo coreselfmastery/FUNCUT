@@ -1,49 +1,54 @@
-# Grain moves every level by the same share of a stop, in log: a grey and a
-# highlight past white alike, and in the toe by the same step of log, so a
-# channel below black moves too. At the probe's middle pixel, (4, 4), at the
-# start of a clip, the grain's hash is 0.43225 - a little under the middle -
-# so there it darkens. Pinned from a model of the shader in doubles.
+# Grain moves every level by the same share of a stop, in log: a grey and
+# a highlight past white alike, and in the toe by the same step of log, so
+# a channel below black moves too. The field is banded - one hashed value
+# every four pixels, smoothly mixed between, a plate that steps to a new
+# placement once a frame - never a fresh random number at every pixel,
+# which no encoder can compress at any key (a 108 s master at crf 20
+# measured 1111 MB at 5 of 40). At the probe's middle pixel, (4, 4), at
+# the start of a clip, the grain's field reads 0.631475 - a little over
+# the middle - so there it brightens. Pinned from a model of the shader
+# in doubles.
 
 [[probe]]
 name = "default, a grey"
 input = [0.18, 0.18, 0.18, 1]
-expect = [0.166379, 0.166379, 0.166379, 1]
+expect = [0.209816, 0.209816, 0.209816, 1]
 
 [[probe]]
 name = "default, a highlight past white"
 input = [4, 1, 0.05, 1]
-expect = [3.69622, 0.924055, 0.0461915, 1]
+expect = [4.66259, 1.16565, 0.0582824, 1]
 
 [[probe]]
 name = "minimum, a grey"
 at = "min"
 input = [0.18, 0.18, 0.18, 1]
-expect = [0.177699, 0.177699, 0.177699, 1]
+expect = [0.184658, 0.184658, 0.184658, 1]
 
 [[probe]]
 name = "minimum, a highlight past white"
 at = "min"
 input = [4, 1, 0.05, 1]
-expect = [3.94769, 0.986922, 0.0493341, 1]
+expect = [4.1035, 1.02588, 0.0512938, 1]
 
 [[probe]]
 name = "maximum, a grey"
 at = "max"
 input = [0.18, 0.18, 0.18, 1]
-expect = [0.138376, 0.138376, 0.138376, 1]
+expect = [0.300029, 0.300029, 0.300029, 1]
 
 [[probe]]
 name = "maximum, a highlight past white"
 at = "max"
 input = [4, 1, 0.05, 1]
-expect = [3.07411, 0.768527, 0.038417, 1]
+expect = [6.66731, 1.66683, 0.0833413, 1]
 
 [[probe]]
 name = "default, a shadow in the toe and a channel below black"
 input = [0.004, 0.002, -0.01, 1]
-expect = [0.00338455, 0.00138375, -0.0106192, 1]
+expect = [0.00519747, 0.00319747, -0.00880253, 1]
 
 [[probe]]
 name = "default, half transparent"
 input = [0.5, 0.2, 0.1, 0.5]
-expect = [0.462027, 0.184766, 0.0923829, 0.5]
+expect = [0.582824, 0.233129, 0.116565, 0.5]

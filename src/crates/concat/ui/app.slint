@@ -84,7 +84,7 @@ export {
 }
 
 export component App inherits Window {
-    title: "Concat";
+    title: "FUNCUT";
     // The taskbar's and Alt-Tab's picture on Windows, and the window
     // list's on X11. A Mac takes its Dock icon from the bundle and ignores
     // this; the .exe's own, for Explorer, is embedded by build.rs.
@@ -578,6 +578,10 @@ export component App inherits Window {
                     if (!root.sheets-fill || !root.captions.running) { root.captions-closed(); }
                     return accept;
                 }
+                // The voiceover panel, under the cards and over the work:
+                // Escape is its ×, which a take being recorded keeps
+                // nothing from - the panel's own button keeps the take.
+                if (root.voiceover.open) { root.voiceover-closed(); return accept; }
                 // A look being shown over the picture, and nothing above it.
                 if (Editor.library-audition != "") {
                     Editor.library-audition-filter(Editor.library-audition);

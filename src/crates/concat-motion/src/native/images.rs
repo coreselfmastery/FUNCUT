@@ -496,14 +496,20 @@ fn media_type_for_path(path: &str) -> &'static str {
     }
 }
 
-/// The decoded pictures one bake is working with, keyed by the file
-/// each was read from. A bake walks the same comp's nodes frame after
-/// frame; the pictures do not change between frames, and re-decoding
+/// The caches one bake is working with: stills keyed by the file each
+/// was read from, Lottie parses by their asset, and the text fits the
+/// frames so far have solved. A bake walks the same comp's nodes frame
+/// after frame; none of these change between frames, and rebuilding
 /// them per frame would make a bake cost `frames` times what it must.
 #[derive(Default)]
 pub(crate) struct Pictures {
     cache: HashMap<PathBuf, Option<Pixmap>>,
     lotties: Lotties,
+    /// The text fits this bake has solved so far (audit A6-02): a fit
+    /// is a pure function of the node and the frame, so the second
+    /// frame that asks reads the decision the first one measured
+    /// instead of re-shaping the whole text block for it.
+    pub(crate) fits: super::text::FitMemo,
 }
 
 impl Pictures {

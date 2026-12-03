@@ -5987,7 +5987,7 @@ mod tests {
     fn the_auto_edit_trio_starts_watches_and_stops_on_the_director_surface() {
         let toolbox = Toolbox::new();
         for name in ["auto_edit", "auto_edit_status", "job_cancel"] {
-            let (tool, _) = toolbox
+            toolbox
                 .find(name)
                 .unwrap_or_else(|| panic!("{name} is served"));
             assert!(
@@ -6015,9 +6015,9 @@ mod tests {
         // the schema does not know is refused by name.
         let (_, schema) = toolbox.find("auto_edit").expect("auto_edit is served");
         check(
-            &schema,
+            schema,
             &json!({ "path": "/tmp/Cut", "resumeFrom": "/tmp/Cut edit" }),
-            &schema,
+            schema,
             "auto_edit",
         )
         .expect("resumeFrom is a door the schema names");

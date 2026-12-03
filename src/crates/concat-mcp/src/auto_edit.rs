@@ -1768,7 +1768,8 @@ mod tests {
             }))
             .expect("the arguments read"),
         )
-        .err().expect("the resume folder is named and refused");
+        .err()
+        .expect("the resume folder is named and refused");
         assert!(error.to_string().contains("resume folder"), "{error}");
         assert!(error.to_string().contains("nowhere"), "{error}");
     }

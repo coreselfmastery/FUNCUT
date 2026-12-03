@@ -3086,6 +3086,10 @@ mod tests {
             refused("the connection was reset"),
             Ok(json!({ "repaired": "/tmp/take.wav" })),
         ]);
+        // The wire's own name, the door: the repair action rides inside
+        // the arguments (`sense_audio_repair` with an `action` of
+        // `enhance_speech`), and the retry table answers the door the
+        // call actually names.
         let mut program = program(vec![StageStep::run(
             Stage::AudioRepair,
             vec![call("sense_audio_repair")],

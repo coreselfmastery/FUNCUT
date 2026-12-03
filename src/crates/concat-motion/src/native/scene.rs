@@ -1259,6 +1259,7 @@ impl Scene<'_> {
                 self.frame,
                 self.scale,
                 self.fonts,
+                &mut self.pictures.fits,
             ))),
             NodeKind::Image { asset, fit } => match self.picture_of(node, asset) {
                 Some(pixmap) => {

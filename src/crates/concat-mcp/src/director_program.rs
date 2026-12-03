@@ -38563,12 +38563,7 @@ mod tests {
         log.push(json!({ "presets": [] }));
         assert!(
             (gather.next)(&log).is_ok_and(|call| call.is_none()),
-            "a hit without licence metadata is left unused, and an empty stills page and an empty preset library leave the gap honestly uncovered"        let card = (gather.next)(&log)
-            .expect("the empty video and photo pages enter the rescue ladder")
-            .expect("the designed-card rung reads the preset library");
-        assert_eq!(
-            card.tool, "motion_presets",
-            "an unlicensed hit is never imported; the empty stills page reaches the designed-card rescue"
+            "a hit without licence metadata is left unused, and an empty stills page and an empty preset library leave the gap honestly uncovered"
         );
     }
 

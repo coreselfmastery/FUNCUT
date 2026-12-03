@@ -22,7 +22,7 @@ use concat_project::model::{self, MediaItem, MediaOrigin, Project};
 
 use crate::format::wave_path;
 use crate::host::spawn_in_project;
-se crate::i18n::{t, tf};
+use crate::i18n::{t, tf};
 use crate::panes::Msg;
 use crate::studio::Studio;
 use crate::ui::{MediaFilter, MediaItemData, MediaKind};

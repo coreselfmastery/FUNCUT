@@ -364,7 +364,6 @@ export component ForgePage inherits VerticalLayout {
         spacing: 8px;
 
         PageButton {
-            label: Forge.running ? I18n.t("forge.cancel") : I18n.t("forge.start");
             primary: !Forge.running && !Forge.auto-edit-running
                 && (Forge.script != "" || source-select.current == 1);
             danger: Forge.running;

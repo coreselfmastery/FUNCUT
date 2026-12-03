@@ -590,8 +590,11 @@ mod tests {
         // registry - a "vlm" row in models.list's own state type, and
         // the "vlm" word in the download's kind description - so the
         // one preflight call a cold machine makes names every family
-        // it fetches.
-        assert!(total < 282_000, "{total}: {sizes:?}");
+        // it fetches. And 282,000 -> 284,000: the confined project
+        // file write the agent can finally make rides the catalogue
+        // with its refusal's own words - 282,294 measured on this
+        // branch; function, not prose, again.
+        assert!(total < 284_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
         }

@@ -6348,12 +6348,10 @@ mod tests {
             &mut backend,
         )
         .expect_err("the escape is refused");
-        assert!(
-            refused
-                .to_string()
-                .contains("outside where this session writes"),
-            "{refused}"
-        );
+        // The traversal guard refuses the symlink itself, whatever it
+        // points at: the escape hatch is shut by the same rule the
+        // sibling project is shut by, and the session stays whole.
+        assert!(refused.to_string().contains("symlink"), "{refused}");
         assert!(
             !outside.path().join("notes.md").exists(),
             "nothing landed outside the session"

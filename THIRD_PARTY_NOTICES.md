@@ -510,3 +510,24 @@ repository:
 Users who redistribute a build containing these runtime-fetched files
 must satisfy those components' own licences. See
 `src/crates/concat-mcp/sense/README.md`.
+
+
+## The chromium engine's framework shelf (`chromium-engine/vendor/`)
+
+The shelf is committed byte-pinned (sha256 recorded in
+`chromium-engine/vendor/manifest.json`, produced by
+`chromium-engine/fetch-vendor.py`), so every machine renders from
+identical bytes with no network. Libraries and licences:
+
+- **react / react-dom / @react-three/fiber / @react-three/drei /
+  @react-three/rapier / three.js / pixi.js / gsap / anime.js / paper.js /
+  opentype.js / tone.js / curtains.gl (curtainsjs) / lottie-web /
+  matter-js / @babel/standalone / tailwindcss (Play engine)** — MIT
+- **d3** — ISC
+- **p5.js** — LGPL-2.1: bundled unmodified from the pinned URL; the
+  licence permits redistribution of the unmodified library, and the pin
+  records its source for the corresponding source availability.
+- rapier's bundled `@dimforge/rapier3d-compat` WASM — Apache-2.0 OR MIT.
+
+An aggregator note for the shelf as a whole ships in
+`chromium-engine/vendor/manifest.json` (per-library `license` field).

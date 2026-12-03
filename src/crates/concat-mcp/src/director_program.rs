@@ -7295,6 +7295,130 @@ fn entrance_keys(clip_id: &str, duration: f64, placed: f64, ease: &[f64], pop: b
     ]
 }
 
+/// The entrance a placed motion card plays, composed from the
+/// motion-design measurements of its own line: the emphasis hit decides
+/// a pop, the pitch's direction and travel decide which way the card
+/// arrives from, the delivery's tempo decides how long the entrance
+/// takes, the arc's own shape decides the easing curve, the rhythm
+/// layers stagger the second property behind the first, and the line's
+/// loudness lift earns a mid-hold pulse. The confidence gate holds the
+/// last word: a line whose words the recogniser was unsure of gets a
+/// plain fade - the motion never celebrates a guess. A take with no
+/// motion read keeps the card as the preset drew it: unmeasured is not
+/// the same as measured-boring.
+fn card_entrance(log: &[Value], spec: &MotionSpec, clip_id: &str, hold: f64) -> Vec<Value> {
+    if motion_read_of(log, &spec.take).is_none() {
+        return Vec::new();
+    }
+    let unsure = motion_line_unsure(log, &spec.take, spec.at, spec.end);
+    let ease = json!(motion_emotion_ease(log, &spec.take).unwrap_or([0.42, 0.0, 0.58, 1.0]));
+    // The tempo decides the span: a punchy line snaps in, a slow one
+    // takes its time - 0.2 to 0.55 of a second, around the editorial
+    // 0.35 the house entrance always wore.
+    let speed = spec
+        .motion_speed
+        .or_else(|| motion_speed_at(log, &spec.take, spec.at));
+    let span = (0.35 / speed.unwrap_or(1.0)).clamp(0.2, 0.55);
+    // The rhythm's own stagger: the scale lags the fade by the layers'
+    // own count, so a multi-layer delivery enters as a sequence rather
+    // than a single block.
+    let stagger = motion_rhythm_stagger(log, &spec.take, spec.at).unwrap_or(0.0);
+    let mut keys = vec![
+        json!({
+            "op": "setClipKey", "clipId": clip_id, "property": "opacity",
+            "at": 0.0, "value": 0.0, "ease": ease,
+        }),
+        json!({
+            "op": "setClipKey", "clipId": clip_id, "property": "opacity",
+            "at": round3(span), "value": 1.0, "ease": ease,
+        }),
+    ];
+    if unsure {
+        // A plain fade is all an unsure line earns: no pop, no travel,
+        // no pulse - the words carry themselves.
+        return keys;
+    }
+    // The kinetic scale decides how far the card travels to rest: a
+    // performed line throws further than a reported one, clamped to a
+    // move that reads as intention rather than a bounce.
+    let kinetic = motion_kinetic_at(log, &spec.take, spec.at)
+        .unwrap_or(1.0)
+        .clamp(1.0, 1.35);
+    let from_scale = (2.0 - kinetic).clamp(0.82, 1.0);
+    let scale_at = round3((span + stagger).min(0.7));
+    keys.push(json!({
+        "op": "setClipKey", "clipId": clip_id, "property": "scale",
+        "at": 0.0, "value": round3(from_scale), "ease": ease,
+    }));
+    keys.push(json!({
+        "op": "setClipKey", "clipId": clip_id, "property": "scale",
+        "at": scale_at, "value": 1.0, "ease": ease,
+    }));
+    // The pitch decides the direction of arrival: a rising line enters
+    // from below, a falling one settles from above, and the measured
+    // travel is how far - a steep question lifts further than a flat
+    // statement, exactly the reading's own words.
+    let (direction, travel) = (
+        motion_pitch_direction(log, &spec.take, spec.at).unwrap_or("flat"),
+        motion_pitch_travel(log, &spec.take, spec.at).unwrap_or(0.03),
+    );
+    let rise = match direction {
+        "rise" => travel.abs().max(0.02),
+        "fall" => -travel.abs().max(0.02),
+        _ => 0.03,
+    };
+    keys.push(json!({
+        "op": "setClipKey", "clipId": clip_id, "property": "offsetY",
+        "at": 0.0, "value": round3(rise), "ease": ease,
+    }));
+    keys.push(json!({
+        "op": "setClipKey", "clipId": clip_id, "property": "offsetY",
+        "at": scale_at, "value": 0.0, "ease": ease,
+    }));
+    // The emphasis hit earns a pop at its own measured moment, sized by
+    // its own strength: the card breathes out once on the word the ear
+    // called the loudest, then rests. The keys stay ordered after the
+    // entrance's own: a pop that would land before the entrance settled
+    // waits for the settle instead.
+    let mut last_scale = scale_at;
+    if let Some((hit_at, _strength, hit_scale)) =
+        motion_emphasis_hit(log, &spec.take, spec.at, spec.end)
+    {
+        let fraction = ((hit_at - spec.at) / hold.max(0.001)).clamp(scale_at + 0.1, 0.75);
+        let settle = (fraction + 0.25).min(0.95);
+        let pop = hit_scale.clamp(1.0, 1.16);
+        keys.push(json!({
+            "op": "setClipKey", "clipId": clip_id, "property": "scale",
+            "at": round3(fraction), "value": round3(pop), "ease": ease,
+        }));
+        keys.push(json!({
+            "op": "setClipKey", "clipId": clip_id, "property": "scale",
+            "at": round3(settle), "value": 1.0, "ease": ease,
+        }));
+        last_scale = settle;
+    }
+    // The line's loudness lift earns a mid-hold pulse: a lifted line
+    // swells a touch, a quiet one holds back - the card follows the
+    // delivery's own dynamics, and only where the hold is long enough
+    // to hold a pulse after everything before it has settled.
+    if let Some(pulse) = motion_level_pulse(log, &spec.take, spec.at)
+        && (pulse - 1.0).abs() >= 0.02
+        && hold >= 2.5
+        && last_scale + 0.05 <= 0.55
+    {
+        let peak = pulse.clamp(0.94, 1.1);
+        keys.push(json!({
+            "op": "setClipKey", "clipId": clip_id, "property": "scale",
+            "at": 0.55, "value": round3(peak), "ease": ease,
+        }));
+        keys.push(json!({
+            "op": "setClipKey", "clipId": clip_id, "property": "scale",
+            "at": 0.9, "value": 1.0, "ease": ease,
+        }));
+    }
+    keys
+}
+
 /// The texture the look asks for beside it: a warm film look wants the
 /// grain a film actually carries, a cold night wants the vignette the
 /// edges of the frame already imply, a dream wants the haze the grade
@@ -11515,6 +11639,168 @@ fn motion_speed_at(log: &[Value], take: &str, at: f64) -> Option<f64> {
     })
 }
 
+/// The motion-design read of one take, the newest reply that carries it.
+fn motion_read_of<'a>(log: &'a [Value], take: &str) -> Option<&'a Value> {
+    log.iter().rev().find_map(|reply| {
+        (reply.pointer("/audio/path").and_then(Value::as_str) == Some(take))
+            .then(|| reply.get("motion"))
+            .flatten()
+    })
+}
+
+/// The line index a file-second belongs to, from the motion read's own
+/// sentence map: the per-line rows that carry no times of their own
+/// (pitch direction, level pulse, rhythm stagger) are addressed by it.
+fn motion_line_index(log: &[Value], take: &str, at: f64) -> Option<usize> {
+    let motion = motion_read_of(log, take)?;
+    motion
+        .get("sentenceEntry")?
+        .as_array()?
+        .iter()
+        .find_map(|row| {
+            let start = row["start"].as_f64()?;
+            let end = row["end"].as_f64()?;
+            (start <= at + 0.05 && end > at - 0.05)
+                .then(|| row["line"].as_u64().map(|line| line as usize))
+                .flatten()
+        })
+}
+
+/// One row of a per-line motion array, by the line's own index.
+fn motion_row_for_line<'a>(motion: &'a Value, field: &str, line: usize) -> Option<&'a Value> {
+    motion
+        .get(field)?
+        .as_array()?
+        .iter()
+        .find(|row| row["line"].as_u64().map(|row| row as usize) == Some(line))
+}
+
+/// The kinetic scale the motion read measured for a line: how far the
+/// performed delivery says the card may travel. `None` keeps the
+/// editorial default - the reading is a permission, never a demand.
+fn motion_kinetic_at(log: &[Value], take: &str, at: f64) -> Option<f64> {
+    let motion = motion_read_of(log, take)?;
+    let by_time = motion
+        .get("kineticScale")
+        .and_then(Value::as_array)
+        .and_then(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    let start = row["start"].as_f64()?;
+                    Some((start, row["scale"].as_f64()?))
+                })
+                .rfind(|(start, _)| *start <= at + 0.05)
+                .map(|(_, scale)| scale)
+        });
+    by_time.or_else(|| {
+        let line = motion_line_index(log, take, at)?;
+        motion_row_for_line(motion, "kineticScale", line).and_then(|row| row["scale"].as_f64())
+    })
+}
+
+/// The pitch's own direction for a line: "rise", "fall" or "flat".
+fn motion_pitch_direction(log: &[Value], take: &str, at: f64) -> Option<&'static str> {
+    let motion = motion_read_of(log, take)?;
+    let line = motion_line_index(log, take, at)?;
+    let row = motion_row_for_line(motion, "pitchDirection", line)?;
+    match row["direction"].as_str() {
+        Some("rise") => Some("rise"),
+        Some("fall") => Some("fall"),
+        _ => Some("flat"),
+    }
+}
+
+/// The pitch travel of a line as a bounded vertical fraction of the
+/// frame: a steep rise lifts further than a flat statement.
+fn motion_pitch_travel(log: &[Value], take: &str, at: f64) -> Option<f64> {
+    let motion = motion_read_of(log, take)?;
+    let line = motion_line_index(log, take, at)?;
+    let row = motion_row_for_line(motion, "pitchTravel", line)?;
+    let pixels = row["travelPx"].as_f64()?;
+    Some((pixels / 1080.0).clamp(-0.05, 0.05))
+}
+
+/// The emphasis hit inside a span, as the prosody ear heard it: the
+/// moment the card can pop on, and how hard.
+fn motion_emphasis_hit(log: &[Value], take: &str, from: f64, to: f64) -> Option<(f64, f64, f64)> {
+    let motion = motion_read_of(log, take)?;
+    motion
+        .get("emphasisHits")?
+        .as_array()?
+        .iter()
+        .find_map(|row| {
+            let at = row["at"].as_f64()?;
+            (at >= from - 0.05 && at <= to + 0.05).then(|| {
+                let strength = row["strength"].as_f64().unwrap_or(0.5);
+                let scale = row["scale"].as_f64().unwrap_or(1.0 + 0.25 * strength);
+                (at, strength, scale)
+            })
+        })
+}
+
+/// The rhythm's own stagger for a line: how long the second property
+/// should lag the first, from the count of rhythm layers under the line.
+fn motion_rhythm_stagger(log: &[Value], take: &str, at: f64) -> Option<f64> {
+    let motion = motion_read_of(log, take)?;
+    let line = motion_line_index(log, take, at)?;
+    motion_row_for_line(motion, "rhythmStagger", line)?
+        .get("staggerSec")
+        .and_then(Value::as_f64)
+        .map(|stagger| stagger.clamp(0.0, 0.25))
+}
+
+/// The level pulse a line earned: its loudness lift over the take as a
+/// bounded scale pulse.
+fn motion_level_pulse(log: &[Value], take: &str, at: f64) -> Option<f64> {
+    let motion = motion_read_of(log, take)?;
+    let line = motion_line_index(log, take, at)?;
+    motion_row_for_line(motion, "levelPulse", line)?
+        .get("scale")
+        .and_then(Value::as_f64)
+}
+
+/// Whether the confidence gate flagged most of a span's words: the
+/// motion never celebrates a guess, so an unsure line holds still.
+fn motion_line_unsure(log: &[Value], take: &str, from: f64, to: f64) -> bool {
+    let Some(motion) = motion_read_of(log, take) else {
+        return false;
+    };
+    let Some(rows) = motion.get("confidenceGate").and_then(Value::as_array) else {
+        return false;
+    };
+    let flagged = rows
+        .iter()
+        .filter(|row| {
+            row["at"]
+                .as_f64()
+                .is_some_and(|at| at >= from - 0.05 && at <= to + 0.05)
+        })
+        .count();
+    // A span with no measured words at all is not unsure - it is
+    // unmeasured, and unmeasured keeps the editorial default.
+    flagged > 0 && flagged * 2 >= rows.len().max(1)
+}
+
+/// The emotional arc's own easing word for the take, mapped to the
+/// bezier the engine keys with. `None` keeps the house curve.
+fn motion_emotion_ease(log: &[Value], take: &str) -> Option<[f64; 4]> {
+    let motion = motion_read_of(log, take)?;
+    let ease = motion
+        .get("emotionEase")
+        .and_then(Value::as_array)?
+        .first()?
+        .get("ease")
+        .and_then(Value::as_str)?;
+    Some(match ease {
+        // A spring overshoots: the card lands past its rest and settles
+        // back, the shape a rising arc actually has.
+        "spring" => [0.3, 1.45, 0.4, 1.0],
+        "ease-out" => [0.0, 0.0, 0.58, 1.0],
+        "linear" => [0.0, 1.0, 1.0, 1.0],
+        _ => [0.42, 0.0, 0.58, 1.0],
+    })
+}
+
 /// Every signal family the profile answered, with the confidence the
 /// profile gave it and the one measured fact behind it. This is the
 /// brief's whole reading rather than its highlights: a critic that is
@@ -13595,6 +13881,12 @@ fn repair_calls(take: &TakePaths) -> Vec<ToolCall> {
                 "audio": take.take,
                 "out": take.enhanced,
                 "overwrite": true,
+                // The platform's own target, the same -14 the export's
+                // loudness gate measures against: the chain's -16 default
+                // handed the gate a take it had to re-encode a second
+                // time to lift, an extra AAC generation the whole mix
+                // paid for nothing.
+                "targetLufs": -14.0,
             }),
         ),
         call(
@@ -15565,12 +15857,37 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             }
                             phase = 1;
                             waits = 0;
+                            // The voice follows the section's own script:
+                            // the voice bank's lexicons genuinely cover
+                            // English and Chinese, and a Chinese section
+                            // read by the English default is garbage
+                            // audio - moans through glyphs it cannot
+                            // pronounce. A Chinese section reads in the
+                            // bank's own Chinese reader (47, zf_xiaoxiao);
+                            // any other reads in the speaker the brand
+                            // kit names - the channel's own voice, the
+                            // house af_river (8) when the kit names none.
+                            let voice = if sections[at]
+                                .chars()
+                                .any(|c| matches!(c as u32, 0x2E80..=0x9FFF))
+                            {
+                                47
+                            } else {
+                                speaker
+                            };
                             Some(call(
                                 "tts_generate",
                                 json!({
                                     "project": script_voice_project,
                                     "text": sections[at],
-                                    "voice": script_voice_voice.map(|voice| voice as i32).unwrap_or(speaker),
+                                    // The caller's pick outranks both the
+                                    // brand kit and the script's own
+                                    // reading: a voice the user chose
+                                    // speaks every section.
+                                    "voice": script_voice_voice
+                                        .map(|pick| pick as i32)
+                                        .unwrap_or(voice),
+
                                     "delivery": delivery,
                                 }),
                             ))
@@ -17392,13 +17709,36 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     && let Some(texture_id) = texture_layer["id"].as_str()
                                 {
                                     let (texture_key, whisper) = texture_param(texture);
+                                    // The noise grain the take measured
+                                    // earns its own share of the dial: a
+                                    // noisy take wears a grain that
+                                    // matches the world its picture lives
+                                    // in, a clean one keeps the whisper.
+                                    // Still a feel, never a storm: the
+                                    // reading moves the key inside the
+                                    // band the craft already chose.
+                                    let whisper = if texture == "concat.film-grain" {
+                                        let grain = grade_source
+                                            .first()
+                                            .and_then(|take| motion_read_of(log, &take.take))
+                                            .and_then(|motion| {
+                                                motion.get("noiseGrain").and_then(Value::as_array)
+                                            })
+                                            .and_then(|rows| rows.first())
+                                            .and_then(|row| row["grain"].as_f64())
+                                            .unwrap_or(0.0)
+                                            .clamp(0.0, 1.0);
+                                        whisper + grain * 6.0
+                                    } else {
+                                        whisper
+                                    };
                                     commands.push(json!({
                                         "op": "setEffectKey",
                                         "clipId": texture_id,
                                         "entry": 0,
                                         "key": texture_key,
                                         "at": 0.0,
-                                        "value": whisper,
+                                        "value": round3(whisper),
                                     }));
                                 }
                                 return Some(call(
@@ -17955,6 +18295,30 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             continue;
                         }
                         GatherPhase::SearchShelf => {
+                            // The licensed shelf answers only with its own
+                            // key, and this headless run hands it no
+                            // `apiKey` argument - the key it would use is
+                            // the environment's own. A machine without
+                            // one is not a failed edit: the slot falls
+                            // back to what the bin and the open shelf
+                            // already offered, and the NEXT slot keeps
+                            // shopping instead of the whole stage ending
+                            // at the first refusal. (The window's own
+                            // stock page is unaffected: it passes its
+                            // Settings key explicitly.)
+                            let key_env = match gather_provider.as_str() {
+                                "pixabay" => "PIXABAY_API_KEY",
+                                _ => "PEXELS_API_KEY",
+                            };
+                            if std::env::var(key_env)
+                                .ok()
+                                .filter(|key| !key.trim().is_empty())
+                                .is_none()
+                            {
+                                shopping += 1;
+                                phase = GatherPhase::Search;
+                                continue;
+                            }
                             phase = GatherPhase::ReadSearch;
                             // The shelf is shopped for the frame the
                             // project actually is: a vertical reel asks
@@ -20679,6 +21043,19 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // engine quantises them to the frame the edit
                         // itself runs at.
                         let (rate_num, rate_den) = rate_of(view);
+                        // The same family the static titles were set in:
+                        // the reel's words carry the take's own script,
+                        // and a kinetic caption in the preset's Latin
+                        // face over a Devanagari or Arabic take renders
+                        // as boxes - the exact gap the static path's own
+                        // font mapping closed.
+                        let voice = voice_reads(log, &caption_source);
+                        let font = voice
+                            .iter()
+                            .map(|read| read.take_wide.font.as_str())
+                            .find(|font| !font.is_empty())
+                            .map(bundled_font)
+                            .unwrap_or("Hanken Grotesk");
                         let words = plan.words.clone();
                         let budget = plan.budget;
                         kinetic = Some(plan);
@@ -20709,6 +21086,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     }
                                 },
                                 "fps": round3(rate_num as f64 / rate_den.max(1) as f64),
+                                "font": font,
                             }),
                         ));
                     }
@@ -21213,7 +21591,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     });
                                     if let Some(engine) =
                                         baked["engine"].as_str().filter(|engine| {
-                                            matches!(*engine, "geneva" | "native" | "lottie")
+                                            matches!(
+                                                *engine,
+                                                "geneva" | "native" | "lottie" | "chromium"
+                                            )
                                         })
                                     {
                                         command["engine"] = json!(engine);
@@ -21242,7 +21623,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // it is trimmed to the line's own hold. The
                             // trim is a tail trim with no ripple: the
                             // card owns a lane of its own and nothing
-                            // follows it on that lane.
+                            // follows it on that lane. The same batch
+                            // carries the card's entrance - the
+                            // motion-design read's own keyframes, so the
+                            // card arrives the way its line was spoken,
+                            // not the way every card always has.
                             let spec = &specs[at];
                             let placed = log.last().cloned().unwrap_or_default();
                             let id = placed["createdId"].as_str().map(str::to_owned);
@@ -21252,40 +21637,49 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 .flatten()
                                 .find(|clip| clip["id"] == placed["createdId"])
                                 .and_then(|clip| clip["duration"].as_f64());
-                            let change = match (id, default) {
-                                (Some(id), Some(duration)) => {
-                                    // A hold longer than the comp's own
-                                    // duration freezes the last frame; the
-                                    // comp's duration is the ceiling.
-                                    let comp = labels
-                                        .as_ref()
-                                        .and_then(|labels| {
-                                            labels.iter().find(|(id, ..)| id == spec.preset)
-                                        })
-                                        .map(|(.., duration)| *duration)
-                                        .unwrap_or(f64::MAX);
-                                    let hold = spec.hold().min(comp);
-                                    let delta = hold - duration;
-                                    (delta.abs() > 0.05).then_some((id, delta))
+                            let mut change = None;
+                            let mut entrance = Vec::new();
+                            if let (Some(id), Some(duration)) = (&id, default) {
+                                // A hold longer than the comp's own
+                                // duration freezes the last frame; the
+                                // comp's duration is the ceiling.
+                                let comp = labels
+                                    .as_ref()
+                                    .and_then(|labels| {
+                                        labels.iter().find(|(id, ..)| id == spec.preset)
+                                    })
+                                    .map(|(.., duration)| *duration)
+                                    .unwrap_or(f64::MAX);
+                                let hold = spec.hold().min(comp);
+                                let delta = hold - duration;
+                                if delta.abs() > 0.05 {
+                                    change = Some(delta);
                                 }
-                                _ => None,
-                            };
+                                entrance = card_entrance(log, spec, id, hold);
+                            }
                             at += 1;
                             proof_tries = 0;
                             phase = 0;
-                            if let Some((id, delta)) = change {
-                                return Some(call(
-                                    "edit_apply",
-                                    json!({
-                                        "path": motion_project,
-                                        "command": {
-                                            "op": "trimClip",
-                                            "clipId": id,
-                                            "edge": "end",
-                                            "delta": round3(delta),
-                                        },
-                                    }),
-                                ));
+                            if let Some(id) = &id {
+                                let mut commands = Vec::new();
+                                if let Some(delta) = change {
+                                    commands.push(json!({
+                                        "op": "trimClip",
+                                        "clipId": id,
+                                        "edge": "end",
+                                        "delta": round3(delta),
+                                    }));
+                                }
+                                commands.extend(entrance);
+                                if !commands.is_empty() {
+                                    return Some(call(
+                                        "edit_apply",
+                                        json!({
+                                            "path": motion_project,
+                                            "command": { "op": "batch", "commands": commands },
+                                        }),
+                                    ));
+                                }
                             }
                         }
                         _ => return None,
@@ -26225,6 +26619,57 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
 mod tests {
     use super::*;
     use concat_director::Derive;
+    use std::sync::Mutex;
+    use std::sync::MutexGuard;
+
+    /// The licensed shelf's key, held between the tests that walk the
+    /// gather stage: the stage's own headless run reads the provider
+    /// key from the process environment (the window's stock page passes
+    /// its Settings key explicitly - this derive is the headless spine),
+    /// so a test that shops the licensed shelf carries one, and a test
+    /// of the keyless machine holds its absence. The lock keeps the set
+    /// and the clear between one test's own calls: no parallel gather
+    /// test reads the environment across the change (edition 2024 makes
+    /// the mutators unsafe, and the unsafe blocks name that, exactly as
+    /// protocol's own environment lock does).
+    static SHELF_KEY: Mutex<()> = Mutex::new(());
+
+    /// One test's own shelf key: set on the way in, cleared on the way
+    /// out, the gather tests' lock held across the whole life.
+    struct ShelfKey {
+        _lock: MutexGuard<'static, ()>,
+        name: &'static str,
+    }
+
+    impl ShelfKey {
+        /// Set the named provider's key for this test alone: the shelf
+        /// answers only with its own key, and the derive reads it from
+        /// the environment.
+        fn set(name: &'static str) -> Self {
+            let _lock = SHELF_KEY.lock().expect("the shelf key's lock");
+            // SAFETY: this test holds SHELF_KEY, so no other gather test
+            // reads or writes the process environment across the set.
+            unsafe { std::env::set_var(name, "test-key") };
+            Self { _lock, name }
+        }
+
+        /// Hold the key's absence for this test alone: the machine with
+        /// no shelf key, for the run that must survive one.
+        fn clear(name: &'static str) -> Self {
+            let _lock = SHELF_KEY.lock().expect("the shelf key's lock");
+            // SAFETY: this test holds SHELF_KEY, so no other gather test
+            // reads or writes the process environment across the clear.
+            unsafe { std::env::remove_var(name) };
+            Self { _lock, name }
+        }
+    }
+
+    impl Drop for ShelfKey {
+        fn drop(&mut self) {
+            // SAFETY: the guard still holds SHELF_KEY through the drop.
+            unsafe { std::env::remove_var(self.name) };
+        }
+    }
 
     #[test]
     fn llm_context_carries_the_authored_brief_and_preserves_the_monetization_gate() {
@@ -36545,12 +36990,97 @@ mod tests {
         assert_eq!(reframe_offsets(&Value::Null, "9:16", 1920.0, 1080.0), None);
     }
 
+    /// A machine with no shelf key is not a failed edit: the licensed
+    /// shelf is skipped - no stock_search, the stage's own network ask -
+    /// and the slot falls through to what the bin and the open shelf
+    /// already offered. The derive ends cleanly, and the run ships with
+    /// its gaps unfilled rather than ending at the first refusal.
+    #[test]
+    fn a_keyless_machine_skips_the_licensed_shelf_and_survives() {
+        use concat_director::ProgramStep;
+
+        // The key's absence, held for this test alone: the machine this
+        // run happens on carries no shelf key at all.
+        let _keyless = ShelfKey::clear("PEXELS_API_KEY");
+
+        let take = "/takes/a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+            voice: None,
+            no_export: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(gather) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "gather")
+            .expect("the program has a gather stage")
+        else {
+            panic!("the gather stage is derived");
+        };
+
+        // The log as the keyless machine finds it: one slot's worth of
+        // words under the voice, and nothing anywhere on any shelf.
+        let view = json!({
+            "project": { "name": "Reel", "width": 1080, "height": 1920 },
+            "timeline": { "clips": [
+                {
+                    "id": "voice",
+                    "media": "voice-media",
+                    "start": 0.0,
+                    "duration": 4.0,
+                    "sourceStart": 0.0,
+                    "speed": 1.0
+                }
+            ]},
+            "media": [{ "id": "voice-media", "path": take }],
+        });
+        let transcript = json!({
+            "segments": [
+                { "start": 0.0, "end": 2.0, "text": "the city skyline at dusk tonight" },
+                { "start": 4.0, "end": 6.0, "text": "the crowds crossing" },
+            ],
+        });
+        let log = vec![
+            view,
+            json!({ "path": take, "output": transcript.to_string() }),
+        ];
+
+        // The shelf is never asked: no stock_search, no network door -
+        // the derive ends with nothing owed rather than a call a
+        // keyless machine cannot pay.
+        assert_eq!((gather.next)(&log), Ok(None));
+        assert_eq!(
+            (gather.next)(&log),
+            Ok(None),
+            "the keyless gather stays ended: no slot restarts the shelf"
+        );
+    }
+
     /// The gather stage uses a licensed live shelf and never weakens the
     /// OpenVid licence gate by asserting that an unknown project is
     /// non-monetized.
     #[test]
     fn the_broll_stage_imports_only_licensed_live_stock() {
         use concat_director::ProgramStep;
+
+        // The licensed shelf answers only with its own key, and this
+        // test walks that shelf: the key is the environment's own, held
+        // for this test alone.
+        let _shelf = ShelfKey::set("PEXELS_API_KEY");
 
         let take = "/takes/a.wav";
         let source = AutoEditProgramSource {
@@ -36828,6 +37358,10 @@ mod tests {
     fn the_gate_s_empty_order_rescues_and_its_degradation_falls_back() {
         use concat_director::ProgramStep;
 
+        // The same shelf's key: the gate reads the licensed shelf's own
+        // candidates, so the key rides the environment for this test.
+        let _shelf = ShelfKey::set("PEXELS_API_KEY");
+
         let take = "/takes/a.wav";
         let source = AutoEditProgramSource {
             project: "/edits/Reel".to_owned(),
@@ -37001,6 +37535,10 @@ mod tests {
     #[test]
     fn the_semantic_rerank_rescues_the_beat_the_lexical_gate_refused() {
         use concat_director::ProgramStep;
+
+        // The shelf's key: the beat the semantic rerank rescues was
+        // offered by the licensed shelf the gate read.
+        let _shelf = ShelfKey::set("PEXELS_API_KEY");
 
         let take = "/takes/a.wav";
         let source = AutoEditProgramSource {
@@ -37209,6 +37747,10 @@ mod tests {
     fn an_empty_page_walks_the_rescue_ladder_to_a_designed_card() {
         use concat_director::ProgramStep;
 
+        // The licensed shelf's key: the empty page this test walks the
+        // ladder over was shopped from the licensed shelf.
+        let _shelf = ShelfKey::set("PEXELS_API_KEY");
+
         let take = "/takes/a.wav";
         let source = AutoEditProgramSource {
             project: "/edits/Reel".to_owned(),
@@ -37319,6 +37861,10 @@ mod tests {
     fn the_broll_stage_skips_hits_without_license_metadata() {
         use concat_director::ProgramStep;
 
+        // The shelf's key again: the hits this test skips arrive from
+        // the licensed shelf the key opens.
+        let _shelf = ShelfKey::set("PEXELS_API_KEY");
+
         let take = "/takes/a.wav";
         let source = AutoEditProgramSource {
             project: "/edits/Reel".to_owned(),
@@ -37418,6 +37964,10 @@ mod tests {
     #[test]
     fn the_rerank_orders_the_gate_s_survivors_and_suppresses_duplicates() {
         use concat_director::ProgramStep;
+
+        // The shelf's key: the survivors this test reranks were shopped
+        // from the licensed shelf.
+        let _shelf = ShelfKey::set("PEXELS_API_KEY");
 
         let take = "/takes/a.wav";
         let source = AutoEditProgramSource {
@@ -37696,6 +38246,10 @@ mod tests {
     #[test]
     fn a_continuity_swap_never_seats_a_candidate_the_gate_refused() {
         use concat_director::ProgramStep;
+
+        // The shelf's key: the continuity pass this test drives reads the
+        // choices the licensed shelf offered.
+        let _shelf = ShelfKey::set("PEXELS_API_KEY");
 
         let take = "/takes/a.wav";
         let source = AutoEditProgramSource {
@@ -39461,9 +40015,20 @@ mod tests {
             .expect("the card is trimmed")
             .expect("the derive owed a call");
         assert_eq!(trim.tool, "edit_apply");
-        assert_eq!(trim.arguments["command"]["op"], "trimClip");
-        assert_eq!(trim.arguments["command"]["clipId"], "card-1");
-        assert_eq!(trim.arguments["command"]["delta"], -1.0);
+        // The trim and the card's entrance travel as one batch - one
+        // visit to the project, not a call per key. This log carries no
+        // motion read for the take, so the card keeps the preset's own
+        // draw - unmeasured is not measured-boring - and the batch is
+        // the trim alone.
+        assert_eq!(trim.arguments["command"]["op"], "batch");
+        let commands = trim.arguments["command"]["commands"]
+            .as_array()
+            .expect("the batch carries its commands");
+        assert_eq!(commands.len(), 1, "no motion read, no entrance keys");
+        assert_eq!(commands[0]["op"], "trimClip");
+        assert_eq!(commands[0]["clipId"], "card-1");
+        assert_eq!(commands[0]["edge"], "end");
+        assert_eq!(commands[0]["delta"], -1.0);
         // One card, one bake: the stage is done.
         log.push(json!({ "timeline": { "id": "t1", "clips": [] }, "media": [] }));
         assert_eq!((motion.next)(&log), Ok(None));
@@ -40464,6 +41029,8 @@ mod tests {
             orientation: None,
             frame_rate: None,
             monetized: true,
+            voice: None,
+            no_export: false,
         };
         let mut program = auto_edit_program(&source);
         let ProgramStep::Derived(sfx) = program
@@ -40522,6 +41089,20 @@ mod tests {
             .expect("the derive owed a call");
         assert_eq!(mint.tool, "edit_apply");
         log.push(json!({ "createdId": "t-sfx" }));
+        // The event pass runs between the lane's mint and the peaks'
+        // shopping: the reveal this log reads earns a riser, whose
+        // two-word family is spent against the same thin shelf before
+        // the peaks shop.
+        for _ in 0..2 {
+            assert_eq!(
+                (sfx.next)(&log)
+                    .expect("the event's family is shopped")
+                    .expect("the derive owed a call")
+                    .tool,
+                "sounds_search"
+            );
+            log.push(json!({ "sounds": [], "total": 0 }));
+        }
         assert_eq!(
             (sfx.next)(&log)
                 .expect("the first generator is asked")
@@ -40624,12 +41205,15 @@ mod tests {
         log.push(json!({ "ok": true }));
 
         // The reveal act reads differently: its peak shops its own family
-        // - the surprise family's word the rotation has walked to.
+        // - the surprise family's word the rotation has walked to. The
+        // riser the reveal itself earned walked the rotation one step
+        // further than the accents alone would have, so the family's
+        // first word is where the turn landed.
         let fresh = (sfx.next)(&log)
             .expect("another section's accent shops its own family")
             .expect("the derive owed a call");
         assert_eq!(fresh.tool, "sounds_search");
-        assert_eq!(fresh.arguments["query"], json!("pop"));
+        assert_eq!(fresh.arguments["query"], json!("whoosh"));
     }
 
     /// The sticker pass's own spend: the strongest peak each section read
@@ -40739,6 +41323,8 @@ mod tests {
             orientation: None,
             frame_rate: None,
             monetized: true,
+            voice: None,
+            no_export: false,
         };
         let mut program = auto_edit_program(&source);
         let ProgramStep::Derived(sfx) = program
@@ -40791,6 +41377,20 @@ mod tests {
             .expect("the derive owed a call");
         assert_eq!(mint.tool, "edit_apply");
         log.push(json!({ "createdId": "t-sfx" }));
+        // The event pass runs between the lane's mint and the peaks'
+        // shopping: the reveal this log reads earns a riser, whose
+        // two-word family is spent against the same empty shelf before
+        // the peaks shop.
+        for _ in 0..2 {
+            assert_eq!(
+                (sfx.next)(&log)
+                    .expect("the event's family is shopped")
+                    .expect("the derive owed a call")
+                    .tool,
+                "sounds_search"
+            );
+            log.push(json!({ "sounds": [], "total": 0 }));
+        }
         // The generator is asked once per run. Its absent reply is
         // remembered, so the second peak goes straight to the shelf.
         assert_eq!(

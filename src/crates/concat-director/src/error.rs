@@ -29,7 +29,7 @@ use crate::stage::Stage;
 /// retry means the same thing through either. The licensed stock
 /// search sits here beside its openvid twin: a transient network hiccup
 /// during the gather must not cost the run its B-roll.
-const RETRYABLE_TOOLS: [&str; 47] = [
+const RETRYABLE_TOOLS: [&str; 52] = [
     "transcribe",
     "analysis_wait",
     "project_get",
@@ -94,6 +94,17 @@ const RETRYABLE_TOOLS: [&str; 47] = [
     // failed - and a transport blip under a long encode should retry the
     // WAIT, not rebuild the sibling project from scratch.
     "export_wait",
+    // The chromium engine's own spine, walked by the same contract: a
+    // prepared shelf answers the same questions asked again, a caption
+    // bake and a motion bake render the same frames from the same ask,
+    // and the open and the save are the run's own bookkeeping - a
+    // retried open finds the project where it was, and a retried save
+    // writes the state the first one was already writing.
+    "bgm_prepare",
+    "captions_animate",
+    "motion_bake",
+    "project_open",
+    "project_save",
 ];
 
 /// What a failure sounds like when it is the network's side of the

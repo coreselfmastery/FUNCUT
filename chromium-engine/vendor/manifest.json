@@ -1,0 +1,422 @@
+{
+  "generator": "fetch-vendor.py",
+  "shelf": [
+    {
+      "name": "react",
+      "version": "18.3.1",
+      "kind": "esm",
+      "file": "react.mjs",
+      "global": "React",
+      "import": "react",
+      "license": "MIT",
+      "url": "https://esm.sh/react@18.3.1/es2022/react.mjs",
+      "sha256": "fec8d5ab4ffa55c8b563abc31060c3dc0205699aff20beec4aba0311efdcc1a0",
+      "bytes": 8708
+    },
+    {
+      "name": "react/jsx-runtime",
+      "version": "18.3.1",
+      "kind": "esm",
+      "file": "react-jsx-runtime.mjs",
+      "global": null,
+      "import": "react/jsx-runtime",
+      "license": "MIT",
+      "resolvedUrl": "https://esm.sh/react@18.3.1/es2022/jsx-runtime.mjs",
+      "url": "https://esm.sh/react@18.3.1/es2022/jsx-runtime.mjs",
+      "sha256": "bcfa2f01bbb7c04a674e06d5748773d46c431e8ac8e8ff79aad6962af0a79b0f",
+      "bytes": 2191
+    },
+    {
+      "name": "react/jsx-dev-runtime",
+      "version": "18.3.1",
+      "kind": "esm",
+      "file": "react-jsx-dev-runtime.mjs",
+      "global": null,
+      "import": "react/jsx-dev-runtime",
+      "license": "MIT",
+      "resolvedUrl": "https://esm.sh/react@18.3.1/es2022/jsx-dev-runtime.development.mjs",
+      "url": "https://esm.sh/react@18.3.1/es2022/jsx-dev-runtime.development.mjs",
+      "sha256": "da060d924c3e5610e83bb51aa62557504db3c2f77d12587d8df628b1604f4ccb",
+      "bytes": 14280
+    },
+    {
+      "name": "/scheduler@^0.23.2?target=es2022",
+      "kind": "esm-dep",
+      "file": "deps/scheduler_0.23.2_target_es2022.mjs",
+      "url": "https://esm.sh/scheduler@^0.23.2?target=es2022",
+      "sha256": "aadd8c46c5a49c6d19db9cd46c889a076cad739521e802c8cb9896baf1877034",
+      "bytes": 154
+    },
+    {
+      "name": "/scheduler@0.23.2/es2022/scheduler.mjs",
+      "kind": "esm-dep",
+      "file": "deps/scheduler_0.23.2_es2022_scheduler.mjs",
+      "url": "https://esm.sh/scheduler@0.23.2/es2022/scheduler.mjs",
+      "sha256": "8a1a8a363eb417fc8d40f6b15132e8964320782d7169e68fc6ac98b8b8c201eb",
+      "bytes": 6020
+    },
+    {
+      "name": "react-dom",
+      "version": "18.3.1",
+      "kind": "esm",
+      "file": "react-dom.mjs",
+      "global": null,
+      "import": "react-dom",
+      "license": "MIT",
+      "resolvedUrl": "https://esm.sh/react-dom@18.3.1/X-ZXJlYWN0/es2022/react-dom.mjs",
+      "url": "https://esm.sh/react-dom@18.3.1/X-ZXJlYWN0/es2022/react-dom.mjs",
+      "sha256": "463901f0a549838189c2d6de3de500727ee5adb82ff499abba7407740290fed6",
+      "bytes": 132187
+    },
+    {
+      "name": "react-dom-client",
+      "version": "18.3.1",
+      "kind": "esm",
+      "file": "react-dom-client.mjs",
+      "global": null,
+      "import": "react-dom/client",
+      "license": "MIT",
+      "resolvedUrl": "https://esm.sh/react-dom@18.3.1/X-ZXJlYWN0/es2022/client.mjs",
+      "url": "https://esm.sh/react-dom@18.3.1/X-ZXJlYWN0/es2022/client.mjs",
+      "sha256": "d68545ce29e9d2dd03261912eaf97e5f81469e9a9a7edcab3a91da6093d17606",
+      "bytes": 1310
+    },
+    {
+      "name": "three",
+      "version": "0.169.0",
+      "kind": "esm",
+      "file": "three.module.js",
+      "global": null,
+      "import": "three",
+      "license": "MIT",
+      "url": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+      "sha256": "0a3368c165eea773490aec7b77c22de70e3eac288503409256fdbf4d12578416",
+      "bytes": 1304820
+    },
+    {
+      "name": "/node/process.mjs",
+      "kind": "esm-dep",
+      "file": "deps/node_process.mjs",
+      "url": "https://esm.sh/node/process.mjs",
+      "sha256": "79bdd29eef537eee63ba8ef06a00a9579a6a99efc4ba391807e017049ecfe452",
+      "bytes": 7836
+    },
+    {
+      "name": "/node/events.mjs",
+      "kind": "esm-dep",
+      "file": "deps/node_events.mjs",
+      "url": "https://esm.sh/node/events.mjs",
+      "sha256": "4c6150b88c1444aa1fe9331013e3f37eda9836206f629f7f3ae8f3743dd90fa8",
+      "bytes": 12122
+    },
+    {
+      "name": "/node/async_hooks.mjs",
+      "kind": "esm-dep",
+      "file": "deps/node_async_hooks.mjs",
+      "url": "https://esm.sh/node/async_hooks.mjs",
+      "sha256": "b7862dbfba8bbbca956f19e4e08280b529e4b27468779775a9093aef8c92dc1d",
+      "bytes": 2938
+    },
+    {
+      "name": "/node/tty.mjs",
+      "kind": "esm-dep",
+      "file": "deps/node_tty.mjs",
+      "url": "https://esm.sh/node/tty.mjs",
+      "sha256": "c66ff4b406bad449bfb2ced355f15badf16f4d9e035d2d300e33b5aeee64e3be",
+      "bytes": 685
+    },
+    {
+      "name": "/scheduler@^0.21.0/cjs/scheduler.production.min?target=es2022",
+      "kind": "esm-dep",
+      "file": "deps/scheduler_0.21.0_cjs_scheduler.production.min_target_es2022.mjs",
+      "url": "https://esm.sh/scheduler@^0.21.0/cjs/scheduler.production.min?target=es2022",
+      "sha256": "8f98f011e0bc783dd754549cd5258a322f39c90d789ec412d0dbf961cbf9fd17",
+      "bytes": 221
+    },
+    {
+      "name": "/scheduler@0.21.0/es2022/cjs/scheduler.production.min.mjs",
+      "kind": "esm-dep",
+      "file": "deps/scheduler_0.21.0_es2022_cjs_scheduler.production.min.mjs",
+      "url": "https://esm.sh/scheduler@0.21.0/es2022/cjs/scheduler.production.min.mjs",
+      "sha256": "2edc90f478fa8636fb6a6b9b1adcb9e8c0637859b6efdfe44a3fd2023c499dc4",
+      "bytes": 6014
+    },
+    {
+      "name": "/react-reconciler@^0.27.0/cjs/react-reconciler-constants.production.min?external=react&target=es2022",
+      "kind": "esm-dep",
+      "file": "deps/react-reconciler_0.27.0_cjs_react-reconciler-constants.production.min_external_react_target_es2022.mjs",
+      "url": "https://esm.sh/react-reconciler@^0.27.0/cjs/react-reconciler-constants.production.min?external=react&target=es2022",
+      "sha256": "6c4a85b6324dffca777444c03931889e59789d946b8723f8c77a2aaf9b2b0310",
+      "bytes": 315
+    },
+    {
+      "name": "/react-reconciler@0.27.0/X-ZXJlYWN0/es2022/cjs/react-reconciler-constants.production.min.mjs",
+      "kind": "esm-dep",
+      "file": "deps/react-reconciler_0.27.0_X-ZXJlYWN0_es2022_cjs_react-reconciler-constants.production.min.mjs",
+      "url": "https://esm.sh/react-reconciler@0.27.0/X-ZXJlYWN0/es2022/cjs/react-reconciler-constants.production.min.mjs",
+      "sha256": "31a8a558fc5b78740de16a2c815dbc38e44f4a7898f1cb20082690199f5c0140",
+      "bytes": 1545
+    },
+    {
+      "name": "/react-reconciler@^0.27.0/cjs/react-reconciler.production.min?external=react&target=es2022",
+      "kind": "esm-dep",
+      "file": "deps/react-reconciler_0.27.0_cjs_react-reconciler.production.min_external_react_target_es2022.mjs",
+      "url": "https://esm.sh/react-reconciler@^0.27.0/cjs/react-reconciler.production.min?external=react&target=es2022",
+      "sha256": "2d740962a4424f5eeb2f4aecbe270836d94fd9917d8e7861fb1517455eaf0e4f",
+      "bytes": 328
+    },
+    {
+      "name": "/scheduler@^0.21.0?target=es2022",
+      "kind": "esm-dep",
+      "file": "deps/scheduler_0.21.0_target_es2022.mjs",
+      "url": "https://esm.sh/scheduler@^0.21.0?target=es2022",
+      "sha256": "e5bab940aaa965459edea7367dfeb434e8b77d908f64e78a288607b34940ce31",
+      "bytes": 154
+    },
+    {
+      "name": "/scheduler@0.21.0/es2022/scheduler.mjs",
+      "kind": "esm-dep",
+      "file": "deps/scheduler_0.21.0_es2022_scheduler.mjs",
+      "url": "https://esm.sh/scheduler@0.21.0/es2022/scheduler.mjs",
+      "sha256": "8c987d7361778d7c99f7d8c089db9760f48fcde6aed627dc3d953409fb1a66f0",
+      "bytes": 6020
+    },
+    {
+      "name": "/react-reconciler@0.27.0/X-ZXJlYWN0/es2022/cjs/react-reconciler.production.min.mjs",
+      "kind": "esm-dep",
+      "file": "deps/react-reconciler_0.27.0_X-ZXJlYWN0_es2022_cjs_react-reconciler.production.min.mjs",
+      "url": "https://esm.sh/react-reconciler@0.27.0/X-ZXJlYWN0/es2022/cjs/react-reconciler.production.min.mjs",
+      "sha256": "e8993367583f97a7483c23ca8f0912bb93a77af889eae4fca773a1dfabba9966",
+      "bytes": 91892
+    },
+    {
+      "name": "@react-three/fiber",
+      "version": "8.17.10",
+      "kind": "esm",
+      "file": "react-three-fiber.mjs",
+      "global": null,
+      "import": "@react-three/fiber",
+      "license": "MIT",
+      "resolvedUrl": "https://esm.sh/@react-three/fiber@8.17.10/X-ZXJlYWN0LHJlYWN0LWRvbQ/es2022/fiber.bundle.mjs",
+      "url": "https://esm.sh/@react-three/fiber@8.17.10/X-ZXJlYWN0LHJlYWN0LWRvbQ/es2022/fiber.bundle.mjs",
+      "sha256": "38faf5dff3b55131a45dfb637b3572cab61b9e5fcbbf995a9057c8a0d2b2415c",
+      "bytes": 40925
+    },
+    {
+      "name": "/node/buffer.mjs",
+      "kind": "esm-dep",
+      "file": "deps/node_buffer.mjs",
+      "url": "https://esm.sh/node/buffer.mjs",
+      "sha256": "64fb61aa5f48644d685f9ceabedba60ea6b5d6ce03dac1943e863d00d9e574f3",
+      "bytes": 28845
+    },
+    {
+      "name": "@react-three/drei",
+      "version": "9.114.3",
+      "kind": "esm",
+      "file": "react-three-drei.mjs",
+      "global": null,
+      "import": "@react-three/drei",
+      "license": "MIT",
+      "resolvedUrl": "https://esm.sh/@react-three/drei@9.114.3/X-ZUByZWFjdC10aHJlZS9maWJlcixyZWFjdCxyZWFjdC1kb20sdGhyZWU/es2022/drei.bundle.mjs",
+      "url": "https://esm.sh/@react-three/drei@9.114.3/X-ZUByZWFjdC10aHJlZS9maWJlcixyZWFjdCxyZWFjdC1kb20sdGhyZWU/es2022/drei.bundle.mjs",
+      "sha256": "8063b935a02dbf5234d002b2c6c5d6de9452ece1be069c59c63ce1b990facaf8",
+      "bytes": 1684951
+    },
+    {
+      "name": "@react-three/rapier",
+      "version": "1.4.0",
+      "kind": "esm",
+      "file": "react-three-rapier.mjs",
+      "global": null,
+      "import": "@react-three/rapier",
+      "license": "MIT",
+      "resolvedUrl": "https://esm.sh/@react-three/rapier@1.4.0/X-ZUByZWFjdC10aHJlZS9maWJlcixyZWFjdCxyZWFjdC1kb20sdGhyZWU/es2022/rapier.bundle.mjs",
+      "url": "https://esm.sh/@react-three/rapier@1.4.0/X-ZUByZWFjdC10aHJlZS9maWJlcixyZWFjdCxyZWFjdC1kb20sdGhyZWU/es2022/rapier.bundle.mjs",
+      "sha256": "70db99fe5fe9072b47d7e8c48d0cc6b77ba24e790bfb81395623cf5b24f526ba",
+      "bytes": 2096297
+    },
+    {
+      "name": "pixi.js",
+      "version": "8.6.6",
+      "kind": "esm",
+      "file": "pixi.min.mjs",
+      "global": null,
+      "import": "pixi.js",
+      "license": "MIT",
+      "url": "https://cdn.jsdelivr.net/npm/pixi.js@8.6.6/dist/pixi.min.mjs",
+      "sha256": "77549c6fb22228d0aa69194b33d5f6162881d9d883815a779438cacdbd435afb",
+      "bytes": 666372
+    },
+    {
+      "name": "gsap",
+      "version": "3.13.0",
+      "kind": "umd",
+      "file": "gsap.min.js",
+      "global": "gsap",
+      "import": "gsap",
+      "license": "MIT (GSAP is free since 3.13)",
+      "url": "https://unpkg.com/gsap@3.13.0/dist/gsap.min.js",
+      "sha256": "96c01b81f44a3290e2b4532f55e2c9534b2adc43273a19f3756b2cb41f0fd0b6",
+      "bytes": 72435
+    },
+    {
+      "name": "gsap/TextPlugin",
+      "version": "3.13.0",
+      "kind": "umd-plugin",
+      "file": "gsap-TextPlugin.min.js",
+      "global": null,
+      "import": null,
+      "license": "MIT",
+      "url": "https://unpkg.com/gsap@3.13.0/dist/TextPlugin.min.js",
+      "sha256": "f13e45b734db2035d169a9f7ace6f332b1213b8d7bb4f1dc71af05ae2aa05527",
+      "bytes": 10570
+    },
+    {
+      "name": "gsap/MotionPathPlugin",
+      "version": "3.13.0",
+      "kind": "umd-plugin",
+      "file": "gsap-MotionPathPlugin.min.js",
+      "global": null,
+      "import": null,
+      "license": "MIT",
+      "url": "https://unpkg.com/gsap@3.13.0/dist/MotionPathPlugin.min.js",
+      "sha256": "f984711c76037a734baf4dcaca214b381848bd6965ecd7d71491c57d7407b44f",
+      "bytes": 21712
+    },
+    {
+      "name": "animejs",
+      "version": "3.2.2",
+      "kind": "umd",
+      "file": "anime.min.js",
+      "global": "anime",
+      "import": "animejs",
+      "license": "MIT",
+      "url": "https://cdn.jsdelivr.net/npm/animejs@3.2.2/lib/anime.min.js",
+      "sha256": "b5ce1be3c3f530f192e0f2571d1942846096d66119cbada34bfdc912c4873f35",
+      "bytes": 17384
+    },
+    {
+      "name": "p5",
+      "version": "1.11.13",
+      "kind": "umd",
+      "file": "p5.min.js",
+      "global": "p5",
+      "import": "p5",
+      "license": "LGPL-2.1",
+      "url": "https://cdn.jsdelivr.net/npm/p5@1.11.13/lib/p5.min.js",
+      "sha256": "e9df7d05fd7c3ff028fc09a312a43101241f23c43143b387bf89d96b2e4e0849",
+      "bytes": 1063246
+    },
+    {
+      "name": "paper",
+      "version": "0.12.17",
+      "kind": "umd",
+      "file": "paper-full.min.js",
+      "global": "paper",
+      "import": "paper",
+      "license": "MIT",
+      "url": "https://cdn.jsdelivr.net/npm/paper@0.12.17/dist/paper-full.min.js",
+      "sha256": "85790dee03e8d19fa523847f4656a95e7df2669f26dfb4a4bdddfd801f37c614",
+      "bytes": 239435
+    },
+    {
+      "name": "opentype.js",
+      "version": "1.3.4",
+      "kind": "umd",
+      "file": "opentype.min.js",
+      "global": "opentype",
+      "import": "opentype.js",
+      "license": "MIT",
+      "url": "https://cdn.jsdelivr.net/npm/opentype.js@1.3.4/dist/opentype.min.js",
+      "sha256": "c0f9c7ca85e18075a8819e5fe2dee6e1d535f9a2269f5314f36cce94a183adba",
+      "bytes": 171001
+    },
+    {
+      "name": "tone",
+      "version": "15.0.4",
+      "kind": "umd",
+      "file": "Tone.js",
+      "global": "Tone",
+      "import": "tone",
+      "license": "MIT",
+      "url": "https://cdn.jsdelivr.net/npm/tone@15.0.4/build/Tone.js",
+      "sha256": "33c3fdc2f26f66f203631deb2c51a5ade54cdffb8271d2d98106c295de89bc0d",
+      "bytes": 345744
+    },
+    {
+      "name": "d3",
+      "version": "7.9.0",
+      "kind": "umd",
+      "file": "d3.min.js",
+      "global": "d3",
+      "import": "d3",
+      "license": "ISC",
+      "url": "https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js",
+      "sha256": "f2094bbf6141b359722c4fe454eb6c4b0f0e42cc10cc7af921fc158fceb86539",
+      "bytes": 279706
+    },
+    {
+      "name": "curtains.gl",
+      "version": "8.1.6",
+      "kind": "umd",
+      "file": "curtains.umd.min.js",
+      "global": "Curtains",
+      "import": "curtains.gl",
+      "license": "MIT",
+      "url": "https://cdn.jsdelivr.net/npm/curtainsjs@8.1.6/dist/curtains.umd.min.js",
+      "sha256": "64a187f89a8ab95c7dc7762f31df620106a38e1879c87760ea0eeb3d6465ea24",
+      "bytes": 125310
+    },
+    {
+      "name": "lottie-web",
+      "version": "5.12.2",
+      "kind": "umd",
+      "file": "lottie.min.js",
+      "global": "lottie",
+      "import": "lottie-web",
+      "license": "MIT",
+      "url": "https://cdn.jsdelivr.net/npm/lottie-web@5.12.2/build/player/lottie.min.js",
+      "sha256": "a0757321f974527bda3cc2593bf56cc7ffe4578421249ced6ae49ffb1c529f90",
+      "bytes": 305543
+    },
+    {
+      "name": "matter-js",
+      "version": "0.20.0",
+      "kind": "umd",
+      "file": "matter.min.js",
+      "global": "Matter",
+      "import": "matter-js",
+      "license": "MIT",
+      "url": "https://cdn.jsdelivr.net/npm/matter-js@0.20.0/build/matter.min.js",
+      "sha256": "72d30be0f579eb02ce1e0b6f9d359a4f392e6837e5a26ba8be5dbee7f88e24ae",
+      "bytes": 83476
+    },
+    {
+      "name": "@babel/standalone",
+      "version": "7.26.4",
+      "kind": "umd",
+      "file": "babel.min.js",
+      "global": "Babel",
+      "import": "@babel/standalone",
+      "license": "MIT",
+      "url": "https://unpkg.com/@babel/standalone@7.26.4/babel.min.js",
+      "sha256": "a12872ea8da3d29b2a296c51bfac7c482e81419c755f2207a49ad9b77200f4ea",
+      "bytes": 2983904
+    },
+    {
+      "name": "tailwindcss-play",
+      "version": "3.4.16",
+      "kind": "umd",
+      "file": "tailwindplay.js",
+      "global": "tailwind",
+      "import": null,
+      "license": "MIT",
+      "url": "https://cdn.tailwindcss.com/3.4.16",
+      "sha256": "3f81aa7f6ecdb1acc14c202e513dfee00b6c7703cd81ce1be25bf5215a92e8cb",
+      "bytes": 451131
+    }
+  ],
+  "shelfCount": 39,
+  "libraryCount": 24
+}

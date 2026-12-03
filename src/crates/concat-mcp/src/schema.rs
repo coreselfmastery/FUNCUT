@@ -623,7 +623,12 @@ mod tests {
         // description that says what it buys - one word on a budget the
         // ladder already paid for. Function, not prose.
 
-        // 282,000 -> 288,000: the words the merged releases wrote while
+        // 282,000 -> 288,000: the words the merged releases wrote while        // The same room holds the open shelf's own batch
+        // (`openvid_search_batch`, the union's whole-register ask)
+        // and the chromium motion engine's register - measured
+        // together with the merged releases' words on one tree;
+        // function, not prose.
+
         // the budget was not looking. The Creative Cut's per-sentence
         // treatments (edit_apply's card vocabulary, the seeded query
         // each card is dealt, the critic's grade rows); the caption

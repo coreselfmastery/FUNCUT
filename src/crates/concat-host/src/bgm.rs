@@ -1405,11 +1405,35 @@ fn search(pool: &[Track], query: &Query) -> Result<Found, String> {
                 .then_with(|| a.1.title.to_lowercase().cmp(&b.1.title.to_lowercase()))
         }),
         Sort::Surprise => {
-            // A different order every call: an xorshift over the pool,
-            // seeded from the clock, the same shuffle a card deck gets.
-            let mut seed = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0x9e37_79b9_7f4a_7c15, |since| since.as_nanos() as u64);
+            // A different order per query, the same order per ask: an
+            // xorshift over the pool, seeded FNV-1a from the query's own
+            // words and bounds - the same shuffle a card deck gets, dealt
+            // by the hand that asked rather than by the clock on the
+            // wall. A clock seed made two identical searches answer
+            // differently inside one run, and the same project shuffle
+            // differently between runs - the non-determinism every other
+            // shelf's seed ordering already gave up.
+            let mut seed: u64 = 0xcbf2_9ce4_8422_2325;
+            for byte in query
+                .text
+                .as_deref()
+                .unwrap_or_default()
+                .bytes()
+                .chain(query.category.as_deref().unwrap_or_default().bytes())
+                .flat_map(|byte| {
+                    [
+                        byte,
+                        query.min_seconds.map_or(b'm', |_| b'M'),
+                        query.max_seconds.map_or(b'x', |_| b'X'),
+                    ]
+                })
+            {
+                seed ^= u64::from(byte);
+                seed = seed.wrapping_mul(0x100_0000_01b3);
+            }
+            if query.source.is_some() {
+                seed ^= 0x9e37_79b9_7f4a_7c15;
+            }
             if seed == 0 {
                 seed = 0x9e37_79b9_7f4a_7c15;
             }

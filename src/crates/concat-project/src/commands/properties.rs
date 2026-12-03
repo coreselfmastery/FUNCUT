@@ -95,6 +95,33 @@ pub(super) fn apply(
             if let Some(background) = patch.background {
                 applied |= assign(&mut clip.background, background.map(Background::tidy));
             }
+            if let Some(motion) = patch.motion {
+                // The re-point lands only on a motion clip - any other
+                // kind ignores it the way it ignores the fields it does
+                // not carry - and the reference is checked exactly as the
+                // add that placed the card checked its own, so a patch
+                // cannot point a clip at a comp id that escapes the
+                // project's comps folder.
+                if clip.kind == ClipKind::Motion {
+                    let comp = motion.comp.trim().to_owned();
+                    let hash = motion.hash.trim().to_ascii_lowercase();
+                    let engine = if motion.engine.trim().is_empty() {
+                        "geneva".to_owned()
+                    } else {
+                        motion.engine.trim().to_owned()
+                    };
+                    if !valid_motion_reference(&comp, &hash, &engine) {
+                        return Err(CommandError::InvalidMotion);
+                    }
+                    let motion = MotionClip {
+                        comp,
+                        hash,
+                        engine,
+                        ..motion
+                    };
+                    applied |= assign(&mut clip.motion, Some(motion));
+                }
+            }
             Ok(Outcome {
                 created_id: None,
                 applied,

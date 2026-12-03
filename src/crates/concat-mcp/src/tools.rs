@@ -149,16 +149,12 @@ pub enum Action {
     SenseFamily(&'static str),
     /// Read or write the project's persisted creative brief.
     CreativeBrief,
-<<<<<<< HEAD
     /// The optional intelligence layer: `llm_enrich`.
-    LlmEnrich,
-=======
-    /// One allowlisted file written into the open project's folder: the
+    LlmEnrich,    /// One allowlisted file written into the open project's folder: the
     /// plan the acceptance gate re-reads from disk, the memory the skill
     /// keeps, the rights the run must honour, and the director's own
     /// notes - confined the way every other write this layer makes is.
     ProjectFileWrite,
->>>>>>> origin/fix/t34-project-file-write
     /// Composite a transparent motion bake over real footage.
     MotionOverlay,
     /// Motion made elsewhere, read here: a Lottie document become a
@@ -1737,12 +1733,8 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
         }
         Action::PlanValidate => plan_validate_schema(),
         Action::AutoEdit => Some(auto_edit_schema()),
-<<<<<<< HEAD
         Action::AutoEditStatus => Some(auto_edit_status_schema()),
-        Action::JobCancel => Some(job_cancel_schema()),
-=======
-        Action::ProjectFileWrite => Some(project_file_write_schema()),
->>>>>>> origin/fix/t34-project-file-write
+        Action::JobCancel => Some(job_cancel_schema()),        Action::ProjectFileWrite => Some(project_file_write_schema()),
         Action::AudioLevelsDb => audio_levels_schema(schemas),
         Action::ExportWait => {
             let mut schema = schemas.method("export.status")?;
@@ -2244,7 +2236,6 @@ fn auto_edit_schema() -> Value {
     })
 }
 
-<<<<<<< HEAD
 /// `auto_edit_status`'s inputs: the started run's own id, as the start's
 /// reply spelled it.
 fn auto_edit_status_schema() -> Value {
@@ -2266,9 +2257,7 @@ fn job_cancel_schema() -> Value {
         "properties": {
             "job": { "type": "string", "minLength": 1, "description": "The id auto_edit answered when it started the run." },
         },
-        "required": ["job"],
-=======
-/// `project_file_write`'s inputs: written by hand, because the write is
+        "required": ["job"],/// `project_file_write`'s inputs: written by hand, because the write is
 /// this layer's own - no API method behind it. Terse by the same budget
 /// every hand-written schema answers to: the allowlist is the function,
 /// the rest is the contract a caller needs.
@@ -2281,7 +2270,6 @@ fn project_file_write_schema() -> Value {
             "content": { "type": "string", "description": "The whole file." },
         },
         "required": ["path", "file", "content"],
->>>>>>> origin/fix/t34-project-file-write
         "additionalProperties": false,
     })
 }
@@ -3387,11 +3375,7 @@ fn run(
         Action::Sense(name) => crate::sense::sense_family(name, arguments),
         Action::SenseFamily(family) => crate::sense::sense_family_action(family, arguments),
         Action::CreativeBrief => crate::sense::creative_brief(arguments, backend),
-<<<<<<< HEAD
-        Action::LlmEnrich => crate::llm::llm_enrich(arguments, backend),
-=======
-        Action::ProjectFileWrite => project_file_write(arguments, backend),
->>>>>>> origin/fix/t34-project-file-write
+        Action::LlmEnrich => crate::llm::llm_enrich(arguments, backend),        Action::ProjectFileWrite => project_file_write(arguments, backend),
         Action::MotionOverlay => crate::sense::motion_overlay(arguments, backend),
         Action::MotionImport => crate::motion::import(arguments),
         Action::MeasureLoudness => crate::sense::measure_loudness(arguments),
@@ -6446,7 +6430,6 @@ mod tests {
         );
     }
 
-<<<<<<< HEAD
     /// The job model's own trio: the start is patient, the watch and the
     /// stop answer at once; the watch reads, the stop changes; all three
     /// are on the director's default surface, because a director that
@@ -6494,9 +6477,7 @@ mod tests {
             schema["properties"]["resumeFrom"]["description"]
                 .as_str()
                 .is_some_and(|text| text.contains("re-run")),
-            "the schema says which stages a resume runs again"
-=======
-    /// A backend that answers nothing and draws its write line where the
+            "the schema says which stages a resume runs again"    /// A backend that answers nothing and draws its write line where the
     /// test says: the shape `project_file_write` reads. The roots are
     /// the headless session's half of the confinement; the window's
     /// (empty roots) is the `NoRoots` shape the sense layer's own tests
@@ -6757,7 +6738,6 @@ mod tests {
         assert!(
             !outside.path().join("notes.md").exists(),
             "nothing landed outside the session"
->>>>>>> origin/fix/t34-project-file-write
         );
     }
 

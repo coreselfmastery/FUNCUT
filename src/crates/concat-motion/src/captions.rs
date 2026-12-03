@@ -101,6 +101,12 @@ pub struct Captions {
     pub tail: f64,
     /// Shortest a line may be, so a single clipped word is still readable.
     pub min_line: f64,
+    /// The face the caption node is drawn in, when the caller names one:
+    /// the language's own font, or the design's own face, instead of the
+    /// preset's Latin default. A transcript in Arabic, Hindi, Bengali,
+    /// Thai, Chinese, Japanese or Korean renders in a font that carries
+    /// its script instead of the preset's.
+    pub font: Option<String>,
     /// The kinetic typography the lines are drawn with, when they are
     /// drawn with it: `None` (the default) keeps the preset's own text
     /// node - words and highlight, the native path - and `Some` rebuilds
@@ -122,6 +128,7 @@ impl Default for Captions {
             tail: 0.28,
             min_line: 0.9,
             kinetic: None,
+            font: None,
         }
     }
 }
@@ -304,6 +311,12 @@ pub fn sequence(words: &[Word], caps: &Captions, width: u32, height: u32, fps: f
         }
         if let NodeKind::Text(text) = &mut node.kind {
             text.size = (text.size * fit).round().max(12.0);
+            // The caller's own face, when one was named: the re-size
+            // keeps the preset's look, the font keeps the language
+            // readable - the whole reason a caller names one.
+            if let Some(font) = &caps.font {
+                text.font = font.clone();
+            }
             if let Some(max_width) = text.max_width.as_mut() {
                 *max_width = f64::from(width) * 0.88;
             } else {

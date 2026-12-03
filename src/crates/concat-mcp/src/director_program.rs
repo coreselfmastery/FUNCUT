@@ -13367,7 +13367,7 @@ fn accent_media(view: &Value) -> Vec<AccentSource> {
 /// already playing there.
 fn accent_replay(accents: &[AccentSource], at: f64, replayed: &[String]) -> Option<AccentReplay> {
     let accent = accents.iter().find(|accent| {
-        !replayed.contains(&accent.media) && !(at >= accent.start && at < accent.end)
+        !(replayed.contains(&accent.media) || (at >= accent.start && at < accent.end))
     })?;
     Some(AccentReplay {
         media: accent.media.clone(),
@@ -15350,15 +15350,6 @@ fn section_delivery(arc: &[String], at: usize, sections: usize) -> String {
         (false, at) => interior[(at - 1) % interior.len()].clone(),
     }
 }
-
-/// How far one picture clip's edge may be stretched to cover a narration
-/// span no picture plays over: the reach the coverage repair trusts - the
-/// file it plays' own bounds, not a flat cap. A hole that needs more of
-/// one shot than the shot's file holds is not a repair, it is a different
-/// edit - the shot would drag, or the file it plays would run dry - so
-/// the span is left to the rescue ladder's card rung and the receipt's
-/// coverage gate to name out loud instead of papered over with a
-/// stretched frame.
 
 /// The one silence rule every ear the spine spends measures under: the
 /// survey's silence map, the voice profile's pause map and the Rust
@@ -20572,7 +20563,6 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // misspelled word costs the style, never the captions.
                 let style = caption_style;
                 let mut refusal = caption_refusal;
-                let forced_look = forced_look;
                 // The captions are one edit, made once: the edit's own
                 // reply is a timeline view carrying the titles just
                 // placed, and re-deriving from it would place every

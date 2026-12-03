@@ -743,11 +743,21 @@ class Studio:
                          f"{len(self.session.tool_names())} tools, headless")
             except (McpError, OSError) as error:
                 self.say(f"the server would not start: {error}")
-        demo.queue(default_concurrency_limit=4).launch(
-            server_name="127.0.0.1", server_port=port, share=share,
-            auth=credentials, show_error=True, quiet=quiet,
-            allowed_paths=[self.lay.working], **launch_kwargs,
-        )
+        launch_args = dict(server_name="127.0.0.1", server_port=port,
+                           auth=credentials, show_error=True, quiet=quiet,
+                           allowed_paths=[self.lay.working], **launch_kwargs)
+        try:
+            demo.queue(default_concurrency_limit=4).launch(share=share, **launch_args)
+        except Exception as error:
+            # A tunnel that will not open is not a dead Studio: the local
+            # server is usually already up, and an automated run-all must
+            # not die on a link nobody clicked. Fall back to the local
+            # face and say so.
+            if not share:
+                raise
+            print(f"the public link refused ({error}); serving on the kernel's own proxy instead")
+            self.say(f"the public link refused: {error}")
+            demo.queue(default_concurrency_limit=4).launch(share=False, **launch_args)
         if auth:
             print(f"\n  Studio credentials: funcut / {password}\n  (the link is public; the door is not)\n")
         return demo

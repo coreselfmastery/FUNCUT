@@ -606,7 +606,13 @@ mod tests {
         // revise doors - 284,851 measured on the merged tree,
         // the timeline reader's own line trimmed back to its
         // function at 195 after: 284,745; function, not prose.
-        assert!(total < 286_000, "{total}: {sizes:?}");
+        // 286,000 -> 288,000 at 118: the open shelf's own batch
+        // (`openvid_search_batch`) joins the catalogue - the
+        // union's whole-register ask, four searches in one call -
+        // beside the union's field growth across the plan and the
+        // stock doors. 287,342 measured on the merged tree;
+        // function, not prose.
+        assert!(total < 288_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
         }
@@ -717,8 +723,14 @@ mod tests {
         // script and an agent that iterates on the cut must be able
         // to spell; 273,048 measured after the timeline reader's
         // trim rode the same surface down 106; function, not prose.
+        // 274,000 -> 277,000, still at 110: the open shelf's own
+        // batch (openvid_search_batch) rides the surface beside the
+        // llm_enrich door it answers - the union's whole-register
+        // ask, four searches in one call, the ask an iterating
+        // agent's coverage pass spends. 275,645 measured on the
+        // merged tree; function, not prose.
         assert!(
-            director < 274_000,
+            director < 277_000,
             "the director's default surface is {director} characters - too much for an agent to hold"
         );
     }

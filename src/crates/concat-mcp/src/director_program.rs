@@ -32073,6 +32073,8 @@ mod tests {
             orientation: None,
             frame_rate: None,
             monetized: true,
+            voice: None,
+            no_export: false,
         };
         let transcript = json!({
             "segments": [{
@@ -32522,6 +32524,8 @@ mod tests {
             orientation: None,
             frame_rate: None,
             monetized: true,
+            voice: None,
+            no_export: false,
         };
         let transcript = json!({
             "segments": [{
@@ -33579,6 +33583,8 @@ mod tests {
             orientation: None,
             frame_rate: None,
             monetized: true,
+            voice: None,
+            no_export: false,
         };
         let mut program = auto_edit_program(&source);
         let ProgramStep::Derived(gather) = program
@@ -34092,6 +34098,10 @@ mod tests {
     fn the_semantic_rerank_rescues_the_beat_the_lexical_gate_refused() {
         use concat_director::ProgramStep;
 
+        // The shelf's key: the beat the semantic rerank rescues was
+        // offered by the licensed shelf the gate read.
+        let _shelf = ShelfKey::set("PEXELS_API_KEY");
+
         let take = "/takes/a.wav";
         let source = AutoEditProgramSource {
             project: "/edits/Reel".to_owned(),
@@ -34298,6 +34308,10 @@ mod tests {
     #[test]
     fn an_empty_page_walks_the_rescue_ladder_to_a_designed_card() {
         use concat_director::ProgramStep;
+
+        // The licensed shelf's key: the empty page this test walks the
+        // ladder over was shopped from the licensed shelf.
+        let _shelf = ShelfKey::set("PEXELS_API_KEY");
 
         let take = "/takes/a.wav";
         let source = AutoEditProgramSource {

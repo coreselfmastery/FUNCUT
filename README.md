@@ -11,7 +11,7 @@
 <a href="https://github.com/coreselfmastery/FUNCUT/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/coreselfmastery/FUNCUT/ci.yml?style=flat&logo=githubactions&logoColor=F8F8F8&label=Build&labelColor=000000" alt="Build Status" /></a>
 <a href="https://github.com/coreselfmastery/FUNCUT/releases"><img src="https://img.shields.io/badge/Version-0.2.8--funcut.18-0568FD?style=flat&logo=semver&logoColor=F8F8F8&labelColor=212123" alt="FUNCUT Version 0.2.8-funcut.18" /></a>
 <img src="https://img.shields.io/badge/Native_3D-CPU-7C3AED?style=flat&logo=three.js&logoColor=F8F8F8&labelColor=212123" alt="Native CPU 3D" />
-<img src="https://img.shields.io/badge/MCP-117_tools-0EA5E9?style=flat&logo=json&logoColor=F8F8F8&labelColor=212123" alt="117 MCP tools" />
+<img src="https://img.shields.io/badge/MCP-118_tools-0EA5E9?style=flat&logo=json&logoColor=F8F8F8&labelColor=212123" alt="118 MCP tools" />
 <a href="https://discord.gg/DVuPfpXfqP"><img src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?style=flat&logo=discord&logoColor=F8F8F8&labelColor=000000" alt="Join Concat Discord" /></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-0568FD?style=flat&logo=gnu&logoColor=F8F8F8&labelColor=212123" alt="License: AGPL-3.0-or-later" /></a>
 
@@ -24,7 +24,7 @@
 </div>
 
 > [!NOTE]
-> **FUNCUT is a fork of [Concat](https://github.com/jub0t/Concat)** — the native Rust + Slint video editor — tuned for small, low-memory Linux laptops (4–6 GB RAM), and extended with a full agent stack: a built-in MCP server with **117 tools**, a 30-phase director skill, emotion-driven editing, a motion-graphics engine with a **native CPU 3D scene layer**, local stock/music/sound/sticker shelves, and a Forge page that starts a whole faceless video with one click.
+> **FUNCUT is a fork of [Concat](https://github.com/jub0t/Concat)** — the native Rust + Slint video editor — tuned for small, low-memory Linux laptops (4–6 GB RAM), and extended with a full agent stack: a built-in MCP server with **118 tools**, a 30-phase director skill, emotion-driven editing, a motion-graphics engine with a **native CPU 3D scene layer**, local stock/music/sound/sticker shelves, and a Forge page that starts a whole faceless video with one click.
 >
 > It is **Linux-only** (x86_64 and aarch64). No account. No watermark. No upload. Your footage stays on your disk.
 
@@ -39,7 +39,7 @@
 | **Motion** | 33 presets and 31 authoring ops: lower thirds, kinetic captions, charts, counters, code, devices, maps, social cards, 3D showcase |
 | **AUTO EDIT** | One click or one MCP call: the 22-stage register — preflight, script voice, repair, transcription, voice signals, survey, understanding, plan, timeline, three-shelf gather (bin / OpenVid / live stock), captions, motion, music, SFX, preview, revise, verify, watch, export, deliver |
 | **Local AI** | Whisper transcription, Kokoro/Pocket/Chatterbox TTS, voice cloning, MediaPipe/RVM/IS-Net/SlimSAM cutout, Real-ESRGAN enhance |
-| **Agent stack** | 117 MCP tools (109 served to a director by default), 30-phase director skill, maestro and clip-skills judgment shelves, Forge harness |
+| **Agent stack** | 118 MCP tools (110 served to a director by default), 30-phase director skill, maestro and clip-skills judgment shelves, Forge harness |
 | **Libraries** | 937,957 OpenVid clips, 1,025 CC0 + 166 MobyGratis tracks, 530 CC0 sounds, 1,285 stickers, 41 fonts |
 | **Small machines** | Caches size themselves to RAM; proxies, decode ladder, measured 4 GB editing; 3D measured at ~0.7 s per 1080p frame |
 | **Export** | H.264, HEVC, AV1; up to 4K 60; 10-bit; HDR HLG/PQ; NVENC/QSV/AMF; faststart MP4 |
@@ -65,6 +65,38 @@ The captions the delivery stresses already took the accent colour; now the **wor
 ### The platform pack (`aspects`)
 
 `"aspects": ["9:16", "1:1"]` in the brief ships companion exports beside the master: the finished project is **copied per companion** (each its own editable project), the copy's frame is set, its picture clips re-filled, the render landed beside the master, and the original project re-opened. The certified master is never touched.
+
+### Sentence-level visual storytelling
+
+A line that names a **number** gets a counting ticker, a **place** a drawn map, a **quote** a pull quote, a **process** the new explainer steps, an **enumeration** the agenda, a **contrast** the split, a **superlative** the wordmark sting. Two new presets grow the library to **35** (`funcut.explainer.steps`, `funcut.backdrop.word`); a span the shelf could not cover gets a **designed drifting-gradient backdrop** instead of a hole.
+
+### Density that scales with runtime
+
+Cards 8 → `8 + runtime/40` (cap 40), entity stats 3 → `4 + runtime/50`, SFX accents 6 → `6 + runtime/45` — a twenty-minute video no longer carries the graphics layer of a forty-second reel. Every third plain-word stock query names its **shot scale** off a rotating ladder (close up, aerial, macro, wide, slow motion, drone).
+
+### The 2026 caption look
+
+White ink, **ALL-CAPS on the hook and the peaks** (every line in a portrait reel), outline + shadow, and a **back-out overshoot pop** (0.82 → 1.055 → 1.0 as real keys) on hook groups and lines the delivery raised. The kinetic reel's words scale in on the same curve, 70 ms apart.
+
+### The pro moves
+
+**Drift variety** (lateral, direction alternating; pull-back — every fourth shot), **pattern-interrupt bursts** (one shot in five wears `zoom-blur-punch` on hot lines, light leaks on warm/cool, flash/speed-lines/chromatic otherwise — 327 effect packages, the spine had spent two), and **speed ramps** (the mean-preserving S-curve) on the hook and the strongest lines. Cuts snap to the **music's downbeats**; the close is the **end card**.
+
+### Sound design
+
+A **riser climbs into the strongest reveal**, a **whoosh lands on the hardest cut**, and the accent budget scales with runtime.
+
+### The played bed
+
+After the duck's envelope lands, the music stage plays one more move: a **strategic dropout** under the strongest reveal (the bed falls almost away for the breath before the answer, then snaps back as it lands), a **soft pulse on the bed's own measured bars** in the gaps the voice leaves open, and an **explicit tail fade** to real silence.
+
+### The intelligence layer (`llm_enrich`, tool 118)
+
+Three environment variables (`FUNCUT_LLM_BASE_URL` / `FUNCUT_LLM_API_KEY` / `FUNCUT_LLM_MODEL`, any OpenAI-compatible endpoint) arm an optional LLM the auto-edit consults with the **whole measured context** — full transcript, every emotion line, subjects, local treatment candidates, pacing, runtime — for the judgment no heuristic carries: a stronger hook, the curiosity gap, the payoff, per-line graphic treatments, pattern breaks. Answers are clamped to the engine's vocabulary and cited in the plan's signal log. **An unarmed layer never blocks or slows a run.**
+
+### Learning loop + the author's dials
+
+The critique's journal is read at **plan time**: low `rhythm` tightens the cut cadence to 2.6 s, low `design` raises the card and burst layers, low `hook` forces the opening's own interrupt, low shot choice earns the drift variety remedy — every adaptation named in the signal log. `auto_edit` grows four agent-facing dials: `voice`, `captionStyle` (`auto`/`pop`/`classic`), `creative` (`max`/`balanced`/`safe`) and `noExport` — all clamped. **[docs/INSTABOX.md](docs/INSTABOX.md)** is the machine-to-published-video recipe.
 
 Read the full note: [`docs/RELEASE-LETTER-0.2.8-funcut.18.md`](docs/RELEASE-LETTER-0.2.8-funcut.18.md). For what `.17` shipped, read [its letter](docs/RELEASE-LETTER-0.2.8-funcut.17.md).
 
@@ -182,9 +214,9 @@ Full manual: [`docs/MOTION.md`](docs/MOTION.md).
 
 ## The agent stack
 
-### 117 MCP tools
+### 118 MCP tools
 
-`concat --mcp` serves **117 tools** over stdio, with both protocol eras and schemas generated from the API’s own types. **109** are served to a director by default; the whole catalogue is behind `CONCAT_MCP_ALLOW=all`.
+`concat --mcp` serves **118 tools** over stdio, with both protocol eras and schemas generated from the API’s own types. **110** are served to a director by default; the whole catalogue is behind `CONCAT_MCP_ALLOW=all`.
 
 | Area | Tools |
 |---|---:|
@@ -204,9 +236,9 @@ Full manual: [`docs/MOTION.md`](docs/MOTION.md).
 | Speech | 4 |
 | Templates | 2 |
 | Export | 4 |
-| Perception, emotion and creative | 18 |
+| Perception, emotion and creative | 19 |
 | Motion | 11 |
-| **Total** | **117** |
+| **Total** | **118** |
 
 ### AUTO EDIT
 

@@ -814,6 +814,35 @@ def tile_metrics(rgb, w, h, gw=32, gh=18):
             x = (i * (gw - 1)) // 8
             bits = (bits << 1) | (1 if g[y][x] > g[y][x + 1] else 0)
 
+    # The content's own box: the largest rectangle of non-black pixels.
+    # A fit's padding - pillarbox bars a landscape source shows on a
+    # vertical tile, letterbox bands the other way - is geometry the
+    # placement's own `frameClip fill` crops away before any viewer sees
+    # it, so the floors that judge the CLIP should read the content's
+    # own share, not the padding's. The box is the rows and columns
+    # that carry more than a twentieth non-black pixels; a tile that is
+    # all padding (a fade-in's first frame) collapses to the frame and
+    # answers its own honest numbers.
+    content_black, content_bars = black, bar_ratio
+    try:
+        row_live = [sum(1 for x in range(gw) if g[y][x] >= 20) for y in range(gh)]
+        col_live = [sum(1 for y in range(gh) if g[y][x] >= 20) for x in range(gw)]
+        live_rows = [y for y, n in enumerate(row_live) if n * 20 > gw]
+        live_cols = [x for x, n in enumerate(col_live) if n * 20 > gh]
+        if live_rows and live_cols:
+            y0, y1 = live_rows[0], live_rows[-1] + 1
+            x0, x1 = live_cols[0], live_cols[-1] + 1
+            bh_, bw_ = y1 - y0, x1 - x0
+            inner = [g[y][x] for y in range(y0, y1) for x in range(x0, x1)]
+            content_black = sum(1 for v in inner if v < 14) / len(inner)
+            top = sum(1 for x in range(x0, x1) if g[y0][x] < 20) / bw_
+            bot = sum(1 for x in range(x0, x1) if g[y1 - 1][x] < 20) / bw_
+            left = sum(1 for y in range(y0, y1) if g[y][x0] < 20) / bh_
+            right = sum(1 for y in range(y0, y1) if g[y][x1 - 1] < 20) / bh_
+            content_bars = max(min(top, bot), min(left, right))
+    except Exception:
+        pass
+
     return {
         "luma": round(mean, 1),
         "contrast": round(std, 1),
@@ -821,6 +850,8 @@ def tile_metrics(rgb, w, h, gw=32, gh=18):
         "blackFraction": round(black, 3),
         "blownFraction": round(blown, 3),
         "barRatio": round(bar_ratio, 3),
+        "contentBlackFraction": round(content_black, 3),
+        "contentBarRatio": round(content_bars, 3),
         "saturation": round(saturation, 3),
         "warmth": round(warmth, 3),
         "cropHint": {
@@ -1624,6 +1655,47 @@ FLAG_SCHEMA = {
 }
 
 
+def _repair_truncated_json(text):
+    """A reply the endpoint cut at its own token cap, closed again: the
+    truncation always lands mid-value, so the repair strips the partial
+    tail back to the last whole element, closes the string the cut left
+    open, and closes the braces and brackets the text still owes - a
+    bounded walk that gives up rather than inventing content."""
+    for _ in range(32):
+        body = re.sub(r"[,:\s]+$", "", text.rstrip())
+        if not body.startswith("{"):
+            return None
+        opens, in_str, esc = [], False, False
+        for ch in body:
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch in "{[":
+                opens.append(ch)
+            elif ch in "}]" and opens:
+                opens.pop()
+        closers = ('"' if in_str else "") + "".join(
+            "}" if c == "{" else "]" for c in reversed(opens)
+        )
+        try:
+            return json.loads(body + closers)
+        except json.JSONDecodeError:
+            # a partial scalar or a bare key rides the tail: cut back to
+            # the last whole element boundary and try again
+            cut = max(body.rfind("}"), body.rfind("]"), body.rfind(","))
+            if cut <= 0:
+                return None
+            text = body[:cut]
+    return None
+
+
 def _parse_model_json(text, schema_name):
     """Extract one JSON object and validate its shape before trusting it."""
     if not text or not text.strip():
@@ -1635,7 +1707,16 @@ def _parse_model_json(text, schema_name):
     match = re.search(r"\{[\s\S]*\}", cleaned)
     if not match:
         raise ValueError(f"no JSON object in {schema_name} response")
-    parsed = json.loads(match.group(0))
+    try:
+        parsed = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        # the endpoint cut the reply at its own token cap: the object
+        # that would have parsed, closed at the cut, is worth more than
+        # the exception - the caller clamps every field it reads anyway
+        repaired = _repair_truncated_json(match.group(0))
+        if repaired is None:
+            raise
+        parsed = repaired
     if not isinstance(parsed, dict):
         raise ValueError(f"{schema_name} response is not an object")
     return parsed
@@ -1814,7 +1895,7 @@ def critique(spec):
             facts=json.dumps(facts, ensure_ascii=False)[:3000],
         )
         try:
-            text = local_vlm.ask(prompt, [png_b64], endpoint=ep, json_schema=SCORE_SCHEMA, max_tokens=500)
+            text = local_vlm.ask(prompt, [png_b64], endpoint=ep, json_schema=SCORE_SCHEMA, max_tokens=2000)
             parsed = _parse_model_json(text, "score")
             scores = _model_scores(parsed)
             tried.append(f"vlm(strong):answered ({ep.get('model', 'local-vlm')})")
@@ -1845,10 +1926,26 @@ def critique(spec):
 
     # Bundled 0.5B path: it flags visible defects, it does NOT grade craft.
     try:
-        text = local_vlm.ask(FLAG_PROMPT, [png_b64], endpoint=ep, json_schema=FLAG_SCHEMA, max_tokens=180)
+        text = local_vlm.ask(FLAG_PROMPT, [png_b64], endpoint=ep, json_schema=FLAG_SCHEMA, max_tokens=320)
         flags = _parse_model_json(text, "flag")
-        if not all(isinstance(flags.get(k), bool) for k in ("blackFrames", "bars", "readableText")):
+        # the booleans arrive as booleans, as "true"/"false" strings, or
+        # not at all: a missing field is no defect claimed, never a
+        # refused reply - the tier only dies when NONE of the three the
+        # schema asks for answered
+        def _as_bool(value):
+            if isinstance(value, bool):
+                return value
+            if isinstance(value, str):
+                return value.strip().lower() in ("true", "yes", "1")
+            if isinstance(value, (int, float)):
+                return bool(value)
+            return None
+        read = {key: _as_bool(flags.get(key)) for key in ("blackFrames", "bars", "readableText")}
+        if all(read[key] is None for key in read):
             raise ValueError("flag response is missing boolean fields")
+        for key in read:
+            if read[key] is not None:
+                flags[key] = read[key]
         tried.append(f"vlm-flags:answered ({ep.get('model', 'local-vlm')})")
         adjusted, reasons = _flag_adjustments(flags, base["scores"])
         revisions = list(base["revisions"])

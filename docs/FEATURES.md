@@ -25,7 +25,7 @@ detail elsewhere, the link says so.
 
 The one-paragraph version: FUNCUT is the Concat editor (a native Rust, GPU
 composited, CapCut-class video editor for Linux) tuned for small machines,
-plus an agent stack bolted onto it — a built-in MCP server with **117 tools**,
+plus an agent stack bolted onto it — a built-in MCP server with **118 tools**,
 an analysis/sense layer, an emotion-driven edit pipeline with a brand kit, a
 motion-graphics engine with its own sidecar, and two Claude skills (a director
 that runs a 30-phase measured pipeline, and maestro, a vendored design and
@@ -36,7 +36,7 @@ with one click.
 
 | What | Count | Where it lives |
 | --- | --- | --- |
-| MCP tools | **117** | `src/crates/concat-mcp/src/tools.rs` (`catalogue()`) |
+| MCP tools | **118** | `src/crates/concat-mcp/src/tools.rs` (`catalogue()`) |
 | JSON-RPC API methods | 52 requests + 7 progress notifications | `src/crates/concat-api/src/message.rs` |
 | Core edit commands (`edit.apply` ops) | **56** plus `batch`, the atomic wrapper | `src/crates/concat-project/src/commands/mod.rs` |
 | Effect/filter/transition/audio packages | **327** = 57 filters + 123 effects + 122 transitions + 25 audio | `src/crates/concat-effects/packages/` |
@@ -200,7 +200,7 @@ Nothing here is bundled whole; indexes download once, media arrives per pick.
 
 ## The agent layer
 
-- **The MCP server** (`concat --mcp`, [docs/MCP.md](MCP.md)): **117 tools**
+- **The MCP server** (`concat --mcp`, [docs/MCP.md](MCP.md)): **118 tools**
   over stdio, both protocol eras (initialize handshake and per-request
   `_meta`), schemas generated from the API's own types so an agent cannot
   invent an argument. It reaches the engine through the open window
@@ -228,7 +228,7 @@ Nothing here is bundled whole; indexes download once, media arrives per pick.
 | Motion design | `motion_presets`, `motion_inspect`, `motion_probe`, `scene_timeline`, `motion_frame`, `motion_bake` (with `place: true` to land the comp on the timeline), `motion_overlay`, `captions_animate`, `motion_reel` (with per-scene colour grades and the calm/punchy/editorial style axis) |
 | Export | `export_start`, `export_status`, `export_wait`, `export_cancel` |
 | Looking | `preview_frame` (an image the model can see) |
-| Perception & the creative loop | `creative_brief`, `stock_contact_sheet`, `watch_render`, `craft_critique`, `suggest_cuts`, `measure_loudness`, `local_vlm`, `emotion`, `voice_signals` |
+| Perception & the creative loop | `creative_brief`, `llm_enrich`, `stock_contact_sheet`, `watch_render`, `craft_critique`, `suggest_cuts`, `measure_loudness`, `local_vlm`, `emotion`, `voice_signals` |
 
 - **The JSON-RPC API** (Settings > Automation, or `concat-cli serve`): the
   same 52 request methods over TCP/Unix lines, plus gRPC with an events
@@ -593,7 +593,7 @@ and every door refuses by name when a file is absent.
 | Speech (whisper.cpp, three TTS families) | `src/crates/concat-speech` |
 | Motion engine (Geneva, presets, authoring) | `src/crates/concat-motion` |
 | The API (JSON-RPC methods, jobs) | `src/crates/concat-api` |
-| The MCP server (117 tools, senses, emotion, voice signals) | `src/crates/concat-mcp` |
+| The MCP server (118 tools, senses, emotion, voice signals) | `src/crates/concat-mcp` |
 | The socket server + CLI | `src/crates/concat-server`, `concat-cli` |
 | The window (Slint UI, studio controller) | `src/crates/concat` |
 | Session, proxies, models, templates, sounds | `src/crates/concat-host` |

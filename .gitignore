@@ -111,3 +111,9 @@ audio/sound-model-index.json
 # app's model folder, never committed: the repository carries the registry,
 # the digest pins and the licences, not the gigabytes.
 models/visual/
+
+# Local no-root build environment (sandbox only, not part of the tree)
+/.clang-user/
+/.sys-usr/
+/ffmpeg-dev/
+/.ort-shared/

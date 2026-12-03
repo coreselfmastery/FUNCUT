@@ -109,7 +109,7 @@ impl Category {
 }
 
 /// Every preset, in library order.
-pub const ALL: [Preset; 33] = [
+pub const ALL: [Preset; 35] = [
     Preset {
         id: "funcut.lower-third.glass",
         name: "Glass lower third",
@@ -308,6 +308,18 @@ pub const ALL: [Preset; 33] = [
         category: Category::Backdrop,
         engine: crate::engine::EngineKind::Native,
     },
+    Preset {
+        id: "funcut.explainer.steps",
+        name: "Explainer steps",
+        category: Category::Diagram,
+        engine: crate::engine::EngineKind::Geneva,
+    },
+    Preset {
+        id: "funcut.backdrop.word",
+        name: "Word backdrop",
+        category: Category::Backdrop,
+        engine: crate::engine::EngineKind::Geneva,
+    },
 ];
 
 /// Build a preset by id.
@@ -346,6 +358,8 @@ pub fn build(id: &str) -> Option<Comp> {
         "funcut.timeline.horizontal" => Some(horizontal_timeline()),
         "funcut.diagram.flowchart" => Some(flowchart()),
         "funcut.scene3d.showcase" => Some(scene3d_showcase()),
+        "funcut.explainer.steps" => Some(explainer_steps()),
+        "funcut.backdrop.word" => Some(backdrop_word()),
         _ => None,
     }
 }
@@ -916,6 +930,158 @@ pub fn chapter_chip() -> Comp {
     built
 }
 
+/// An explainer: a title and three numbered steps arriving one after the
+/// other along a rule that draws downward - the card a "here's how it
+/// works" line earns, so a process the narration describes becomes a
+/// diagram the viewer can follow instead of three sentences they must
+/// re-read to hold.
+pub fn explainer_steps() -> Comp {
+    let css = format!(
+        r#"
+.wrap {{ position: absolute; left: 260px; top: 250px; width: 940px;
+  display: flex; flex-direction: column; }}
+.head {{ font-family: {MONO}; font-size: 17px; font-weight: 600;
+  letter-spacing: 0.3em; color: {ACCENT}; padding-bottom: 30px;
+  animation: rise 0.5s cubic-bezier(0.16,1,0.3,1) 0.08s both; }}
+.rail {{ position: absolute; left: -46px; top: 8px; width: 3px; height: 320px;
+  background: {ACCENT}; transform-origin: top center;
+  animation: rail 1.1s cubic-bezier(0.16,1,0.3,1) 0.15s both; }}
+.step {{ display: flex; flex-direction: row; align-items: center; gap: 28px;
+  padding: 26px 6px; }}
+.chip {{ width: 58px; height: 58px; border-radius: 999px; flex: none;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(12,13,16,0.92); border: 1.5px solid {ACCENT};
+  font-family: {MONO}; font-size: 22px; font-weight: 700; color: {ACCENT}; }}
+.txt {{ font-family: {DISPLAY}; font-size: 44px; font-weight: 700;
+  letter-spacing: -0.015em; color: {INK}; line-height: 1.12; }}
+.s1 {{ animation: rise 0.55s cubic-bezier(0.16,1,0.3,1) 0.30s both; }}
+.s2 {{ animation: rise 0.55s cubic-bezier(0.16,1,0.3,1) 0.55s both; }}
+.s3 {{ animation: rise 0.55s cubic-bezier(0.16,1,0.3,1) 0.80s both; }}
+@keyframes rise {{ from {{ opacity: 0; transform: translateY(16px) }} to {{ opacity: 1; transform: translateY(0) }} }}
+@keyframes rail {{ from {{ transform: scaleY(0) }} to {{ transform: scaleY(1) }} }}
+"#
+    );
+    let markup = r#"
+<div class="wrap">
+  <div class="rail"></div>
+  <div class="head">HOW IT WORKS</div>
+  <div class="step s1"><div class="chip">1</div><div class="txt">The habit starts</div></div>
+  <div class="step s2"><div class="chip">2</div><div class="txt">The interest compounds</div></div>
+  <div class="step s3"><div class="chip">3</div><div class="txt">The decades pay</div></div>
+</div>
+"#;
+    let mut built = comp("funcut.explainer.steps", "Explainer steps", 1920, 1080, 6.5);
+    let node = with_track(
+        html_node(
+            "steps",
+            markup,
+            &css,
+            Length::Px(1920.0),
+            Length::Px(1080.0),
+        ),
+        "opacity",
+        Track::new(vec![
+            Key::eased(0.0, Value::number(0.0), Curve::EASE_OUT),
+            Key::new(0.3, Value::number(1.0)),
+        ]),
+    );
+    built.nodes.push(node);
+    built.slots.push(Slot {
+        node: "steps".into(),
+        field: SlotField::Text,
+        sample: "HOW IT WORKS".into(),
+        label: "Title".into(),
+    });
+    built.slots.push(Slot {
+        node: "steps".into(),
+        field: SlotField::Text,
+        sample: "The habit starts".into(),
+        label: "Step 1".into(),
+    });
+    built.slots.push(Slot {
+        node: "steps".into(),
+        field: SlotField::Text,
+        sample: "The interest compounds".into(),
+        label: "Step 2".into(),
+    });
+    built.slots.push(Slot {
+        node: "steps".into(),
+        field: SlotField::Text,
+        sample: "The decades pay".into(),
+        label: "Step 3".into(),
+    });
+    built
+}
+
+/// A word backdrop: two drifting radial gradients behind one spring-settled
+/// word - the designed floor a picture-less span gets, so a beat the shelf
+/// could not cover reads as a deliberate colour moment instead of a hole.
+/// Cheap on purpose: two gradient layers and one text node, no grid, no
+/// third layer - the card a long video can afford on many spans.
+pub fn backdrop_word() -> Comp {
+    let css = format!(
+        r#"
+.a {{ position: absolute; inset: -20%;
+  background: radial-gradient(58% 62% at 30% 34%, rgba(217,164,65,0.30), transparent 70%);
+  animation: drift-a 19s ease-in-out infinite alternate; }}
+.b {{ position: absolute; inset: -20%;
+  background: radial-gradient(52% 58% at 72% 68%, rgba(64,105,180,0.32), transparent 72%);
+  animation: drift-b 23s ease-in-out infinite alternate; }}
+.vin {{ position: absolute; inset: 0;
+  background: radial-gradient(75% 75% at 50% 50%, transparent 55%, rgba(0,0,0,0.5)); }}
+.wrap {{ position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 26px; }}
+.word {{ font-family: {DISPLAY}; font-size: 132px; font-weight: 800;
+  letter-spacing: -0.04em; color: {INK}; text-align: center; line-height: 0.98;
+  text-shadow: 0 6px 34px rgba(0,0,0,0.5); }}
+.sub {{ font-family: {MONO}; font-size: 19px; font-weight: 600;
+  letter-spacing: 0.34em; color: {ACCENT}; }}
+@keyframes drift-a {{ from {{ transform: translate(0, 0) scale(1) }} to {{ transform: translate(9%, -7%) scale(1.14) }} }}
+@keyframes drift-b {{ from {{ transform: translate(0, 0) scale(1.05) }} to {{ transform: translate(-8%, 6%) scale(0.94) }} }}
+"#
+    );
+    let markup = r#"
+<div class="a"></div>
+<div class="b"></div>
+<div class="vin"></div>
+<div class="wrap">
+  <div class="word">COMPOUNDING</div>
+  <div class="sub">THE EIGHTH WONDER</div>
+</div>
+"#;
+    let mut built = comp("funcut.backdrop.word", "Word backdrop", 1920, 1080, 12.0);
+    let node = with_track(
+        html_node("back", markup, &css, Length::Px(1920.0), Length::Px(1080.0)),
+        "opacity",
+        Track::new(vec![
+            Key::eased(0.0, Value::number(0.0), Curve::EASE_OUT),
+            Key::new(0.18, Value::number(1.0)),
+        ]),
+    );
+    let node = with_track(
+        node,
+        "scale",
+        Track::new(vec![
+            Key::eased(0.0, Value::number(1.06), Curve::SPRING_POP),
+            Key::new(0.55, Value::number(1.0)),
+        ]),
+    );
+    built.nodes.push(node);
+    built.slots.push(Slot {
+        node: "back".into(),
+        field: SlotField::Text,
+        sample: "COMPOUNDING".into(),
+        label: "Word".into(),
+    });
+    built.slots.push(Slot {
+        node: "back".into(),
+        field: SlotField::Text,
+        sample: "THE EIGHTH WONDER".into(),
+        label: "Subline".into(),
+    });
+    built
+}
+
 /// A subscribe card: typographic - a big ask, one accent word with a rule
 /// that draws under it, an outlined button that settles once. No glow, no
 /// pulse: the ask is the design.
@@ -1152,7 +1318,7 @@ pub fn split_compare() -> Comp {
   animation: wipe 1.4s cubic-bezier(0.16,1,0.3,1) 0.3s both; }}
 .knob {{ position: absolute; left: 50%; top: 520px; width: 54px; height: 54px; border-radius: 999px;
   background: {INK}; margin-left: -27px; }}
-@keyframes wipe {{ from {{ left: 12%; opacity: 0 }} to {{ left: 50%; opacity: 1 }} }}
+@keyframes wipe {{ from {{ transform: translateX(-730px); opacity: 0 }} to {{ transform: translateX(0); opacity: 1 }} }}
 "#
     );
     let markup = r#"
@@ -1866,13 +2032,13 @@ pub fn line_chart() -> Comp {
 .plot svg {{ width: 100%; height: 100%; }}
 .grid line {{ stroke: rgba(244,241,234,0.08); stroke-width: 1; }}
 .line {{ fill: none; stroke: {INK}; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round;
-  stroke-dasharray: 3200; stroke-dashoffset: 3200;
+  vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: left center;
   animation: draw 1.3s cubic-bezier(0.16,1,0.3,1) 0.35s both; }}
 .dot {{ fill: {ACCENT}; opacity: 0; transform-box: fill-box; transform-origin: center;
   animation: pop 0.5s cubic-bezier(0.16,1,0.3,1) both; }}
 .lab {{ font-family: {MONO}; font-size: 17px; letter-spacing: 0.12em; fill: {MUTED};
   text-anchor: middle; opacity: 0; animation: fade 0.4s ease-out both; }}
-@keyframes draw {{ to {{ stroke-dashoffset: 0 }} }}
+@keyframes draw {{ from {{ transform: scaleX(0) }} to {{ transform: scaleX(1) }} }}
 @keyframes pop {{ from {{ opacity: 0; transform: scale(0.4) }} to {{ opacity: 1; transform: scale(1) }} }}
 @keyframes fade {{ from {{ opacity: 0 }} to {{ opacity: 1 }} }}
 "#
@@ -1950,20 +2116,25 @@ pub fn donut_chart() -> Comp {
     let mut turned = 0u32;
     for (i, (share, _)) in slices.iter().enumerate() {
         arcs.push_str(&format!(
-            r#"<circle class="seg seg{}" style="animation-delay: {:.2}s" transform="rotate({turned} 460 310)" cx="460" cy="310" r="210" stroke-width="96" pathLength="100" stroke="{}"/>"#,
+            r#"<circle class="seg seg{}" style="animation-delay: {:.2}s" transform="rotate({turned} 460 310)" cx="460" cy="310" r="210" stroke-width="96" pathLength="100" stroke-dasharray="{} {}" stroke="{}"/>"#,
             i + 1,
             0.30 + i as f64 * 0.12,
+            share,
+            100 - share,
             rings[i]
         ));
         turned += share;
     }
+    // The arcs sit at their own lengths as static attributes the engine
+    // draws, and animate only opacity - the one property the engine's
+    // keyframes animate that the whole donut needs. Animating
+    // `stroke-dasharray` is E442: the engine refuses the rule, the arcs
+    // stay at the base's zero length, and the donut ships an empty hole.
     let mut fills = String::new();
-    for (i, (share, _)) in slices.iter().enumerate() {
+    for (i, _) in slices.iter().enumerate() {
         fills.push_str(&format!(
-            "@keyframes fill{} {{ to {{ stroke-dasharray: {} {} }} }}\n",
-            i + 1,
-            share,
-            100 - share
+            "@keyframes fill{} {{ from {{ opacity: 0 }} to {{ opacity: 1 }} }}\n",
+            i + 1
         ));
     }
     let legend = slices
@@ -1987,7 +2158,7 @@ pub fn donut_chart() -> Comp {
 .s {{ font-family: {MONO}; font-size: 16px; letter-spacing: 0.22em; color: {MUTED}; }}
 .plot {{ flex: 1; position: relative; }}
 .plot svg {{ width: 100%; height: 100%; }}
-.seg {{ fill: none; stroke-dasharray: 0 100;
+.seg {{ fill: none; opacity: 0;
   animation-duration: 0.9s; animation-timing-function: cubic-bezier(0.16,1,0.3,1); animation-fill-mode: both; }}
 .seg1 {{ animation-name: fill1; }}
 .seg2 {{ animation-name: fill2; }}
@@ -2507,10 +2678,11 @@ pub fn social_stat() -> Comp {
 .spark {{ margin-top: auto; margin-bottom: 36px; }}
 .spark svg {{ width: 100%; height: 130px; }}
 .rise {{ stroke: {ACCENT}; stroke-width: 3; fill: none; stroke-linejoin: round; stroke-linecap: round;
-  stroke-dasharray: 700; stroke-dashoffset: 700; animation: draw 1.2s cubic-bezier(0.16,1,0.3,1) 0.5s both; }}
+  vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: left center;
+  animation: draw 1.2s cubic-bezier(0.16,1,0.3,1) 0.5s both; }}
 .delta {{ align-self: flex-start; font-family: {MONO}; font-size: 20px; color: {ACCENT}; }}
 @keyframes rise {{ from {{ opacity: 0; transform: translateY(18px) }} to {{ opacity: 1; transform: translateY(0) }} }}
-@keyframes draw {{ to {{ stroke-dashoffset: 0 }} }}
+@keyframes draw {{ from {{ transform: scaleX(0) }} to {{ transform: scaleX(1) }} }}
 "#
     );
     let markup = r#"
@@ -2932,7 +3104,7 @@ pub fn pin_route() -> Comp {
 .streets line {{ stroke: rgba(244,241,234,0.07); stroke-width: 1; }}
 .blocks rect {{ fill: rgba(244,241,234,0.045); }}
 .route {{ fill: none; stroke: {ACCENT}; stroke-width: 5; stroke-linecap: round;
-  stroke-dasharray: 2600; stroke-dashoffset: 2600;
+  vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: left center;
   animation: draw 1.6s cubic-bezier(0.16,1,0.3,1) 0.3s both; }}
 .pin {{ opacity: 0; animation: drop 0.55s cubic-bezier(0.34,1.56,0.64,1) both; }}
 .pin circle {{ fill: {ACCENT}; }}
@@ -2942,7 +3114,7 @@ pub fn pin_route() -> Comp {
   color: {INK}; background: rgba(12,13,16,0.92); border: 1px solid rgba(244,241,234,0.18);
   border-radius: 999px; padding: 10px 20px; opacity: 0;
   animation: rise 0.5s cubic-bezier(0.16,1,0.3,1) both; }}
-@keyframes draw {{ to {{ stroke-dashoffset: 0 }} }}
+@keyframes draw {{ from {{ transform: scaleX(0) }} to {{ transform: scaleX(1) }} }}
 @keyframes drop {{ from {{ opacity: 0; transform: translateY(-22px) scale(0.8) }} to {{ opacity: 1; transform: translateY(0) scale(1) }} }}
 @keyframes rise {{ from {{ opacity: 0; transform: translateY(10px) }} to {{ opacity: 1; transform: translateY(0) }} }}
 "#
@@ -3126,7 +3298,7 @@ pub fn flowchart() -> Comp {
 .sheet {{ position: absolute; left: 160px; top: 150px; width: 1600px; height: 780px; }}
 .sheet svg {{ position: absolute; inset: 0; width: 100%; height: 100%; }}
 .wire {{ fill: none; stroke: rgba(244,241,234,0.28); stroke-width: 2;
-  stroke-dasharray: 700; stroke-dashoffset: 700;
+  vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: left center;
   animation: draw 0.8s cubic-bezier(0.16,1,0.3,1) both; }}
 .wire.gold {{ stroke: {ACCENT}; stroke-width: 3; }}
 .box {{ position: absolute; background: rgba(12,13,16,0.92); border: 1px solid rgba(244,241,234,0.16);
@@ -3136,7 +3308,7 @@ pub fn flowchart() -> Comp {
 .box .what {{ font-family: {DISPLAY}; font-size: 34px; font-weight: 800; color: {INK}; }}
 .box.end {{ border-color: {ACCENT}; }}
 .box.end .what {{ color: {ACCENT}; }}
-@keyframes draw {{ to {{ stroke-dashoffset: 0 }} }}
+@keyframes draw {{ from {{ transform: scaleX(0) }} to {{ transform: scaleX(1) }} }}
 @keyframes rise {{ from {{ opacity: 0; transform: translateY(16px) }} to {{ opacity: 1; transform: translateY(0) }} }}
 "#
     );

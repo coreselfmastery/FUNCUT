@@ -145,6 +145,8 @@ pub enum Action {
     SenseFamily(&'static str),
     /// Read or write the project's persisted creative brief.
     CreativeBrief,
+    /// The optional intelligence layer: `llm_enrich`.
+    LlmEnrich,
     /// Composite a transparent motion bake over real footage.
     MotionOverlay,
     /// Motion made elsewhere, read here: a Lottie document become a
@@ -318,7 +320,7 @@ pub fn catalogue() -> Vec<Tool> {
         Tool {
             name: "timeline_read",
             title: "Read the timeline",
-            description: "The active timeline as a compact summary: lanes, clips in time order with ids, the media bin. Read it for the ids other tools need.",
+            description: "The timeline as a compact summary: lanes, clips in time order with ids, the media bin - read it for the ids other tools need. `detail: \"keys\"` returns keyed clips' keyframes to rebase, not clear.",
             read_only: true,
             destructive: false,
             idempotent: true,
@@ -1213,6 +1215,15 @@ pub fn catalogue() -> Vec<Tool> {
             idempotent: true,
             action: Action::CreativeBrief,
         },
+        Tool {
+            name: "llm_enrich",
+            title: "The optional intelligence layer",
+            description: "Ask the configured LLM endpoint (FUNCUT_LLM_BASE_URL/API_KEY/MODEL) for a stronger hook, the curiosity gap, per-line graphic treatments and pattern breaks; ok:false when unarmed, never blocking a run.",
+            read_only: true,
+            destructive: false,
+            idempotent: false,
+            action: Action::LlmEnrich,
+        },
     ]
 }
 
@@ -1307,6 +1318,11 @@ impl Tool {
             // 4K still on a slow disk - is render work, not a metadata
             // read: the 60 s default killed healthy thumbnails.
             "preview_frame",
+            // The intelligence layer's own call budget is 120 s an
+            // attempt with one retry: a strong model holding the whole
+            // measured context is worth the wait, and the outer bound
+            // covers both attempts without cancelling the second.
+            "llm_enrich",
         ];
         const DEEP: &[&str] = &[
             // The two whose own internal deadline is 900 s: the local
@@ -1572,7 +1588,20 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
         Action::ModelsDownload => models_download_schema(schemas),
         Action::Command { op } => schemas.command(op),
         Action::Version => schemas.method("version"),
-        Action::TimelineRead => schemas.method("project.get"),
+        // `project.get`'s own arguments - the path - plus this layer's
+        // `detail`, the read-back depth an agent asks for: "keys" adds
+        // each keyed clip's keyframes to the summary, so a ride an agent
+        // placed comes back as the numbers that placed it. The default
+        // stays the names only, so nothing grows unasked (A9-6).
+        Action::TimelineRead => {
+            let mut schema = schemas.method("project.get")?;
+            schema["properties"]["detail"] = json!({
+                "type": "string",
+                "enum": ["keys"],
+                "description": "Read the keyframes back, not just their names: each keyed clip gains `keys` - each property to its {at, value, ease}, the numbers setClipKey placed - and a ride cut at the cap says so in `keysCut`. Absent is the default summary, keyframe property names only.",
+            });
+            Some(schema)
+        }
         Action::PlanValidate => plan_validate_schema(),
         Action::AutoEdit => Some(auto_edit_schema()),
         Action::AudioLevelsDb => audio_levels_schema(schemas),
@@ -1671,6 +1700,12 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
                         ],
                     },
                     "description": "Hard filter: clip ids already used in this edit are never returned, each a number or a numeric string. (excludeIds accepted.)",
+                },
+                "exclude_sources": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": { "type": "string", "minLength": 1 },
+                    "description": "Hard filter: clips from these named sources are never returned, whatever the page finds - the likeness shelf (celebv) is kept off a faceless edit this way. (excludeSources accepted.)",
                 },
             },
             "required": ["description"],
@@ -1785,6 +1820,7 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
         | Action::VoiceSignals
         | Action::Sense(_)
         | Action::CreativeBrief
+        | Action::LlmEnrich
         | Action::MotionOverlay
         | Action::MeasureLoudness
         | Action::SuggestCuts
@@ -1999,10 +2035,24 @@ fn sense_schema(name: &str) -> Option<Value> {
             "action": { "type": "string", "enum": ["get", "set"], "default": "get" },
             "brief": { "type": "object", "description": "Fields to merge: audience, platform, goal, thesis, curiosityGap, payoff, emotionalArc, referenceStyle, tone, durationSeconds, brandKit, constraints, avoid, monetized (true arms the licence gates: OpenVid stock and MobyGratis beds are then refused)." },
         }),
+        "llm_enrich" => json!({
+            "action": { "type": "string", "enum": ["status", "enrich"], "default": "enrich", "description": "status answers whether the layer is configured, with no network spent." },
+            "transcript": { "type": "string", "description": "The full narration transcript - the layer sees everything the run measured, never a summary." },
+            "lines": { "type": "array", "description": "The emotion lines as the spine reads them: [{at, text, emotion, intensity, act}] - the treatment indexes answer into this array." },
+            "subjects": { "type": "array", "items": { "type": "string" }, "description": "The entities the NER timed: what the piece is about." },
+            "treatmentsDetected": { "type": "array", "description": "The local detectors' own candidates, so the model confirms or overrides rather than starting blind." },
+            "pacing": { "type": "string", "description": "The delivery's measured pacing: punchy, conversational, editorial or slow." },
+            "brief": { "type": "object", "description": "The creative brief as measured, so the judgment does not contradict it." },
+            "runtime": { "type": "number", "description": "The timeline's runtime in seconds." },
+        }),
         _ => return None,
     };
     let required = match name {
         "creative_brief" => vec!["path"],
+        // The layer's transcript is required only by the enrich action -
+        // status answers without one - so the schema leaves it to the
+        // tool's own honest refusal rather than a shape a status call
+        // could never send.
         _ => vec![],
     };
     Some(json!({
@@ -2023,8 +2073,11 @@ fn canonical_plan_schema() -> Option<Value> {
 
 /// `auto_edit`'s inputs: the project, the optional authoritative script,
 /// the live stock shelf the B-roll plan names, whether to edit a sibling
-/// copy (the default) or the project itself, and the optional orientation
-/// the edit is built for - absent, the frame the project already has.
+/// copy (the default) or the project itself, the optional orientation
+/// the edit is built for - absent, the frame the project already has -
+/// the voice a script-voiced run speaks with, the caption look and the
+/// creativity dial (both merged into the creative brief), and whether
+/// the run renders at all.
 fn auto_edit_schema() -> Value {
     json!({
         "type": "object",
@@ -2035,6 +2088,10 @@ fn auto_edit_schema() -> Value {
             "copy": { "type": "boolean", "default": true, "description": "Edit a sibling copy." },
             "orientation": { "type": "string", "enum": ["horizontal", "vertical", "square"], "description": "The frame the edit is built for; horizontal maps 1920x1080, vertical 1080x1920, square 1080x1080, keeping the project's own rate. Absent keeps the frame the project already has." },
             "monetized": { "type": "boolean", "default": true, "description": "True by default: refuses non-commercial beds and the research-only OpenVid shelf. Set false explicitly only for personal/research use." },
+            "voice": { "type": "integer", "minimum": 0, "description": "The TTS voice a script-voiced run speaks with (script-only projects); an index into the voice engine's own list. Absent keeps the stock voice the spine ships with. Ignored when the project already carries narration audio." },
+            "captionStyle": { "type": "string", "enum": ["auto", "classic", "pop"], "description": "The caption look: auto (default) lets each line's delivery decide - ALL-CAPS outline pop on hooks and peaks, the calm read elsewhere; pop forces the viral look on every line; classic forces the calm look end to end. Merged into the creative brief, so it survives re-runs." },
+            "creative": { "type": "string", "enum": ["max", "balanced", "safe"], "description": "How hard the edit leans into pattern interrupts, motion cards and SFX accents: max spends ~25% more, safe ~25% fewer, balanced (default) keeps the measured law. Merged into the creative brief." },
+            "noExport": { "type": "boolean", "default": false, "description": "Skip the render: the run stops at the certified timeline, names itself honestly in the receipt, and the saved project is the deliverable - for agents iterating on the edit or previewing frames. The default false renders the MP4 as always." },
             "brief": {
                 "type": "object",
                 "description": "The author's creative intent, merged into the project's creative-brief.json before the run: audience, platform, goal, thesis, curiosityGap, payoff, emotionalArc, referenceStyle, tone, durationSeconds, brandKit, constraints, avoid, monetized. The fields the author states outrank the ones the run derives from the transcript; fields left out keep the derived reading.",
@@ -2912,7 +2969,7 @@ fn vlm_preflight() -> Value {
 fn run(
     toolbox: &Toolbox,
     tool: &Tool,
-    arguments: Value,
+    mut arguments: Value,
     context: Context<'_>,
 ) -> Result<Outcome, ApiError> {
     if let Action::AutoEdit = tool.action {
@@ -2970,8 +3027,31 @@ fn run(
             Ok(Outcome::json(result))
         }
         Action::TimelineRead => {
+            // `detail` is this layer's option, not the API's -
+            // `project.get` takes only the path - so it is taken out of
+            // the arguments before the request is built, the way
+            // `export_wait` takes out `timeoutSeconds`: the API never
+            // sees a field it does not know.
+            let detail = match arguments
+                .as_object_mut()
+                .and_then(|fields| fields.remove("detail"))
+            {
+                None | Some(Value::Null) => summary::Detail::Names,
+                Some(value) => match value.as_str() {
+                    Some("keys") => summary::Detail::Keys,
+                    _ => {
+                        return Err(ApiError::invalid(
+                            "invalid arguments: `detail` is \"keys\" or absent",
+                        ));
+                    }
+                },
+            };
             let result = backend.call(request("project.get", arguments)?)?;
-            Ok(Outcome::json(summary::view(&result)))
+            let shown = match detail {
+                summary::Detail::Names => summary::view(&result),
+                summary::Detail::Keys => summary::view_keys(&result),
+            };
+            Ok(Outcome::json(shown))
         }
         Action::Captions => {
             let result = backend.call(captions(arguments)?)?;
@@ -3013,6 +3093,7 @@ fn run(
         Action::Sense(name) => crate::sense::sense_family(name, arguments),
         Action::SenseFamily(family) => crate::sense::sense_family_action(family, arguments),
         Action::CreativeBrief => crate::sense::creative_brief(arguments, backend),
+        Action::LlmEnrich => crate::llm::llm_enrich(arguments, backend),
         Action::MotionOverlay => crate::sense::motion_overlay(arguments, backend),
         Action::MotionImport => crate::motion::import(arguments),
         Action::MeasureLoudness => crate::sense::measure_loudness(arguments),
@@ -5429,7 +5510,10 @@ mod tests {
             ("project_open", json!({ "path": "/tmp/Cut" })),
             ("project_save", json!({ "path": "/tmp/Cut" })),
             ("project_close", json!({ "path": "/tmp/Cut", "save": true })),
-            ("timeline_read", json!({ "path": "/tmp/Cut" })),
+            (
+                "timeline_read",
+                json!({ "path": "/tmp/Cut", "detail": "keys" }),
+            ),
             ("timeline_seek", json!({ "time": 42.5, "path": "/tmp/Cut" })),
             (
                 "plan_validate",
@@ -5826,6 +5910,7 @@ mod tests {
                 "creative_brief",
                 json!({ "path": "/tmp/Cut", "action": "get" }),
             ),
+            ("llm_enrich", json!({ "action": "status" })),
             ("collision_check", json!({ "path": "/tmp/Cut" })),
             (
                 "openvid_search_batch",
@@ -5976,7 +6061,14 @@ mod tests {
                 Action::Method { method, .. } => request(method, sample.clone()),
                 Action::Command { op } => edit(op, sample.clone()),
                 Action::Version => request("version", sample.clone()),
-                Action::TimelineRead => request("project.get", sample.clone()),
+                // The sample carries this layer's own option; the request
+                // the tool builds takes it out first, and the round trip
+                // reads the same way.
+                Action::TimelineRead => {
+                    let mut sample = sample.clone();
+                    sample.as_object_mut().map(|fields| fields.remove("detail"));
+                    request("project.get", sample)
+                }
                 Action::Captions => captions(sample.clone()),
                 Action::AudioLevelsDb => audio_levels_db(sample.clone()),
                 Action::PlanValidate => {
@@ -6129,6 +6221,7 @@ mod tests {
                 | Action::Sense(_)
                 | Action::SenseFamily(_)
                 | Action::CreativeBrief
+                | Action::LlmEnrich
                 | Action::MotionOverlay
                 | Action::MeasureLoudness
                 | Action::SuggestCuts
@@ -6965,6 +7058,115 @@ mod tests {
         let text = outcome.content[0]["text"].as_str().expect("says why");
         assert!(text.contains("style2"), "names the key: {text}");
         assert!(backend.0.is_empty(), "nothing reached the backend");
+    }
+
+    /// `timeline_read {detail: "keys"}`: the read-back an agent that placed
+    /// a ride needs - the keys come back as the numbers `setClipKey`
+    /// placed, and the option never reaches the API, which takes only the
+    /// path. Without `detail` the summary stays the names only, and a
+    /// spelling the schema does not name is refused at the door (A9-6).
+    #[test]
+    fn timeline_read_at_detail_keys_reads_the_rides_back() {
+        let keyed = json!({
+            "project": {
+                "media": [],
+                "activeTimelineId": "tl1",
+                "timelines": [
+                    { "id": "tl1", "name": "One",
+                      "tracks": [{ "id": "t1", "visible": true, "muted": false }],
+                      "clips": [
+                        { "id": "c1", "kind": "video", "trackId": "t1", "start": 0.0,
+                          "duration": 5.0, "mediaId": "m1", "volume": 1.0,
+                          "opacity": 1.0, "speed": 1.0,
+                          "keys": [
+                              { "property": "scale", "at": 0.0, "value": 1.0,
+                                "ease": [0.16, 1.0, 0.3, 1.0] },
+                              { "property": "scale", "at": 1.0, "value": 1.04,
+                                "ease": [0.16, 1.0, 0.3, 1.0] }
+                          ] }
+                      ] }
+                ]
+            },
+            "canUndo": true, "canRedo": false,
+            "settings": { "name": "P", "width": 1920, "height": 1080,
+                          "rateNum": 30, "rateDen": 1 }
+        });
+        let toolbox = Toolbox::new();
+        let mut backend = Answers(
+            std::cell::RefCell::new(Vec::new()),
+            [keyed.clone(), keyed].into(),
+        );
+        let cancelled = AtomicBool::new(false);
+        let outcome = toolbox
+            .call(
+                "timeline_read",
+                json!({ "path": "/tmp/Cut", "detail": "keys" }),
+                Context {
+                    backend: &mut backend,
+                    cancelled: &cancelled,
+                    progress: None,
+                },
+            )
+            .expect("the tool exists");
+        assert!(!outcome.is_error, "{:?}", outcome.content);
+        let said = outcome.structured.expect("structured");
+        let clip = &said["timeline"]["clips"][0];
+        assert_eq!(clip["keyframed"], json!(["scale"]));
+        assert_eq!(
+            clip["keys"],
+            json!({ "scale": [
+                { "at": 0.0, "value": 1.0, "ease": [0.16, 1.0, 0.3, 1.0] },
+                { "at": 1.0, "value": 1.04, "ease": [0.16, 1.0, 0.3, 1.0] }
+            ] }),
+            "the ride reads back as the numbers that placed it"
+        );
+
+        // The default: the names only, so nothing an agent has not asked
+        // for grows the reply.
+        let plain = toolbox
+            .call(
+                "timeline_read",
+                json!({ "path": "/tmp/Cut" }),
+                Context {
+                    backend: &mut backend,
+                    cancelled: &cancelled,
+                    progress: None,
+                },
+            )
+            .expect("the tool exists")
+            .structured
+            .expect("structured");
+        let plain_clip = &plain["timeline"]["clips"][0];
+        assert_eq!(plain_clip["keyframed"], json!(["scale"]));
+        assert!(plain_clip.get("keys").is_none(), "values only when asked");
+
+        // Both calls reached the API as the one method it knows: the
+        // option is this layer's, and never rides along.
+        let calls = backend.0.borrow();
+        assert_eq!(calls.len(), 2);
+        for call in calls.iter() {
+            assert_eq!(call["method"], "project.get");
+            assert!(call.get("detail").is_none(), "the option is not forwarded");
+        }
+
+        // And a spelling the schema does not name is refused at the door.
+        let mut refused_backend = Answers(std::cell::RefCell::new(Vec::new()), Vec::new().into());
+        let refused = toolbox
+            .call(
+                "timeline_read",
+                json!({ "path": "/tmp/Cut", "detail": "keyframes" }),
+                Context {
+                    backend: &mut refused_backend,
+                    cancelled: &cancelled,
+                    progress: None,
+                },
+            )
+            .expect("the tool exists");
+        assert!(refused.is_error, "the misspelling is refused");
+        assert!(
+            refused_backend.0.borrow().is_empty(),
+            "nothing reached the API"
+        );
     }
 
     /// The whole-registry download: the id-less spelling a cold machine's

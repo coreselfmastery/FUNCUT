@@ -37,9 +37,9 @@ pub fn treat_to(frame: &Frame, width: u32, height: u32, chain: &str) -> Result<F
         return Ok(frame.clone());
     }
     let spec = if chain.trim().is_empty() {
-        format!("scale={width}:{height}:flags=bilinear,format=rgba")
+        format!("scale={width}:{height}:flags=lanczos,format=rgba")
     } else {
-        format!("{chain},scale={width}:{height}:flags=bilinear,format=rgba")
+        format!("{chain},scale={width}:{height}:flags=lanczos,format=rgba")
     };
     run(frame, &spec)
 }
@@ -65,10 +65,10 @@ pub fn fit(
     if let Some(pre) = pre {
         parts.push(pre.to_owned());
     }
-    parts.push(format!("scale={width}:{height}:flags=bilinear"));
+    parts.push(format!("scale={width}:{height}:flags=lanczos"));
     if let Some(chain) = chain {
         parts.push(chain.to_owned());
-        parts.push(format!("scale={width}:{height}:flags=bilinear"));
+        parts.push(format!("scale={width}:{height}:flags=lanczos"));
     }
     parts.push("format=rgba".to_owned());
     run(frame, &parts.join(","))

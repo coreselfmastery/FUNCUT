@@ -12,18 +12,24 @@ use serde_json::{Value, json};
 use crate::stage::Stage;
 
 /// The tools a run may try again when they fail, because a retry lands
-/// where the first attempt stood: reads, searches, analyses and the three
-/// repair writes (which overwrite a fixed `out` path). Mutating timeline
-/// calls are never here - an ambiguous `clip_add` must stop, not
-/// double-place. This is the watcher's own list
-/// (`scripts/auto_director.py`), word for word, beside the seven family
-/// doors the server now serves those same readings through
-/// (`sense_audio_repair {action: "enhance_speech", ...}` and its
-/// siblings): a door and the member it opens are the same work, and a
-/// retry means the same thing through either. The licensed stock search
-/// sits here beside its openvid twin: a transient network hiccup during
-/// the gather must not cost the run its B-roll.
-const RETRYABLE_TOOLS: [&str; 40] = [
+/// where the first attempt stood: reads, searches, analyses, the cache
+/// fetches (one file into the app's cache, adding nothing to any
+/// project), the cold-machine model download (a second call skips what
+/// the first already fetched) and the three repair writes (which
+/// overwrite a fixed `out` path). Mutating timeline calls are never
+/// here - an ambiguous `clip_add` must stop, not double-place. Every
+/// entry is a name a call's `tool` field can carry. The watcher's list
+/// (`scripts/auto_director.py`) came down carrying five sense action
+/// names (`enhance_speech`, `identify_music`, ...) that never ride the
+/// wire as a tool - the call names the door (`sense_audio_repair`), the
+/// action rides inside the arguments - so five entries could match
+/// nothing while the doors the spine leans on hardest (`sense_visual`
+/// at 35 call sites, `sense_sound_model`, `sense_sound`) sat outside
+/// the table. A door and the member it opens are the same work, and a
+/// retry means the same thing through either. The licensed stock
+/// search sits here beside its openvid twin: a transient network hiccup
+/// during the gather must not cost the run its B-roll.
+const RETRYABLE_TOOLS: [&str; 52] = [
     "transcribe",
     "analysis_wait",
     "project_get",
@@ -35,14 +41,6 @@ const RETRYABLE_TOOLS: [&str; 40] = [
     "footage_plan_suggest",
     "stock_contact_sheet",
     "stock_search",
-    // The two fetches land in the cache, byte for byte, every time - a
-    // retry stands exactly where the first attempt stood. A shelf that
-    // rate-limits one clip's download must not cost the run every clip
-    // that came after it.
-    "stock_fetch",
-    "openvid_fetch",
-    "detect_music_segments",
-    "identify_music",
     "measure_loudness",
     "watch_render",
     "craft_critique",
@@ -58,14 +56,36 @@ const RETRYABLE_TOOLS: [&str; 40] = [
     "timeline_read",
     "collision_check",
     "effects_list",
-    "enhance_speech",
-    "remove_hiss_hum_rumble",
-    "normalize_loudness",
+    // The eight family doors, whole: the wire carries the door and
+    // never the action inside it, and the spine's single most-called
+    // tool is the one this table used to leave outside - a transient
+    // refusal in a vision reading used to fail the stage it served.
+    "sense_visual",
+    "sense_sound",
+    "sense_sound_model",
     "sense_discourse",
     "sense_voice_quality",
     "sense_prosody_style",
     "sense_audio_repair",
     "sense_captions",
+    // The spine's other readings: what a media file IS, its beat grid,
+    // its scene cuts, its dead air, one frame as an image, the
+    // manifest's continuity, the comp's own nodes and the preset
+    // library - reads and analyses, nothing a retry could double-place.
+    "analyze_beats",
+    "analyze_scenes",
+    "analyze_silence",
+    "media_probe",
+    "preview_frame",
+    "footage_continuity",
+    "motion_inspect",
+    "motion_presets",
+    // One fetch lands one file in the app's cache and adds nothing to
+    // any project, so a retry lands where the first stood - the same
+    // class as the watcher's own `bgm_fetch`, taken one per shelf.
+    "models_download",
+    "openvid_fetch",
+    "stock_fetch",
     // The verify stage's last call: a transient refusal AFTER the render
     // was paid for used to kill the whole run with no retry - the most
     // expensive moment to fail non-retryably.
@@ -74,12 +94,23 @@ const RETRYABLE_TOOLS: [&str; 40] = [
     // failed - and a transport blip under a long encode should retry the
     // WAIT, not rebuild the sibling project from scratch.
     "export_wait",
+    // The chromium engine's own spine, walked by the same contract: a
+    // prepared shelf answers the same questions asked again, a caption
+    // bake and a motion bake render the same frames from the same ask,
+    // and the open and the save are the run's own bookkeeping - a
+    // retried open finds the project where it was, and a retried save
+    // writes the state the first one was already writing.
+    "bgm_prepare",
+    "captions_animate",
+    "motion_bake",
+    "project_open",
+    "project_save",
 ];
 
 /// What a failure sounds like when it is the network's side of the
 /// contract, not the tool's. The watcher's own markers, kept word for
 /// word.
-const RETRYABLE_MARKERS: [&str; 12] = [
+const RETRYABLE_MARKERS: [&str; 10] = [
     "timeout",
     "timed out",
     "unreachable",
@@ -90,10 +121,6 @@ const RETRYABLE_MARKERS: [&str; 12] = [
     "502",
     "504",
     "try again",
-    // The rate limit's own answer: spent now, spendable again after the
-    // wait - the refusal's own hint says "a minute's wait".
-    "429",
-    "rate limit",
 ];
 
 /// One tool call, in the shape every tool call already has on the wire:
@@ -233,6 +260,83 @@ mod tests {
         // The message sounds transient, but the call mutates: a retry
         // could double-place what the first attempt already placed.
         assert!(!is_retryable("clip_add", "the connection was reset"));
+    }
+
+    #[test]
+    fn the_spines_most_called_doors_retry_while_the_dead_action_names_match_nothing() {
+        // The doors the spine leans on hardest used to sit outside the
+        // table: `sense_visual` is the program's single most-called tool
+        // (35 call sites), and a transient refusal in a vision reading
+        // failed the stage it served.
+        assert!(is_retryable("sense_visual", "the connection was reset"));
+        assert!(is_retryable("sense_sound_model", "the door timed out"));
+        assert!(is_retryable("sense_sound", "temporarily unreachable"));
+        // The work the five dead names stood for still retries - through
+        // the door the wire actually carries.
+        assert!(is_retryable(
+            "sense_audio_repair",
+            "the connection was reset"
+        ));
+        // The five names this table inherited from the watcher are
+        // actions, not tools: nothing on the wire carries them as a
+        // `tool`, so keeping them was a bet on a card never dealt.
+        for action in [
+            "detect_music_segments",
+            "identify_music",
+            "enhance_speech",
+            "remove_hiss_hum_rumble",
+            "normalize_loudness",
+        ] {
+            assert!(
+                !is_retryable(action, "the connection was reset"),
+                "{action} is an action name, not a tool"
+            );
+        }
+    }
+
+    #[test]
+    fn every_entry_names_a_tool_the_wire_can_carry() {
+        // No entry twice: a duplicate is a seat a real tool never got.
+        for (at, name) in RETRYABLE_TOOLS.iter().enumerate() {
+            assert!(
+                !RETRYABLE_TOOLS[..at].contains(&name),
+                "{name} sits in the table twice"
+            );
+        }
+        // The spine's other readings and fetches: reads, analyses and
+        // cache landings, the calls a transient blip must not kill.
+        for tool in [
+            "timeline_read",
+            "analysis_wait",
+            "measure_loudness",
+            "analyze_beats",
+            "analyze_scenes",
+            "analyze_silence",
+            "media_probe",
+            "preview_frame",
+            "footage_continuity",
+            "motion_inspect",
+            "motion_presets",
+            "models_download",
+            "openvid_fetch",
+            "stock_fetch",
+        ] {
+            assert!(RETRYABLE_TOOLS.contains(&tool), "{tool} is missing");
+        }
+        // The mutations stay out, however the message sounds: a retry
+        // could double-place what the first attempt already placed.
+        for tool in [
+            "clip_add",
+            "clips_move",
+            "clip_audio_levels_db",
+            "edit_apply",
+            "media_import",
+            "project_save",
+            "sounds_add",
+            "tts_generate",
+        ] {
+            assert!(!RETRYABLE_TOOLS.contains(&tool), "{tool} must stay out");
+        }
     }
 
     #[test]

@@ -39,8 +39,13 @@ on:
   push:
     branches: [main]
   # The window binary links the workspace crates, including concat-mcp
-  # and concat-director. Any crate can change the app that ships, so exercise
-  # both distributable architectures before merge, not only after the push.
+  # and concat-director. Before merge, a pull request pays for this lane
+  # only when it touches the packaging surface itself - the recipe, the
+  # pinned dependencies, the toolchain, the manifests. A crate change is
+  # still compiled and tested before merge by ci.yml's engine lane; the
+  # two-architecture bundle is built on every main commit, where a broken
+  # package is found by the next push rather than by the merge queue it
+  # would have stalled.
   pull_request:
     paths:
       - ".github/workflows/build-app.yml"
@@ -59,7 +64,6 @@ on:
       - "src/rust-toolchain.toml"
       - "src/Cargo.toml"
       - "src/Cargo.lock"
-      - "src/crates/**"
   workflow_call:
     inputs:
       ref:

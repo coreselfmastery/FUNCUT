@@ -1575,7 +1575,7 @@ impl Toolbox {
                 "invalid arguments: {why}"
             ))));
         }
-        Some(match run(self, tool, arguments, context) {
+        Some(match run(tool, arguments, context) {
             Ok(outcome) => outcome,
             Err(error) => Outcome::error(&error),
         })
@@ -3147,12 +3147,7 @@ fn vlm_preflight() -> Value {
     }
 }
 
-fn run(
-    toolbox: &Toolbox,
-    tool: &Tool,
-    arguments: Value,
-    context: Context<'_>,
-) -> Result<Outcome, ApiError> {
+fn run(tool: &Tool, arguments: Value, context: Context<'_>) -> Result<Outcome, ApiError> {
     if let Action::AutoEdit = tool.action {
         return crate::auto_edit::start(arguments, context);
     }

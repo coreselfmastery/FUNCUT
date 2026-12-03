@@ -28624,7 +28624,7 @@ mod tests {
         };
         // The number word wears the `.18` gold under every pack: the
         // class colouring is the floor, and no style turns it off.
-        fn numbers_gold<'p>(patches: &'p [Value]) -> &'p Value {
+        fn numbers_gold(patches: &[Value]) -> &Value {
             patches
                 .iter()
                 .find(|patch| patch["start"] == json!(9) && patch["end"] == json!(11))

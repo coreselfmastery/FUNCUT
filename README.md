@@ -11,7 +11,7 @@
 <a href="https://github.com/coreselfmastery/FUNCUT/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/coreselfmastery/FUNCUT/ci.yml?style=flat&logo=githubactions&logoColor=F8F8F8&label=Build&labelColor=000000" alt="Build Status" /></a>
 <a href="https://github.com/coreselfmastery/FUNCUT/releases"><img src="https://img.shields.io/badge/Version-0.2.8--funcut.18-0568FD?style=flat&logo=semver&logoColor=F8F8F8&labelColor=212123" alt="FUNCUT Version 0.2.8-funcut.18" /></a>
 <img src="https://img.shields.io/badge/Native_3D-CPU-7C3AED?style=flat&logo=three.js&logoColor=F8F8F8&labelColor=212123" alt="Native CPU 3D" />
-<img src="https://img.shields.io/badge/MCP-118_tools-0EA5E9?style=flat&logo=json&logoColor=F8F8F8&labelColor=212123" alt="118 MCP tools" />
+<img src="https://img.shields.io/badge/MCP-118_tools-0EA5E9?style=flat&logo=json&logoColor=F8F8F8&labelColor=212123" alt="120 MCP tools" />
 <a href="https://discord.gg/DVuPfpXfqP"><img src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?style=flat&logo=discord&logoColor=F8F8F8&labelColor=000000" alt="Join Concat Discord" /></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-0568FD?style=flat&logo=gnu&logoColor=F8F8F8&labelColor=212123" alt="License: AGPL-3.0-or-later" /></a>
 
@@ -24,7 +24,7 @@
 </div>
 
 > [!NOTE]
-> **FUNCUT is a fork of [Concat](https://github.com/jub0t/Concat)** — the native Rust + Slint video editor — tuned for small, low-memory Linux laptops (4–6 GB RAM), and extended with a full agent stack: a built-in MCP server with **118 tools**, a 30-phase director skill, emotion-driven editing, a motion-graphics engine with a **native CPU 3D scene layer**, local stock/music/sound/sticker shelves, and a Forge page that starts a whole faceless video with one click.
+> **FUNCUT is a fork of [Concat](https://github.com/jub0t/Concat)** — the native Rust + Slint video editor — tuned for small, low-memory Linux laptops (4–6 GB RAM), and extended with a full agent stack: a built-in MCP server with **120 tools**, a 30-phase director skill, emotion-driven editing, a motion-graphics engine with a **native CPU 3D scene layer**, local stock/music/sound/sticker shelves, and a Forge page that starts a whole faceless video with one click.
 >
 > It is **Linux-only** (x86_64 and aarch64). No account. No watermark. No upload. Your footage stays on your disk.
 
@@ -39,7 +39,7 @@
 | **Motion** | 33 presets and 31 authoring ops: lower thirds, kinetic captions, charts, counters, code, devices, maps, social cards, 3D showcase |
 | **AUTO EDIT** | One click or one MCP call: the 22-stage register — preflight, script voice, repair, transcription, voice signals, survey, understanding, plan, timeline, three-shelf gather (bin / OpenVid / live stock), captions, motion, music, SFX, preview, revise, verify, watch, export, deliver |
 | **Local AI** | Whisper transcription, Kokoro/Pocket/Chatterbox TTS, voice cloning, MediaPipe/RVM/IS-Net/SlimSAM cutout, Real-ESRGAN enhance |
-| **Agent stack** | 118 MCP tools (110 served to a director by default), 30-phase director skill, maestro and clip-skills judgment shelves, Forge harness |
+| **Agent stack** | 120 MCP tools (112 served to a director by default), 30-phase director skill, maestro and clip-skills judgment shelves, Forge harness |
 | **Libraries** | 937,957 OpenVid clips, 1,025 CC0 + 166 MobyGratis tracks, 530 CC0 sounds, 1,285 stickers, 41 fonts |
 | **Small machines** | Caches size themselves to RAM; proxies, decode ladder, measured 4 GB editing; 3D measured at ~0.7 s per 1080p frame |
 | **Export** | H.264, HEVC, AV1; up to 4K 60; 10-bit; HDR HLG/PQ; NVENC/QSV/AMF; faststart MP4 |
@@ -198,9 +198,9 @@ Full manual: [`docs/MOTION.md`](docs/MOTION.md).
 
 ## The agent stack
 
-### 118 MCP tools
+### 120 MCP tools
 
-`concat --mcp` serves **118 tools** over stdio, with both protocol eras and schemas generated from the API’s own types. **110** are served to a director by default; the whole catalogue is behind `CONCAT_MCP_ALLOW=all`.
+`concat --mcp` serves **120 tools** over stdio, with both protocol eras and schemas generated from the API’s own types. **112** are served to a director by default; the whole catalogue is behind `CONCAT_MCP_ALLOW=all`.
 
 | Area | Tools |
 |---|---:|
@@ -222,7 +222,7 @@ Full manual: [`docs/MOTION.md`](docs/MOTION.md).
 | Export | 4 |
 | Perception, emotion and creative | 19 |
 | Motion | 11 |
-| **Total** | **118** |
+| **Total** | **120** |
 
 ### AUTO EDIT
 
@@ -232,7 +232,9 @@ The Forge page starts a whole faceless video with one click. The fixed spine is 
 
 It copies the project to a sibling by default, writes a stage receipt and report, and leaves an editable timeline beside the MP4 it renders itself - a failed render fails the run, and a mix that misses the platform loudness target buys one measured normalize pass whose platform master lands beside the export. A project with no narration but a script speaks the script itself (`ScriptVoice`), and the gather shops three shelves in the order the material is owned: the project's own bin, the keyless OpenVid library (research licence), and the licensed live shelves.
 
-The same spine is a CLI command: `concat-cli auto-edit <project> --script "..."` runs the whole program headlessly (stage lines on stderr, the run's JSON reply on stdout, non-zero exit on a failed or cancelled run). `--monetized=false` opts into the personal/research licence side the default refuses; `--orientation` and `--stock-provider` are validated at the command line, and the headless server's write roots cover the project's own folder wherever it lives on the disk.
+Over MCP the same spine is a job, not a wait: `auto_edit` lays the groundwork (the sibling copy, the brief, the runner) and answers a job id at once, `auto_edit_status` watches the run's stage, state and recent lines, and `job_cancel` stops it at the next stage boundary with rollback - so a forty-minute edit is never a forty-minute `tools/call` an agent can neither watch, cancel nor outlive. The reply's `project` is also the `resumeFrom` a later run can reuse, skipping the stages the prior receipt says completed.
+
+The same spine is a CLI command: `concat-cli auto-edit <project> --script "..."` runs the whole program headlessly (stage lines on stderr, the run's JSON reply on stdout, non-zero exit on a failed or cancelled run), and `--resume-from <sibling>` reuses a prior run's sibling folder with its completed stages skipped. `--monetized=false` opts into the personal/research licence side the default refuses; `--orientation` and `--stock-provider` are validated at the command line, and the headless server's write roots cover the project's own folder wherever it lives on the disk.
 
 ### Director, maestro, clip-skills
 

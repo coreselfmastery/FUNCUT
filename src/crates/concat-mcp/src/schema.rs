@@ -590,6 +590,10 @@ mod tests {
         // registry - a "vlm" row in models.list's own state type, and
         // the "vlm" word in the download's kind description - so the
         // one preflight call a cold machine makes names every family
+        // it fetches. And 282,000 -> 284,000: the resume door the job
+        // model carries - `resumeFrom`'s description names the stages a
+        // resumed run asks for - pushed the measured catalogue to
+        // 283,438 on this branch; function, not prose, again.
         // it fetches.
         // 282,000 -> 284,000: the creative first draft's plan
         // carries the author's own words - the caption look and

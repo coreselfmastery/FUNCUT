@@ -163,23 +163,40 @@ ENRICHMENT_TOOLS = frozenset({
 RETRYABLE_TOOLS = frozenset({
     "transcribe", "analysis_wait", "project_get", "plan_validate",
     "voice_signals", "emotion", "concat_version", "local_vlm",
-    "footage_plan_suggest", "stock_contact_sheet", "sense_audio_repair",
+    "footage_plan_suggest", "stock_contact_sheet", "stock_search",
     "measure_loudness", "watch_render", "craft_critique",
     "sounds_search", "bgm_status", "bgm_search", "bgm_fetch",
     "openvid_search", "openvid_search_batch", "openvid_rank_for_slot",
     "openvid_get", "openvid_status", "timeline_read", "collision_check",
-    "effects_list", "stock_search",
+    "effects_list",
     # Kept word for word with the Rust runner's own list
     # (concat-director/src/error.rs): a transient refusal the Rust side
     # retries must not kill the Python watcher instead - the two sides
-    # of one seam. The music reads, the repair members behind
-    # sense_audio_repair, the sense doors, and the two calls that ride
-    # the most expensive moments (motion_probe after the render was
-    # paid for, export_wait under a long encode).
-    "detect_music_segments", "identify_music",
-    "enhance_speech", "remove_hiss_hum_rumble", "normalize_loudness",
+    # of one seam. The eight sense family doors, whole: the wire
+    # carries the door (`sense_visual`, `sense_sound`, ...) and never
+    # the action inside it, so five sense *action* names this table
+    # used to carry could match nothing while the doors the spine
+    # leans on hardest sat outside it.
+    "sense_visual", "sense_sound", "sense_sound_model",
     "sense_discourse", "sense_voice_quality", "sense_prosody_style",
-    "sense_captions", "motion_probe", "export_wait",
+    "sense_audio_repair", "sense_captions",
+    # The spine's other readings: what a media file IS, its beat grid,
+    # its scene cuts, its dead air, one frame as an image, the
+    # manifest's continuity, a comp's own nodes and the preset
+    # library - reads and analyses, nothing a retry could double-place.
+    "analyze_beats", "analyze_scenes", "analyze_silence",
+    "media_probe", "preview_frame", "footage_continuity",
+    "motion_inspect", "motion_presets",
+    # One fetch lands one file in the app's cache and adds nothing to
+    # any project, so a retry lands where the first stood: the model
+    # download a cold preflight pays for, and the stock and openvid
+    # fetches the gather shops with.
+    "models_download", "openvid_fetch", "stock_fetch",
+    # The two calls that ride the most expensive moments:
+    # motion_probe after the render was paid for, and export_wait
+    # under a long encode - a blip there must retry the wait, not
+    # rebuild the sibling project from scratch.
+    "motion_probe", "export_wait",
 })
 
 _RETRYABLE_MARKERS = (

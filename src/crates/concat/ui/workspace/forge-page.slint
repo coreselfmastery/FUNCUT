@@ -319,7 +319,9 @@ export component ForgePage inherits VerticalLayout {
             voice-select := Select {
                 current: 0;
                 enabled: !Forge.running && source-select.current == 0;
-                options: ["af_bella", "af_river", "am_adam", "am_fenrir", "am_onyx"];
+                // The engine's own voice names, the names Settings > Speech
+                // shows - proper nouns, never the raw model ids.
+                options: ["Bella", "River", "Adam", "Fenrir", "Onyx"];
             }
         }
         VerticalLayout {
@@ -333,9 +335,12 @@ export component ForgePage inherits VerticalLayout {
             niche-select := Select {
                 current: 0;
                 enabled: !Forge.running;
-                options: ["Director decides", "Science", "History", "Tech", "Luxury",
-                          "Motivation", "Finance", "Horror", "Fitness", "Gaming",
-                          "How-to"];
+                options: [I18n.t("forge.nicheDirector"), I18n.t("forge.nicheScience"),
+                          I18n.t("forge.nicheHistory"), I18n.t("forge.nicheTech"),
+                          I18n.t("forge.nicheLuxury"), I18n.t("forge.nicheMotivation"),
+                          I18n.t("forge.nicheFinance"), I18n.t("forge.nicheHorror"),
+                          I18n.t("forge.nicheFitness"), I18n.t("forge.nicheGaming"),
+                          I18n.t("forge.nicheHowto")];
             }
         }
         VerticalLayout {
@@ -349,8 +354,9 @@ export component ForgePage inherits VerticalLayout {
             mood-select := Select {
                 current: 0;
                 enabled: !Forge.running;
-                options: ["Ambient wonder", "Documentary tension", "Epic build",
-                          "Synth pulse", "Elegant strings", "Lo-fi chill"];
+                options: [I18n.t("forge.moodAmbient"), I18n.t("forge.moodDocumentary"),
+                          I18n.t("forge.moodEpic"), I18n.t("forge.moodSynth"),
+                          I18n.t("forge.moodElegant"), I18n.t("forge.moodLofi")];
             }
         }
 
@@ -382,7 +388,6 @@ export component ForgePage inherits VerticalLayout {
         spacing: 8px;
 
         PageButton {
-            label: Forge.running ? I18n.t("forge.cancel") : I18n.t("forge.start");
             primary: !Forge.running && !Forge.auto-edit-running
                 && (Forge.script != "" || source-select.current == 1);
             danger: Forge.running;
@@ -390,6 +395,12 @@ export component ForgePage inherits VerticalLayout {
             // same project, so Start greys out while the auto edit goes.
             enabled: Forge.running
                 || (!Forge.auto-edit-running && (Forge.script != "" || source-select.current == 1));
+            // The greyed-out button says why, right where the eye looks:
+            // the run that holds it, or the word it still waits on.
+            label: Forge.running ? I18n.t("forge.cancel")
+                : !Forge.running && Forge.auto-edit-running ? I18n.t("forge.greyedAutoEdit")
+                : Forge.script == "" && source-select.current != 1 ? I18n.t("forge.greyedNeedWords")
+                : I18n.t("forge.start");
             clicked => {
                 if (Forge.running) {
                     Forge.forge-cancel();

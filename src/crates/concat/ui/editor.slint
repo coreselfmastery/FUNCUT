@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
-import { EffectData } from "demo/effects-panel.slint";
+// The effect catalogue's own row: id, name, whether it touches
+// audio - once the demo panel's, now the editor's own.
+export struct EffectData {
+    id: int,
+    name: string,
+    audio: bool,
+}
 import {
     AppliedEntryData, AppliedParamData, CatalogueEntryData, ColourKnobData, TransitionChoiceData,
 } from "inspector/clip-inspector.slint";

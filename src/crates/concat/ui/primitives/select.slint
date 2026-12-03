@@ -20,7 +20,10 @@ export component Select inherits Rectangle {
     /// the list to compare.
     in property <[string]> details;
     in-out property <int> current;
-    in property <string> placeholder: "Select";
+    /// Empty by default: the trigger says nothing until a page gives it
+    /// its own words, in the interface's own language - never a literal
+    /// the locales never see.
+    in property <string> placeholder: "";
     /// leading adornment on the trigger
     in property <Glyph> glyph: Glyph.none;
     /// One mark per option, in the same order. Set it and the trigger shows

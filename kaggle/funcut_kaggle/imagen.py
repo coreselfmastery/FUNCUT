@@ -112,6 +112,36 @@ class ImageForge:
         state = "; ".join(loaded) if loaded else "pipelines load on the first batch"
         return f"{self._plan.summary}\n{state}."
 
+    # -- the cards, given back ------------------------------------------------------
+
+    def unload(self) -> str:
+        """Drop the pipelines and give both cards their memory back.
+
+        The steward calls this before a register walk: the 22-stage run
+        wants the whole machine, and the forge's VRAM is furniture until
+        the next batch. Nothing is lost — the lazy holders reload on the
+        next `generate`, exactly the design they always had.
+        """
+        freed: list[str] = []
+        with self._lock:
+            if self._zimage is not None:
+                freed.append("Z-Image-Turbo")
+                self._zimage = None
+            if self._sdxl:
+                freed.append(f"SDXL x{len(self._sdxl)}")
+                self._sdxl = []
+            if self._upscaler:
+                freed.append("Real-ESRGAN")
+            self._upscaler = None  # also clears a failed-load marker: retry is fair
+            if freed:
+                try:
+                    import torch
+
+                    torch.cuda.empty_cache()
+                except Exception:
+                    pass  # no torch, no CUDA — the cards were never held
+        return ", ".join(freed)
+
     # -- generation -------------------------------------------------------------
 
     def generate(self, prompt: str, aspect: str = "9:16 (Shorts / Reels)", count: int = 1,

@@ -142,3 +142,46 @@ def _running_on(port: int = PORT) -> bool:
         return probe.status == 200
     except Exception:
         return False
+
+
+def stop_running(port: int = PORT) -> str:
+    """Take down the critic a *different* process started, by pid.
+
+    `start()` hands back the child, but a saved session or another notebook
+    cell may hold nothing at all while llama-server still owns the card.
+    The pid comes from `/proc` — the port the server answers on is in its
+    command line only if the caller passed it, so the scan matches any
+    llama-server carrying this port *or* the weights dir, either of which
+    names the guest uniquely. Returns what was stopped, or "" when nothing
+    ran. The health check after the kill is the proof, not the signal.
+    """
+    if not _running_on(port):
+        return ""
+    victims: list[int] = []
+    try:
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            try:
+                with open(f"/proc/{entry}/cmdline", "rb") as handle:
+                    cmdline = handle.read().decode("utf-8", "replace")
+            except OSError:
+                continue
+            if "llama-server" not in cmdline:
+                continue
+            if str(port) in cmdline or "app.concat.editor" in cmdline:
+                victims.append(int(entry))
+    except OSError:
+        pass
+    for pid in victims:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    if not victims:
+        return ""  # healthy port, unrecognised owner: not ours to kill
+    for _ in range(20):  # SIGTERM gets a moment; the card frees politely
+        if not _running_on(port):
+            break
+        time.sleep(0.5)
+    return f"pid {'+'.join(str(v) for v in victims)}"

@@ -18,6 +18,10 @@ driven against it:
 - the **delivery**: a real project folder zipped, the master and the
   records found inside
 - the demo's both-cuts orchestration, against the same mock
+- the **steward**: a loaded forge unloads before a register walk, and an
+  empty machine answers its honest nothing
+- the **motion engine env**: `CONCAT_GENEVA_BIN` reaches the server's
+  env exactly when the engine is staged, and never otherwise
 
 Run it anywhere Python runs — the notebook's own first cell can call it
 (`from funcut_kaggle import selftest; selftest.run()`), and it needs no
@@ -246,6 +250,44 @@ def _run_in(tmp: str, verbose: bool) -> list[str]:
            all("archive" in cut for cut in results["cuts"].values()),
            str(results["cuts"]))
     demo_session.close()
+
+    # -- the steward: the register owns the machine while it walks ----------
+    from . import steward
+
+    class _LoadedForge:
+        """A forge with a pipeline loaded — the unload must reach it."""
+
+        def __init__(self) -> None:
+            self.unloaded = False
+
+        def unload(self) -> str:
+            self.unloaded = True
+            return "Z-Image-Turbo"
+
+    forge = _LoadedForge()
+    freed = steward.before_run(forge, stop_critic=False)
+    _check("the steward unloads a loaded forge",
+           forge.unloaded and "Z-Image-Turbo" in freed, freed)
+    quiet = steward.before_run(None, stop_critic=False)
+    _check("the steward's honest nothing",
+           quiet == "nothing was holding the cards", quiet)
+
+    # -- the motion engine's env reaches the server, and only then ----------
+    env_plain = lay.mcp_env()
+    _check("no engine staged, no env pin", "CONCAT_GENEVA_BIN" not in env_plain,
+           str(env_plain.get("CONCAT_GENEVA_BIN")))
+    saved_bin = os.environ.get("CONCAT_GENEVA_BIN")
+    try:
+        os.environ["CONCAT_GENEVA_BIN"] = "/tmp/wire-check/geneva-chromium"
+        env_engine = lay.mcp_env()
+        _check("the chromium engine reaches the server",
+               env_engine.get("CONCAT_GENEVA_BIN") == "/tmp/wire-check/geneva-chromium",
+               str(env_engine.get("CONCAT_GENEVA_BIN")))
+    finally:
+        if saved_bin is None:
+            os.environ.pop("CONCAT_GENEVA_BIN", None)
+        else:
+            os.environ["CONCAT_GENEVA_BIN"] = saved_bin
 
     session.close()
     if verbose:

@@ -80,8 +80,13 @@ speak the interface's language in all 26 locales.
 **The engine's own growth.** The chromium motion engine joins the
 tree: six frameworks behind one catalogue, both doors - the presets
 the shelf backs and the engine's own register - with 678 tests of its
-own. The Kaggle Studio notebook puts the whole faceless pipeline on
-two T4s, Z-Image-Turbo split across both cards. The retention editor
+own. The Kaggle Studio notebook runs the merged tree itself - the same
+register the window's button walks, not a side pipeline: the chromium
+engine wired through `CONCAT_GENEVA_BIN` with its encode on both T4s'
+NVENC, Z-Image-Turbo split across both cards, and a model steward that
+unloads the forge and the critic while a register walks, so the
+twenty-two stages own the machine. A CPU machine skips the forge and
+keeps the edit it always ran. The retention editor
 walks its five-rung interrupt menu - the .18 punch-in first, the speed
 ramp, the sticker, the card, the replayed accent - never the same
 interrupt twice running. The captions wear four named packs (bold,

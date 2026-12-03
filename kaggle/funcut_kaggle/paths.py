@@ -109,10 +109,15 @@ class Layout:
             "CONCAT_MCP_ROOTS": self.edits,
             "HF_HOME": self.hf_home,
         }
+        # CONCAT_GENEVA_BIN points the server's motion stage at the chromium
+        # engine's wrapper — the env concat-motion's own discovery reads
+        # (geneva.rs: ENV_BIN). Without it in the allow-list the server would
+        # never see the engine the bootstrap staged, and every motion bake
+        # would fall back to the stock sidecar.
         for name in ("TZ", "PEXELS_API_KEY", "PIXABAY_API_KEY", "FUNCUT_VLM_ENDPOINT",
                      "FUNCUT_VLM_API_KEY", "FUNCUT_VLM_MODEL", "FUNCUT_EMOTION_API_KEY",
                      "HF_TOKEN", "OPENVID_INDEX_PATH", "CONCAT_HARDWARE_DECODE",
-                     "CONCAT_HARDWARE_ENCODE", "FUNCUT_KEEP_ENV"):
+                     "CONCAT_HARDWARE_ENCODE", "FUNCUT_KEEP_ENV", "CONCAT_GENEVA_BIN"):
             value = os.environ.get(name)
             if value:
                 env[name] = value

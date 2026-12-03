@@ -28,6 +28,7 @@ from typing import Any
 
 from . import deliver as deliver_mod
 from . import gpu as gpu_mod
+from . import steward
 from . import vlm
 from .brand import CSS, header_html, kicker_html
 from .driver import (CODECS, DELIVERIES, PRESETS, TREATMENT_KINDS, FuncutSession)
@@ -119,6 +120,12 @@ class Studio:
                     else f"live shelf: {provider} without a key — licensed shelves refuse, the bin and typography answer")
         self._spine_running.set()
         try:
+            # The steward's rule: the register owns the machine while it
+            # walks — the forge's pipelines drop, the critic stops, and
+            # NVENC and the chromium engine find both cards free.
+            freed = steward.before_run(self.forge)
+            if freed != "nothing was holding the cards":
+                self.say(f"the steward freed {freed} — the register owns the machine")
             session = self._require_server()
             self.say(f"project '{name or 'Reel'}' — {orientation}"
                      + (f" + companions {aspects}" if aspects else ""))
@@ -452,10 +459,15 @@ class Studio:
             tools = len(session.tool_names()) if session.alive else 0
         except Exception:
             pass
+        engine = os.environ.get("CONCAT_GENEVA_BIN", "")
+        motion = (f"motion engine: geneva-chromium ({engine}) — NVENC on the T4s, "
+                  "deterministic Chromium raster" if engine
+                  else "motion engine: stock geneva sidecar (the chromium engine did not stage)")
         return (f"```\nconcat {info.get('concat', 'not started')}\n"
                 f"mode {info.get('mcp', {}).get('mode', '-')} | writes under {info.get('mcp', {}).get('writesUnder', self.lay.edits)}\n"
                 f"tools served: {tools}\n\n"
                 + gpu_mod.report() + "\n\n" + disk_report() + "\n\n"
+                + motion + "\n\n"
                 + f"PEXELS_API_KEY: {'present' if keys['PEXELS_API_KEY'] else 'absent — licensed shelves refuse without one'}\n"
                 + f"PIXABAY_API_KEY: {'present' if keys['PIXABAY_API_KEY'] else 'absent'}\n\n"
                 + f"GPU critic: {vlm.status()}\n```")

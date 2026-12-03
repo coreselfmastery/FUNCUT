@@ -10,7 +10,7 @@ handed back as a **project file**.
 
 | Cell | What it does | What it costs |
 |---|---|---|
-| **1 — Install** | Builds `concat` from this repository's `main` (the default — the work that is not in a release yet), pre-fetches the AUTO EDIT core models, and runs the wire self-test against a mock that speaks the same protocol | ~40 min first source build — then skipped, because everything is kept in `/kaggle/working` |
+| **1 — Install** | Builds `concat` from this repository's `main` (the default — the work that is not in a release yet), stages the **chromium motion engine**, pre-fetches the AUTO EDIT core models, and runs the wire self-test against a mock that speaks the same protocol | ~40 min first source build — then skipped, because everything is kept in `/kaggle/working` |
 | **2 — Studio** | Starts `concat --mcp headless` and serves the FUNCUT-branded web UI on a public link (credentials printed, not guessed) | stays running while you work |
 | **3 — Demo** | Optional: one script in, **both cuts** out — 9:16 short and 16:9 long-form, one spoken take, masters plus both project zips | two AUTO EDIT runs |
 
@@ -26,7 +26,27 @@ program the window's button runs — preflight, handoff, script voice, audio
 repair, transcription, voice signals, survey, understanding, plan, timeline,
 the three-shelf gather, captions, motion, music, SFX, preview, revise,
 timeline-ready, export, verify, watch, deliver. Nothing is a re-implementation;
-the Studio drives the same tools over the same wire.
+the Studio drives the same tools over the same wire. The notebook runs the
+**merged `main`** — the same tree release .19 ships, not a side branch.
+
+**The motion is the .19 register's own.** The bootstrap stages
+`chromium-engine` (chrome-headless-shell + the pinned OFL fonts, kept in
+`/kaggle/working`) and points `CONCAT_GENEVA_BIN` at its wrapper, so every
+motion bake, frame, preview and reel renders through headless Chromium —
+the full web platform, deterministic JS animation — and its encode leads
+with NVENC where the driver answers (both T4s). The engine is pure stdlib
+Python and its raster is deliberately deterministic (same frame, same
+bytes); the GPU is spent where it is honest: the encode. On a PC the same
+engine runs on CPU with libx264 — the pipeline does not change, only the
+room.
+
+**The machine is one budget.** The *steward* (`funcut_kaggle/steward.py`)
+makes the rule explicit: while a register walk runs, it owns the machine —
+the image forge's pipelines unload (`torch.cuda.empty_cache()` after), a
+running GPU critic stops, and the 22 stages find both cards and the RAM
+free for NVENC and the whisper/ggml lanes. Nothing is lost: the forge
+reloads lazily on its next batch and the critic restarts from the System
+tab. On a CPU machine the steward's answer is its honest nothing.
 
 **The voice is real.** The engine's own script-voice stage speaks with voice 8
 and a delivery it derives from the arc; the Studio and the demo speak the
@@ -81,10 +101,11 @@ packaged. The AUTO EDIT pane's *Platform pack* adds companion exports
   run spends (whisper base, the sound readers, the picture shelf, every TTS
   voice) so the preflight never meets the download budget's own ceiling;
   OpenVid's 937,957-clip research index (non-monetized runs only).
-- **SYSTEM** — the machine named honestly: GPU topology, NVENC, disk truth,
-  keys, and the **GPU critic** — the same SmolVLM2 weights the app ships, run
-  on llama-server with `-ngl 99` through `FUNCUT_VLM_ENDPOINT`, lifting the
-  craft critique from the flags engine to the strong one.
+- **SYSTEM** — the machine named honestly: GPU topology, NVENC, the motion
+  engine the session env wires, disk truth, keys, and the **GPU critic** —
+  the same SmolVLM2 weights the app ships, run on llama-server with
+  `-ngl 99` through `FUNCUT_VLM_ENDPOINT`, lifting the craft critique from
+  the flags engine to the strong one.
 
 ## The self-test
 
@@ -95,7 +116,7 @@ a scripted session, and the driver's every path is driven against it:
 the handshake, the pre-voice walk (the caller's dial, the engine's own call
 order, the butt-join cursor), `auto_edit` with the take placed, the delivery
 (the timeline, the master and the report inside the zip), and the demo's
-both-cuts shape. Twenty checks; the notebook's first cell runs it after the
+both-cuts shape. Twenty-five checks; the notebook's first cell runs it after the
 install, so a broken wire is named before the first real run.
 
 ## Release or edge
@@ -138,7 +159,8 @@ kaggle/
     deliver.py             the project packaged as a file
     gpu.py                 the two T4s: named, spent, never fought over
     imagen.py              the Image Forge (Z-Image split / SDXL dual / ESRGAN)
-    vlm.py                 the critic on a T4 (-ngl 99)
+    vlm.py                 the critic on a T4 (-ngl 99), taken down by pid
+    steward.py             the model steward: the register owns the machine
     brand.py               the editor's own palette and type, in a browser
     studio.py              the Gradio app
     demo.py                the one-shot script -> both cuts -> project files

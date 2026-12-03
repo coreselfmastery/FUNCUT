@@ -21,6 +21,7 @@ import os
 from typing import Any
 
 from . import deliver
+from . import steward
 from .driver import FuncutSession
 from .paths import layout
 
@@ -70,6 +71,14 @@ def run(session: FuncutSession | None = None, script: str = DEMO_SCRIPT,
         print(f"the server writes under: {info.get('mcp', {}).get('writesUnder', lay.edits)}")
 
     results: dict[str, Any] = {"cuts": {}, "deliveries": {}}
+
+    # The steward's rule, the demo's own walk too: a register run owns the
+    # machine. A GPU critic another cell left running stops here, and any
+    # forge this process holds drops its cards — NVENC and the chromium
+    # engine find both T4s free for the whole 22-stage walk.
+    freed = steward.before_run()
+    if freed != "nothing was holding the cards" and verbose:
+        print(f"the steward freed {freed} — the register owns the machine")
 
     # The first project is created before the voice is spoken, because the
     # speech API writes its wav into an *open* project's own audio folder

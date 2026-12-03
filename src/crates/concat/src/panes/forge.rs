@@ -239,6 +239,10 @@ pub struct AutoEditPane {
     pub checking: bool,
     /// The stage's own word, localized - or the terminal state's.
     pub stage: String,
+    /// The stage's own count, localized - "stage 7 of 22" (A7-13): the
+    /// sentence says what the run is doing; the count says how far along
+    /// it is, which the bar's fraction never spelled out loud.
+    pub stage_of: String,
     /// The elapsed clock, as the pane spells it.
     pub elapsed: String,
     /// How far through the program's own stages the run is, 0 to 1. The
@@ -981,6 +985,7 @@ impl ForgePane {
             self.auto.running = true;
             self.auto.checking = false;
             self.auto.stage = t("forge.probing");
+            self.auto.stage_of = String::new();
             self.auto.elapsed = elapsed_text(Duration::ZERO);
             self.auto.fraction = 0.0;
             self.auto.visible = true;
@@ -1165,6 +1170,7 @@ impl ForgePane {
                 running: true,
                 checking: false,
                 stage: t("forge.autoEditStarting"),
+                stage_of: String::new(),
                 elapsed: elapsed_text(Duration::ZERO),
                 fraction: 0.0,
                 visible: true,
@@ -1328,6 +1334,7 @@ impl ForgePane {
                     running: true,
                     checking: false,
                     stage: t("forge.autoEditDirectorStage"),
+                    stage_of: String::new(),
                     elapsed: elapsed_text(Duration::ZERO),
                     fraction: 0.0,
                     visible: true,
@@ -1386,6 +1393,7 @@ impl ForgePane {
             running: true,
             checking: false,
             stage: t("forge.autoEditStarting"),
+            stage_of: String::new(),
             elapsed: elapsed_text(Duration::ZERO),
             fraction: 0.0,
             visible: true,
@@ -1807,6 +1815,15 @@ impl ForgePane {
                 self.auto.stage_index = Some(progress.stage_index);
                 self.auto.stage_events = 0;
                 self.auto.stage = stage_label(stage);
+                // The count beside the sentence (A7-13): the stage's own
+                // place in the program, spelled from the same progress the
+                // bar's fraction comes from, so a watcher knows whether
+                // the run is starting or nearly done without dividing a
+                // sliver of a bar in their head.
+                self.auto.stage_of = crate::i18n::tf(
+                    "forge.stageOf",
+                    &[&(progress.stage_index + 1), &progress.total_stages],
+                );
                 // A new stage's slot starts empty: the reading the last
                 // stage's wait filled is not this stage's to claim.
                 if let Some(job) = &self.auto.job {

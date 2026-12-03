@@ -5116,6 +5116,85 @@ fn motion_specs(
             kept.push(spec);
         }
     }
+    // The coverage rung of the gather's rescue ladder (A8-3): a line whose
+    // span no picture on the timeline covers is a black hole the coverage
+    // repair may not honestly reach - its neighbours' files run dry, or its
+    // lane is crowded - and a faceless edit has no A-roll to fall back on.
+    // The ladder's last rung is a designed card: the same act/emotion
+    // preset the emphasis pass would have earned, held over the hole,
+    // spending the line's own words. These cards are the floor, not the
+    // cap: they do not spend the emphasis budget (MOST) and they obey the
+    // same spacing floor the emphasis cards do, so a run whose gather
+    // filled every slot never sees one and a run with holes never ships a
+    // picture-less span. With captions placed they stay in the low band,
+    // the same collision rule the question card obeys: a card the caption
+    // strip would sit on top of is not a rescue, it is a pile-up.
+    if let (Some(view), Some(media)) = (&view, &media) {
+        let pictures = coverage_pictures(view);
+        for line in lines {
+            let Some(preset) = comp_for_line(line) else {
+                continue;
+            };
+            let words = card_words(&line.text);
+            if words.is_empty() {
+                continue;
+            }
+            if captions_placed && !low_band(preset) {
+                continue;
+            }
+            // The line's span on the timeline, mapped through the
+            // placements the tighten left: a card is spent on the hole
+            // where the timeline actually reads the line, and a line the
+            // mapping cannot place keeps its file seconds, the same
+            // fallback `timeline_of` gives every other card.
+            let span_start = timeline_at(view, media, &line.take, line.start).unwrap_or(line.start);
+            let span_end = timeline_at(view, media, &line.take, line.end).unwrap_or(line.end);
+            // A hole is a line whose middle third no picture touches: a
+            // picture over the head or the tail of a line is the slot
+            // beside it doing its job, and a card there would double up.
+            let head = span_start + (span_end - span_start) / 3.0;
+            let tail = span_end - (span_end - span_start) / 3.0;
+            if pictures
+                .iter()
+                .any(|picture| picture.end > head && picture.start < tail)
+            {
+                continue;
+            }
+            let at = line.start;
+            let line_read = voice_line_at(voice, &line.take, at);
+            let spec = MotionSpec {
+                take: line.take.clone(),
+                at,
+                end: line.end,
+                preset,
+                words,
+                act: line.act.clone(),
+                pace: line.pace.clone(),
+                pitch_range: line_read.and_then(|line| line.pitch_range),
+                pitch_lift: pitch_lift_at(voice, &line.take, at),
+                earned_by: "coverage",
+                intensity: line.intensity,
+                pulse: voice_read_of(voice, &line.take).and_then(|read| read.pulse_period()),
+                motion_speed: motion_speed_at(log, &line.take, at),
+                chapter: false,
+                slot: None,
+                slots: Vec::new(),
+            };
+            let at = timeline_of(&spec);
+            let low = low_band(spec.preset);
+            let crowded = kept.iter().any(|other| {
+                let spacing = if low_band(other.preset) == low {
+                    SPACING
+                } else {
+                    CROSS_BAND_SPACING
+                };
+                (timeline_of(other) - at).abs() < spacing
+            });
+            if !crowded {
+                kept.push(spec);
+            }
+        }
+    }
     kept.sort_by(|left, right| left.at.total_cmp(&right.at));
     kept
 }
@@ -5441,6 +5520,63 @@ fn emotion_at<'a>(lines: &'a [EmotionLine], take: &str, moment: f64) -> Option<&
         .iter()
         .filter(|line| line.take == take && line.start <= moment + 0.05)
         .max_by(|left, right| left.start.total_cmp(&right.start))
+}
+
+/// The planner's next untried query for a slot - the re-query rung of the
+/// gather's rescue ladder (A8-3). A walk whose every page came back with
+/// nothing the gap can use once left the slot empty on the spot; the
+/// ladder's next rung asks the line's own alternates, in the priority the
+/// extract ordered them, skipping every query the walk has already spent:
+/// the first one and every re-query after it, because a walk that spent
+/// "first" and then "second" has no use for a page of "first" again. The
+/// line carried its alternates all along - the walk simply never asked
+/// for a second one. None when the line has no untried alternate left.
+fn requery_for(lines: &[EmotionLine], slot: &BrollSlot, tried: &[String]) -> Option<String> {
+    emotion_at(lines, &slot.take, slot.from)?
+        .queries
+        .iter()
+        .find(|query| !query.trim().is_empty() && !tried.iter().any(|spent| spent == *query))
+        .map(String::as_str)
+        .map(str::to_owned)
+}
+
+/// The project file that remembers which shelf clips this channel's runs
+/// have already placed (A8-20): the gather once held its used ids in the
+/// memory of a single run, so two videos from the same channel re-shopped
+/// the same clips and cut the same footage back to back. The ledger is
+/// the channel's own shelf memory between runs - read at the walk's
+/// start, written at its end, capped so a long channel remembers its
+/// freshest few hundred spends rather than every one it ever made.
+const USED_CLIPS_LEDGER: &str = "used-clips.json";
+const USED_CLIPS_LEDGER_CAP: usize = 400;
+
+/// The ids this project's previous runs already placed, from the ledger:
+/// an unreadable or missing ledger is an empty memory, never a failed
+/// run - the walk simply spends its own ids from scratch.
+fn read_used_clips(project: &str) -> Vec<String> {
+    std::fs::read_to_string(std::path::Path::new(project).join(USED_CLIPS_LEDGER))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Append this run's spent ids to the ledger: the local bin's candidates
+/// carry no shelf id (an empty marker the in-run dedup already spends as
+/// itself), so only the shelves' own ids are remembered - the licensed
+/// shelf's strings and the open library's integers-as-strings. A write
+/// that fails is a missed memory, not a failed run: the run's own dedup
+/// is intact, and the ledger is what the NEXT run misses.
+fn write_used_clips(project: &str, used: &[String]) {
+    let mut ledger: Vec<String> = used.iter().filter(|id| !id.is_empty()).cloned().collect();
+    let mut seen = std::collections::HashSet::new();
+    ledger.retain(|id| seen.insert(id.clone()));
+    if ledger.len() > USED_CLIPS_LEDGER_CAP {
+        ledger.drain(..ledger.len() - USED_CLIPS_LEDGER_CAP);
+    }
+    let Ok(text) = serde_json::to_string_pretty(&ledger) else {
+        return;
+    };
+    let _ = std::fs::write(std::path::Path::new(project).join(USED_CLIPS_LEDGER), text);
 }
 
 /// Whether a silence opening at `start` is a beat the read says to hold:
@@ -11938,14 +12074,6 @@ fn look_with_brand(brand: &Option<Value>, decided: &'static str) -> String {
     }
 }
 
-/// How far one picture clip's edge may be stretched to cover a narration
-/// span no picture plays over: the reach the coverage repair trusts. A
-/// hole that needs more of one shot than this is not a repair, it is a
-/// different edit - the shot would drag, or the file it plays would run
-/// dry - so the span is left to the receipt's coverage gate to name out
-/// loud instead of papered over with a stretched frame.
-const COVERAGE_REACH: f64 = 2.0;
-
 /// One picture clip as the coverage repair reads it: where it sits on the
 /// timeline, and how much of the file it plays is left to stretch into.
 struct CoveragePicture {
@@ -12026,13 +12154,19 @@ fn coverage_pictures(view: &Value) -> Vec<CoveragePicture> {
 /// The coverage repair: the `trimClip` commands that hand each narration
 /// span no picture plays over to the nearest picture clip, stretching
 /// that clip's edge across the hole instead of leaving a voiceover
-/// playing over black. Bounded and honest: an edge stretches at most
-/// [`COVERAGE_REACH`], never past the file it plays, never over a
-/// neighbour on its own lane, and never with ripple - the voiceover and
-/// every other clip stay exactly where the edit put them. A span no
-/// picture clip can reach is left alone here and named by the receipt's
-/// coverage gate instead: no media is invented, and a hole the edit
-/// cannot honestly fill is a flaw the record says out loud.
+/// playing over black. Bounded and honest: an edge stretches never past
+/// the file it plays, never over a neighbour on its own lane, and never
+/// with ripple - the voiceover and every other clip stay exactly where
+/// the edit put them. There is no flat cap on how far an edge may reach
+/// (A1-12): the 2.0 s reach this repair once held named every longer
+/// hole "uncoverable" and left it black on the .18 master, while the
+/// rescue ladder upstream (A8-3) means the holes that reach the repair
+/// at all are the ones nothing else could fill - so the reach the repair
+/// trusts is the file's own length and the lane's own room, and an
+/// honest stretch of the nearest shot beats a black span every time. A
+/// span no picture clip can reach is left alone here and named by the
+/// receipt's coverage gate instead: no media is invented, and a hole
+/// the edit cannot honestly fill is a flaw the record says out loud.
 ///
 /// The timeline's own background is not the floor it might read as:
 /// `timeline_background` paints behind a picture clip - the bars round a
@@ -12117,13 +12251,13 @@ fn coverage_repair(log: &[Value], takes: &[TakePaths]) -> Vec<Value> {
                     })
                 };
                 if picture.end <= from {
-                    // Stretch the tail over the hole: within reach, over
-                    // a clear lane, and inside the file it plays.
+                    // Stretch the tail over the hole: over a clear lane,
+                    // and inside the file it plays - the file's own end is
+                    // the reach's bound now, not a flat 2.0 s cap (A1-12).
                     let stretch = to - picture.end;
                     let played =
                         picture.source_start + (picture.end - picture.start) * picture.speed;
-                    if stretch > COVERAGE_REACH
-                        || !clear(picture.end, to)
+                    if !clear(picture.end, to)
                         || picture.file_end.is_some_and(|file_end| {
                             played + stretch * picture.speed > file_end + 1e-6
                         })
@@ -12133,11 +12267,10 @@ fn coverage_repair(log: &[Value], takes: &[TakePaths]) -> Vec<Value> {
                     let asked = tails.entry(picture.id.clone()).or_insert(0.0);
                     *asked = asked.max(stretch);
                 } else {
-                    // Stretch the head back over the hole: the same three
+                    // Stretch the head back over the hole: the same two
                     // bounds, read against the file's beginning.
                     let stretch = picture.start - from;
-                    if stretch > COVERAGE_REACH
-                        || !clear(from, picture.start)
+                    if !clear(from, picture.start)
                         || picture.source_start < stretch * picture.speed - 1e-6
                     {
                         continue;
@@ -13086,6 +13219,17 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //    for. A run handed a script keeps it: the alignment reconciles
     //    the words against the author's wording, and the lines ride
     //    along as the measured side.
+    //
+    //    The stage is warn-policy like every analysis reading around it
+    //    (A3-1): this was the one hard-fail policy left in the spine, so
+    //    a take that transcribes to zero usable segments - silent, or
+    //    music-only, or all-bracket hallucinations - killed the whole
+    //    run here, after the preflight, repair and transcription minutes
+    //    were already spent. A refusal now degrades the run the way an
+    //    absent model does: the consumers of the profile answer with
+    //    their own defaults, the warning names the take that could not
+    //    be read, and the receipt carries the degradation instead of a
+    //    stack of stages nobody gets to see.
     let signals_source = takes.clone();
     let signals_script = script.clone();
     steps.push(
@@ -13117,6 +13261,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 }
             }),
         )
+        .warn()
         .into(),
     );
     // 5b. The survey: the take read as a picture and a breath.
@@ -14320,6 +14465,21 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // empty - a still that fits is B-roll too, and the
                 // shelf's stills were a whole aisle nothing imported.
                 let mut photo_tried = false;
+                // Whether this slot already spent the planner's re-query
+                // (A8-3): one alternate query per slot, asked when every
+                // page and every fetch came back with nothing the gap can
+                // use, before the slot is left empty. One ask per slot -
+                // a second alternate is a walk the receipt pays for only
+                // when the first two both came back empty, which the
+                // ladder below never reaches without the photo aisle and
+                // the re-query both having already failed.
+                let mut requeried = false;
+                // Every query this slot's walk has spent (A8-3): the one
+                // it opened with and every re-query after it. The
+                // re-query rung skips them all - a walk that spent
+                // "first" and then "second" has no use for a page of
+                // "first" again.
+                let mut queries_tried: Vec<String> = Vec::new();
                 let mut fetched: Vec<StockCandidate> = Vec::new();
                 // The CLIP rerank's answer for the slot being shopped:
                 // each looked-at candidate's text-image cosine against
@@ -14359,6 +14519,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // two visually identical clips with different ids cut
                 // back to back read as a mistake to anyone watching.
                 let mut used_ids: Vec<String> = Vec::new();
+                // Whether the channel's ledger has been read into
+                // `used_ids` yet (A8-20): once, at the walk's start - the
+                // ids every previous run of this project placed are the
+                // channel's own shelf memory, not this run's.
+                let mut ledger_read = false;
                 let mut used_hashes: Vec<String> = Vec::new();
                 // The continuity check's pass: the first asks, the second
                 // records the state the repairs left.
@@ -14426,6 +14591,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // frames of each the sheet measures.
                 let mut doors: Option<usize> = None;
                 move |log| loop {
+                    // The channel's own shelf memory (A8-20), read once
+                    // before the walk's first ask: the ids every previous
+                    // run of this project placed, so two videos from one
+                    // channel never cut the same clip back to back.
+                    if !ledger_read {
+                        ledger_read = true;
+                        used_ids.extend(read_used_clips(&gather_project));
+                    }
                     let doors = *doors.get_or_insert_with(|| ready_visual_doors(log).min(6));
                     // Enough alternates for the continuity pass to swap
                     // to; with doors installed, enough more that the
@@ -14465,8 +14638,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // aisle is one ask PER SLOT, so the flag
                             // resets here - the slot before's empty video
                             // page never starved the one after of its
-                            // photo answer.
+                            // photo answer. The planner's re-query is one
+                            // ask per slot for the same reason.
                             photo_tried = false;
+                            requeried = false;
+                            queries_tried.clear();
+                            queries_tried.push(slots[shopping].query.clone());
                             // The local shelf is asked first, before any
                             // network shelf: the project's own bin, its
                             // files' own names matched against the slot's
@@ -14659,9 +14836,31 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     }
                                     return Some(call("stock_search", arguments));
                                 }
-                                // A page with no eligible hit is a slot
-                                // left empty - the honest answer - not a
-                                // clip that will not fit.
+                                // The re-query rung (A8-3): before the slot
+                                // is left empty, the line's own alternates
+                                // are asked once - a page that came back
+                                // empty for one query has a second chance
+                                // at a different one, and only a line whose
+                                // every alternate was spent leaves the gap
+                                // to the coverage ladder below.
+                                if !requeried
+                                    && let Some(fresh) = requery_for(
+                                        &emotion_lines(log, &gather_source),
+                                        &slots[shopping],
+                                        &queries_tried,
+                                    )
+                                {
+                                    requeried = true;
+                                    photo_tried = false;
+                                    queries_tried.push(fresh.clone());
+                                    slots[shopping].query = fresh;
+                                    phase = GatherPhase::Local;
+                                    continue;
+                                }
+                                // A page with no eligible hit and no
+                                // untried alternate is a slot left empty -
+                                // the honest answer - not a clip that will
+                                // not fit.
                                 shopping += 1;
                                 phase = GatherPhase::Search;
                                 continue;
@@ -14675,8 +14874,25 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         GatherPhase::Fetch => {
                             let Some(hit) = fetch_queue.first().cloned() else {
                                 if fetched.is_empty() {
-                                    // Every fetch refused: the slot is
-                                    // left empty, like an empty page.
+                                    // Every fetch refused: the re-query rung
+                                    // (A8-3) gets the same ask the empty page
+                                    // got - the line's own alternates, once -
+                                    // before the slot is left empty like an
+                                    // empty page.
+                                    if !requeried
+                                        && let Some(fresh) = requery_for(
+                                            &emotion_lines(log, &gather_source),
+                                            &slots[shopping],
+                                            &queries_tried,
+                                        )
+                                    {
+                                        requeried = true;
+                                        photo_tried = false;
+                                        queries_tried.push(fresh.clone());
+                                        slots[shopping].query = fresh;
+                                        phase = GatherPhase::Local;
+                                        continue;
+                                    }
                                     shopping += 1;
                                     phase = GatherPhase::Search;
                                     continue;
@@ -15215,19 +15431,41 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     .or_else(|| pool.first().copied())
                             };
                             let chosen = if gate_answered {
-                                eligible(&passing)
+                                eligible(&passing).or_else(|| {
+                                    // The rescue rung (A8-3): a gate that
+                                    // answered with an empty order said
+                                    // DROP THE BEAT, and the spine once
+                                    // obeyed - the .18 acceptance dropped
+                                    // 19 of 37 B-roll slots exactly this
+                                    // way, and every dropped slot read as
+                                    // a black span no coverage repair
+                                    // could honestly fill. The gate's word
+                                    // is a preference about register, not
+                                    // a licence for a picture-less span:
+                                    // a beat the gate refused is spent on
+                                    // the visually-best already-scored
+                                    // candidate the same pool holds, the
+                                    // same choice a degraded (unanswered)
+                                    // gate always made. The gate's own
+                                    // recommendation still rides the log's
+                                    // reply, so the receipt names the beat
+                                    // the register overruled.
+                                    eligible(&visual)
+                                })
                             } else {
                                 eligible(&visual)
                             };
                             // The approved set the swap walks: the pool the
                             // choice itself was drawn from - the gate's own
-                            // order when it answered, the visually-scored
-                            // page when it did not - still carrying the
-                            // picture's veto and the visual-score floor
-                            // `eligible` itself applies. A later continuity
-                            // swap may only spend what these gates already
-                            // passed.
-                            let approved: Vec<usize> = (if gate_answered {
+                            // order when it answered and its choice passed,
+                            // the visually-scored page when it did not or
+                            // when the rescue rung (A8-3) spent the page the
+                            // gate refused - still carrying the picture's
+                            // veto and the visual-score floor `eligible`
+                            // itself applies. A later continuity swap may
+                            // only spend what these gates already passed.
+                            let chosen_from_passing = chosen.is_some_and(|index| passing.contains(&index));
+                            let approved: Vec<usize> = (if chosen_from_passing {
                                 passing.clone()
                             } else {
                                 visual.clone()
@@ -15264,10 +15502,29 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     force_push: false,
                                 });
                             }
-                            // Every candidate rejected (or no gate answer):
-                            // the beat is dropped - the A-roll covers the
-                            // span, the way the gate's own recommendation
-                            // reads. Never pad with a bad match.
+                            // Every candidate rejected by every gate the
+                            // ladder has: the re-query rung (A8-3) is the
+                            // last ask before the slot is left empty - the
+                            // line's own alternates, once - because a
+                            // faceless edit has no A-roll to "cover the
+                            // span" and an empty slot is a black span no
+                            // coverage repair may honestly fill. Only a
+                            // line whose every alternate was spent leaves
+                            // the gap to the coverage ladder's card rung.
+                            if !requeried
+                                && let Some(fresh) = requery_for(
+                                    &emotion_lines(log, &gather_source),
+                                    &slots[shopping],
+                                    &queries_tried,
+                                )
+                            {
+                                requeried = true;
+                                photo_tried = false;
+                                queries_tried.push(fresh.clone());
+                                slots[shopping].query = fresh;
+                                phase = GatherPhase::Local;
+                                continue;
+                            }
                             shopping += 1;
                             phase = GatherPhase::Search;
                             continue;
@@ -15365,7 +15622,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             }
                             let Some(shop) = shopped.get(placing) else {
                                 // Every slot imported, held or empty: the
-                                // picture stage is done.
+                                // picture stage is done, and the channel's
+                                // ledger records what this run spent
+                                // (A8-20) - the next run's walk starts with
+                                // this one's clips already spent.
+                                write_used_clips(&gather_project, &used_ids);
                                 return None;
                             };
                             let candidate = &shop.candidates[shop.chosen];
@@ -23006,6 +23267,13 @@ mod tests {
                 "preflight",
                 "audio-repair",
                 "transcribe",
+                // VoiceSignals joins the warn-policy stages (A3-1): it
+                // was the one hard-fail policy left in the spine, so a
+                // take that transcribed to zero usable segments killed
+                // the whole run here, after the preflight, repair and
+                // transcription minutes were already spent. A refusal
+                // now degrades the run the way an absent model does.
+                "voice-signals",
                 "survey",
                 "understand",
                 "timeline",
@@ -23280,16 +23548,18 @@ mod tests {
     /// with is a thing the record says rather than a thing the viewer
     /// finds.
     #[test]
-    fn a_narration_hole_gets_the_stretch_it_can_reach_and_names_the_rest() {
+    fn a_narration_hole_gets_the_stretch_the_file_can_reach_and_names_the_rest() {
         let takes = vec![TakePaths {
             take: "/edits/Reel edit/voiceover/take.wav".to_owned(),
             enhanced: String::new(),
             aroll: None,
         }];
-        // Twelve seconds of narration; picture over 0-3 and 5-8. The
-        // 3-5 hole has a neighbour within reach on both sides; the 8-12
-        // tail has none - the only clips that could stretch that far are
-        // two and four seconds past the reach the repair trusts.
+        // Twelve seconds of narration; picture over 0-3 and 5-8. The 3-5
+        // hole has a neighbour within the file's reach on both sides; the
+        // 8-12 tail has none - the repair holds no flat reach cap any
+        // more (A1-12: the 2.0 s reach once left longer holes black), so
+        // the bound is the file itself: the only clips that could stretch
+        // that far would play past the b-roll file's nine-second end.
         let view = json!({
             "timeline": { "clips": [
                 { "id": "voice", "kind": "audio", "track": "t-voice", "media": "m-take",
@@ -23302,7 +23572,7 @@ mod tests {
             "media": [
                 { "id": "m-take", "path": "/edits/Reel edit/voiceover/take.wav",
                   "duration": 12.0 },
-                { "id": "m-broll", "path": "/cache/broll.mp4", "duration": 12.0 },
+                { "id": "m-broll", "path": "/cache/broll.mp4", "duration": 9.0 },
             ],
         });
         // The reachable hole is stretched: the outgoing shot's tail is
@@ -23310,7 +23580,8 @@ mod tests {
         // - the voiceover and every other clip stay where the edit put
         // them - and the tie between the two equidistant neighbours goes
         // to the earlier clip, so the incoming shot's entrance is the
-        // one left alone. The unreachable tail earns no command at all.
+        // one left alone. The tail the file cannot reach earns no command
+        // at all: a stretch past the file's end is not a repair.
         let commands = coverage_repair(std::slice::from_ref(&view), &takes);
         assert_eq!(
             commands,
@@ -23318,7 +23589,7 @@ mod tests {
                 "op": "trimClip", "clipId": "c-shot-a", "edge": "end",
                 "delta": 2.0, "ripple": false,
             })],
-            "the one hole within reach is stretched; the other is left to the receipt"
+            "the one hole the file can reach is stretched; the other is left to the receipt"
         );
         // The hole the stretch cannot reach, named: the receipt's
         // coverage gate reads the words-verify's own expected takes and
@@ -23337,7 +23608,7 @@ mod tests {
             "media": [
                 { "id": "m-take", "path": "/edits/Reel edit/voiceover/take.wav",
                   "duration": 12.0 },
-                { "id": "m-broll", "path": "/cache/broll.mp4", "duration": 12.0 },
+                { "id": "m-broll", "path": "/cache/broll.mp4", "duration": 9.0 },
             ],
         });
         let expected_takes = json!([{
@@ -23378,7 +23649,8 @@ mod tests {
         );
         // The same view with the tail covered passes: the gate measures
         // the timeline the run saved, and a covered edit is accepted, not
-        // merely unwarned.
+        // merely unwarned. The covering stretch stays inside the file:
+        // sourceStart 2 + 7 played = the file's own nine seconds.
         let covered = json!({
             "timeline": { "clips": [
                 { "id": "voice", "kind": "audio", "track": "t-voice", "media": "m-take",
@@ -23386,12 +23658,12 @@ mod tests {
                 { "id": "c-shot-a", "kind": "video", "track": "t-broll", "media": "m-broll",
                   "start": 0.0, "duration": 5.0, "sourceStart": 0.0, "speed": 1.0 },
                 { "id": "c-shot-b", "kind": "video", "track": "t-broll-2", "media": "m-broll",
-                  "start": 5.0, "duration": 7.0, "sourceStart": 5.0, "speed": 1.0 },
+                  "start": 5.0, "duration": 7.0, "sourceStart": 2.0, "speed": 1.0 },
             ]},
             "media": [
                 { "id": "m-take", "path": "/edits/Reel edit/voiceover/take.wav",
                   "duration": 12.0 },
-                { "id": "m-broll", "path": "/cache/broll.mp4", "duration": 12.0 },
+                { "id": "m-broll", "path": "/cache/broll.mp4", "duration": 9.0 },
             ],
         });
         let observed = vec![
@@ -30292,9 +30564,13 @@ mod tests {
             assert_eq!(gate.tool, "emotion");
         };
 
-        // An answered gate that rejected every candidate: the beat is
-        // dropped, nothing is imported for it, and - this take tiles
-        // into exactly one coverage shot - the stage ends.
+        // An answered gate that rejected every candidate: the rescue rung
+        // spends the visually-best already-scored candidate the gate
+        // refused (A8-3). The gate's word was once a drop - the .18
+        // acceptance lost 19 of 37 B-roll slots to exactly this, and a
+        // dropped slot read as a black span nothing covered - so the
+        // register is a preference about words, not a licence for a
+        // picture-less beat: the beat is imported, never dropped.
         let mut log = base(vec![]);
         let step = gather;
         {
@@ -30302,10 +30578,11 @@ mod tests {
             drive_to_gate(&mut log, gather);
         }
         log.push(json!({ "ok": true, "order": [] }));
-        assert!(
-            (step.next)(&log).is_ok_and(|call| call.is_none()),
-            "a rejected beat is dropped, not imported, and the stage ends"
-        );
+        let import = (step.next)(&log)
+            .expect("the rescue rung spends the gate's refuse")
+            .expect("the derive owed a call");
+        assert_eq!(import.tool, "stock_import");
+        assert_eq!(import.arguments["id"], "2499611");
 
         // A gate that never answered: the sheet's ranking decides among
         // the visually qualified candidates. A fresh program - the
@@ -31926,6 +32203,171 @@ mod tests {
             specs[0].hold() > 1.35,
             "a performed, lifted line holds longer: {}",
             specs[0].hold()
+        );
+    }
+
+    /// The re-query rung (A8-3) spends the line's own alternates in the
+    /// extract's priority order - the empty query the extract sometimes
+    /// pads with is skipped, the query the walk already spent is skipped,
+    /// and a line with no untried alternate answers None.
+    #[test]
+    fn the_requery_rung_spends_the_line_s_own_alternates() {
+        let lines = vec![EmotionLine {
+            take: "/t/a.wav".to_owned(),
+            start: 10.0,
+            end: 14.0,
+            emotion: "neutral".to_owned(),
+            intensity: 0.5,
+            act: "setup".to_owned(),
+            temperature: "balanced".to_owned(),
+            duck_db: -18.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: vec![String::new(), "first".to_owned(), "second".to_owned()],
+            easing: default_ease(),
+            text: "we found the wreck".to_owned(),
+            pace: "conversational".to_owned(),
+            confidence: None,
+        }];
+        let slot = BrollSlot {
+            take: "/t/a.wav".to_owned(),
+            from: 10.0,
+            to: 14.0,
+            query: "first".to_owned(),
+        };
+        assert_eq!(
+            requery_for(&lines, &slot, &["first".to_owned()]).as_deref(),
+            Some("second"),
+            "the empty pad is skipped and the spent query is skipped; the next alternate is spent"
+        );
+        assert_eq!(
+            requery_for(&lines, &slot, &["first".to_owned(), "second".to_owned()]),
+            None,
+            "a line whose every alternate was spent leaves the slot to the ladder's last rung"
+        );
+    }
+
+    /// The channel's ledger (A8-20) remembers what each run placed: the
+    /// shelves' own ids only (the local bin's empty marker is not a
+    /// memory), a repeat is spent once, and a project with no ledger
+    /// starts with an empty memory rather than a failed read.
+    #[test]
+    fn the_channel_s_ledger_remembers_what_each_run_spent() {
+        let folder = tempfile::tempdir().expect("a scratch folder");
+        let project = folder
+            .path()
+            .to_str()
+            .expect("a scratch path is utf-8")
+            .to_owned();
+        assert!(
+            read_used_clips(&project).is_empty(),
+            "no ledger is an empty memory, never a failed read"
+        );
+        write_used_clips(
+            &project,
+            &[
+                "pexels-1".to_owned(),
+                String::new(),
+                "42".to_owned(),
+                "pexels-1".to_owned(),
+            ],
+        );
+        assert_eq!(
+            read_used_clips(&project),
+            vec!["pexels-1".to_owned(), "42".to_owned()],
+            "the local bin's empty marker is not remembered and a repeat is spent once"
+        );
+    }
+
+    /// The gather's last rescue rung (A8-3): a line whose span no picture
+    /// on the timeline covers earns a designed card where the emphasis
+    /// pass could not - the delivery read the line as barely voiced, so
+    /// no emphasis card would spend it, but the hole is a hole whatever
+    /// the delivery measured, and a faceless edit has no A-roll behind
+    /// it. With captions placed the rung keeps to the low band, the same
+    /// collision rule the question card obeys: a center-band card under
+    /// the caption strip is a pile-up, not a rescue.
+    #[test]
+    fn a_hole_no_picture_covers_earns_the_coverage_card() {
+        let line = EmotionLine {
+            take: "/t/a.wav".to_owned(),
+            start: 0.0,
+            end: 4.0,
+            emotion: "neutral".to_owned(),
+            intensity: 0.8,
+            act: "reveal".to_owned(),
+            temperature: "balanced".to_owned(),
+            duck_db: -18.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: Vec::new(),
+            easing: default_ease(),
+            text: "we found the wreck".to_owned(),
+            pace: "conversational".to_owned(),
+            confidence: None,
+        };
+        // The line's delivery read barely voiced: the emphasis pass
+        // refuses the card (the voice is unreliable at that moment), which
+        // is exactly the line a hole would otherwise lose.
+        let mut read = VoiceRead {
+            take: "/t/a.wav".to_owned(),
+            ..Default::default()
+        };
+        read.lines.push(LineRead {
+            start: 0.0,
+            end: 4.0,
+            voiced_ratio: Some(0.1),
+            ..LineRead::default()
+        });
+        // The timeline: narration and no picture at all - the span the
+        // coverage repair has no neighbour for and no A-roll covers.
+        let log = vec![json!({
+            "timeline": { "clips": [
+                { "id": "voice", "kind": "audio", "track": "t-voice", "media": "m-take",
+                  "start": 0.0, "duration": 12.0, "sourceStart": 0.0, "speed": 1.0 },
+            ]},
+            "media": [
+                { "id": "m-take", "path": "/t/a.wav", "duration": 12.0 },
+            ],
+        })];
+        let specs = motion_specs(
+            &log,
+            std::slice::from_ref(&line),
+            std::slice::from_ref(&read),
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            false,
+            &crate::creative::DirectorNotes::default(),
+        );
+        assert_eq!(
+            specs.len(),
+            1,
+            "the hole earns the card the emphasis pass refused"
+        );
+        assert_eq!(specs[0].earned_by, "coverage");
+        assert_eq!(specs[0].preset, "funcut.sting.wordmark");
+        // The same hole with captions placed earns nothing: the reveal's
+        // wordmark owns the centre of the frame, the caption strip owns
+        // the same pixels, and a rescue that piles onto the captions is
+        // no rescue at all.
+        let with_captions = motion_specs(
+            &log,
+            &[line],
+            &[read],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            true,
+            &crate::creative::DirectorNotes::default(),
+        );
+        assert!(
+            with_captions.is_empty(),
+            "a captions-on run keeps the centre band for its captions"
         );
     }
 

@@ -181,8 +181,11 @@ def _run_in(tmp: str, verbose: bool) -> list[str]:
     script = ("The opening hook, spoken with the arc's own urgency.\n\n"
               "The middle carries the story.\n\n"
               "The close is the call.")
-    wavs = session.speak_sections(script, voice=21, delivery="auto", speed=1.15,
-                                  ensure_models=True)
+    project = session.project_create("Selftest Reel", orientation="vertical")
+    project_path = project.get("path")
+    _check("the project was made", os.path.isdir(project_path), project_path)
+    wavs = session.speak_sections(project_path, script, voice=21, delivery="auto",
+                                  speed=1.15, ensure_models=True)
     _check("three sections spoken", len(wavs) == 3, str(wavs))
     dials = [args for tool, args in _calls_of(session) if tool == "tts_dial"]
     _check("the voice is the caller's", all(d["voice"] == 21 for d in dials), str(dials))
@@ -190,10 +193,12 @@ def _run_in(tmp: str, verbose: bool) -> list[str]:
     _check("the arc the engine reads",
            [d["delivery"] for d in dials] == ["urgent", "conversational", "authoritative"],
            str([d["delivery"] for d in dials]))
+    # The speech API writes into an *open* project's own audio folder —
+    # the project the tts_generate call names is the open one.
+    tts_args = [args for tool, args in _calls_of(session) if tool == "tts_generate"]
+    _check("the speech lands in the open project",
+           all(a.get("project") == project_path for a in tts_args), str(tts_args[:1]))
 
-    project = session.project_create("Selftest Reel", orientation="vertical")
-    project_path = project.get("path")
-    _check("the project was made", os.path.isdir(project_path), project_path)
     placed = session.place_takes(project_path, wavs)
     _check("the takes were placed", len(placed) == 3, str(placed))
     # The placement walk, exactly: per wav probe-then-import, the lane

@@ -69,23 +69,39 @@ def run(session: FuncutSession | None = None, script: str = DEMO_SCRIPT,
         print(f"concat {info.get('concat', '?')} — mode {info.get('mcp', {}).get('mode', 'headless')}")
         print(f"the server writes under: {info.get('mcp', {}).get('writesUnder', lay.edits)}")
 
-    # The script is spoken once — the voice is the caller's — and both
-    # cuts spend the same wavs, so the demo pays the TTS once.
-    if verbose:
-        print(f"speaking the script once — voice {voice}, delivery {delivery}")
-    wavs = session.speak_sections(script, voice=voice, delivery=delivery,
-                                  speed=speed,
-                                  on_each=(lambda line: print(f"  {line}")) if verbose else None)
-
     results: dict[str, Any] = {"cuts": {}, "deliveries": {}}
+
+    # The first project is created before the voice is spoken, because the
+    # speech API writes its wav into an *open* project's own audio folder
+    # (project_create opens it); the second cut then imports the same
+    # wavs into its own bin — the TTS is paid once, both cuts spend it.
+    first_cut = next((c for c in CUTS if c["key"] in formats), None)
+    wavs: list[str] = []
+    first_path = ""
+    if first_cut:
+        first_name = f"{name} {first_cut['suffix']}"
+        project = session.project_create(first_name,
+                                         orientation=first_cut["orientation"])
+        first_path = project.get("path") or os.path.join(lay.edits, first_name)
+        if verbose:
+            print(f"[{first_cut['key']}] project: {first_path} ({first_cut['orientation']})")
+            print(f"speaking the script once — voice {voice}, delivery {delivery}")
+        wavs = session.speak_sections(first_path, script, voice=voice,
+                                      delivery=delivery, speed=speed,
+                                      on_each=(lambda line: print(f"  {line}")) if verbose else None)
+
     for cut in CUTS:
         if cut["key"] not in formats:
             continue
         project_name = f"{name} {cut['suffix']}"
-        project = session.project_create(project_name, orientation=cut["orientation"])
-        project_path = project.get("path") or os.path.join(lay.edits, project_name)
-        if verbose:
-            print(f"[{cut['key']}] project: {project_path} ({cut['orientation']})")
+        if cut["key"] == first_cut["key"]:
+            project_path = first_path
+        else:
+            project = session.project_create(project_name,
+                                             orientation=cut["orientation"])
+            project_path = project.get("path") or os.path.join(lay.edits, project_name)
+            if verbose:
+                print(f"[{cut['key']}] project: {project_path} ({cut['orientation']})")
         if wavs:
             session.place_takes(project_path, wavs,
                                 on_each=(lambda line: print(f"  [{cut['key']}] {line}")) if verbose else None)

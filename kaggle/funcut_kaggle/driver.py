@@ -191,7 +191,7 @@ class FuncutSession:
             self.models_download("tts", target)
         return [m for m in missing if m]
 
-    def speak_sections(self, script: str, voice: int = 8,
+    def speak_sections(self, project_path: str, script: str, voice: int = 8,
                        delivery: str = "auto", speed: float = 1.0,
                        ensure_models: bool = True,
                        on_each=None) -> list[str]:
@@ -203,6 +203,10 @@ class FuncutSession:
         answers the same knob the GUI's speech pane answers. The sections
         split the way the engine splits them — a blank line is the
         boundary — and "auto" spends the engine's own arc rule.
+
+        `project_path` must be a project the server has open (the one
+        `project_create` answers): the wav lands in that project's own
+        audio folder, the same place the register's takes land.
 
         Returns the wav paths, in order; an empty list means nothing was
         worth speaking.
@@ -218,7 +222,6 @@ class FuncutSession:
         speed = float(speed)
         if not 0.5 <= speed <= 2.0:
             raise McpError("speed must be a number from 0.5 to 2")
-        lay = self.lay
         wavs: list[str] = []
         for at, section in enumerate(sections):
             if delivery == "auto":
@@ -233,7 +236,7 @@ class FuncutSession:
             if on_each:
                 on_each(f"section {at + 1}/{len(sections)} — voice {voice}, "
                         f"{section_delivery}: {section[:60]}")
-            out = self.tts_generate(lay.edits, section, voice=voice,
+            out = self.tts_generate(project_path, section, voice=voice,
                                     speed=speed, delivery=section_delivery)
             wav = _spoken_wav(out)
             if not wav:
@@ -281,9 +284,15 @@ class FuncutSession:
     def voice_project(self, project_path: str, script: str, voice: int = 8,
                       delivery: str = "auto", speed: float = 1.0,
                       on_each=None) -> list[str]:
-        """Speak the script and land it as the project's narration take."""
-        wavs = self.speak_sections(script, voice=voice, delivery=delivery,
-                                   speed=speed, on_each=on_each)
+        """Speak the script and land it as the project's narration take.
+
+        The project must be open with the server (the state
+        `project_create` leaves it in) — the wavs land in its own audio
+        folder and the take on its own lane.
+        """
+        wavs = self.speak_sections(project_path, script, voice=voice,
+                                   delivery=delivery, speed=speed,
+                                   on_each=on_each)
         if not wavs:
             return []
         return self.place_takes(project_path, wavs, on_each=on_each)

@@ -819,6 +819,7 @@
   "settings.voices": "Səslər",
   "settings.whatConnectionMustPresent": "Bağlantı ilk sorğusundan əvvəl nə təqdim etməlidir. Boş qalsa, server hər açılışda özü bir token yaradıb burada göstərir.",
   "settings.whereEachModelCame": "Hər model haradan gəlib",
+  "shortcuts.clearInOut": "Daxiletmə/çıxarma nöqtələrini sil",
   "shortcuts.deleteLeft": "Solu sil",
   "shortcuts.deleteRight": "Sağı sil",
   "shortcuts.deselect": "Seçimi ləğv et",

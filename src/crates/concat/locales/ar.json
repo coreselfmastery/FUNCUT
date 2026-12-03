@@ -819,6 +819,7 @@
   "settings.voices": "الأصوات",
   "settings.whatConnectionMustPresent": "ما يجب أن يقدّمه الاتصال قبل أول طلب له. إذا تُرك فارغًا، يُنشئ الخادم واحدًا في كل مرة يبدأ فيها ويعرضه هنا.",
   "settings.whereEachModelCame": "مصدر كل نموذج",
+  "shortcuts.clearInOut": "مسح نطاق البداية والنهاية",
   "shortcuts.deleteLeft": "حذف ما يسار مؤشر التشغيل",
   "shortcuts.deleteRight": "حذف ما يمين مؤشر التشغيل",
   "shortcuts.deselect": "إلغاء التحديد",

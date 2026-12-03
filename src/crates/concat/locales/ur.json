@@ -819,6 +819,7 @@
   "settings.voices": "آوازیں",
   "settings.whatConnectionMustPresent": "پہلی کال سے پہلے کنکشن کو کیا پیش کرنا ہوگا۔ خالی چھوڑنے پر سرور ہر بار شروع ہوتے وقت ایک بنا لیتا ہے اور یہاں دکھاتا ہے۔",
   "settings.whereEachModelCame": "ہر ماڈل کہاں سے آیا",
+  "shortcuts.clearInOut": "ان/آؤٹ رینج صاف کریں",
   "shortcuts.deleteLeft": "پلے ہیڈ کے بائیں حذف کریں",
   "shortcuts.deleteRight": "پلے ہیڈ کے دائیں حذف کریں",
   "shortcuts.deselect": "انتخاب ختم کریں",

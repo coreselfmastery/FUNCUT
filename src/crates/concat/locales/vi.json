@@ -819,6 +819,7 @@
   "settings.voices": "Giọng nói",
   "settings.whatConnectionMustPresent": "Thông tin mà kết nối phải cung cấp trước lần gọi đầu tiên. Nếu để trống, máy chủ sẽ tự tạo mã mới mỗi khi khởi động và hiển thị tại đây.",
   "settings.whereEachModelCame": "Nguồn gốc của từng mô hình",
+  "shortcuts.clearInOut": "Xóa phạm vi in/out",
   "shortcuts.deleteLeft": "Xóa bên trái đầu phát",
   "shortcuts.deleteRight": "Xóa bên phải đầu phát",
   "shortcuts.deselect": "Bỏ chọn",

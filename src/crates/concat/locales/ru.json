@@ -819,6 +819,7 @@
   "settings.voices": "Голоса",
   "settings.whatConnectionMustPresent": "Что соединение должно предъявить перед первым вызовом. Если оставить пустым, сервер сам придумает его при каждом запуске и покажет здесь.",
   "settings.whereEachModelCame": "Откуда взята каждая модель",
+  "shortcuts.clearInOut": "Очистить диапазон In/Out",
   "shortcuts.deleteLeft": "Резать слева от курсора",
   "shortcuts.deleteRight": "Резать справа от курсора",
   "shortcuts.deselect": "Снять выделение",

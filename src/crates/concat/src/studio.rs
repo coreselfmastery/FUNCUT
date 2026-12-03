@@ -3580,7 +3580,20 @@ impl Studio {
                                     (studio.playhead - screen * 0.05).max(0.0);
                             }
                         }
-                        if position >= end {
+                        // The range the I and O keys marked, when both
+                        // name a span, is the loop the transport plays
+                        // (the pane's own contract): a playhead that runs
+                        // past the out point is set back to the in and
+                        // the cut runs on. A range that names nothing -
+                        // an out at or before the in - loops nothing,
+                        // and the marks stay as made for when they name
+                        // one again.
+                        if let Some((from, to)) = studio.lanes.in_out_range() && position >= to {
+                            studio.host.playback.play(f64::from(from));
+                            studio.playhead = from;
+                            shown = None;
+                            studio.request_preview();
+                        } else if position >= end {
                             studio.pause();
                             ended = true;
                         } else {
@@ -13742,6 +13755,26 @@ impl Studio {
                 self.selection.clear();
                 self.transition_selected = None;
             }
+            // I and O, the range the transport loops: the in and out
+            // points land at the playhead, each key its own message, and
+            // Shift+I takes both off - the whole cut is the span again.
+            // The pane owns the marks per timeline; the playhead is the
+            // studio's to send, the way the message's own doc says.
+            "mark-in" => {
+                let at = self.playhead;
+                self.handle(crate::panes::Msg::Timeline(
+                    crate::panes::timeline::TimelineMsg::InPointMarked(at),
+                ));
+            }
+            "mark-out" => {
+                let at = self.playhead;
+                self.handle(crate::panes::Msg::Timeline(
+                    crate::panes::timeline::TimelineMsg::OutPointMarked(at),
+                ));
+            }
+            "clear-in-out" => self.handle(crate::panes::Msg::Timeline(
+                crate::panes::timeline::TimelineMsg::InOutCleared,
+            )),
             // ⇧⌫, from the key table; plain ⌫ comes in as its own callback.
             "ripple-delete" => self.ripple_delete_selected(),
             // Copy takes the whole selection; see `copy_clips`.

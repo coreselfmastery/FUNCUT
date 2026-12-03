@@ -819,6 +819,7 @@
   "settings.voices": "কণ্ঠস্বর",
   "settings.whatConnectionMustPresent": "প্রথম কলের আগে একটি সংযোগকে কী দেখাতে হবে। খালি রাখলে, সার্ভার প্রতিবার চালুর সময় একটি বানিয়ে এখানে দেখায়।",
   "settings.whereEachModelCame": "প্রতিটি মডেল কোথা থেকে এসেছে",
+  "shortcuts.clearInOut": "ইন/আউট রেঞ্জ মুছে ফেলুন",
   "shortcuts.deleteLeft": "প্লেহেডের বাঁদিক মুছুন",
   "shortcuts.deleteRight": "প্লেহেডের ডানদিক মুছুন",
   "shortcuts.deselect": "নির্বাচন বাতিল",

@@ -819,6 +819,7 @@
   "settings.voices": "Voices",
   "settings.whatConnectionMustPresent": "What a connection must present before its first call. Left empty, the server makes one up each time it starts and shows it here.",
   "settings.whereEachModelCame": "Where each model came from",
+  "shortcuts.clearInOut": "Clear the in/out range",
   "shortcuts.deleteLeft": "Delete left",
   "shortcuts.deleteRight": "Delete right",
   "shortcuts.deselect": "Deselect",

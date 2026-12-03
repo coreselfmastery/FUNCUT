@@ -221,6 +221,12 @@ pub const ACTIONS: &[Action] = &[
         id: "mark-out",
         defaults: &["o"],
     },
+    // The range's way out: both marks come off in one press and the
+    // whole cut is the span the transport plays again.
+    Action {
+        id: "clear-in-out",
+        defaults: &["shift+i"],
+    },
 ];
 
 /// The action a row and a dispatch speak, by its id.
@@ -274,6 +280,7 @@ pub fn name(id: &str) -> String {
         "shuttle-forward" => i18n::t("shortcuts.shuttleForward"),
         "mark-in" => i18n::t("shortcuts.markIn"),
         "mark-out" => i18n::t("shortcuts.markOut"),
+        "clear-in-out" => i18n::t("shortcuts.clearInOut"),
         _ => String::new(),
     }
 }
@@ -685,6 +692,8 @@ mod tests {
         assert_eq!(resolve(&prefs, "l"), Some("shuttle-forward"));
         assert_eq!(resolve(&prefs, "i"), Some("mark-in"));
         assert_eq!(resolve(&prefs, "o"), Some("mark-out"));
+        // The range's way out, on the in key's own shifted chord.
+        assert_eq!(resolve(&prefs, "shift+i"), Some("clear-in-out"));
         // Unmapped, so nothing takes it.
         assert_eq!(resolve(&prefs, "ctrl+h"), None);
         assert_eq!(resolve(&prefs, "shift+q"), None);

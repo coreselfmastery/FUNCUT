@@ -819,6 +819,7 @@
   "settings.voices": "Głosy",
   "settings.whatConnectionMustPresent": "Co połączenie musi przedstawić przed pierwszym wywołaniem. Jeśli pole jest puste, serwer tworzy token przy każdym uruchomieniu i pokazuje go tutaj.",
   "settings.whereEachModelCame": "Skąd pochodzi każdy model",
+  "shortcuts.clearInOut": "Wyczyść zakres In/Out",
   "shortcuts.deleteLeft": "Usuń na lewo od głowicy",
   "shortcuts.deleteRight": "Usuń na prawo od głowicy",
   "shortcuts.deselect": "Odznacz",

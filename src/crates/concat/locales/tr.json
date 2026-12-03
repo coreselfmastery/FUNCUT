@@ -819,6 +819,7 @@
   "settings.voices": "Sesler",
   "settings.whatConnectionMustPresent": "Bir bağlantının ilk çağrısından önce sunması gereken şey. Boş bırakılırsa sunucu her başlatıldığında bir tane uydurur ve burada gösterir.",
   "settings.whereEachModelCame": "Her modelin geldiği yer",
+  "shortcuts.clearInOut": "Giriş/çıkış aralığını temizle",
   "shortcuts.deleteLeft": "Oynatma imlecinin solundan kes",
   "shortcuts.deleteRight": "Oynatma imlecinin sağından kes",
   "shortcuts.deselect": "Seçimi kaldır",

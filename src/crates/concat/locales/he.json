@@ -819,6 +819,7 @@
   "settings.voices": "קולות",
   "settings.whatConnectionMustPresent": "מה שחיבור חייב להציג לפני הקריאה הראשונה שלו. אם נשאר ריק, השרת ממציא אחד בכל הפעלה ומציג אותו כאן.",
   "settings.whereEachModelCame": "מאיפה הגיע כל מודל",
+  "shortcuts.clearInOut": "נקה טווח כניסה/יציאה",
   "shortcuts.deleteLeft": "מחיקה משמאל לסמן ההפעלה",
   "shortcuts.deleteRight": "מחיקה מימין לסמן ההפעלה",
   "shortcuts.deselect": "בטל בחירה",

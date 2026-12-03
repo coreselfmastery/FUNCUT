@@ -819,6 +819,7 @@
   "settings.voices": "Voix",
   "settings.whatConnectionMustPresent": "Ce qu'une connexion doit présenter avant son premier appel. Laissé vide, le serveur en invente un à chaque démarrage et l'affiche ici.",
   "settings.whereEachModelCame": "D'où vient chaque modèle",
+  "shortcuts.clearInOut": "Effacer la plage in/out",
   "shortcuts.deleteLeft": "Couper à gauche de la tête de lecture",
   "shortcuts.deleteRight": "Couper à droite de la tête de lecture",
   "shortcuts.deselect": "Désélectionner",

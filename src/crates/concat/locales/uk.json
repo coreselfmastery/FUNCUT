@@ -819,6 +819,7 @@
   "settings.voices": "Голоси",
   "settings.whatConnectionMustPresent": "Що підключення має надати перед першим викликом. Якщо залишити порожнім, сервер створює токен під час кожного запуску й показує його тут.",
   "settings.whereEachModelCame": "Звідки взято кожну модель",
+  "shortcuts.clearInOut": "Очистити діапазон In/Out",
   "shortcuts.deleteLeft": "Видалити ліворуч від курсора",
   "shortcuts.deleteRight": "Видалити праворуч від курсора",
   "shortcuts.deselect": "Скасувати вибір",

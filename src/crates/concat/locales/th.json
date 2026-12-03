@@ -819,6 +819,7 @@
   "settings.voices": "เสียงพูด",
   "settings.whatConnectionMustPresent": "สิ่งที่การเชื่อมต่อต้องแสดงก่อนการเรียกครั้งแรก หากเว้นว่าง เซิร์ฟเวอร์จะสร้างขึ้นเองทุกครั้งที่เริ่มทำงานและแสดงไว้ที่นี่",
   "settings.whereEachModelCame": "แหล่งที่มาของแต่ละโมเดล",
+  "shortcuts.clearInOut": "ล้างช่วงเข้า/ออก",
   "shortcuts.deleteLeft": "ลบด้านซ้ายของหัวเล่น",
   "shortcuts.deleteRight": "ลบด้านขวาของหัวเล่น",
   "shortcuts.deselect": "ยกเลิกการเลือก",

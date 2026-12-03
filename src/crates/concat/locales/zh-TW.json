@@ -819,6 +819,7 @@
   "settings.voices": "語音",
   "settings.whatConnectionMustPresent": "連線在首次呼叫前必須提供的憑證。留空時，伺服器每次啟動都會自動產生一個並顯示在此處。",
   "settings.whereEachModelCame": "各模型的來源",
+  "shortcuts.clearInOut": "清除入點/出點範圍",
   "shortcuts.deleteLeft": "剪切播放磁頭左側",
   "shortcuts.deleteRight": "剪切播放磁頭右側",
   "shortcuts.deselect": "取消選取",

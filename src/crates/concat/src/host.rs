@@ -699,29 +699,6 @@ pub fn probe_error(error: &str) -> String {
     format!("Could not import: {error}")
 }
 
-/// Every failed import, named (A7-3): the import path once showed only the
-/// first failure of a batch - and that without the file's name. Each
-/// failed file reads as its own name and its own reason; the first five
-/// are spelled out and the rest are counted, so a batch that dropped
-/// twenty names twenty of them instead of one.
-pub fn probe_errors(failures: &[(String, String)]) -> String {
-    const MOST: usize = 5;
-    let named: Vec<String> = failures
-        .iter()
-        .map(|(name, error)| format!("{name}: {error}"))
-        .collect();
-    let shown = named.len().min(MOST);
-    let mut message = format!(
-        "Could not import {} of the files: {}",
-        failures.len(),
-        named[..shown].join("; ")
-    );
-    if named.len() > shown {
-        message.push_str(&format!("; and {} more", named.len() - shown));
-    }
-    message
-}
-
 /// A media item's card picture, decoded on a worker ahead of the rest of
 /// its art: what an import is waiting to see. See [`media_poster`].
 pub struct MediaPoster {

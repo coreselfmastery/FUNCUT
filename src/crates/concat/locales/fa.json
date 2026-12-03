@@ -819,6 +819,7 @@
   "settings.voices": "صداها",
   "settings.whatConnectionMustPresent": "چیزی که اتصال باید پیش از اولین درخواست ارائه کند. اگر خالی بماند، سرور هر بار هنگام راه‌اندازی یک Token جدید می‌سازد و آن را اینجا نشان می‌دهد.",
   "settings.whereEachModelCame": "منبع هر مدل",
+  "shortcuts.clearInOut": "پاک کردن نقطه شروع و پایان",
   "shortcuts.deleteLeft": "بریدن در سمت چپ نشانگر پخش",
   "shortcuts.deleteRight": "بریدن در سمت راست نشانگر پخش",
   "shortcuts.deselect": "لغو انتخاب",

@@ -819,6 +819,7 @@
   "settings.voices": "语音",
   "settings.whatConnectionMustPresent": "连接在首次调用前必须提供的凭据。留空时，服务器每次启动都会自动生成一个并显示在此处。",
   "settings.whereEachModelCame": "各模型的来源",
+  "shortcuts.clearInOut": "清除入点/出点范围",
   "shortcuts.deleteLeft": "剪切播放头左侧",
   "shortcuts.deleteRight": "剪切播放头右侧",
   "shortcuts.deselect": "取消选择",

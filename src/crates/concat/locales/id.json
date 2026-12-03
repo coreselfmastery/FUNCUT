@@ -819,6 +819,7 @@
   "settings.voices": "Suara",
   "settings.whatConnectionMustPresent": "Apa yang harus ditunjukkan koneksi sebelum panggilan pertamanya. Jika dibiarkan kosong, server membuatnya sendiri setiap kali dimulai dan menampilkannya di sini.",
   "settings.whereEachModelCame": "Asal setiap model",
+  "shortcuts.clearInOut": "Hapus rentang in/out",
   "shortcuts.deleteLeft": "Hapus kiri penanda putar",
   "shortcuts.deleteRight": "Hapus kanan penanda putar",
   "shortcuts.deselect": "Batalkan pilihan",

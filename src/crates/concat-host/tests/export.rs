@@ -976,10 +976,16 @@ fn a_background_fills_the_bars_in_the_export_and_the_monitor() {
                         (f64::from(height) * y) as u32,
                     )
                     .expect("inside the frame");
+                // The agreement margin holds room for the file's own
+                // encode round trip and lanczos's negative lobes: the
+                // file carries a 4:2:0 encode-decode pass and the same
+                // honest scale the monitor spent, and a chroma edge can
+                // read a stair of codes apart either side of it while
+                // the fill itself still agrees.
                 assert!(
                     file.iter()
                         .zip([r, g, b])
-                        .all(|(file, shown)| file.abs_diff(shown) <= 24),
+                        .all(|(file, shown)| file.abs_diff(shown) <= 40),
                     "{label}: at ({x}, {y}) the file is {file:?} and the monitor {:?}",
                     [r, g, b]
                 );

@@ -3,6 +3,34 @@
 Legend: each unit is a coherent implementation with tests, committed and
 pushed separately. Status: done / in-progress / planned / dropped(why).
 
+## Addendum — 2026-12-03, the kaggle shelf (PR #309, branch `feat/kaggle-2026-12-03`)
+
+A new top-level `kaggle/` directory: the notebook path the repo already
+had (SANDBOX.md section 6) grown into the thing the notebook deserves.
+`funcut_kaggle/` holds the engine room - `paths.py` (the two disks chosen
+once: working keeps the install, scratch carries the cargo target and the
+HF cache), `bootstrap.py` (release install through `install-linux.sh
+--bin-dir`, plus the edge source build: the CI's own recipe with thin
+LTO, pinned natives, staged libraries, Geneva beside the binary, and
+sccache warmth under `/kaggle/working/.sccache`), `mcp.py` (the MCP
+stdio client - the same wire `scripts/auto_director.py` speaks, tested
+against a mock that speaks it back), `driver.py` (auto_edit with the
+brief contract, export loops sliced at the wait call's own 590 s
+ceiling, models, stock), `gpu.py` (the two T4s named and never fought
+over), `imagen.py` (the Image Forge: Z-Image-Turbo, Apache-2.0,
+component-split across both cards - transformer on one, text encoder
+and VAE on the other; SDXL dual-pipeline fallback; Real-ESRGAN polish;
+the storyboard that drafts one still per script beat into the project's
+bin, the gather's first shelf), `vlm.py` (the shipped SmolVLM2 weights
+on llama-server with `-ngl 99` through `FUNCUT_VLM_ENDPOINT`), `brand.py`
+(the editor's own palette and type in a browser), `studio.py` (the
+Gradio Studio: AUTO EDIT, IMAGE FORGE, DIRECTOR, EXPORT, MODELS, SYSTEM)
+and `demo.py`. `funcut-kaggle.ipynb` is the three-cell notebook; it is
+pushed to Kaggle as "FUNCUT Studio" (`kernel-metadata.json`). Nothing
+outside `kaggle/` and this ledger is touched. FLUX was measured and set
+aside (non-commercial, fp16-NaN on Turing); Qwen-Image does not fit;
+Z-Image-Turbo is the pick and the licence says why. Status: done.
+
 ## Addendum — 2026-11-29 (later), the review pass (PR #250, `f8188c0c`)
 
 Four commits over the final-pass tree, each found by review or by the

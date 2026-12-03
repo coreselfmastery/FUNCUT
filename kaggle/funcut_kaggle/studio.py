@@ -357,9 +357,10 @@ class Studio:
                 states = [f"whisper/base: {session.models_download('whisper', 'base')}",
                           f"picture: {session.models_download('picture', 'picture-models')}"]
                 models = session.models_list()
-                for row in models.get("sound", []):
-                    if isinstance(row, dict) and row.get("missingBytes"):
-                        states.append(f"{row.get('id')}: {session.models_download('sound', row['id'])}")
+                for shelf in ("sound", "tts"):
+                    for row in models.get(shelf, []):
+                        if isinstance(row, dict) and row.get("missingBytes"):
+                            states.append(f"{row.get('id')}: {session.models_download(shelf, row['id'])}")
                 return "\n".join(states)
             model_id = {"whisper-base": "base", "whisper-small": "small", "vlm": "mini",
                         "all": "all", "picture": "picture-models"}.get(kind, "all")

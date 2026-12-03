@@ -36,8 +36,11 @@ use crate::panes::Msg;
 use crate::studio::Studio;
 
 /// How many lines of the run the log keeps: the tail is what is read, and
-/// a very long run must not grow a model without end.
-const LOG_KEPT: usize = 150;
+/// a very long run must not grow a model without end. A stage's own
+/// receipts can number hundreds of lines on a real cut, and 150 of them
+/// answered a run that had scrolled its own opening away - the log a
+/// person scrolls holds a reel's worth, bounded still.
+const LOG_KEPT: usize = 2000;
 
 /// The voices the page's select offers, in its order: Kokoro's names, as
 /// Settings > Speech shows them.
@@ -887,7 +890,16 @@ impl ForgePane {
             Err(error) => {
                 self.connected = Some(false);
                 self.set_status(t("forge.notFound"));
-                studio.notify(&tf("forge.notFoundDetail", &[&error.to_string()]), true);
+                // The OS's own words are kept beside a human sentence: a
+                // raw `No such file or directory (os error 2)` names the
+                // machine, never the door that was asked for, so the
+                // sentence names the CLI the page could not start and the
+                // raw word rides as the detail, not the whole message.
+                let why = match &error {
+                    std::io::ErrorKind::NotFound => t("forge.notFoundDetail"),
+                    _ => tf("forge.notFoundDetail", &[&error.to_string()]),
+                };
+                studio.notify(&why, true);
                 // A run that never started edits nothing: the follow it
                 // began goes back to the project the window held.
                 self.live_follow_stop();

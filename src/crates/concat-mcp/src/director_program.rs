@@ -24562,6 +24562,57 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
 mod tests {
     use super::*;
     use concat_director::Derive;
+    use std::sync::Mutex;
+    use std::sync::MutexGuard;
+
+    /// The licensed shelf's key, held between the tests that walk the
+    /// gather stage: the stage's own headless run reads the provider
+    /// key from the process environment (the window's stock page passes
+    /// its Settings key explicitly - this derive is the headless spine),
+    /// so a test that shops the licensed shelf carries one, and a test
+    /// of the keyless machine holds its absence. The lock keeps the set
+    /// and the clear between one test's own calls: no parallel gather
+    /// test reads the environment across the change (edition 2024 makes
+    /// the mutators unsafe, and the unsafe blocks name that, exactly as
+    /// protocol's own environment lock does).
+    static SHELF_KEY: Mutex<()> = Mutex::new(());
+
+    /// One test's own shelf key: set on the way in, cleared on the way
+    /// out, the gather tests' lock held across the whole life.
+    struct ShelfKey {
+        _lock: MutexGuard<'static, ()>,
+        name: &'static str,
+    }
+
+    impl ShelfKey {
+        /// Set the named provider's key for this test alone: the shelf
+        /// answers only with its own key, and the derive reads it from
+        /// the environment.
+        fn set(name: &'static str) -> Self {
+            let _lock = SHELF_KEY.lock().expect("the shelf key's lock");
+            // SAFETY: this test holds SHELF_KEY, so no other gather test
+            // reads or writes the process environment across the set.
+            unsafe { std::env::set_var(name, "test-key") };
+            Self { _lock, name }
+        }
+
+        /// Hold the key's absence for this test alone: the machine with
+        /// no shelf key, for the run that must survive one.
+        fn clear(name: &'static str) -> Self {
+            let _lock = SHELF_KEY.lock().expect("the shelf key's lock");
+            // SAFETY: this test holds SHELF_KEY, so no other gather test
+            // reads or writes the process environment across the clear.
+            unsafe { std::env::remove_var(name) };
+            Self { _lock, name }
+        }
+    }
+
+    impl Drop for ShelfKey {
+        fn drop(&mut self) {
+            // SAFETY: the guard still holds SHELF_KEY through the drop.
+            unsafe { std::env::remove_var(self.name) };
+        }
+    }
 
     #[test]
     fn llm_context_carries_the_authored_brief_and_preserves_the_monetization_gate() {
@@ -33499,12 +33550,95 @@ mod tests {
         assert_eq!(reframe_offsets(&Value::Null, "9:16", 1920.0, 1080.0), None);
     }
 
+    /// A machine with no shelf key is not a failed edit: the licensed
+    /// shelf is skipped - no stock_search, the stage's own network ask -
+    /// and the slot falls through to what the bin and the open shelf
+    /// already offered. The derive ends cleanly, and the run ships with
+    /// its gaps unfilled rather than ending at the first refusal.
+    #[test]
+    fn a_keyless_machine_skips_the_licensed_shelf_and_survives() {
+        use concat_director::ProgramStep;
+
+        // The key's absence, held for this test alone: the machine this
+        // run happens on carries no shelf key at all.
+        let _keyless = ShelfKey::clear("PEXELS_API_KEY");
+
+        let take = "/takes/a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(gather) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "gather")
+            .expect("the program has a gather stage")
+        else {
+            panic!("the gather stage is derived");
+        };
+
+        // The log as the keyless machine finds it: one slot's worth of
+        // words under the voice, and nothing anywhere on any shelf.
+        let view = json!({
+            "project": { "name": "Reel", "width": 1080, "height": 1920 },
+            "timeline": { "clips": [
+                {
+                    "id": "voice",
+                    "media": "voice-media",
+                    "start": 0.0,
+                    "duration": 4.0,
+                    "sourceStart": 0.0,
+                    "speed": 1.0
+                }
+            ]},
+            "media": [{ "id": "voice-media", "path": take }],
+        });
+        let transcript = json!({
+            "segments": [
+                { "start": 0.0, "end": 2.0, "text": "the city skyline at dusk tonight" },
+                { "start": 4.0, "end": 6.0, "text": "the crowds crossing" },
+            ],
+        });
+        let log = vec![
+            view,
+            json!({ "path": take, "output": transcript.to_string() }),
+        ];
+
+        // The shelf is never asked: no stock_search, no network door -
+        // the derive ends with nothing owed rather than a call a
+        // keyless machine cannot pay.
+        assert_eq!((gather.next)(&log), Ok(None));
+        assert_eq!(
+            (gather.next)(&log),
+            Ok(None),
+            "the keyless gather stays ended: no slot restarts the shelf"
+        );
+    }
+
     /// The gather stage uses a licensed live shelf and never weakens the
     /// OpenVid licence gate by asserting that an unknown project is
     /// non-monetized.
     #[test]
     fn the_broll_stage_imports_only_licensed_live_stock() {
         use concat_director::ProgramStep;
+
+        // The licensed shelf answers only with its own key, and this
+        // test walks that shelf: the key is the environment's own, held
+        // for this test alone.
+        let _shelf = ShelfKey::set("PEXELS_API_KEY");
 
         let take = "/takes/a.wav";
         let source = AutoEditProgramSource {
@@ -33779,6 +33913,10 @@ mod tests {
     #[test]
     fn the_gate_s_empty_order_rescues_and_its_degradation_falls_back() {
         use concat_director::ProgramStep;
+
+        // The same shelf's key: the gate reads the licensed shelf's own
+        // candidates, so the key rides the environment for this test.
+        let _shelf = ShelfKey::set("PEXELS_API_KEY");
 
         let take = "/takes/a.wav";
         let source = AutoEditProgramSource {
@@ -34271,6 +34409,10 @@ mod tests {
     fn the_broll_stage_skips_hits_without_license_metadata() {
         use concat_director::ProgramStep;
 
+        // The shelf's key again: the hits this test skips arrive from
+        // the licensed shelf the key opens.
+        let _shelf = ShelfKey::set("PEXELS_API_KEY");
+
         let take = "/takes/a.wav";
         let source = AutoEditProgramSource {
             project: "/edits/Reel".to_owned(),
@@ -34365,6 +34507,10 @@ mod tests {
     #[test]
     fn the_rerank_orders_the_gate_s_survivors_and_suppresses_duplicates() {
         use concat_director::ProgramStep;
+
+        // The shelf's key: the survivors this test reranks were shopped
+        // from the licensed shelf.
+        let _shelf = ShelfKey::set("PEXELS_API_KEY");
 
         let take = "/takes/a.wav";
         let source = AutoEditProgramSource {
@@ -34643,6 +34789,10 @@ mod tests {
     #[test]
     fn a_continuity_swap_never_seats_a_candidate_the_gate_refused() {
         use concat_director::ProgramStep;
+
+        // The shelf's key: the continuity pass this test drives reads the
+        // choices the licensed shelf offered.
+        let _shelf = ShelfKey::set("PEXELS_API_KEY");
 
         let take = "/takes/a.wav";
         let source = AutoEditProgramSource {
@@ -36024,9 +36174,20 @@ mod tests {
             .expect("the card is trimmed")
             .expect("the derive owed a call");
         assert_eq!(trim.tool, "edit_apply");
-        assert_eq!(trim.arguments["command"]["op"], "trimClip");
-        assert_eq!(trim.arguments["command"]["clipId"], "card-1");
-        assert_eq!(trim.arguments["command"]["delta"], -1.0);
+        // The trim and the card's entrance travel as one batch - one
+        // visit to the project, not a call per key. This log carries no
+        // motion read for the take, so the card keeps the preset's own
+        // draw - unmeasured is not measured-boring - and the batch is
+        // the trim alone.
+        assert_eq!(trim.arguments["command"]["op"], "batch");
+        let commands = trim.arguments["command"]["commands"]
+            .as_array()
+            .expect("the batch carries its commands");
+        assert_eq!(commands.len(), 1, "no motion read, no entrance keys");
+        assert_eq!(commands[0]["op"], "trimClip");
+        assert_eq!(commands[0]["clipId"], "card-1");
+        assert_eq!(commands[0]["edge"], "end");
+        assert_eq!(commands[0]["delta"], -1.0);
         // One card, one bake: the stage is done.
         log.push(json!({ "timeline": { "id": "t1", "clips": [] }, "media": [] }));
         assert_eq!((motion.next)(&log), Ok(None));

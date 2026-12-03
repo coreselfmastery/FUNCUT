@@ -692,6 +692,17 @@ fn implied_kbps(
     (mbps * 1000.0).round().clamp(500.0, 200_000.0) as u32
 }
 
+/// The encoder's GOP length, in frames: two seconds' worth, floored and
+/// ceilinged to the bounds a GOP can honestly take (A5-13). Two seconds
+/// is the platform-editor norm - x264's own default of 250 puts a
+/// keyframe every 8.3 s at 30 fps, and any seek into the middle of one
+/// starts that far back. The clamps keep a pathological rate from asking
+/// for a keyframe every frame (a 6 fps slow-mo master) or a keyframe
+/// never (a 600 fps screen recording read as a whole-GOP video).
+fn gop_size(fps: f64) -> i32 {
+    (fps * 2.0).round().clamp(12.0, 1200.0) as i32
+}
+
 /// One encoder's context, set up and opened for the file: the frame's
 /// size, rate and tags, and the settings `encoder_name` is steered by.
 /// Returns the encoder and the pixel format it takes its pictures in.
@@ -760,6 +771,18 @@ fn open_video(
             // is rubble, and the number rides in `crf`.
             (*context).flags |= ffmpeg::sys::AV_CODEC_FLAG_QSCALE as i32;
             (*context).global_quality = i32::from(options.crf) * LAMBDA;
+        }
+        // A two-second GOP (A5-13): libx264's own default is keyint 250,
+        // which at 30 fps puts a keyframe every 8.3 s - a seek or a
+        // stream entry anywhere else in the video starts eight seconds
+        // back, and a 10-minute faceless upload cuts its first frame
+        // into the middle of a scene. Two seconds is the platform-editor
+        // norm, and scene cuts can still force a keyframe in between.
+        // Only the intra-frame families take a GOP at all: MJPEG is all
+        // keyframes already, and its "GOP" is one frame.
+        if options.codec != VideoCodec::Mjpeg {
+            (*context).gop_size =
+                gop_size(f64::from(rate.numerator()) / f64::from(rate.denominator().max(1)));
         }
     }
     if global_header {
@@ -1963,6 +1986,21 @@ pub fn jpeg(frame: &Frame, quality: u8) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The GOP the encoder opens with is two seconds' worth of frames,
+    /// whatever the rate the master plays at, inside the bounds a GOP can
+    /// take (A5-13).
+    #[test]
+    fn the_gop_is_two_seconds_worth_of_frames() {
+        assert_eq!(gop_size(30.0), 60);
+        assert_eq!(gop_size(29.97), 60);
+        assert_eq!(gop_size(24.0), 48);
+        assert_eq!(gop_size(59.94), 120);
+        // The clamps: a rate that would ask for a keyframe every frame
+        // or never is held to the bounds a GOP can take.
+        assert_eq!(gop_size(3.0), 12);
+        assert_eq!(gop_size(6000.0), 1200);
+    }
 
     /// A "try again" is not a failure: the finished packets are read out
     /// and the same frame is sent again, as often as it takes (#286: every

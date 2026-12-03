@@ -11199,7 +11199,6 @@ fn revise_commands(log: &[Value]) -> (Vec<Value>, Vec<AccentReplay>) {
         }
     }
 
-<<<<<<< HEAD
     // The retention editor: the visual-change law, walked as a rotation.
     // The `.18` law spent one punch-in on the longest gap past six
     // seconds, so every video the machine edited interrupted the same
@@ -11524,9 +11523,9 @@ fn accent_media(view: &Value) -> Vec<AccentSource> {
 /// accent whose own span covers the moment is skipped: the sound is
 /// already playing there.
 fn accent_replay(accents: &[AccentSource], at: f64, replayed: &[String]) -> Option<AccentReplay> {
-    let accent = accents
-        .iter()
-        .find(|accent| !replayed.contains(&accent.media) && !(at >= accent.start && at < accent.end))?;
+    let accent = accents.iter().find(|accent| {
+        !replayed.contains(&accent.media) && !(at >= accent.start && at < accent.end)
+    })?;
     Some(AccentReplay {
         media: accent.media.clone(),
         start: round3(at),
@@ -11604,11 +11603,11 @@ fn retention_commands(
                 InterruptKind::Punch => {
                     served = punch_commands(view, at, batch, &spent).unwrap_or_default()
                 }
-                InterruptKind::Ramp => {
-                    served = ramp_commands(view, at, &spent).unwrap_or_default()
-                }
+                InterruptKind::Ramp => served = ramp_commands(view, at, &spent).unwrap_or_default(),
                 InterruptKind::Sticker => served = sticker_commands(at, stickers, None),
-                InterruptKind::Card => served = card_commands(comp.as_ref(), at).unwrap_or_default(),
+                InterruptKind::Card => {
+                    served = card_commands(comp.as_ref(), at).unwrap_or_default()
+                }
                 InterruptKind::Accent => replay = accent_replay(&accents, at, &replayed),
             }
             if served.is_empty() && replay.is_none() {
@@ -11639,70 +11638,6 @@ fn retention_commands(
         }
     }
     (commands, replays)
-=======
-    // The visual-change law: the longest stretch between two visual
-    // events, measured on this very timeline, earns one pattern
-    // interrupt at its own midpoint - a punch-in on the clip covering
-    // the moment, the same scale key the static-cut choreography
-    // writes, aimed by the gap's own number rather than by parity. The
-    // law is six seconds: the retention engineer's own bound, and a
-    // clip already carrying scale keys (its own move, or the
-    // choreography above) is left to the move it already has.
-    let (_, longest_gap, gap_midpoint) = visual_change_gaps(view);
-    if longest_gap > 6.0 {
-        let keyed_already = |id: &str| {
-            commands.iter().any(|command| {
-                command["op"] == json!("setClipKey")
-                    && command["clipId"].as_str() == Some(id)
-                    && command["property"] == json!("scale")
-            })
-        };
-        // The clip covering the gap's own midpoint takes the interrupt;
-        // when the midpoint fell where no picture plays, the picture
-        // whose span comes nearest still takes it, because the eye is
-        // watching that clip while the gap runs.
-        let mut interrupt: Option<usize> = None;
-        let mut nearest: Option<(f64, usize)> = None;
-        for (index, known) in pictures.iter().enumerate() {
-            let (id, start, duration, keyed) = known;
-            if *keyed || *duration < 1.2 || keyed_already(id) {
-                continue;
-            }
-            if gap_midpoint >= *start && gap_midpoint < start + duration {
-                interrupt = Some(index);
-                break;
-            }
-            let distance = (gap_midpoint - start).abs();
-            if nearest.is_none_or(|(best, _)| distance < best) {
-                nearest = Some((distance, index));
-            }
-        }
-        let interrupt = interrupt.or(nearest.map(|(_, index)| index));
-        if let Some((id, _, _, keyed)) = interrupt.map(|index| &pictures[index]) {
-            let ease = json!([0.42, 0.0, 0.58, 1.0]);
-            // The interrupt rides over the fill too: a key at 1.0 is the
-            // contain-fit, which is bars on a frame the picture does not
-            // shape to - and this batch's bars fix may just have written
-            // that fill.
-            let base = scale_ride_base(view, id, *keyed, bars_fired);
-            commands.push(json!({
-                "op": "setClipKey", "clipId": id, "property": "scale",
-                "at": 0.0, "value": round3(base), "ease": ease,
-            }));
-            commands.push(json!({
-                "op": "setClipKey", "clipId": id, "property": "scale",
-                "at": 1.0, "value": round3(base * 1.06), "ease": ease,
-            }));
-        }
-    }
-
-    commands.extend(critic_fix_commands(
-        log,
-        &picture_clips_with_media(view),
-        &|id, keyed| scale_ride_base(view, id, keyed, bars_fired),
-    ));
-    commands
->>>>>>> origin/main
 }
 
 /// The critic's own structured fixes, as edit commands: the part of the
@@ -37518,9 +37453,18 @@ mod tests {
         );
         // The first rung is the law's own: the punch-in the `.18`
         // edit spent, unchanged.
-        assert_eq!(commands[0]["clipId"], "c1", "the clip covering the first gap's midpoint");
-        assert_eq!(commands[1]["value"], 1.06, "the punch is deeper than the drift");
-        assert_eq!(commands[4]["clipId"], "c4", "the wrapped punch aims at its own gap");
+        assert_eq!(
+            commands[0]["clipId"], "c1",
+            "the clip covering the first gap's midpoint"
+        );
+        assert_eq!(
+            commands[1]["value"], 1.06,
+            "the punch is deeper than the drift"
+        );
+        assert_eq!(
+            commands[4]["clipId"], "c4",
+            "the wrapped punch aims at its own gap"
+        );
         // The ramp: the engine's own op, its area exactly one, its
         // ripple off - a bend in time, never a change of length.
         let ramp = commands
@@ -37534,8 +37478,7 @@ mod tests {
         for stretch in curve.windows(2) {
             let width = stretch[1]["at"].as_f64().unwrap() - stretch[0]["at"].as_f64().unwrap();
             area += width
-                * (stretch[0]["speed"].as_f64().unwrap()
-                    + stretch[1]["speed"].as_f64().unwrap())
+                * (stretch[0]["speed"].as_f64().unwrap() + stretch[1]["speed"].as_f64().unwrap())
                 / 2.0;
         }
         assert!(
@@ -37548,7 +37491,11 @@ mod tests {
             .iter()
             .find(|command| command["op"] == "addTextClip")
             .expect("the sticker");
-        assert_eq!(sticker["start"], json!(40.0), "the third gap's own midpoint");
+        assert_eq!(
+            sticker["start"],
+            json!(40.0),
+            "the third gap's own midpoint"
+        );
         assert_eq!(sticker["duration"], json!(1.5));
         assert_eq!(sticker["above"], json!(true));
         assert_eq!(sticker["style"]["content"], json!(STICKER_SHELF[0]));
@@ -37567,8 +37514,7 @@ mod tests {
         kinds.dedup();
         for pair in kinds.windows(2) {
             assert_ne!(
-                pair[0],
-                pair[1],
+                pair[0], pair[1],
                 "no two neighbouring interrupts share a kind: {kinds:?}"
             );
         }
@@ -37605,7 +37551,11 @@ mod tests {
             .filter(|command| command["op"] == "addTextClip")
             .collect();
         assert_eq!(stickers.len(), 1, "the first gap takes the shelf's glyph");
-        assert_eq!(stickers[0]["start"], json!(6.0), "the first gap's own midpoint");
+        assert_eq!(
+            stickers[0]["start"],
+            json!(6.0),
+            "the first gap's own midpoint"
+        );
         assert!(
             commands
                 .iter()

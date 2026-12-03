@@ -6056,12 +6056,13 @@ fn card_entrance(log: &[Value], spec: &MotionSpec, clip_id: &str, hold: f64) -> 
         return Vec::new();
     }
     let unsure = motion_line_unsure(log, &spec.take, spec.at, spec.end);
-    let ease = json!(motion_emotion_ease(log, &spec.take)
-        .unwrap_or([0.42, 0.0, 0.58, 1.0]));
+    let ease = json!(motion_emotion_ease(log, &spec.take).unwrap_or([0.42, 0.0, 0.58, 1.0]));
     // The tempo decides the span: a punchy line snaps in, a slow one
     // takes its time - 0.2 to 0.55 of a second, around the editorial
     // 0.35 the house entrance always wore.
-    let speed = spec.motion_speed.or_else(|| motion_speed_at(log, &spec.take, spec.at));
+    let speed = spec
+        .motion_speed
+        .or_else(|| motion_speed_at(log, &spec.take, spec.at));
     let span = (0.35 / speed.unwrap_or(1.0)).clamp(0.2, 0.55);
     // The rhythm's own stagger: the scale lags the fade by the layers'
     // own count, so a multi-layer delivery enters as a sequence rather
@@ -6085,7 +6086,9 @@ fn card_entrance(log: &[Value], spec: &MotionSpec, clip_id: &str, hold: f64) -> 
     // The kinetic scale decides how far the card travels to rest: a
     // performed line throws further than a reported one, clamped to a
     // move that reads as intention rather than a bounce.
-    let kinetic = motion_kinetic_at(log, &spec.take, spec.at).unwrap_or(1.0).clamp(1.0, 1.35);
+    let kinetic = motion_kinetic_at(log, &spec.take, spec.at)
+        .unwrap_or(1.0)
+        .clamp(1.0, 1.35);
     let from_scale = (2.0 - kinetic).clamp(0.82, 1.0);
     let scale_at = round3((span + stagger).min(0.7));
     keys.push(json!({
@@ -6126,8 +6129,7 @@ fn card_entrance(log: &[Value], spec: &MotionSpec, clip_id: &str, hold: f64) -> 
     if let Some((hit_at, _strength, hit_scale)) =
         motion_emphasis_hit(log, &spec.take, spec.at, spec.end)
     {
-        let fraction =
-            ((hit_at - spec.at) / hold.max(0.001)).clamp(scale_at + 0.1, 0.75);
+        let fraction = ((hit_at - spec.at) / hold.max(0.001)).clamp(scale_at + 0.1, 0.75);
         let settle = (fraction + 0.25).min(0.95);
         let pop = hit_scale.clamp(1.0, 1.16);
         keys.push(json!({
@@ -6144,18 +6146,20 @@ fn card_entrance(log: &[Value], spec: &MotionSpec, clip_id: &str, hold: f64) -> 
     // swells a touch, a quiet one holds back - the card follows the
     // delivery's own dynamics, and only where the hold is long enough
     // to hold a pulse after everything before it has settled.
-    if let Some(pulse) = motion_level_pulse(log, &spec.take, spec.at) {
-        if (pulse - 1.0).abs() >= 0.02 && hold >= 2.5 && last_scale + 0.05 <= 0.55 {
-            let peak = pulse.clamp(0.94, 1.1);
-            keys.push(json!({
-                "op": "setClipKey", "clipId": clip_id, "property": "scale",
-                "at": 0.55, "value": round3(peak), "ease": ease,
-            }));
-            keys.push(json!({
-                "op": "setClipKey", "clipId": clip_id, "property": "scale",
-                "at": 0.9, "value": 1.0, "ease": ease,
-            }));
-        }
+    if let Some(pulse) = motion_level_pulse(log, &spec.take, spec.at)
+        && (pulse - 1.0).abs() >= 0.02
+        && hold >= 2.5
+        && last_scale + 0.05 <= 0.55
+    {
+        let peak = pulse.clamp(0.94, 1.1);
+        keys.push(json!({
+            "op": "setClipKey", "clipId": clip_id, "property": "scale",
+            "at": 0.55, "value": round3(peak), "ease": ease,
+        }));
+        keys.push(json!({
+            "op": "setClipKey", "clipId": clip_id, "property": "scale",
+            "at": 0.9, "value": 1.0, "ease": ease,
+        }));
     }
     keys
 }
@@ -10047,24 +10051,26 @@ fn motion_read_of<'a>(log: &'a [Value], take: &str) -> Option<&'a Value> {
 /// (pitch direction, level pulse, rhythm stagger) are addressed by it.
 fn motion_line_index(log: &[Value], take: &str, at: f64) -> Option<usize> {
     let motion = motion_read_of(log, take)?;
-    motion.get("sentenceEntry")?.as_array()?.iter().find_map(|row| {
-        let start = row["start"].as_f64()?;
-        let end = row["end"].as_f64()?;
-        (start <= at + 0.05 && end > at - 0.05)
-            .then(|| row["line"].as_u64().map(|line| line as usize))
-            .flatten()
-    })
+    motion
+        .get("sentenceEntry")?
+        .as_array()?
+        .iter()
+        .find_map(|row| {
+            let start = row["start"].as_f64()?;
+            let end = row["end"].as_f64()?;
+            (start <= at + 0.05 && end > at - 0.05)
+                .then(|| row["line"].as_u64().map(|line| line as usize))
+                .flatten()
+        })
 }
 
 /// One row of a per-line motion array, by the line's own index.
-fn motion_row_for_line<'a>(
-    motion: &'a Value,
-    field: &str,
-    line: usize,
-) -> Option<&'a Value> {
-    motion.get(field)?.as_array()?.iter().find(|row| {
-        row["line"].as_u64().map(|row| row as usize) == Some(line)
-    })
+fn motion_row_for_line<'a>(motion: &'a Value, field: &str, line: usize) -> Option<&'a Value> {
+    motion
+        .get(field)?
+        .as_array()?
+        .iter()
+        .find(|row| row["line"].as_u64().map(|row| row as usize) == Some(line))
 }
 
 /// The kinetic scale the motion read measured for a line: how far the
@@ -10072,22 +10078,21 @@ fn motion_row_for_line<'a>(
 /// editorial default - the reading is a permission, never a demand.
 fn motion_kinetic_at(log: &[Value], take: &str, at: f64) -> Option<f64> {
     let motion = motion_read_of(log, take)?;
-    let by_time = motion.get("kineticScale").and_then(Value::as_array).and_then(
-        |rows| {
+    let by_time = motion
+        .get("kineticScale")
+        .and_then(Value::as_array)
+        .and_then(|rows| {
             rows.iter()
                 .filter_map(|row| {
                     let start = row["start"].as_f64()?;
                     Some((start, row["scale"].as_f64()?))
                 })
-                .filter(|(start, _)| *start <= at + 0.05)
-                .next_back()
+                .rfind(|(start, _)| *start <= at + 0.05)
                 .map(|(_, scale)| scale)
-        },
-    );
+        });
     by_time.or_else(|| {
         let line = motion_line_index(log, take, at)?;
-        motion_row_for_line(motion, "kineticScale", line)
-            .and_then(|row| row["scale"].as_f64())
+        motion_row_for_line(motion, "kineticScale", line).and_then(|row| row["scale"].as_f64())
     })
 }
 
@@ -10117,14 +10122,18 @@ fn motion_pitch_travel(log: &[Value], take: &str, at: f64) -> Option<f64> {
 /// moment the card can pop on, and how hard.
 fn motion_emphasis_hit(log: &[Value], take: &str, from: f64, to: f64) -> Option<(f64, f64, f64)> {
     let motion = motion_read_of(log, take)?;
-    motion.get("emphasisHits")?.as_array()?.iter().find_map(|row| {
-        let at = row["at"].as_f64()?;
-        (at >= from - 0.05 && at <= to + 0.05).then(|| {
-            let strength = row["strength"].as_f64().unwrap_or(0.5);
-            let scale = row["scale"].as_f64().unwrap_or(1.0 + 0.25 * strength);
-            (at, strength, scale)
+    motion
+        .get("emphasisHits")?
+        .as_array()?
+        .iter()
+        .find_map(|row| {
+            let at = row["at"].as_f64()?;
+            (at >= from - 0.05 && at <= to + 0.05).then(|| {
+                let strength = row["strength"].as_f64().unwrap_or(0.5);
+                let scale = row["scale"].as_f64().unwrap_or(1.0 + 0.25 * strength);
+                (at, strength, scale)
+            })
         })
-    })
 }
 
 /// The rhythm's own stagger for a line: how long the second property
@@ -14421,12 +14430,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     let whisper = if texture == "concat.film-grain" {
                                         let grain = grade_source
                                             .first()
-                                            .and_then(|take| {
-                                                motion_read_of(log, &take.take)
-                                            })
+                                            .and_then(|take| motion_read_of(log, &take.take))
                                             .and_then(|motion| {
-                                                motion.get("noiseGrain")
-                                                    .and_then(Value::as_array)
+                                                motion.get("noiseGrain").and_then(Value::as_array)
                                             })
                                             .and_then(|rows| rows.first())
                                             .and_then(|row| row["grain"].as_f64())
@@ -17691,26 +17697,23 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 .and_then(|clip| clip["duration"].as_f64());
                             let mut change = None;
                             let mut entrance = Vec::new();
-                            match (&id, default) {
-                                (Some(id), Some(duration)) => {
-                                    // A hold longer than the comp's own
-                                    // duration freezes the last frame; the
-                                    // comp's duration is the ceiling.
-                                    let comp = labels
-                                        .as_ref()
-                                        .and_then(|labels| {
-                                            labels.iter().find(|(id, ..)| id == spec.preset)
-                                        })
-                                        .map(|(.., duration)| *duration)
-                                        .unwrap_or(f64::MAX);
-                                    let hold = spec.hold().min(comp);
-                                    let delta = hold - duration;
-                                    if delta.abs() > 0.05 {
-                                        change = Some(delta);
-                                    }
-                                    entrance = card_entrance(log, spec, id, hold);
+                            if let (Some(id), Some(duration)) = (&id, default) {
+                                // A hold longer than the comp's own
+                                // duration freezes the last frame; the
+                                // comp's duration is the ceiling.
+                                let comp = labels
+                                    .as_ref()
+                                    .and_then(|labels| {
+                                        labels.iter().find(|(id, ..)| id == spec.preset)
+                                    })
+                                    .map(|(.., duration)| *duration)
+                                    .unwrap_or(f64::MAX);
+                                let hold = spec.hold().min(comp);
+                                let delta = hold - duration;
+                                if delta.abs() > 0.05 {
+                                    change = Some(delta);
                                 }
-                                _ => {}
+                                entrance = card_entrance(log, spec, id, hold);
                             }
                             at += 1;
                             proof_tries = 0;

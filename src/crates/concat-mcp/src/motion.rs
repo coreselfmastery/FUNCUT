@@ -1722,7 +1722,10 @@ pub fn bake(arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, ApiE
         // a no-op the patch itself defines: only a motion clip takes
         // the motion arm, exactly as `updateClip` skips the fields a
         // clip does not carry.
-        let replace = fields.get("clipId").and_then(Value::as_str).map(str::to_owned);
+        let replace = fields
+            .get("clipId")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let command = match &replace {
             Some(clip_id) => json!({
                 "op": "updateClip",

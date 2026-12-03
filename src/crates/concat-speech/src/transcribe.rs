@@ -1177,11 +1177,7 @@ mod tests {
     /// spaceless check added beside it.
     #[test]
     fn latin_after_spaceless_keeps_the_space_rule() {
-        let words = group_words(
-            &[tok("你好", 0, 100), tok(" world", 100, 200)],
-            0.0,
-            2.0,
-        );
+        let words = group_words(&[tok("你好", 0, 100), tok(" world", 100, 200)], 0.0, 2.0);
         assert_eq!(words.len(), 2);
         assert_eq!(words[0].text, "你好");
         assert_eq!(words[1].text, "world");

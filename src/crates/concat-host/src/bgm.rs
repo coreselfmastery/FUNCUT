@@ -1419,13 +1419,7 @@ fn search(pool: &[Track], query: &Query) -> Result<Found, String> {
                 .as_deref()
                 .unwrap_or_default()
                 .bytes()
-                .chain(
-                    query
-                        .category
-                        .as_deref()
-                        .unwrap_or_default()
-                        .bytes(),
-                )
+                .chain(query.category.as_deref().unwrap_or_default().bytes())
                 .flat_map(|byte| {
                     [
                         byte,

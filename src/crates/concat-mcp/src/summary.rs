@@ -189,7 +189,10 @@ fn clip_of(clip: &Value) -> Value {
         if let Some(hash) = motion["hash"].as_str().filter(|hash| !hash.is_empty()) {
             card.insert("hash".into(), json!(hash));
         }
-        if let Some(engine) = motion["engine"].as_str().filter(|engine| !engine.is_empty()) {
+        if let Some(engine) = motion["engine"]
+            .as_str()
+            .filter(|engine| !engine.is_empty())
+        {
             card.insert("engine".into(), json!(engine));
         }
         if !card.is_empty() {

@@ -2189,7 +2189,7 @@ mod tests {
                     Stage::ScriptVoice,
                     // A closure that never reads the log: the same call,
                     // forever, whatever the runner shows it.
-                    Box::new(|_| Some(call_with("stock_search", json!({ "slot": 0 }))))
+                    Box::new(|_: &[Value]| Some(call_with("stock_search", json!({ "slot": 0 }))))
                         as Box<dyn FnMut(&[Value]) -> Option<ToolCall> + Send>,
                 )
                 .into(),

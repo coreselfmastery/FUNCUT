@@ -6295,7 +6295,6 @@ mod tests {
     /// A symlinked spelling that leaves the session's roots: the deepest
     /// ancestor resolve in `write_target` sees through it, exactly the
     /// way the API's own writes are refused - and nothing lands outside.
-    #[cfg(unix)]
     /// A sibling project can be inside the same session root: the
     /// session-root guard alone would accept this symlink, but a project
     /// file write must stay inside the one project the agent opened.

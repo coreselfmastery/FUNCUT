@@ -69,6 +69,22 @@ export global Forge {
     /// 0 while idle or running; 1 when the run failed retryably (the
     /// button offers Retry); 2 when it failed hard (Fix and restart).
     in property <int> auto-edit-outcome;
+    /// Where the run itself says it is, in its own count: "Stage 7 of
+    /// 22", the runner's own numbers - "Phase 7 of 30" for a run handed
+    /// to the Director, whose phases the harness's own words name. Empty
+    /// until the run has named one.
+    in property <string> auto-edit-counter;
+    /// The projection from the run's own history, labelled the
+    /// projection it is: "≈12m left, projected" - the stages it has
+    /// closed, averaged over the ones ahead. Empty while there is no
+    /// history to project from, or nothing ahead.
+    in property <string> auto-edit-eta;
+    /// The stages the run itself has named, one line each, oldest
+    /// first: the completed ones checked with the time each took, the
+    /// one under way marked with a bullet. Only what the run has said -
+    /// a program need not run every stage, so the pane never guesses
+    /// the ones ahead.
+    in property <[string]> auto-edit-stages;
     /// The licence word the AUTO EDIT is made under: a monetized edit
     /// is refused the non-commercial beds - the music model's, the free
     /// shelves - so the switch is on by default, the licence-safe side.
@@ -485,57 +501,94 @@ export component ForgePage inherits VerticalLayout {
             }
         }
 
-        // The run's own pane: the stage, the fraction of its program as a
-        // bar, the clock - and all of it only once a run has happened, so
-        // the last outcome stays readable beside the button that offers
-        // to try again.
+        // The run's own pane: where it is in its own count, the fraction
+        // of its program as a bar, the projection from its own history,
+        // the clock - and the checklist of the stages it has named, each
+        // with the time it took - all of it only once a run has
+        // happened, so the last outcome stays readable beside the button
+        // that offers to try again.
         if Forge.auto-edit-visible: Rectangle {
             border-radius: Theme.r;
             background: Theme.panel;
 
-            HorizontalLayout {
+            VerticalLayout {
                 padding-left: 12px;
                 padding-right: 12px;
                 padding-top: 6px;
                 padding-bottom: 6px;
-                spacing: 10px;
-                alignment: center;
+                spacing: 4px;
+
+                // The row a human reads across the room: the counter, the
+                // bar, the projection, the clock. The bar stretches to
+                // fill whatever space the row has left after the words
+                // take theirs - a 120px sliver read as a stuck run
+                // through a long middle stage (A7-13).
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: center;
+
+                    Text {
+                        text: Forge.auto-edit-counter;
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-xs;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle {
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Theme.field;
+                        clip: true;
+                        horizontal-stretch: 1;
+
+                        Rectangle {
+                            width: parent.width
+                                * Math.min(Math.max(Forge.auto-edit-progress, 0), 1);
+                            height: parent.height;
+                            border-radius: 3px;
+                            background: Theme.accent;
+                        }
+                    }
+
+                    if Forge.auto-edit-eta != "": Text {
+                        text: Forge.auto-edit-eta;
+                        color: Theme.fg-dim;
+                        font-size: Theme.fs-xs;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: Forge.auto-edit-elapsed;
+                        color: Theme.fg-dim;
+                        font-size: Theme.fs-xs;
+                        font-family: Theme.font-technical;
+                        vertical-alignment: center;
+                    }
+                }
 
                 Text {
                     // The stage sentence runs long ("The Director is
                     // editing: it reads the voice, plans, cuts and
                     // reviews its own work"); it elides into the space
-                    // the row has, and the bar and the clock keep theirs.
+                    // the pane has below the row, and the checklist keeps
+                    // its own lines whole.
                     text: Forge.auto-edit-stage;
                     color: Theme.fg-muted;
                     font-size: Theme.fs-xs;
-                    vertical-alignment: center;
                     overflow: elide;
-                    horizontal-stretch: 1;
                 }
 
-                Rectangle {
-                    width: 120px;
-                    height: 6px;
-                    border-radius: 3px;
-                    background: Theme.field;
-                    clip: true;
+                // The checklist: the stages the run itself has named,
+                // oldest first, completed ones checked with the time each
+                // took and the one under way marked with a bullet. Only
+                // what the run has said - a program need not run every
+                // stage, and the pane never guesses the ones ahead.
+                if Forge.auto-edit-stages.length > 0: VerticalLayout {
+                    spacing: 2px;
 
-                    Rectangle {
-                        width: parent.width
-                            * Math.min(Math.max(Forge.auto-edit-progress, 0), 1);
-                        height: parent.height;
-                        border-radius: 3px;
-                        background: Theme.accent;
+                    for line in Forge.auto-edit-stages: LogLine {
+                        line: line;
                     }
-                }
-
-                Text {
-                    text: Forge.auto-edit-elapsed;
-                    color: Theme.fg-dim;
-                    font-size: Theme.fs-xs;
-                    font-family: Theme.font-technical;
-                    vertical-alignment: center;
                 }
             }
         }

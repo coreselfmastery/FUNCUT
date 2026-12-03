@@ -42,6 +42,13 @@ use crate::studio::Studio;
 /// person scrolls holds a reel's worth, bounded still.
 const LOG_KEPT: usize = 2000;
 
+/// How long after the last keystroke in a provider's key field the
+/// settings file is written. The typed key is the preference in memory
+/// from its first keystroke, so nothing reads a half-typed key - only
+/// the file's write waits, and a key typed is not a disk write per
+/// letter (audit A7-2).
+const KEY_SAVE_QUIET: Duration = Duration::from_millis(600);
+
 /// The voices the page's select offers, in its order: Kokoro's names, as
 /// Settings > Speech shows them.
 const VOICES: [&str; 5] = ["af_bella", "af_river", "am_adam", "am_fenrir", "am_onyx"];
@@ -130,6 +137,10 @@ pub enum ForgeMsg {
     /// A provider's key was edited: kept in the settings file, injected
     /// into the harness's environment when a run starts.
     KeyEdited { provider: String, key: String },
+    /// The quiet moment after a run of keystrokes in a key field: the
+    /// typing has settled, and the settings file is written now rather
+    /// than a letter at a time while the typing was still going.
+    KeySettled,
     /// AUTO EDIT: run the unattended edit - the open project's voiceover
     /// to a measured, verified export, deterministically, with no agent.
     /// The runner (`concat-director`, through the
@@ -229,6 +240,48 @@ pub struct ForgePane {
     /// the run's document. The follow itself lives on the studio; this is
     /// only the pane's way of saying "look again" while the run writes.
     live_kill: Option<Arc<AtomicBool>>,
+    /// A key field's save, held off: each keystroke restarts it, and the
+    /// quiet after the last one writes the settings file. The typed key
+    /// is the preference in memory from its first keystroke, so no run
+    /// and no read waits on this - only the file's write does.
+    key_save: Option<slint::Timer>,
+}
+
+/// One stage the run has named, as the checklist reads it: the run's
+/// own number for the stage, the stage's own word, when the run named
+/// it, and when it named another after it - `None` while it is the
+/// stage under way.
+struct AutoStageEntry {
+    /// The run's own number for the stage: the runner's stage index for
+    /// a spine run, a handed-over run's phase. A run re-naming the stage
+    /// it is in names nothing new; a run naming another number opens a
+    /// new line, whatever the word is.
+    id: usize,
+    /// The stage's own word, localized as the run named it.
+    label: String,
+    /// When the run named the stage - the wall clock the pane saw the
+    /// naming in, the same clock the elapsed line reads.
+    began: Instant,
+    /// When the run named another stage after it: the time between the
+    /// two namings is the stage's own timing, the way the stage-change
+    /// events' timestamps read it.
+    ended: Option<Instant>,
+}
+
+/// Where the run says it is, in its own count: the stage it is in and
+/// how many the program runs, both counted from one, and whether the
+/// run counts the harness's phases (a handed-over Director run) or the
+/// runner's stages - the word the counter spells, because the two
+/// counts are honest about different things.
+#[derive(Clone, Copy)]
+struct AutoEditCount {
+    /// The one under way, counted from one.
+    current: usize,
+    /// How many the program runs.
+    total: usize,
+    /// Whether the count is of the skill's thirty phases rather than
+    /// the spine's stages.
+    phases: bool,
 }
 
 /// The AUTO EDIT's standing on the page: the fields the progress pane
@@ -303,6 +356,131 @@ pub struct AutoEditPane {
     /// reports it and read by the tick: the one piece of a run that
     /// knows how long its middle is.
     job: Option<Arc<AtomicU32>>,
+    /// The run's stage ledger, as the checklist reads it: one entry per
+    /// stage the run itself has named - a spine run's stages from the
+    /// runner's events, a handed-over run's phases from the words the
+    /// harness printed - oldest first, the last one the stage under
+    /// way. The pane never prefills it: a program need not run every
+    /// stage, and a stage the run has not reported is a stage it may
+    /// never, so the checklist lists only what the run has said (A7-13).
+    stages: Vec<AutoStageEntry>,
+    /// Where the run says it is, in its own count - "stage 7 of 22",
+    /// the runner's own numbers for a spine run, the phase ladder's own
+    /// thirty for a handed-over one. `None` until the run has named
+    /// one.
+    count: Option<AutoEditCount>,
+    /// When the run stopped, if it is not going: the one stage still
+    /// open freezes its clock here, so a dead run's checklist does not
+    /// creep on later looks.
+    stopped: Option<Instant>,
+}
+
+impl AutoEditPane {
+    /// Takes in a stage the run has named, with the run's own count of
+    /// where it is. The stage the ledger ends in closes at the moment
+    /// another opens; a run re-naming the stage it is already in names
+    /// nothing new - its count is still its own news - and a run naming
+    /// a number it named before opens a second line for it, because
+    /// the run is in it again and the checklist says so.
+    fn stage_named(
+        &mut self,
+        id: usize,
+        label: String,
+        current: usize,
+        total: usize,
+        phases: bool,
+    ) {
+        self.count = Some(AutoEditCount {
+            current,
+            total,
+            phases,
+        });
+        if self
+            .stages
+            .last()
+            .is_some_and(|open| open.ended.is_none() && open.id == id)
+        {
+            return;
+        }
+        let now = Instant::now();
+        if let Some(open) = self.stages.last_mut()
+            && open.ended.is_none()
+        {
+            open.ended = Some(now);
+        }
+        self.stages.push(AutoStageEntry {
+            id,
+            label,
+            began: now,
+            ended: None,
+        });
+    }
+
+    /// The checklist as the page's model is filled with it: one line
+    /// per stage the run has named, oldest first - the completed ones
+    /// checked with the time each took, the one under way marked with a
+    /// bullet and read at the moment of the asking. A run that has
+    /// stopped reads the one open stage at the moment it stopped, so a
+    /// dead run's clock does not creep.
+    pub fn stage_rows(&self) -> Vec<SharedString> {
+        self.stages
+            .iter()
+            .map(|entry| {
+                let elapsed = match (entry.ended, self.stopped) {
+                    (Some(ended), _) => ended.duration_since(entry.began),
+                    (None, Some(stopped)) => stopped.duration_since(entry.began),
+                    (None, None) => entry.began.elapsed(),
+                };
+                SharedString::from(
+                    stage_line(&entry.label, elapsed, entry.ended.is_some()).as_str(),
+                )
+            })
+            .collect()
+    }
+
+    /// The counter as the row reads it - "Stage 7 of 22" - the run's
+    /// own count, in the language the interface is in at the moment of
+    /// the asking. Empty until the run has named one.
+    pub fn count_text(&self) -> String {
+        match self.count {
+            Some(AutoEditCount {
+                current,
+                total,
+                phases: true,
+            }) => tf("forge.autoEditPhaseCount", &[&current, &total]),
+            Some(AutoEditCount {
+                current,
+                total,
+                phases: false,
+            }) => tf("forge.autoEditStageCount", &[&current, &total]),
+            None => String::new(),
+        }
+    }
+
+    /// The projection as the row reads it, labelled the projection it
+    /// is: the stages the run has closed, averaged over the ones its
+    /// own count still has ahead. Plainly a projection, because no
+    /// per-stage history exists yet to project from - the run's own
+    /// namings are the only history there is. Empty while the run has
+    /// closed nothing, has nothing ahead, or has stopped: a number with
+    /// no history behind it, or no future before it, is a guess dressed
+    /// as a number.
+    pub fn eta_text(&self) -> String {
+        let Some(count) = self.count else {
+            return String::new();
+        };
+        if self.stopped.is_some() {
+            return String::new();
+        }
+        let closed: Vec<Duration> = self
+            .stages
+            .iter()
+            .filter_map(|entry| entry.ended.map(|ended| ended.duration_since(entry.began)))
+            .collect();
+        stage_eta(&closed, count.total.saturating_sub(count.current))
+            .map(|eta| tf("forge.autoEditEta", &[&elapsed_text(eta)]))
+            .unwrap_or_default()
+    }
 }
 
 /// The voice-signal lab's standing on the page: the catalogue its
@@ -373,6 +551,12 @@ impl ForgePane {
         match msg {
             ForgeMsg::Shown(on) => {
                 self.shown = on;
+                // Leaving the page settles a key field's typing: what was
+                // typed is written out before the page goes, rather than
+                // held for a quiet that nothing watches any more.
+                if !on {
+                    self.save_keys(studio);
+                }
                 // The first look probes the setup quietly: whether the
                 // harness is there and wired, and whether the skill is.
                 // A probe already in flight answers this look too.
@@ -430,14 +614,29 @@ impl ForgePane {
                         *seen = true;
                     }
                     if fraction > self.auto.fraction {
-                        self.auto.stage = director_phase_stage(phase);
+                        // The handed-over run's own count is the ladder's:
+                        // the phase the words named, of the skill's
+                        // thirty - the only count a run with no runner
+                        // to receipt its stages can honestly give.
+                        let word = director_phase_stage(phase);
+                        self.auto.stage_named(
+                            phase,
+                            word.clone(),
+                            phase + 1,
+                            DIRECTOR_PHASES.len(),
+                            true,
+                        );
+                        self.auto.stage = word;
                         self.auto.fraction = fraction;
                     }
                 }
-                // The handed-over run has no ticker of its own: its clock
-                // is the harness's own output, which arrives as long as
-                // the agent is speaking - and a multi-minute Director
-                // run used to read 0s from start to finish.
+                // The run's clock is the tick's to keep, whichever kind of
+                // run is going: the same second eye posts AutoEditTick
+                // for a handed-over Director run as for the spine's own
+                // runner, so an agent that goes quiet for minutes
+                // thinking does not stop the clock (A7-14). This reread
+                // is only the keep-warm between ticks - the line that
+                // lands never shows a stale second.
                 if self.auto.running
                     && let Some(started) = self.auto.started
                 {
@@ -585,8 +784,21 @@ impl ForgePane {
                     "hf" => forge.hf = key,
                     _ => return,
                 }
-                studio.prefs.save(&studio.host.dirs);
+                // The typed key is already the preference in memory - a
+                // run reads it there, so nothing waits on a save - and
+                // the file is written once the typing goes quiet, not a
+                // disk write per keystroke (audit A7-2: the save rides the
+                // field's way out, the settling a password field waits
+                // for).
+                let timer = slint::Timer::default();
+                timer.start(slint::TimerMode::SingleShot, KEY_SAVE_QUIET, || {
+                    crate::host::on_ui(|studio, _, _| {
+                        studio.handle(Msg::Forge(ForgeMsg::KeySettled));
+                    });
+                });
+                self.key_save = Some(timer);
             }
+            ForgeMsg::KeySettled => self.save_keys(studio),
             ForgeMsg::AutoEditStart(script, orientation) => {
                 self.auto_edit_start(script, orientation, studio)
             }
@@ -641,6 +853,17 @@ impl ForgePane {
             }
             ForgeMsg::SignalExtract(row) => self.signal_extract(row, studio),
             ForgeMsg::SignalRead(reading) => self.signal_read(reading),
+        }
+    }
+
+    /// Writes a key field's typing out now, at a settled moment: the quiet
+    /// after the last keystroke, or the page left. The quiet timer, if
+    /// one is still running, is stopped with the write done - dropping it
+    /// cancels its moment - and its slot is cleared, so the next
+    /// keystroke arms a fresh one.
+    fn save_keys(&mut self, studio: &Studio) {
+        if self.key_save.take().is_some() {
+            studio.prefs.save(&studio.host.dirs);
         }
     }
 
@@ -1000,6 +1223,11 @@ impl ForgePane {
             self.auto.stage_index = None;
             self.auto.stage_events = 0;
             self.auto.phases_seen = [false; 30];
+            // A press is a new run: the ledger it fills starts empty,
+            // and the last run's clock is not this one's.
+            self.auto.stages.clear();
+            self.auto.count = None;
+            self.auto.stopped = None;
             self.auto.started = Some(Instant::now());
             self.set_status(t("forge.probing"));
             if !self.probing {
@@ -1078,6 +1306,11 @@ impl ForgePane {
             self.auto.outcome = 0;
             self.auto.check_cancel = None;
             self.auto.phases_seen = [false; 30];
+            // The retry is a new run of the same edit: its ledger starts
+            // empty, whatever the kept sibling already carries.
+            self.auto.stages.clear();
+            self.auto.count = None;
+            self.auto.stopped = None;
             self.auto.started = Some(Instant::now());
             self.auto.project = Some(source.project.clone());
             self.auto.source = Some(source.clone());
@@ -1194,6 +1427,12 @@ impl ForgePane {
                 stage_events: 0,
                 phases_seen: [false; 30],
                 job: Some(Arc::clone(&job)),
+                // The resume's own ledger: the stages the prior run
+                // completed are skipped whole, and the ones this run
+                // runs are named as it runs them.
+                stages: Vec::new(),
+                count: None,
+                stopped: None,
             };
             self.set_status(t("forge.autoEditRunning"));
             self.live_follow_start(&project_for_follow, studio);
@@ -1357,6 +1596,11 @@ impl ForgePane {
                     stage_events: 0,
                     phases_seen: [false; 30],
                     job: None,
+                    // The handover's own ledger: the harness's words name
+                    // its phases as they print, and those are its stages.
+                    stages: Vec::new(),
+                    count: None,
+                    stopped: None,
                 };
                 self.set_status(t("forge.autoEditDirectorStage"));
                 self.live_follow_start(&auto.project, studio);
@@ -1415,6 +1659,12 @@ impl ForgePane {
             stage_events: 0,
             phases_seen: [false; 30],
             job: Some(Arc::clone(&job)),
+            // The spine run's own ledger: the runner's events name its
+            // stages as it runs them, and the checklist follows those
+            // and nothing else.
+            stages: Vec::new(),
+            count: None,
+            stopped: None,
         };
         self.set_status(t("forge.autoEditRunning"));
         self.live_follow_start(&follow, studio);
@@ -1439,6 +1689,10 @@ impl ForgePane {
             .is_some_and(|kill| kill.load(Ordering::Relaxed));
         self.auto.started = None;
         self.auto.kill = None;
+        // The ledger freezes with the harness: the phases its words
+        // printed are the whole of its run, and the independent check
+        // that may follow is not a phase of it.
+        self.auto.stopped = Some(Instant::now());
         if cancelled {
             self.auto.running = false;
             self.auto.checking = false;
@@ -1818,7 +2072,19 @@ impl ForgePane {
             if self.auto.stage_index != Some(progress.stage_index) {
                 self.auto.stage_index = Some(progress.stage_index);
                 self.auto.stage_events = 0;
-                self.auto.stage = stage_label(stage);
+                let label = stage_label(stage);
+                self.auto.stage = label.clone();
+                // The checklist takes the run's own numbers: which stage
+                // it is in and how many the program runs, the runner's
+                // count - never a list read off the page, because a
+                // program need not run every stage the register names.
+                self.auto.stage_named(
+                    progress.stage_index,
+                    label,
+                    progress.stage_index + 1,
+                    progress.total_stages,
+                    false,
+                );
                 // A new stage's slot starts empty: the reading the last
                 // stage's wait filled is not this stage's to claim.
                 if let Some(job) = &self.auto.job {
@@ -1862,6 +2128,11 @@ impl ForgePane {
             .and_then(|source| source.director.clone());
         self.auto.running = false;
         self.auto.started = None;
+        // The ledger freezes here: the run's own clock is done, and the
+        // one stage it never named another after must not keep counting
+        // on later looks. A run that shipped closes that stage itself -
+        // the run said so, so it reads checked, with the time it took.
+        self.auto.stopped = Some(Instant::now());
         self.live_follow_stop();
         // A retryable end keeps the runner and its source for the resume;
         // a completed or hard-failed run has nothing to pick up from.
@@ -1887,6 +2158,11 @@ impl ForgePane {
             | AutoEditState::CompletedWithWarnings {
                 export, duration, ..
             } => {
+                if let Some(open) = self.auto.stages.last_mut()
+                    && open.ended.is_none()
+                {
+                    open.ended = Some(Instant::now());
+                }
                 self.auto.fraction = 1.0;
                 self.auto.elapsed = elapsed_text(*duration);
                 self.auto.outcome = 0;
@@ -4927,6 +5203,34 @@ fn auto_edit_event_line(progress: &AutoEditProgress) -> String {
     format!("{}: {}", stage_label(&progress.stage), progress.detail)
 }
 
+/// One line of the checklist: the stage's own word, how long it took,
+/// and whether the run finished it - a check for the ones it has, a
+/// bullet for the one under way. The marks are glyphs, not words, so
+/// every language reads the same line (A7-13).
+fn stage_line(label: &str, elapsed: Duration, done: bool) -> String {
+    format!(
+        "{} {} · {}",
+        if done { "✓" } else { "●" },
+        label,
+        elapsed_text(elapsed)
+    )
+}
+
+/// The projection a run's own history reads: the average of the stages
+/// it has closed, over the ones its own count has ahead. `None` while
+/// the run has closed nothing or has nothing ahead - the projection is
+/// the run's own history, and with neither there is nothing to read
+/// one from (A7-13).
+fn stage_eta(closed: &[Duration], ahead: usize) -> Option<Duration> {
+    if closed.is_empty() || ahead == 0 {
+        return None;
+    }
+    let seconds: f64 = closed.iter().map(|stage| stage.as_secs_f64()).sum();
+    Some(Duration::from_secs_f64(
+        seconds / closed.len() as f64 * ahead as f64,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::auto_edit_busy;
@@ -4936,6 +5240,8 @@ mod tests {
     use super::director_retry_available;
     use super::director_skill_listed;
     use super::other_run_refusal;
+    use super::stage_eta;
+    use super::stage_line;
     use super::voiceover_copy_name;
     use super::{AutoEditSource, TakePaths};
     use std::path::Path;
@@ -4956,6 +5262,46 @@ mod tests {
     fn director_progress_reaches_one_hundred_percent_only_after_acceptance() {
         assert_eq!(director_acceptance_fraction(false), 0.98);
         assert_eq!(director_acceptance_fraction(true), 1.0);
+    }
+
+    /// The checklist's own line: a check only for the stage the run
+    /// finished, a bullet for the one still going, and the timing the
+    /// run's own namings read.
+    #[test]
+    fn the_checklist_checks_only_the_stages_the_run_finished() {
+        assert_eq!(
+            stage_line("Transcribe", Duration::from_secs(63), true),
+            "✓ Transcribe · 1m 03s"
+        );
+        assert_eq!(
+            stage_line("Gather", Duration::from_secs(8), false),
+            "● Gather · 8s"
+        );
+    }
+
+    /// The projection needs a history to read and a future to spend it
+    /// on: neither alone is a number worth showing.
+    #[test]
+    fn a_projection_reads_only_a_history_and_a_future() {
+        assert_eq!(stage_eta(&[], 5), None, "nothing closed yet");
+        assert_eq!(
+            stage_eta(&[Duration::from_secs(30)], 0),
+            None,
+            "nothing ahead"
+        );
+        // Three closed stages of 30, 60 and 30 seconds read as 40 each;
+        // two ahead project 80 more.
+        assert_eq!(
+            stage_eta(
+                &[
+                    Duration::from_secs(30),
+                    Duration::from_secs(60),
+                    Duration::from_secs(30)
+                ],
+                2
+            ),
+            Some(Duration::from_secs(80))
+        );
     }
 
     #[test]

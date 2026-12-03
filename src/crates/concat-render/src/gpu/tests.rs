@@ -2362,9 +2362,22 @@ fn a_blurred_background_is_the_picture_covering_the_frame_blurred() {
     eprintln!("blurred background: worst {worst:.4} of light off the Gaussian step");
 }
 
-/// A colour background fills the bars with the colour, exactly, and a
-/// still covers the frame in its own shape: a tall still behind a wide
-/// picture in a wide frame fills the bars from its middle band.
+/// One code of the honest stair the resolve's ordered dither walks: the
+/// same colour, within the one code the dither may step it by.
+fn one_code_apart(got: Option<[u8; 4]>, want: [u8; 4]) -> bool {
+    match got {
+        Some(got) => got
+            .iter()
+            .zip(want)
+            .all(|(got, want)| got.abs_diff(want) <= 1),
+        None => false,
+    }
+}
+
+/// A colour background fills the bars with the colour, within the one
+/// code the resolve's dither steps it by, and a still covers the frame
+/// in its own shape: a tall still behind a wide picture in a wide frame
+/// fills the bars from its middle band.
 #[test]
 fn a_colour_or_a_still_fills_the_bars() {
     let Some(mut gpu) = gpu() else { return };
@@ -2376,10 +2389,14 @@ fn a_colour_or_a_still_fills_the_bars() {
         .expect("a colour");
     let frame = gpu.render(&plan(width, height, vec![colour, picture.clone()]));
     for (x, y) in [(0, 0), (89, 0), (45, 20), (0, 159), (89, 159), (45, 140)] {
-        assert_eq!(frame.pixel(x, y), Some([10, 200, 90, 255]), "at {x},{y}");
+        let got = frame.pixel(x, y);
+        assert!(
+            one_code_apart(got, [10, 200, 90, 255]),
+            "at {x},{y}: {got:?}"
+        );
     }
-    assert_eq!(frame.pixel(20, 80), Some([255, 0, 0, 255]));
-    assert_eq!(frame.pixel(70, 80), Some([0, 0, 255, 255]));
+    assert!(one_code_apart(frame.pixel(20, 80), [255, 0, 0, 255]));
+    assert!(one_code_apart(frame.pixel(70, 80), [0, 0, 255, 255]));
 
     // A still of three bands, top to bottom, twice as tall as it is wide:
     // covering the 90x160 frame it is 90 across and 180 down, so the frame
@@ -2399,10 +2416,10 @@ fn a_colour_or_a_still_fills_the_bars() {
         .backdrop(&Backdrop::Image(Arc::new(still)), width, height, none)
         .expect("a still");
     let frame = gpu.render(&plan(width, height, vec![image, picture]));
-    assert_eq!(frame.pixel(45, 40), Some([0, 255, 255, 255]));
-    assert_eq!(frame.pixel(45, 120), Some([0, 255, 255, 255]));
-    assert_eq!(frame.pixel(45, 2), Some([255, 255, 0, 255]));
-    assert_eq!(frame.pixel(45, 157), Some([255, 0, 255, 255]));
+    assert!(one_code_apart(frame.pixel(45, 40), [0, 255, 255, 255]));
+    assert!(one_code_apart(frame.pixel(45, 120), [0, 255, 255, 255]));
+    assert!(one_code_apart(frame.pixel(45, 2), [255, 255, 0, 255]));
+    assert!(one_code_apart(frame.pixel(45, 157), [255, 0, 255, 255]));
 }
 
 /// The background goes with its picture through a wipe: halfway, the half

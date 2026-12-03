@@ -6134,8 +6134,8 @@ fn motion_specs(
             // own seed's pick among them - the same deal the emphasis
             // pass gives the line it ranks, so the rescue card and the
             // card it stands in for read as one vocabulary.
-            let Some(preset) = comp_for_line(line)
-                .and_then(|hand| dealt_card(hand, card_seed(project, index)))
+            let Some(preset) =
+                comp_for_line(line).and_then(|hand| dealt_card(hand, card_seed(project, index)))
             else {
                 continue;
             };

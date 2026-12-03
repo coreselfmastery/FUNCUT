@@ -4686,6 +4686,119 @@ fn entity_stock_query(entity: &Entity) -> Option<String> {
     Some(format!("{subject} {suffix}"))
 }
 
+/// The content a slot's own segment names, for the query that ranks its
+/// B-roll: the entities the NER timed inside the slot's span - the same
+/// reading the coverage floor shops a tile's own query by, in the same
+/// shelf vocabulary ([`entity_stock_query`]) - then the headline of the
+/// chapter the tiling says the slot sits in. The register's vocabulary
+/// says how a shot should FEEL ("dark abandoned corridor"); these words
+/// say what the segment is ABOUT - and a query of register alone ranks
+/// every dark corridor on the shelf equal, whichever video asked for
+/// one, which is how all videos of one mood ended up judged against the
+/// same shelf page (blocker 9's other half). At most two terms, the
+/// entity's own reading before the chapter's: a named company, place,
+/// person or date is a subject a shelf can shop by, and the chapter's
+/// headline is the topic the tiling measured - and a term already among
+/// the terms is not spent twice.
+fn segment_content_terms(
+    voice: &[VoiceRead],
+    chapters: &[TopicBoundary],
+    take: &str,
+    from: f64,
+    to: f64,
+) -> Vec<String> {
+    const MOST: usize = 2;
+    let mut terms: Vec<String> = Vec::new();
+    if let Some(read) = voice.iter().find(|read| read.take == take) {
+        for entity in &read.entities {
+            if terms.len() >= MOST {
+                break;
+            }
+            let Some(at) = entity.at else {
+                continue;
+            };
+            if at < from || at >= to {
+                continue;
+            }
+            if let Some(term) = entity_stock_query(entity)
+                && !terms.contains(&term)
+            {
+                terms.push(term);
+            }
+        }
+    }
+    if terms.len() >= MOST {
+        return terms;
+    }
+    // The chapter's own headline, when the entities left room: the
+    // words the tiling says the chapter the slot sits in is about. The
+    // fallback headline joins its keywords with a dot the shelf cannot
+    // read, so the dot becomes the one space a query is made of.
+    let headline = chapters
+        .iter()
+        .filter(|chapter| chapter.take == take && chapter.at <= from)
+        .max_by(|left, right| left.at.total_cmp(&right.at))
+        .map(|chapter| {
+            card_words(
+                &chapter
+                    .headline
+                    .split('·')
+                    .flat_map(str::split_whitespace)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )
+            .trim()
+            .to_owned()
+        })
+        .filter(|headline| !headline.is_empty());
+    if let Some(headline) = headline
+        && !terms.contains(&headline)
+    {
+        terms.push(headline);
+    }
+    terms
+}
+
+/// The words the rerank ranks the candidates' frames against: the
+/// segment's own subjects first, then the slot's own query, then the
+/// register the emotional read named for the line the slot plays under
+/// (the same vocabulary the search shopped with, judged now against
+/// what the pixels actually show). The register says how a shot should
+/// FEEL ("dark abandoned corridor"); the segment's own subjects - the
+/// entities the NER timed in the span and the chapter headline the
+/// tiling measured - say what the segment is ABOUT, and they come first
+/// ("server room location dark corridor", not "dark corridor" alone),
+/// so the frames are ranked against content and register together
+/// rather than against the mood register alone that made every video
+/// of one mood rank the same shelf page against its clips (blocker 9's
+/// other half). A term the slot's own query already carries is not
+/// spent twice, and neither is a register the joined query already
+/// names.
+fn rerank_query(
+    slot: &BrollSlot,
+    voice: &[VoiceRead],
+    chapters: &[TopicBoundary],
+    line: Option<&EmotionLine>,
+) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for term in segment_content_terms(voice, chapters, &slot.take, slot.from, slot.to) {
+        if !term.trim().is_empty() && !slot.query.contains(&term) {
+            parts.push(term);
+        }
+    }
+    parts.push(slot.query.clone());
+    let mut query = parts.join(" ");
+    if let Some(line) = line {
+        for words in line.queries.iter().take(3) {
+            if !words.trim().is_empty() && !query.contains(words) {
+                query.push(' ');
+                query.push_str(words);
+            }
+        }
+    }
+    query
+}
+
 /// The preset an entity's kind asks for, and the words the card carries.
 ///
 /// The NER is the only reader that knows a line said a number, a date or a
@@ -4869,16 +4982,26 @@ fn entity_graphics(log: &[Value], takes: &[TakePaths]) -> Vec<Entity> {
     cards
 }
 
-/// setup line earns nothing - the restraint rule the director enforces,
-/// because motion on every beat is what makes an edit read as a template.
-/// The one exception sits inside the fall-through arm: a setup line the
-/// delivery itself raised announces the subject, and the plainest lower
-/// third names it without covering the picture.
+/// The hand of fitting cards a line's own reading earns: each cell of
+/// the act x emotion x intensity table names the presets that FIT it -
+/// a proof line's cards all bear data, a cta's are all subscribe asks,
+/// a hook's are the library's own hook family - and which one ships is
+/// the project's own seed's pick among them ([`dealt_card`]), so the
+/// same project deals the same card in every run while two videos of
+/// the same mood deal different cards where the one-answer table dealt
+/// every one of them the same (blocker 9: every finance video wore the
+/// same stat triptych on its proof line).
 ///
-/// The act is the primary key (a payoff wants a call to action, a reveal
-/// wants a sting), and the emotion only breaks the tie within an act, so
-/// two lines of the same act do not both get the same card.
-fn comp_for_line(line: &EmotionLine) -> Option<&'static str> {
+/// A setup or body line earns nothing - the restraint rule the director
+/// enforces, because motion on every beat is what makes an edit read as
+/// a template. The one exception sits inside the fall-through arm: a
+/// setup line the delivery itself raised announces the subject, and the
+/// plainest hand names it without covering the picture.
+///
+/// The act is the primary key (a payoff wants a call to action, a
+/// reveal wants a sting), and the emotion only breaks the tie within an
+/// act, so two lines of the same act do not both get the same card.
+fn comp_for_line(line: &EmotionLine) -> Option<&'static [&'static str]> {
     // A quiet line never earns a card, whatever its act: the picture is
     // doing its job when nothing needs saying over it.
     if line.intensity < 0.45 && !matches!(line.act.as_str(), "cta" | "reveal") {
@@ -4886,33 +5009,32 @@ fn comp_for_line(line: &EmotionLine) -> Option<&'static str> {
     }
     Some(match line.act.as_str() {
         "hook" => match line.emotion.as_str() {
-            "surprise" | "fear" => "funcut.chapter.chip",
+            "surprise" | "fear" => HOOK_COLD_CARDS,
             // A hook that lands with joy or at full intensity is the
             // piece's own showcase moment, and the engine ships one: the
             // native CPU 3D scene - five geometries, three lights, the
-            // camera's own flight path. The card the library carried
-            // before was glass; the showcase is the hook a faceless
-            // channel opens with.
-            "joy" if line.intensity >= 0.75 => "funcut.scene3d.showcase",
-            _ => "funcut.lower-third.glass",
+            // camera's own flight path - or, when the seed deals it,
+            // the editorial glass it replaced.
+            "joy" if line.intensity >= 0.75 => HOOK_SHOWCASE_CARDS,
+            _ => HOOK_CARDS,
         },
-        "reveal" | "turn" => "funcut.sting.wordmark",
-        "proof" => "funcut.stats.triptych",
-        "cta" => "funcut.cta.subscribe",
+        "reveal" | "turn" => REVEAL_CARDS,
+        "proof" => PROOF_CARDS,
+        "cta" => CTA_CARDS,
         "tension" => match line.emotion.as_str() {
-            "fear" | "anger" => "funcut.quote.pull",
-            _ => "funcut.chapter.chip",
+            "fear" | "anger" => TENSION_HOT_CARDS,
+            _ => TENSION_CARDS,
         },
         // A setup or a body line carries no card: the spine is the
         // narration, and the beats that earn a graphic are the ones that
-        // turn the piece. The one exception is a line the delivery itself
-        // raised: a setup said at three-fifths intensity is the take
-        // announcing its subject, and the plainest lower third names it
+        // turn the piece. The one exception is a line the delivery
+        // itself raised: a setup said at three-fifths intensity is the
+        // take announcing its subject, and the plainest hand names it
         // without interrupting the picture - a full card would be the
         // template smell the restraint rule exists to stop, and a calm
         // informational reel whose every line reads under the bar keeps
         // its chapters and its entities as its whole graphic layer.
-        _ if line.intensity >= 0.6 => "funcut.lower-third.minimal",
+        _ if line.intensity >= 0.6 => RAISED_SETUP_CARDS,
         _ => return None,
     })
 }
@@ -5011,7 +5133,85 @@ fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
         "funcut.sting.wordmark"
     } else {
         return None;
-    })
+    })}
+
+/// The cards a cold-open hook may wear: the chapter chip that names the
+/// chapter the surprise opened, or the editorial glass that names the
+/// subject. Both are the library's own hook family and both sit in the
+/// low strip - which one a project opens with is its seed's pick.
+const HOOK_COLD_CARDS: &[&str] = &["funcut.chapter.chip", "funcut.lower-third.glass"];
+
+/// The cards a showcase hook may wear: the native CPU 3D scene, or the
+/// editorial glass it replaced - the same showcase moment, drawn full
+/// or flat.
+const HOOK_SHOWCASE_CARDS: &[&str] = &["funcut.scene3d.showcase", "funcut.lower-third.glass"];
+
+/// The cards a plain hook may wear: the editorial glass, or the chapter
+/// chip behind it.
+const HOOK_CARDS: &[&str] = &["funcut.lower-third.glass", "funcut.chapter.chip"];
+
+/// The cards a reveal or a turn may wear: the sting wordmark that
+/// stamps the moment's own word, or the pull quote that carries it
+/// whole - the ladder's own family either way.
+const REVEAL_CARDS: &[&str] = &["funcut.sting.wordmark", "funcut.quote.pull"];
+
+/// The cards a proof line may wear: every one of them bears data - the
+/// triptych of three stats, the single social stat, the counting
+/// ticker - so whichever one the seed deals, a proof that names a
+/// number still shows it.
+const PROOF_CARDS: &[&str] = &[
+    "funcut.stats.triptych",
+    "funcut.social.stat",
+    "funcut.ticker.count",
+];
+
+/// The cards a cta may wear: the subscribe ask, or its closing end
+/// card.
+const CTA_CARDS: &[&str] = &["funcut.cta.subscribe", "funcut.cta.endcard"];
+
+/// The cards a hot tension line may wear: the quote family, pulled or
+/// social - the words the line itself said, carried big.
+const TENSION_HOT_CARDS: &[&str] = &["funcut.quote.pull", "funcut.social.quote"];
+
+/// The cards a holding tension line may wear: the chapter chip that
+/// marks where the piece tightened, or the wordmark that stamps the
+/// turn it is holding the viewer for.
+const TENSION_CARDS: &[&str] = &["funcut.chapter.chip", "funcut.sting.wordmark"];
+
+/// The cards a raised setup may wear: the plainest lower third, or the
+/// chapter chip just as plain - neither covers the picture a full card
+/// would.
+const RAISED_SETUP_CARDS: &[&str] = &["funcut.lower-third.minimal", "funcut.chapter.chip"];
+
+/// The seed a line's card is dealt by: FNV-1a over the project's own
+/// path, then over the line's own index in the reading - the same
+/// fixed basis and prime the music stage's bed order is dealt by (the
+/// bed's own variety, A8-8's pattern) - so the same project deals the
+/// same card for the same line in every run and on every machine,
+/// while two projects of the same mood deal different cards from the
+/// same hand, and one project deals different cards down its own
+/// lines. No clock, no machine: the hash is the whole of the
+/// randomness.
+fn card_seed(project: &str, line: usize) -> u64 {
+    let mut seed = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in project.bytes().chain((line as u64).to_le_bytes()) {
+        seed ^= u64::from(byte);
+        seed = seed.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    seed
+}
+
+/// The card the project's own seed deals from the hand a line earned:
+/// every preset in the hand fits the act, so which one ships is the
+/// seed's choice, not the table's one answer - the same project deals
+/// the same card in every run, and two projects of the same mood deal
+/// different cards where the one-answer table dealt every one of them
+/// the same (blocker 9). An empty hand deals nothing.
+fn dealt_card(hand: &[&'static str], seed: u64) -> Option<&'static str> {
+    if hand.is_empty() {
+        return None;
+    }
+    hand.get((seed % hand.len() as u64) as usize).copied()
 }
 
 /// The line read that holds a file second, in the take the card belongs
@@ -5174,7 +5374,12 @@ fn motion_specs(
     // over the craft memory's design verdict, clamped by the caller. A
     // run with no counsel and no memory passes 1.0, which is the .18
     // law exactly as it shipped.
-    density: f64,
+    density: f64,    // The project whose own seed deals each line's card from the hand
+    // its reading earned: the path hashed with the line's index (the
+    // bed's own variety pattern), so the same project ships the same
+    // cards in every run while two projects of the same mood ship
+    // different ones - the fixed table's one answer was blocker 9.
+    project: &str,
 ) -> Vec<MotionSpec> {
     // The spacing owed within one band. The plan schema's own floor was
     // fifteen seconds; the 18 re-tune holds a card every nine, because a
@@ -5214,8 +5419,14 @@ fn motion_specs(
     let most = ((LEAST as f64 + (runtime / 40.0) * density) as usize).clamp(LEAST, MOST_CEILING);
     let mut ranked: Vec<(f64, MotionSpec)> = lines
         .iter()
-        .filter_map(|line| {
-            let preset = comp_for_line(line)?;
+        .enumerate()
+        .filter_map(|(index, line)| {
+            // The line's own hand of fitting presets, and the project's
+            // own seed's pick among them: every card in the hand fits
+            // the act, so the deal varies the card without ever bending
+            // the fit.
+            let preset =
+                comp_for_line(line).and_then(|hand| dealt_card(hand, card_seed(project, index)))?;
             let words = card_words(&line.text);
             if words.is_empty() {
                 return None;
@@ -14125,14 +14336,15 @@ fn motion_library_shapes(reply: &Value) -> Vec<MotionPresetShape> {
 
 /// The rescue ladder's last rung: the `motion_bake` arguments that place a
 /// designed card over a span no shelf could cover. The card comes from
-/// the existing vocabulary - the same `comp_for_line` the motion stage
-/// bakes measured beats from, or the plainest chapter chip when no line
-/// under the span earned one - and it carries the line's own words, never
-/// a preset's sample text: every slot the preset carries that the words
-/// do not fill is blanked by the bake's own ops. The bake places the card
-/// itself (`place: true`) for the span's whole length, because a card
-/// that covers the span is honest cover and a card that covers half of
-/// it is half a black span. `None` when the span is degenerate.
+/// the existing vocabulary - the same `comp_for_line` hand the motion
+/// stage bakes measured beats from, dealt by the same project seed, or
+/// the plainest chapter chip when no line under the span earned one -
+/// and it carries the line's own words, never a preset's sample text:
+/// every slot the preset carries that the words do not fill is blanked
+/// by the bake's own ops. The bake places the card itself (`place:
+/// true`) for the span's whole length, because a card that covers the
+/// span is honest cover and a card that covers half of it is half a
+/// black span. `None` when the span is degenerate.
 fn coverage_card_bake(
     project: &str,
     log: &[Value],
@@ -14143,16 +14355,31 @@ fn coverage_card_bake(
     to: f64,
     labels: Option<&[MotionPresetShape]>,
 ) -> Option<Value> {
-    if to - at <= 0.4 {
+    // A hole NaN wide is no hole a card can sit in, and a span under
+    // the minimum bake is no card at all.
+    let span = to - at;
+    if span.is_nan() || span <= 0.4 {
         return None;
     }
     let lines = emotion_lines(log, takes);
     let line = emotion_at(&lines, take, file_moment);
+    // The line's own index in the reading: the seed the card is dealt
+    // by hashes it with the project's path, so the same hole in the
+    // same project bakes the same card in every run.
+    let index = line
+        .map(|line| {
+            lines
+                .iter()
+                .position(|known| std::ptr::eq(known, line))
+                .unwrap_or(0)
+        })
+        .unwrap_or(0);
     let preset = line
         .and_then(comp_for_line)
         // A quiet line earns no measured card - the restraint rule - but
         // the ladder's card is cover, not a beat: the plainest chip in
         // the vocabulary names the span without inventing one.
+        .and_then(|hand| dealt_card(hand, card_seed(project, index)))
         .unwrap_or("funcut.chapter.chip");
     let words = line
         .map(|line| card_words(&line.text))
@@ -17188,23 +17415,22 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         }
                         GatherPhase::Rerank => {
                             // The words the frames are ranked against: the
-                            // slot's own query first, then the register the
-                            // emotional read named for the line this gap
-                            // plays under - the same vocabulary the search
-                            // shopped with, judged now against what the
-                            // pixels actually show.
+                            // segment's own subjects first, then the slot's
+                            // own query, then the register the emotional
+                            // read named for the line this gap plays under.
+                            // The register says how a shot should feel
+                            // ("dark abandoned corridor"); the entities the
+                            // NER timed in the span and the chapter
+                            // headline the tiling measured say what the
+                            // segment is about - so the frames are ranked
+                            // against content and register together, not
+                            // the mood register alone that made every
+                            // video of one mood rank the same shelf page
+                            // against its clips (blocker 9's other half).
                             let slot = &slots[shopping];
                             let lines = emotion_lines(log, &gather_source);
                             let line = emotion_at(&lines, &slot.take, slot.from);
-                            let mut query = slot.query.clone();
-                            if let Some(line) = line {
-                                for words in line.queries.iter().take(3) {
-                                    if !words.trim().is_empty() && !query.contains(words) {
-                                        query.push(' ');
-                                        query.push_str(words);
-                                    }
-                                }
-                            }
+                            let query = rerank_query(slot, voice, chapters, line);
                             let paths: Vec<Value> = pending_gate
                                 .iter()
                                 .map(|candidate| json!(candidate.local_path))
@@ -19832,7 +20058,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             &motion_director,
                             // The density the author and the memory set:
                             // captured before the stage began, spent here.
-                            motion_density,
+                            motion_density,                            // The project's own seed, dealt through the
+                            // cards' own hands: the same project ships
+                            // the same cards in every run, and two
+                            // projects of the same mood ship different
+                            // ones.
+                            &motion_project,
                         )
                     });
                     if at >= specs.len() {
@@ -27765,7 +27996,7 @@ mod tests {
             &claims,
             false,
             &crate::creative::DirectorNotes::default(),
-            1.0,
+            1.0,            "/edits/Reel",
         );
         let card = specs
             .iter()
@@ -35104,7 +35335,12 @@ mod tests {
         log.push(json!({ "presets": [] }));
         assert!(
             (gather.next)(&log).is_ok_and(|call| call.is_none()),
-            "a hit without licence metadata is left unused, and an empty stills page and an empty preset library leave the gap honestly uncovered"
+            "a hit without licence metadata is left unused, and an empty stills page and an empty preset library leave the gap honestly uncovered"        let card = (gather.next)(&log)
+            .expect("the empty video and photo pages enter the rescue ladder")
+            .expect("the designed-card rung reads the preset library");
+        assert_eq!(
+            card.tool, "motion_presets",
+            "an unlicensed hit is never imported; the empty stills page reaches the designed-card rescue"
         );
     }
 
@@ -36357,6 +36593,233 @@ mod tests {
         );
     }
 
+    /// The entities the NER timed inside the slot's span are the
+    /// segment's own subjects: a name timed inside the span becomes a
+    /// term, a name timed outside it does not, a number earns no term
+    /// (its artefact is the stat card, not footage), and a span crowded
+    /// with names spends at most two of them.
+    #[test]
+    fn the_content_terms_name_the_segment_s_own_subjects() {
+        let entity = |kind: &str, text: &str, at: Option<f64>| Entity {
+            take: "/t/a.wav".to_owned(),
+            kind: kind.to_owned(),
+            text: text.to_owned(),
+            card: String::new(),
+            at,
+            approximate: false,
+            confidence: Some(0.9),
+            value: None,
+            unit: None,
+        };
+        let read = |entities: Vec<Entity>| VoiceRead {
+            take: "/t/a.wav".to_owned(),
+            entities,
+            ..Default::default()
+        };
+        let terms = segment_content_terms(
+            &[read(vec![
+                entity("ORG", "Elsewhere", Some(9.0)),
+                entity("MONEY", "$10,450", Some(2.5)),
+                entity("ORG", "Acme", Some(2.0)),
+                entity("ORG", "Globex", Some(3.5)),
+                entity("ORG", "Initech", Some(3.9)),
+            ])],
+            &[],
+            "/t/a.wav",
+            2.0,
+            4.0,
+        );
+        assert_eq!(
+            terms,
+            vec!["Acme company".to_owned(), "Globex company".to_owned()],
+            "the span's own names are the terms, at most two of them"
+        );
+        // The span's bounds are the NER's own clock: a name timed at
+        // the span's opening is inside it, a name timed at its close is
+        // the next segment's, and a name with no clock at all is not a
+        // term any span can spend.
+        let edge = segment_content_terms(
+            &[read(vec![
+                entity("ORG", "Acme", Some(2.0)),
+                entity("ORG", "Globex", Some(4.0)),
+                entity("ORG", "Untimed", None),
+            ])],
+            &[],
+            "/t/a.wav",
+            2.0,
+            4.0,
+        );
+        assert_eq!(
+            edge,
+            vec!["Acme company".to_owned()],
+            "the opening is inside, the close is outside, no clock is no term"
+        );
+    }
+
+    /// The chapter's headline fills the terms when no entity names one:
+    /// the words the tiling says the chapter the slot sits in is about
+    /// become the query's subject, the chapter that opened latest
+    /// before the slot wins over an earlier one, another take's chapter
+    /// never does, and the keyword dot the fallback headline joins with
+    /// becomes the one space a query is made of.
+    #[test]
+    fn the_chapter_s_headline_fills_when_no_entity_names_a_term() {
+        let chapter = |take: &str, at: f64, headline: &str| TopicBoundary {
+            take: take.to_owned(),
+            at,
+            headline: headline.to_owned(),
+            confidence: Some(0.8),
+        };
+        let terms = segment_content_terms(
+            &[VoiceRead {
+                take: "/t/a.wav".to_owned(),
+                ..Default::default()
+            }],
+            &[
+                chapter("/t/a.wav", 0.0, "the opening"),
+                chapter("/t/b.wav", 3.5, "the sister take's turn"),
+                chapter("/t/a.wav", 4.5, "the chapter after the slot"),
+                chapter("/t/a.wav", 3.0, "servers · cooling · uptime"),
+            ],
+            "/t/a.wav",
+            3.5,
+            5.0,
+        );
+        assert_eq!(
+            terms,
+            vec!["servers cooling uptime".to_owned()],
+            "the chapter the slot sits in is the subject, its dot is a space"
+        );
+    }
+
+    /// A term is never spent twice: two entities that name the same
+    /// subject spend it once, and a chapter headline that repeats an
+    /// entity's own term does not spend it again - the query ranks
+    /// against what the segment is about, not against one word said
+    /// twice.
+    #[test]
+    fn a_term_is_never_spent_twice() {
+        let entity = |text: &str, at: f64| Entity {
+            take: "/t/a.wav".to_owned(),
+            kind: "ORG".to_owned(),
+            text: text.to_owned(),
+            card: String::new(),
+            at: Some(at),
+            approximate: false,
+            confidence: Some(0.9),
+            value: None,
+            unit: None,
+        };
+        let read = VoiceRead {
+            take: "/t/a.wav".to_owned(),
+            entities: vec![entity("Acme", 2.0), entity("Acme", 3.0)],
+            ..Default::default()
+        };
+        let once = segment_content_terms(std::slice::from_ref(&read), &[], "/t/a.wav", 2.0, 4.0);
+        assert_eq!(
+            once,
+            vec!["Acme company".to_owned()],
+            "two readings of one name are one subject"
+        );
+        let twice = segment_content_terms(
+            &[read],
+            &[TopicBoundary {
+                take: "/t/a.wav".to_owned(),
+                at: 1.0,
+                headline: "Acme company".to_owned(),
+                confidence: Some(0.8),
+            }],
+            "/t/a.wav",
+            2.0,
+            4.0,
+        );
+        assert_eq!(
+            twice,
+            vec!["Acme company".to_owned()],
+            "a headline that repeats a term does not spend it again"
+        );
+    }
+
+    /// The query the rerank ranks frames against names the segment's
+    /// own subject before the register's mood: the entity the NER timed
+    /// in the span comes first, the slot's own query follows, and the
+    /// register's vocabulary rides last - "server room location dark
+    /// corridor night city", not "dark corridor" alone - so two videos
+    /// of one mood rank their clips against what each is about. A term
+    /// the slot's query already carries is not spent twice, and a
+    /// segment that names nothing leaves the register its slot.
+    #[test]
+    fn the_rerank_s_query_names_the_segment_before_the_register() {
+        let slot = BrollSlot {
+            take: "/t/a.wav".to_owned(),
+            from: 2.0,
+            to: 4.0,
+            query: "dark corridor".to_owned(),
+        };
+        let read = VoiceRead {
+            take: "/t/a.wav".to_owned(),
+            entities: vec![Entity {
+                take: "/t/a.wav".to_owned(),
+                kind: "FAC".to_owned(),
+                text: "server room".to_owned(),
+                card: String::new(),
+                at: Some(2.5),
+                approximate: false,
+                confidence: Some(0.9),
+                value: None,
+                unit: None,
+            }],
+            ..Default::default()
+        };
+        let register = EmotionLine {
+            take: "/t/a.wav".to_owned(),
+            start: 2.0,
+            end: 4.0,
+            emotion: "sad".to_owned(),
+            intensity: 0.6,
+            act: "reveal".to_owned(),
+            temperature: "cold".to_owned(),
+            duck_db: -14.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: vec!["night city".to_owned()],
+            easing: default_ease(),
+            text: "the old server room hums at night".to_owned(),
+            pace: "conversational".to_owned(),
+            confidence: Some(0.9),
+        };
+        assert_eq!(
+            rerank_query(&slot, std::slice::from_ref(&read), &[], Some(&register)),
+            "server room location dark corridor night city".to_owned(),
+            "content before register, register never alone"
+        );
+        // A segment that names nothing leaves the register its slot:
+        // the mood vocabulary still rides with the slot's own query.
+        assert_eq!(
+            rerank_query(&slot, &[], &[], Some(&register)),
+            "dark corridor night city".to_owned(),
+            "a nameless segment keeps the register, not silence"
+        );
+        // A line the emotional read never named answers with the
+        // slot's own words alone beside the content.
+        assert_eq!(
+            rerank_query(&slot, std::slice::from_ref(&read), &[], None),
+            "server room location dark corridor".to_owned(),
+            "no register read is no empty query"
+        );
+        // A term the slot's own query already carries is not asked
+        // for twice.
+        let carried = BrollSlot {
+            query: "server room location night city".to_owned(),
+            ..slot
+        };
+        assert_eq!(
+            rerank_query(&carried, &[read], &[], Some(&register)),
+            "server room location night city".to_owned(),
+            "a carried term is not spent twice"
+        );
+    }
+
     /// A motion card is vetoed by the same readings that veto a caption:
     /// a hoarse voice, a line with almost no voice under it, or a line
     /// the confidence gate could not hear. An unmeasured line is not
@@ -36654,7 +37117,7 @@ mod tests {
             &[],
             false,
             &crate::creative::DirectorNotes::default(),
-            1.0,
+            1.0,            "/edits/Reel",
         );
         assert_eq!(specs.len(), 1);
         assert_eq!(specs[0].at, 2.5, "the card opens on the stressed word");
@@ -36663,6 +37126,163 @@ mod tests {
             specs[0].hold() > 1.35,
             "a performed, lifted line holds longer: {}",
             specs[0].hold()
+        );
+    }
+
+    /// The card a line earns is the project's own deal, not the table's
+    /// one answer: the hand a line's reading earns holds a small set of
+    /// presets that all fit the act (a proof line's all bear data, a
+    /// cta's are all subscribe asks), and the project's own seed - the
+    /// FNV-1a of its path over the line's own index, the same pattern
+    /// the bed's order is dealt by - picks among them. The same project
+    /// deals the same card in every run, two projects of the same mood
+    /// deal different cards, and one project deals different cards down
+    /// its own lines (blocker 9: every finance video used to wear the
+    /// same stat triptych on its proof line).
+    #[test]
+    fn the_card_a_line_earns_is_the_project_s_own_deal() {
+        let proof = EmotionLine {
+            take: "/edits/Reel/voiceover/take.wav".to_owned(),
+            start: 4.0,
+            end: 7.0,
+            emotion: "neutral".to_owned(),
+            intensity: 0.8,
+            act: "proof".to_owned(),
+            temperature: "balanced".to_owned(),
+            duck_db: -14.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: Vec::new(),
+            easing: default_ease(),
+            text: "the fund returned forty five percent in a single year".to_owned(),
+            pace: "conversational".to_owned(),
+            confidence: Some(0.9),
+        };
+        let cta = EmotionLine {
+            take: "/edits/Reel/voiceover/take.wav".to_owned(),
+            start: 40.0,
+            end: 43.0,
+            emotion: "joy".to_owned(),
+            intensity: 0.7,
+            act: "cta".to_owned(),
+            temperature: "warm".to_owned(),
+            duck_db: -14.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: Vec::new(),
+            easing: default_ease(),
+            text: "subscribe for the next cut".to_owned(),
+            pace: "conversational".to_owned(),
+            confidence: Some(0.9),
+        };
+        let proof_hand = comp_for_line(&proof).expect("a proof line earns a hand");
+        let cta_hand = comp_for_line(&cta).expect("a cta line earns a hand");
+        // The hands are honest: every card a proof line may wear bears
+        // data, and every card a cta may wear is a subscribe ask - the
+        // deal varies the card without ever bending the fit.
+        assert!(proof_hand.len() >= 2, "a hand is a choice, not an echo");
+        assert!(cta_hand.len() >= 2, "a hand is a choice, not an echo");
+        for card in proof_hand {
+            assert!(
+                matches!(
+                    *card,
+                    "funcut.stats.triptych" | "funcut.social.stat" | "funcut.ticker.count"
+                ),
+                "a proof line's card bears data: {card}"
+            );
+        }
+        for card in cta_hand {
+            assert!(
+                matches!(*card, "funcut.cta.subscribe" | "funcut.cta.endcard"),
+                "a cta's card is a subscribe ask: {card}"
+            );
+        }
+        // The seed is the project's own path over the line's own index:
+        // deterministic per project and line, different across either.
+        assert_eq!(card_seed("/edits/Reel", 3), card_seed("/edits/Reel", 3));
+        assert_ne!(card_seed("/edits/Reel", 3), card_seed("/edits/Reel", 4));
+        assert_ne!(
+            card_seed("/edits/Reel", 3),
+            card_seed("/edits/Reel-2026", 3),
+            "a different project is a different deal, not the same one again"
+        );
+        // The deal varies inside the hand and never leaves it: over a
+        // spread of seeds the pick covers more than one card, and every
+        // pick is a member of the hand it was dealt from.
+        let dealt: std::collections::HashSet<&'static str> = (0..8)
+            .map(|seed| dealt_card(proof_hand, seed).expect("a hand deals a card"))
+            .collect();
+        assert!(
+            dealt.len() >= 2,
+            "the seed's pick varies over the hand, not echoes its head"
+        );
+        for card in &dealt {
+            assert!(
+                proof_hand.contains(card),
+                "the deal stays inside the fitting hand"
+            );
+        }
+    }
+
+    /// The proof line's card through the whole spine: the same project
+    /// ships the same card in every run, and a different project of the
+    /// same mood ships a different card - both inside the fitting hand
+    /// of data-bearing cards, so whichever one ships, a proof that
+    /// names a number still shows it.
+    #[test]
+    fn the_proof_line_s_card_is_the_project_s_own_pick() {
+        let proof_line = || EmotionLine {
+            take: "/edits/Reel/voiceover/take.wav".to_owned(),
+            start: 4.0,
+            end: 7.0,
+            emotion: "neutral".to_owned(),
+            intensity: 0.8,
+            act: "proof".to_owned(),
+            temperature: "balanced".to_owned(),
+            duck_db: -14.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: Vec::new(),
+            easing: default_ease(),
+            text: "the fund returned forty five percent in a single year".to_owned(),
+            pace: "conversational".to_owned(),
+            confidence: Some(0.9),
+        };
+        let dealt_for = |project: &str| {
+            motion_specs(
+                &[],
+                &[proof_line()],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                false,
+                &crate::creative::DirectorNotes::default(),
+                project,
+            )
+            .into_iter()
+            .map(|spec| spec.preset)
+            .collect::<Vec<&'static str>>()
+        };
+        let reel = dealt_for("/edits/Reel");
+        let sister = dealt_for("/edits/Reel-2026");
+        assert_eq!(
+            reel,
+            dealt_for("/edits/Reel"),
+            "the same project deals the same card in every run"
+        );
+        assert!(!reel.is_empty() && !sister.is_empty());
+        assert!(
+            reel.iter()
+                .chain(sister.iter())
+                .all(|card| PROOF_CARDS.contains(card)),
+            "every deal stays inside the data-bearing hand: {reel:?} {sister:?}"
+        );
+        assert_ne!(
+            reel, sister,
+            "two projects of the same mood deal different cards"
         );
     }
 
@@ -40274,7 +40894,7 @@ mod tests {
             &[],
             false,
             &director,
-            1.0,
+            1.0,            "/edits/Reel",
         );
         assert_eq!(specs.len(), 2, "the named line and the bare span both ship");
         let named = specs
@@ -40304,7 +40924,7 @@ mod tests {
             &[],
             false,
             &crate::creative::DirectorNotes::default(),
-            1.0,
+            1.0,            "/edits/Reel",
         );
         assert!(without.iter().all(|spec| spec.earned_by != "director"));
     }

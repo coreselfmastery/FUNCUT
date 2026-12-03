@@ -156,7 +156,10 @@ impl TreatmentKind {
     /// stage spends it where the brief named it, as the author's own
     /// interrupt.
     pub fn is_interrupt(self) -> bool {
-        matches!(self, Self::Punch | Self::Ramp | Self::Sticker | Self::Accent)
+        matches!(
+            self,
+            Self::Punch | Self::Ramp | Self::Sticker | Self::Accent
+        )
     }
 
     /// The kind a brief's own word names. Unknown words are `None`, and
@@ -379,7 +382,10 @@ mod tests {
             TreatmentKind::Sticker,
             TreatmentKind::Accent,
         ] {
-            assert!(kind.is_interrupt(), "{kind:?} is the retention editor's move");
+            assert!(
+                kind.is_interrupt(),
+                "{kind:?} is the retention editor's move"
+            );
         }
         for kind in [
             TreatmentKind::Stat,
@@ -417,7 +423,10 @@ mod tests {
         assert_eq!(notes.treatments[0].kind, TreatmentKind::Sticker);
         assert_eq!(notes.treatments[0].words.as_deref(), Some("🔥"));
         assert_eq!(notes.treatments[1].kind, TreatmentKind::Ramp);
-        assert_eq!(notes.treatments[1].end, 43.0, "a span with no end holds the card floor");
+        assert_eq!(
+            notes.treatments[1].end, 43.0,
+            "a span with no end holds the card floor"
+        );
     }
 
     #[test]

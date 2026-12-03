@@ -119,7 +119,7 @@ pub(super) fn apply(
             if timeline.clip(&video_id).is_none() {
                 return Ok(Outcome::default());
             }
-            let sounds: Vec<Clip> = timeline
+            let mut sounds: Vec<Clip> = timeline
                 .clips
                 .iter()
                 .filter(|other| other.detached_from.as_deref() == Some(video_id.as_str()))
@@ -134,7 +134,47 @@ pub(super) fn apply(
             timeline.clips.retain(|other| !doomed.contains(&other.id));
             let video = timeline.clip_mut(&video_id).expect("checked above");
             video.muted = None;
-            video.filters = sounds[0].filters.clone();
+            // The sound chains come back together, in stream order (A4-3):
+            // the sounds were detached as one chain per stream, and a
+            // reattach once handed the video only the FIRST one's - the
+            // chains of streams 2..n were silently lost. The video's one
+            // chain takes the sound that carries edits when exactly one
+            // does (the common case: detach, filter one stream,
+            // reattach); the identical copies of an unedited pair restore
+            // once, exactly what was detached; and a pair with edits on
+            // more than one stream concatenates in stream order - every
+            // edit survives the round trip, and the order is the streams'
+            // own. `sounds` is timeline order here, which happens to be
+            // creation order, but nothing promised that: the sort does.
+            sounds.sort_by_key(|sound| sound.audio_stream.unwrap_or(0));
+            // The chains the video's one chain can carry, decided by how
+            // many streams carry edits: identical copies (the unedited
+            // round trip) restore once, exactly what was detached, never
+            // stacked; a single edited stream's chain survives whole (the
+            // common case: detach, filter one stream, reattach); edits on
+            // more than one stream concatenate in stream order, so every
+            // edit survives the round trip even where no single chain can
+            // hold them all.
+            let identical = sounds
+                .iter()
+                .all(|sound| sound.filters == sounds[0].filters);
+            let unique = |chain: &[AppliedFilter]| {
+                sounds.iter().filter(|sound| sound.filters == chain).count()
+            };
+            let singles: Vec<&Clip> = sounds
+                .iter()
+                .filter(|sound| unique(&sound.filters) == 1)
+                .collect();
+            video.filters = if identical {
+                sounds[0].filters.clone()
+            } else if singles.len() == 1 {
+                singles[0].filters.clone()
+            } else {
+                sounds
+                    .iter()
+                    .flat_map(|sound| sound.filters.clone())
+                    .collect()
+            };
             // Reaching here means at least one sound clip was deleted.
             Ok(Outcome {
                 created_id: None,

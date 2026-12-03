@@ -1133,12 +1133,29 @@ mod tests {
             })
             .expect("removes");
         assert_eq!(start_of(&editor, &rest[1]), 10.0, "the main lane closes up");
-        assert_eq!(start_of(&editor, &other[0]), 10.0, "started in what went");
-        assert_eq!(start_of(&editor, &other[1]), 15.0, "follows its footage");
+        // The linked lane's own order survives the ripple (A4-1): the
+        // words that run across the cut stay where they were, and the
+        // sounds follow the footage only as far as the lane's own clips
+        // allow - never on top of one another, which the save would once
+        // have kept. The sound lane holds the crossing words (8-12) and
+        // both sounds: the first sound lands after the words, and the
+        // second lands after the first. The later words sit on their own
+        // lane above (the sound lane was full where they landed), so they
+        // follow their footage unbounded, exactly as linkage promises.
+        assert_eq!(
+            start_of(&editor, &other[0]),
+            12.0,
+            "started in what went, after the words that crossed the cut"
+        );
+        assert_eq!(
+            start_of(&editor, &other[1]),
+            22.0,
+            "follows its footage, never into the sound ahead of it"
+        );
         assert_eq!(
             start_of(&editor, &over_the_kept),
             12.0,
-            "follows its footage"
+            "follows its footage: its own lane has nothing to bound it"
         );
         assert_eq!(
             start_of(&editor, &across),
@@ -3785,6 +3802,53 @@ mod tests {
         let timeline = editor.project().active();
         assert_eq!(timeline.clips.len(), 1);
         assert_eq!(timeline.clip(&clip_id).expect("exists").muted, None);
+
+        // The filter edit a reattach was about to lose (A4-3): the video
+        // now carries the chain of the stream the edit landed on, not the
+        // first sound's copy of the chain as it stood before the edit.
+        editor
+            .apply(Command::DetachAudio {
+                clip_id: clip_id.clone(),
+            })
+            .expect("detaches");
+        let filter = crate::model::AppliedFilter {
+            id: "gain".to_owned(),
+            params: Default::default(),
+            enabled: true,
+            keys: Default::default(),
+        };
+        let sounds: Vec<String> = editor
+            .project()
+            .active()
+            .clips
+            .iter()
+            .filter(|clip| clip.kind == ClipKind::Audio)
+            .map(|clip| clip.id.clone())
+            .collect();
+        assert_eq!(sounds.len(), 2, "one sound per audio track");
+        // The SECOND stream is the one the edit lands on: the old reattach
+        // restored the first sound's chain and dropped it.
+        editor
+            .apply(Command::UpdateClip {
+                clip_id: sounds[1].clone(),
+                patch: ClipPatch {
+                    filters: Some(vec![filter]),
+                    ..Default::default()
+                },
+            })
+            .expect("filters");
+        editor
+            .apply(Command::ReattachAudio {
+                clip_id: sounds[1].clone(),
+            })
+            .expect("reattaches");
+        let video = editor.project().active().clip(&clip_id).expect("the video");
+        assert_eq!(
+            video.filters.len(),
+            1,
+            "the edited stream's chain survives the round trip"
+        );
+        assert_eq!(video.filters[0].id, "gain");
 
         // A video clip can be told which track to play, and told to forget.
         editor

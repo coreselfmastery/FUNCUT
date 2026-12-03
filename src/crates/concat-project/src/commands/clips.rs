@@ -51,23 +51,36 @@ pub(super) fn apply(
             clip_id,
             source_start,
         } => {
-            let media_id = project
-                .active()
-                .clip(&clip_id)
-                .map(|clip| clip.media_id.clone());
-            let duration = project
-                .active()
-                .clip(&clip_id)
-                .map(|clip| clip.duration)
-                .unwrap_or(0.0);
-            let source_length = media_id
-                .as_deref()
-                .and_then(|id| project.media_by_id(id))
+            let (media_id, duration, curve_peak) = {
+                let Some(clip) = project.active().clip(&clip_id) else {
+                    return Ok(Outcome::default());
+                };
+                let peak = clip.speed_curve.as_ref().map_or(clip.speed, |curve| {
+                    // The curve's own peak, keyframes and the constant
+                    // mean both: a window played under a curve consumes
+                    // at its fastest somewhere, and the in-point bound
+                    // must hold for that somewhere.
+                    curve
+                        .iter()
+                        .map(|point| point.speed)
+                        .fold(clip.speed, f64::max)
+                });
+                (clip.media_id.clone(), clip.duration, peak)
+            };
+            let source_length = project
+                .media_by_id(&media_id)
                 .and_then(|media| media.duration)
                 .unwrap_or(0.0);
             // The in-point may not push the clip past the media's end:
-            // the last frame on the timeline is the last frame the file has.
-            let limit = (source_length - duration).max(0.0);
+            // the last frame on the timeline is the last frame the file
+            // has. What the clip consumes is its duration TIMES ITS SPEED
+            // (A4-2) - a 5 s clip at 2x plays 10 s of file, so its
+            // in-point may sit no later than the length minus ten
+            // seconds, not minus five; a slowed clip conversely needs
+            // less. `split_source` has always done this arithmetic
+            // correctly; this bound now agrees with it. Under a speed
+            // curve the peak rate is the honest bound.
+            let limit = (source_length - duration * curve_peak).max(0.0);
             let timeline = project.active_mut();
             let Some(clip) = timeline.clip_mut(&clip_id) else {
                 return Ok(Outcome::default());
@@ -1129,10 +1142,50 @@ pub(crate) fn follow_main(timeline: &mut Timeline, main: Option<&str>, lane: &st
                     })
             };
             timeline.clips.retain(|clip| !spoken_over_nothing(clip));
-            for clip in timeline.clips_where(|clip| {
-                clip.track_id != lane && spans.iter().any(|&(start, _)| start < clip.start)
-            }) {
-                clip.start = (clip.start - removed_before(&spans, clip.start)).max(0.0);
+            // The shifts the removal asks of every other lane's clips are
+            // applied lane by lane, in timeline order, each moving clip
+            // bounded by the end of the clip before it on its own lane
+            // (A4-1): a clip that crosses the removed span stays by
+            // design, and the clip after it on the SAME lane was pulled
+            // left into it - an overlap the save kept, because each clip
+            // moved blind to what its own lane already held. The floor a
+            // move lands on is the previous clip's own end, in order, so
+            // the lane's ordering survives the ripple the main lane asked
+            // for, and only the moving clips are bounded - a clip that
+            // runs across the edit keeps its place, exactly as the
+            // linkage promises.
+            let mut lanes: Vec<String> = Vec::new();
+            for clip in timeline.clips.iter() {
+                if clip.track_id != lane && !lanes.contains(&clip.track_id) {
+                    lanes.push(clip.track_id.clone());
+                }
+            }
+            for lane_id in lanes {
+                let mut order: Vec<(f64, usize)> = timeline
+                    .clips
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, clip)| clip.track_id == lane_id)
+                    .map(|(index, clip)| (clip.start, index))
+                    .collect();
+                order.sort_by(|left, right| left.0.total_cmp(&right.0));
+                let mut floor = 0.0_f64;
+                for (_, index) in order {
+                    let (moves, target) = {
+                        let clip = &timeline.clips[index];
+                        let moves = spans.iter().any(|&(start, _)| start < clip.start);
+                        let target = (clip.start - removed_before(&spans, clip.start)).max(0.0);
+                        (moves, target)
+                    };
+                    if moves {
+                        Arc::make_mut(&mut timeline.clips[index]).start = target.max(floor);
+                    }
+                    let end = {
+                        let clip = &timeline.clips[index];
+                        clip.start + clip.duration
+                    };
+                    floor = floor.max(end);
+                }
             }
         }
     }
@@ -1714,5 +1767,141 @@ mod motion_clip_tests {
             },
         );
         assert_eq!(refused, Err(CommandError::InvalidMotion));
+    }
+}
+
+/// Linkage and the in-point bound: the timeline's own two invariants the
+/// audit found broken (A4-1, A4-2) - a magnetic ripple overlapping a
+/// secondary lane, and the AI's own read path pushing an in-point past the
+/// media's end under a speed the bound ignored.
+#[cfg(test)]
+mod linkage_tests {
+    use super::*;
+
+    /// A ripple on the main lane never overlaps a secondary lane (A4-1):
+    /// a clip that crosses the removed span stays, exactly as the linkage
+    /// promises, and the clip after it on the SAME lane - once pulled left
+    /// into it, an overlap the save kept on disk - is bounded by the end
+    /// of the clip before it on its own lane.
+    #[test]
+    fn a_magnetic_ripple_never_overlaps_a_secondary_lane() {
+        let mut project = Project::new();
+        let (main_lane, overlay_lane) = {
+            let tracks = &project.active().tracks;
+            (tracks[0].id.clone(), tracks[1].id.clone())
+        };
+        project.active_mut().clips.push(Arc::new(Clip::blank(
+            "main",
+            main_lane.clone(),
+            ClipKind::Video,
+            "footage",
+            0.0,
+            12.0,
+        )));
+        let overlay = overlay_lane;
+        // The clip that crosses the removed span (4-9): it starts before
+        // the span, so it stays - that is the linkage's own promise.
+        project.active_mut().clips.push(Arc::new(Clip::blank(
+            "crossing",
+            overlay.clone(),
+            ClipKind::Text,
+            "caption",
+            0.0,
+            6.0,
+        )));
+        // The clip after the span on the same overlay lane: the shift the
+        // removal asks of it (left by the 4 s of the span before it) would
+        // once have landed it at 4.0, inside the crossing clip.
+        project.active_mut().clips.push(Arc::new(Clip::blank(
+            "trailing",
+            overlay.clone(),
+            ClipKind::Text,
+            "caption",
+            8.0,
+            4.0,
+        )));
+        let main = project.active().background_lane().map(str::to_owned);
+        follow_main(
+            project.active_mut(),
+            main.as_deref(),
+            main.as_deref().unwrap_or_default(),
+            Ripple::Removed(vec![(4.0, 9.0)]),
+        );
+        let timeline = project.active();
+        let crossing = timeline.clip("crossing").expect("the crossing clip");
+        assert_eq!(crossing.start, 0.0, "a clip across the edit stays");
+        let trailing = timeline.clip("trailing").expect("the trailing clip");
+        assert_eq!(
+            trailing.start, 6.0,
+            "the shift is bounded by the crossing clip's end, not the span's arithmetic"
+        );
+        let overlaps = timeline.clips.iter().any(|clip| {
+            timeline.clips.iter().any(|other| {
+                clip.track_id == other.track_id
+                    && clip.id != other.id
+                    && clip.start < other.start + other.duration
+                    && other.start < clip.start + clip.duration
+            })
+        });
+        assert!(!overlaps, "no lane carries two overlapping clips");
+    }
+
+    /// The in-point bound pays the speed (A4-2): a 5 s clip at 2x plays
+    /// 10 s of file, so its in-point may sit no later than the length
+    /// minus ten seconds - the arithmetic `split_source` has always done,
+    /// which the bound now agrees with.
+    #[test]
+    fn the_in_point_bound_pays_the_speed() {
+        let mut project = Project::new();
+        project.media.push(MediaItem {
+            id: "m1".to_owned(),
+            path: "/tmp/a.mp4".to_owned(),
+            name: "a.mp4".to_owned(),
+            duration: Some(12.0),
+            kind: MediaKind::Video,
+            ..MediaItem::default()
+        });
+        let mut clip = Clip::blank(
+            "c1",
+            project.active().tracks[0].id.clone(),
+            ClipKind::Video,
+            "a.mp4",
+            0.0,
+            5.0,
+        );
+        clip.media_id = "m1".to_owned();
+        clip.speed = 2.0;
+        project.active_mut().clips.push(Arc::new(clip));
+        // 7.0 was inside the old bound (12 - 5) and outside the honest one
+        // (12 - 5 * 2): a clip that played to 17 s of a 12 s file.
+        apply(
+            &mut project,
+            &mut IdMint::default(),
+            Command::SetClipSource {
+                clip_id: "c1".to_owned(),
+                source_start: 7.0,
+            },
+        )
+        .expect("applies");
+        assert_eq!(
+            project.active().clip("c1").expect("the clip").source_start,
+            2.0,
+            "the in-point is bounded by the length the speed consumes"
+        );
+        // A point inside the honest bound lands exactly where it was asked.
+        apply(
+            &mut project,
+            &mut IdMint::default(),
+            Command::SetClipSource {
+                clip_id: "c1".to_owned(),
+                source_start: 1.5,
+            },
+        )
+        .expect("applies");
+        assert_eq!(
+            project.active().clip("c1").expect("the clip").source_start,
+            1.5,
+            "a point inside the bound lands untouched"
+        );
     }
 }

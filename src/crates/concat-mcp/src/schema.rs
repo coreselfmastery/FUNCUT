@@ -591,7 +591,11 @@ mod tests {
         // the "vlm" word in the download's kind description - so the
         // one preflight call a cold machine makes names every family
         // it fetches.
-        assert!(total < 282_000, "{total}: {sizes:?}");
+        // 282,000 -> 284,000: the loudness probe's `audioOnly` word
+        // rides export_start's schema beside the description that says
+        // what it buys - 282,306 measured on this branch; the number a
+        // probe-carrying catalogue costs, function, not prose.
+        assert!(total < 284_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
         }

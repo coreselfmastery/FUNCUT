@@ -1755,6 +1755,9 @@ impl Bind {
 /// a release build, once per semantic search. The upgrade path - a real ANN
 /// index, an IVF or sqlite-vec over these same rows - swaps the scan, not
 /// the format, and needs no service and no new download.
+/// The test that reads a broken pool needs the Debug the derive gives;
+/// the vectors themselves never print.
+#[derive(Debug)]
 struct Embeddings {
     /// The clip ids, ascending - the index's own, one per vector.
     ids: Vec<i64>,

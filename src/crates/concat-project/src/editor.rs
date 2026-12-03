@@ -428,7 +428,7 @@ impl Editor {
     /// [`Command::is_view_state`]): the step is not taken through what the
     /// person was looking at. The live tab stays showing when the restored
     /// project still holds it, so the per-timeline view the window keeps
-    /// - zoom, locks, playhead - never ends up over another timeline's
+    /// (zoom, locks, playhead) never ends up over another timeline's
     /// picture; it only follows the step back when the step took the
     /// timeline it names away, as undoing a timeline's own making does
     /// (audit Deep Dive 4, Bug 5 / A4-5).

@@ -13677,6 +13677,150 @@ fn companion_aspects(project: &str) -> Vec<(&'static str, u32, u32)> {
         .collect()
 }
 
+/// One named caption style pack - the look a brief asks the run to dress
+/// its captions in (roadmap Phase 2 item 1, the market's own ask): a set
+/// of overrides laid ON TOP of the quality floor the Captions stage
+/// already sets, never instead of it. Every field is a dial the stage's
+/// own vocabulary already carries: the face (a family the engine really
+/// bundles - a name invented here renders as the fallback face, so every
+/// one was grepped out of `concat_text::BASE_FONTS`), the plate under
+/// the block, the per-word-group pop-in the stage keys itself, the
+/// line's width bound and the display case. The floor's stroke, shadow,
+/// delivery-graded weight and the `.18` word-class accents stand under
+/// every pack alike: a style chooses a look, never a legibility.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CaptionStylePack {
+    /// The word the brief asks for, lower-case.
+    name: &'static str,
+    /// The display face the style sets its LATIN words in. Only the
+    /// house fallback, never the script read's better word: a take the
+    /// profile read in another script keeps that script's face, because
+    /// a caption set in Anton over Devanagari words renders as boxes.
+    face: &'static str,
+    /// Uppercase display - the karaoke look's shout. The title model
+    /// paints the case; the editable words stay the words the speaker
+    /// said.
+    upper: bool,
+    /// The 40 % black plate under the block. Off is stroke only - the
+    /// documentary look the quiet read wants.
+    plate: bool,
+    /// The per-word-group pop-in. Off is the plain house entrance the
+    /// barely-voiced lines already take.
+    pop: bool,
+    /// The widest a line may run, portrait frame, as a fraction of
+    /// frame width.
+    width_portrait: f64,
+    /// The same, on a wide frame.
+    width_wide: f64,
+}
+
+/// The four caption styles the run carries, under the market's own
+/// names. `bold` is first because it is the DEFAULT: the floor exactly,
+/// every override the house value - the bundled face the spine already
+/// falls back to, the plate on, the pop the base keys, the floor's own
+/// widths - so a brief that names no style runs the edit it always ran.
+const CAPTION_STYLE_PACKS: [CaptionStylePack; 4] = [
+    CaptionStylePack {
+        name: "bold",
+        face: "Hanken Grotesk",
+        upper: false,
+        plate: true,
+        pop: true,
+        width_portrait: 0.86,
+        width_wide: 0.72,
+    },
+    // The karaoke look the market copied from one creator's clips:
+    // Anton, the very face the tutorials name, in caps, on tighter
+    // lines, the pop on every word-group - and the gold numbers and
+    // cyan entities the `.18` word classes already colour, kept.
+    CaptionStylePack {
+        name: "hormozi",
+        face: "Anton",
+        upper: true,
+        plate: true,
+        pop: true,
+        width_portrait: 0.80,
+        width_wide: 0.66,
+    },
+    // The documentary look: a clean serif face, no plate - the stroke
+    // and the shadow carry the words on their own - no pop (the plain
+    // house entrance), and lines that may run a touch wider.
+    CaptionStylePack {
+        name: "minimal",
+        face: "DM Serif Display",
+        upper: false,
+        plate: false,
+        pop: false,
+        width_portrait: 0.92,
+        width_wide: 0.80,
+    },
+    // The social look: the loudest black the bundle carries, the plate,
+    // the pop, and the keyword colour with the brand palette's own
+    // accent flowing where a kit carries one - the stressed words are
+    // where a channel is seen most.
+    CaptionStylePack {
+        name: "pop",
+        face: "Archivo Black",
+        upper: false,
+        plate: true,
+        pop: true,
+        width_portrait: 0.86,
+        width_wide: 0.72,
+    },
+];
+
+/// The caption style the brief asks for, by name. A brief that carries
+/// no `captions.style` - or a blank or null one - keeps the default
+/// (`bold`, the floor exactly), and a brief that names a style the run
+/// does not carry is REFUSED BY NAME, the way the taboos and the grade
+/// base are: the refusal names the word the brief wrote and the four
+/// that are real, so a typo is a sentence a person reads - never a
+/// silent default wearing a look the brief never asked for.
+fn caption_style_of(project: &str) -> Result<&'static CaptionStylePack, String> {
+    let word = std::fs::read_to_string(std::path::Path::new(project).join("creative-brief.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|brief| {
+            brief
+                .pointer("/captions/style")
+                .filter(|word| !word.is_null())
+                .cloned()
+        });
+    match word {
+        // No word at all: the run it always ran.
+        None => Ok(&CAPTION_STYLE_PACKS[0]),
+        Some(Value::String(word)) => {
+            let word = word.trim().to_ascii_lowercase();
+            // A blank word is an unset one, not a misspelling.
+            if word.is_empty() {
+                return Ok(&CAPTION_STYLE_PACKS[0]);
+            }
+            CAPTION_STYLE_PACKS
+                .iter()
+                .find(|pack| pack.name == word)
+                .ok_or_else(|| caption_style_refused(&word))
+        }
+        // A value where a name belongs: refused the same way, by the
+        // shape it wore.
+        Some(other) => Err(caption_style_refused(&other.to_string())),
+    }
+}
+
+/// The refusal a style word the run does not carry earns: the word
+/// itself, and the four that are real - the shape every named refusal
+/// in this run already speaks.
+fn caption_style_refused(word: &str) -> String {
+    format!(
+        "the brief's captions.style `{word}` is not one of {} - the captions wore the \
+         default (`bold`) instead; fix the brief and the run will wear what it asked for",
+        CAPTION_STYLE_PACKS
+            .iter()
+            .map(|pack| pack.name)
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
 /// One colour out of the kit at `pointer`, when it is a `#RRGGBB` the
 /// title tool can paint. A name, a gradient or a half-written hex is no
 /// colour: the house colour stands rather than a guess.
@@ -18792,17 +18936,49 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //    The frame the project is shapes the band the captions sit in: a
     //    vertical reel keeps its words clear of the platform UI at the
     //    bottom, and a horizontal cut keeps the classic lower third.
+    //
+    //    On top of all of it, the brief's own word for the look: one of
+    //    four named style packs (roadmap Phase 2 item 1 - the market's
+    //    own ask, `captions.style` in creative-brief.json), each a set of
+    //    overrides on the floor above - hormozi karaoke, documentary
+    //    minimal, clean bold (the default: the house look itself) and
+    //    social pop. The floor's stroke, shadow, graded weight and the
+    //    `.18` word-class accents stand under every pack alike: a style
+    //    chooses a look, never a legibility.
     let caption_source = takes.clone();
     let caption_project = project.clone();
     let caption_emotion = takes.clone();
     let caption_brand = brand.clone();
-    // The caption look the author forced, when they did: captured once
-    // for the styling pass, which spends it line by line.
-    let caption_style = intent.caption_style.clone();
+    // The caption style the brief asked the run to dress its words in:
+    // one of the four named packs, laid on top of the floor this stage
+    // sets. A brief that names no style runs the edit it always ran, and
+    // a brief that names one the run does not carry is refused by name -
+    // the words still wear the default (the floor is never a typo's
+    // price) and the refusal is the stage's own last word below, so the
+    // run ships with the misspelling written down instead of silently
+    // wearing a look the brief never asked for.
+    let (caption_style, caption_refusal) = match caption_style_of(&project) {
+        Ok(style) => (style, None),
+        Err(sentence) => (&CAPTION_STYLE_PACKS[0], Some(sentence)),
+    };    // The look the author forced, when they did (the creative line's own
+    // word, "classic" or "pop"): it rides inside the captions stage and
+    // outranks the pack's per-line verdict the way it always outranked
+    // the delivery's - the pack dresses the words, the forced look
+    // decides the stack they wear.
+    let forced_look = intent.caption_style.clone();
+
     steps.push(
-        DerivedStep::react(
+        DerivedStep::try_react(
             Stage::Captions,
             Box::new({
+                // The style pack the brief asked for, worn on top of
+                // the floor this stage sets; and the refusal, when the
+                // brief named a style the run does not carry - said at
+                // the stage's end, after every caption is placed, so a
+                // misspelled word costs the style, never the captions.
+                let style = caption_style;
+                let mut refusal = caption_refusal;
+                let forced_look = forced_look;
                 // The captions are one edit, made once: the edit's own
                 // reply is a timeline view carrying the titles just
                 // placed, and re-deriving from it would place every
@@ -18850,7 +19026,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // landing: the span the reel owns, the words it is timed
                 // on, and the statics it retires.
                 let mut kinetic: Option<KineticCaptions> = None;
-                move |log| {
+                let mut derive = move |log: &[Value]| -> Option<ToolCall> {
                     if phase == 8 {
                         return None;
                     }
@@ -19091,12 +19267,17 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // house face is only the fallback when the read did
                         // not name one. A caption set in Hanken Grotesk over
                         // a Devanagari or Cyrillic take renders as boxes.
+                        // The fallback the style pack names - Anton for the
+                        // karaoke look, the serif for the documentary - is
+                        // the same fallback and no more: a take the read had
+                        // to set in another family keeps that family,
+                        // because a style is a look, never a legibility.
                         let font = voice
                             .iter()
                             .map(|read| read.take_wide.font.as_str())
                             .find(|font| !font.is_empty())
                             .map(bundled_font)
-                            .unwrap_or("Hanken Grotesk");
+                            .unwrap_or(style.face);
                         let read = emotion_lines(log, &caption_emotion);
                         let mut commands: Vec<Value> = Vec::new();
                         placed_groups.clear();
@@ -19114,8 +19295,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // every line, and neither consults the
                             // delivery - while no word at all keeps the
                             // 2026 re-tune's own verdict, per line.
-                            let forced_pop = caption_style.as_deref() == Some("pop");
-                            let forced_calm = caption_style.as_deref() == Some("classic");
+                            let forced_pop = forced_look.as_deref() == Some("pop");
+                            let forced_calm = forced_look.as_deref() == Some("classic");
                             // The word-confidence gate: a group most of
                             // whose words the gate could not hear is not a
                             // group to set heavy or accent - it is a group
@@ -19283,7 +19464,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             {
                                 duration = duration.min(next_at - at);
                             }
-                            commands.push(json!({
+                            let mut command = json!({
                                 "op": "addTextClip",
                                 "trackId": null,
                                 "above": true,
@@ -19337,31 +19518,50 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "strokeColor": "#000000",
                                     "shadow": !forced_calm && (forced_pop || portrait || at < 3.0 || intensity >= 0.65),
                                     "content": group.text,
-                                    // The caption quality floor: the words
-                                    // are readable on any footage the edit
-                                    // can show. A line is bounded (86 % of
-                                    // a portrait frame, 72 % of a wide one,
-                                    // the lower third's own band) so a
+                                    // The caption quality floor, with the
+                                    // style pack laid on top: the words are
+                                    // readable on any footage the edit can
+                                    // show. A line is bounded - the floor's
+                                    // own widths, or the tighter bound the
+                                    // karaoke look asks for, or the wider
+                                    // one the documentary reads in - so a
                                     // compound word or a long URL wraps
                                     // instead of running off the frame; a
                                     // hairline black stroke rims every
-                                    // glyph so white words survive a
-                                    // blown sky; the plate - a 40 % black
-                                    // box with the model's own air and
+                                    // glyph so white words survive a blown
+                                    // sky; the plate - a 40 % black box
+                                    // with the model's own air and
                                     // rounding - sits under the whole
-                                    // block, so a busy shot reads behind
-                                    // the words instead of through them.
-                                    // The shadow stays on beside them:
-                                    // the floor is layered, not chosen
-                                    // between.
-                                    "maxWidth": if portrait { 0.86 } else { 0.72 },
+                                    // block, unless the style asks for
+                                    // stroke only (the documentary's quiet
+                                    // read). The shadow stays on beside
+                                    // them: the floor is layered, not
+                                    // chosen between.
+                                    "maxWidth": if portrait {
+                                        style.width_portrait
+                                    } else {
+                                        style.width_wide
+                                    },
                                     "strokeWidth": 0.003,
                                     "strokeColor": "#000000",
                                     "shadow": true,
-                                    "background": "#00000066",
+                                    "background": if style.plate {
+                                        "#00000066"
+                                    } else {
+                                        ""
+                                    },
                                 },
                                 "offsetY": offset_y,
-                            }));
+                            });
+                            // The karaoke look's shout: uppercase display,
+                            // a case the title model paints while the
+                            // editable words stay the words the speaker
+                            // said. The other styles leave the field
+                            // alone - the source's own case, the default.
+                            if style.upper {
+                                command["style"]["textCase"] = json!("upper");
+                            }
+                            commands.push(command);
                             placed_groups.push((at, to, group));
                         }
                         if commands.is_empty() {
@@ -19611,11 +19811,17 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // its span - the transcript probably
                             // misaligned - is left to the plain house
                             // entrance the same way: a misheard word is
-                            // not a word to make dance.
-                            let gated = take_read
-                                .and_then(|take_read| take_read.line_at(group.start))
-                                .and_then(|line| line.voiced_ratio)
-                                .is_some_and(|ratio| ratio < 0.2);
+                            // not a word to make dance. So is every group
+                            // under a style that asks for no pop at all
+                            // (the documentary's quiet read): the plain
+                            // house entrance is that look's own answer,
+                            // and the one-size pass after the motion
+                            // cards is the only entrance it gets.
+                            let gated = !style.pop
+                                || take_read
+                                    .and_then(|take_read| take_read.line_at(group.start))
+                                    .and_then(|line| line.voiced_ratio)
+                                    .is_some_and(|ratio| ratio < 0.2);
                             if !gated {
                                 // The delivery's own claim on the entrance:
                                 // a line the voice lifted AND performed
@@ -19878,6 +20084,30 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     // return, and 8 answers at the top. The word is the
                     // closure's own answer for a stage that is done.
                     None
+                };
+                // The fallible half the stage owes its caller: every call
+                // the infallible derive answers is answered the same, and
+                // the stage's own END - the first honest nothing - is where
+                // the brief's unknown style word, when it named one, is
+                // refused. The captions are already on the screen in the
+                // default style (the floor is never a typo's price), so the
+                // refusal costs the look and one honest line the run ships
+                // - the warn policy carries it - never the captions
+                // themselves: a plan that lost its words over a misspelled
+                // brief would be a receipt no reader could take seriously.
+                move |log| -> Result<Option<ToolCall>, ToolError> {
+                    if let Some(next) = derive(log) {
+                        return Ok(Some(next));
+                    }
+                    match refusal.take() {
+                        Some(sentence) => Err(ToolError {
+                            message: sentence,
+                            retryable: Some(false),
+                            retry_after: None,
+                            code: None,
+                        }),
+                        None => Ok(None),
+                    }
                 }
             }),
         )
@@ -33560,6 +33790,353 @@ mod tests {
             unvoiced.is_empty(),
             "a barely-voiced line is left to the house entrance: {unvoiced:?}"
         );
+    }
+
+    /// The four styles the brief can name, each as the ops it makes the
+    /// Captions stage produce: the face, the plate, the pop, the line's
+    /// bound and the case. `bold` - the default - is the floor exactly:
+    /// the house face, the plate on, the pop the base keys, the floor's
+    /// own widths and the source's own case, so a brief that names no
+    /// style runs the edit it always ran. Under every pack alike, the
+    /// `.18` word-class accents keep colouring (the gold numbers) and a
+    /// brand kit's own accent keeps flowing where one carries it.
+    #[test]
+    fn the_brief_s_caption_style_packs_dress_the_words() {
+        use concat_director::ProgramStep;
+
+        let folder = tempfile::tempdir().expect("a scratch folder");
+        let project = folder.path().join("Reel");
+        std::fs::create_dir_all(&project).expect("the project folder");
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        // One style's whole walk: the brief the channel wrote, the
+        // placement batch's style object, the pop keys the accent pass
+        // keyed, and the range patches it painted.
+        let walk = |brief: Value| -> (Value, Vec<Value>, Vec<Value>) {
+            std::fs::write(
+                project.join("creative-brief.json"),
+                serde_json::to_string_pretty(&brief).unwrap(),
+            )
+            .expect("the brief");
+            let source = AutoEditProgramSource {
+                project: project.to_string_lossy().into_owned(),
+                takes: vec![TakePaths {
+                    take: take.to_owned(),
+                    enhanced: String::new(),
+                    aroll: None,
+                }],
+                placements: Vec::new(),
+                export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+                sheet: "auto-edit-sheet.png".to_owned(),
+                stock_provider: "pexels".to_owned(),
+                script: None,
+                orientation: None,
+                frame_rate: None,
+                monetized: true,
+            };
+            let mut program = auto_edit_program(&source);
+            let ProgramStep::Derived(captions) = program
+                .steps
+                .iter_mut()
+                .find(|step| step.stage().label() == "captions")
+                .expect("the program has a captions stage")
+            else {
+                panic!("the captions stage is derived");
+            };
+            let view = json!({
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "c1", "media": "m1", "start": 0.0, "duration": 4.0,
+                      "sourceStart": 0.0, "speed": 1.0 }
+                ]},
+                "media": [{ "id": "m1", "path": take }],
+            });
+            // One group, four words, a stressed word and a number the
+            // word classes can read: `save` wears the accent, `10`
+            // wears the `.18` gold.
+            let transcript = json!({
+                "segments": [{
+                    "start": 0.5, "end": 1.6, "text": "you save 10 hours",
+                    "words": [
+                        { "text": "you", "start": 0.5, "end": 0.7 },
+                        { "text": "save", "start": 0.75, "end": 1.0 },
+                        { "text": "10", "start": 1.05, "end": 1.3 },
+                        { "text": "hours", "start": 1.35, "end": 1.6 },
+                    ],
+                }],
+            });
+            let signals = json!({
+                "audio": { "path": take },
+                "lines": [{
+                    "start": 0.5, "end": 1.6,
+                    "prosody": { "emphasisWords": [
+                        { "t": 0.8, "strength": 0.8, "wordIndex": 1, "wordText": "save" },
+                    ]},
+                }],
+            });
+            let mut log = vec![
+                view,
+                json!({ "path": take, "output": transcript.to_string() }),
+                signals,
+            ];
+            let placed = captions_edit_after_readings(captions, &mut log);
+            let style = placed.arguments["command"]["commands"][0]["style"].clone();
+            // The batch's reply: a view carrying the title the run placed.
+            log.push(json!({
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "c1", "media": "m1", "start": 0.0, "duration": 4.0,
+                      "sourceStart": 0.0, "speed": 1.0 },
+                    { "id": "title-1", "kind": "text", "start": 0.5, "duration": 1.1 },
+                ]},
+                "media": [{ "id": "m1", "path": take }],
+            }));
+            let accents = (captions.next)(log.as_slice())
+                .expect("the accent pass runs")
+                .expect("the derive owed a call");
+            let commands = accents.arguments["command"]["commands"]
+                .as_array()
+                .expect("one undoable accent batch")
+                .clone();
+            let patches: Vec<Value> = commands
+                .iter()
+                .filter(|command| command["op"] == json!("styleTextRange"))
+                .cloned()
+                .collect();
+            let pops: Vec<Value> = commands
+                .iter()
+                .filter(|command| command["op"] == json!("setClipKey"))
+                .cloned()
+                .collect();
+            (style, pops, patches)
+        };
+        // The number word wears the `.18` gold under every pack: the
+        // class colouring is the floor, and no style turns it off.
+        fn numbers_gold(patches: &[Value]) -> &Value {
+            patches
+                .iter()
+                .find(|patch| patch["start"] == json!(9) && patch["end"] == json!(11))
+                .unwrap_or_else(|| panic!("the number word wears its class colour: {patches:?}"))
+        }
+        // A brief that never heard of style packs: the house look, the
+        // floor exactly - the face the spine already fell back to, the
+        // plate, the pop, the floor's own widths, the source's own case.
+        let (style, pops, patches) = walk(json!({ "audience": "curious commuters" }));
+        assert_eq!(style["fontFamily"], json!("Hanken Grotesk"));
+        assert_eq!(style["maxWidth"], json!(0.72));
+        assert_eq!(style["background"], json!("#00000066"));
+        assert!(
+            style.get("textCase").is_none(),
+            "the default leaves the case to the words the speaker said"
+        );
+        assert_eq!(
+            pops.len(),
+            6,
+            "the floor's pop: opacity, scale and offsetY, from and to"
+        );
+        assert_eq!(numbers_gold(&patches)["patch"]["color"], json!("#f5c518"));
+        // bold, named: the same floor - the default is a style the brief
+        // can ask for by name, not a different look.
+        let (style, pops, patches) =
+            walk(json!({ "audience": "curious commuters", "captions": { "style": "bold" } }));
+        assert_eq!(style["fontFamily"], json!("Hanken Grotesk"));
+        assert_eq!(style["maxWidth"], json!(0.72));
+        assert_eq!(style["background"], json!("#00000066"));
+        assert!(style.get("textCase").is_none());
+        assert_eq!(pops.len(), 6);
+        assert_eq!(numbers_gold(&patches)["patch"]["color"], json!("#f5c518"));
+        // hormozi: the karaoke look - Anton (the face the market's own
+        // tutorials name), uppercase display, tighter lines, the plate
+        // and the pop all kept.
+        let (style, pops, patches) = walk(json!({
+            "audience": "curious commuters",
+            "captions": { "style": "hormozi" }
+        }));
+        assert_eq!(style["fontFamily"], json!("Anton"));
+        assert_eq!(style["textCase"], json!("upper"));
+        assert_eq!(style["maxWidth"], json!(0.66));
+        assert_eq!(style["background"], json!("#00000066"));
+        assert_eq!(pops.len(), 6, "the karaoke look pops on every word-group");
+        assert_eq!(numbers_gold(&patches)["patch"]["color"], json!("#f5c518"));
+        // minimal: the documentary look - the serif face, no plate (the
+        // stroke and the shadow carry the words), no pop (the plain
+        // house entrance), wider lines, and the words' own case.
+        let (style, pops, patches) = walk(json!({
+            "audience": "curious commuters",
+            "captions": { "style": "minimal" }
+        }));
+        assert_eq!(style["fontFamily"], json!("DM Serif Display"));
+        assert_eq!(style["background"], json!(""), "stroke only, no plate");
+        assert_eq!(
+            style["strokeWidth"],
+            json!(0.003),
+            "the stroke still rims the glyphs"
+        );
+        assert_eq!(style["maxWidth"], json!(0.80));
+        assert!(style.get("textCase").is_none());
+        assert!(
+            pops.is_empty(),
+            "the documentary takes the plain house entrance: {pops:?}"
+        );
+        assert_eq!(numbers_gold(&patches)["patch"]["color"], json!("#f5c518"));
+        // pop: the social look - the loudest black the bundle carries,
+        // the plate, the pop - and the brand palette's own accent worn
+        // by the word the delivery stressed, where a kit carries one.
+        let (style, pops, patches) = walk(json!({
+            "audience": "curious commuters",
+            "captions": { "style": "pop" },
+            "brandKit": { "palette": { "accent": "#4CC9F0" } }
+        }));
+        assert_eq!(style["fontFamily"], json!("Archivo Black"));
+        assert_eq!(style["maxWidth"], json!(0.72));
+        assert_eq!(style["background"], json!("#00000066"));
+        assert!(style.get("textCase").is_none());
+        assert_eq!(pops.len(), 6);
+        let stressed = patches
+            .iter()
+            .find(|patch| patch["start"] == json!(4) && patch["end"] == json!(8))
+            .expect("the stressed word wears the accent");
+        assert_eq!(
+            stressed["patch"]["color"],
+            json!("#4CC9F0"),
+            "the brand palette's accent flows where a kit carries one"
+        );
+        assert_eq!(numbers_gold(&patches)["patch"]["color"], json!("#f5c518"));
+    }
+
+    /// A brief that names a style the run does not carry is refused by
+    /// name - the word it wrote, and the four that are real - and the
+    /// refusal is the Captions stage's own last word, AFTER the
+    /// captions are placed in the default style: a misspelling costs the
+    /// look, never the words. Never a silent default wearing a style the
+    /// brief never asked for.
+    #[test]
+    fn an_unknown_caption_style_is_refused_by_name() {
+        use concat_director::ProgramStep;
+
+        let folder = tempfile::tempdir().expect("a scratch folder");
+        let project = folder.path().join("Reel");
+        std::fs::create_dir_all(&project).expect("the project folder");
+        std::fs::write(
+            project.join("creative-brief.json"),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "audience": "curious commuters",
+                "captions": { "style": "hormozy" }
+            }))
+            .unwrap(),
+        )
+        .expect("the brief");
+        // The reader's refusal, said by name: the word the brief wrote,
+        // and every one of the four that are real.
+        let refusal = caption_style_of(project.to_str().unwrap())
+            .expect_err("a style the run does not carry is refused, never defaulted");
+        assert!(
+            refusal.contains("hormozy"),
+            "the refusal names the word the brief wrote: {refusal}"
+        );
+        for name in ["bold", "hormozi", "minimal", "pop"] {
+            assert!(
+                refusal.contains(name),
+                "the refusal names {name} among the four that are real: {refusal}"
+            );
+        }
+        // The stage's own answer: the words still land, in the default
+        // style (the floor is never a typo's price), and the refusal is
+        // the stage's last word - one honest line the run ships.
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        let source = AutoEditProgramSource {
+            project: project.to_string_lossy().into_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(captions) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "captions")
+            .expect("the program has a captions stage")
+        else {
+            panic!("the captions stage is derived");
+        };
+        let view = json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 4.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [{ "id": "m1", "path": take }],
+        });
+        let transcript = json!({
+            "segments": [{
+                "start": 0.5, "end": 1.5, "text": "hello there",
+                "words": [
+                    { "text": "hello", "start": 0.5, "end": 0.9 },
+                    { "text": "there", "start": 0.95, "end": 1.5 },
+                ],
+            }],
+        });
+        let signals = json!({
+            "audio": { "path": take },
+            "lines": [{
+                "start": 0.5, "end": 1.5,
+                "prosody": { "emphasisWords": [
+                    { "t": 0.6, "strength": 0.8, "wordIndex": 0, "wordText": "hello" },
+                ]},
+            }],
+        });
+        let mut log = vec![
+            view,
+            json!({ "path": take, "output": transcript.to_string() }),
+            signals,
+        ];
+        let placed = captions_edit_after_readings(captions, &mut log);
+        let style = &placed.arguments["command"]["commands"][0]["style"];
+        assert_eq!(
+            style["fontFamily"],
+            json!("Hanken Grotesk"),
+            "the misspelling costs the style, never the words: they wear the default"
+        );
+        assert_eq!(style["background"], json!("#00000066"));
+        // The batch's reply: a view carrying the title the run placed,
+        // the footage still under it - so the stage finds no picture-free
+        // span for a kinetic reel, and its next answer is the refusal.
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 4.0,
+                  "sourceStart": 0.0, "speed": 1.0 },
+                { "id": "b1", "kind": "video", "media": "m2",
+                  "start": 0.0, "duration": 4.0 },
+                { "id": "title-1", "kind": "text", "start": 0.5, "duration": 1.0 },
+            ]},
+            "media": [
+                { "id": "m1", "path": take },
+                { "id": "m2", "path": "/edits/Reel/stock/harbour.mp4" }
+            ],
+        }));
+        let accents = (captions.next)(log.as_slice())
+            .expect("the accent pass runs")
+            .expect("the derive owed a call");
+        assert_eq!(accents.tool, "edit_apply");
+        // No kinetic reel over a pictured span: the stage's next answer
+        // is the refusal itself.
+        let refused = (captions.next)(log.as_slice())
+            .expect_err("the misspelled style is the stage's last word, not worn silently");
+        assert!(
+            refused.message.contains("hormozy"),
+            "the stage's refusal names the word: {}",
+            refused.message
+        );
+        assert_eq!(refused.retryable, Some(false));
+        // And it is said once: the next ask is the honest nothing a
+        // finished stage answers.
+        assert_eq!((captions.next)(log.as_slice()), Ok(None));
     }
 
     /// A stretch the edit shows no picture over - the voiceover's own

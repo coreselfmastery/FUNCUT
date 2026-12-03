@@ -3588,7 +3588,9 @@ impl Studio {
                         // an out at or before the in - loops nothing,
                         // and the marks stay as made for when they name
                         // one again.
-                        if let Some((from, to)) = studio.lanes.in_out_range() && position >= to {
+                        if let Some((from, to)) = studio.lanes.in_out_range()
+                            && position >= to
+                        {
                             studio.host.playback.play(f64::from(from));
                             studio.playhead = from;
                             shown = None;

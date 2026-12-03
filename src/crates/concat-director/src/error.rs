@@ -260,6 +260,22 @@ mod tests {
         // The message sounds transient, but the call mutates: a retry
         // could double-place what the first attempt already placed.
         assert!(!is_retryable("clip_add", "the connection was reset"));
+        // The three doors the spine leans on most are the family's too:
+        // a transient failure under a long sense call is the most
+        // expensive moment to fail non-retryably - one dropped
+        // connection inside one used to kill the whole run (audit A9).
+        assert!(is_retryable("sense_visual", "the connection was reset"));
+        assert!(is_retryable("sense_sound", "the connection was reset"));
+        assert!(is_retryable(
+            "sense_sound_model",
+            "the connection was reset"
+        ));
+        // The doors joined the table, not a blanket over it: a refusal
+        // the network did not make still stops the run.
+        assert!(!is_retryable(
+            "sense_visual",
+            "the timeline has no video track"
+        ));
     }
 
     #[test]

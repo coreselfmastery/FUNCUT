@@ -292,7 +292,6 @@
   "export.mediaMissing": "{0} medijskih datoteka nema na disku — ponovno ih povežite prije izvoza",
   "export.mixingAudio": "Miksanje zvuka",
   "export.nameNeedsToBeAFileName": "Naziv mora biti naziv datoteke: ne prazan i bez / \\ : * ? \" < > |",
-  "export.mediaMissing": "{0} medijskih datoteka nema na disku — ponovno ih povežite prije izvoza",
   "export.noRoomOnDisk": "Nema dovoljno prostora na disku za izvoz: potrebno je oko {0}, slobodno je {1}.",
  "export.notOnThisDevice": "Nije na ovom uređaju",
   "export.nothingTimelineExport": "Na vremenskoj liniji nema ničega za izvoz",
@@ -385,8 +384,12 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "Snimku {0} nije bilo moguće kopirati: {1}",
   "forge.forge": "Forge",
+<<<<<<< HEAD
   "forge.greyedAutoEdit": "U tijeku (AUTO EDIT drži projekt)",
   "forge.greyedNeedWords": "Prvo dodajte skriptu ili naraciju",
+=======
+  "forge.hideKey": "Sakrij",
+>>>>>>> origin/audit/completion-2026-12-03
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",
@@ -435,6 +438,7 @@
   "forge.running": "Running…",
   "forge.scriptPlaceholder": "Write or paste the script. The narration, and the whole video, hangs on it.",
   "forge.setupHint": "Connect points the forge harness at Concat's MCP server, and Install brings in this repository's funcut-director skill. Both need the forge CLI - docs/forge/FORGE.md.",
+  "forge.showKey": "Prikaži",
   "forge.signalsAgentBusy": "The agent run is going - stop it before reading a signal.",
   "forge.signalsAutoBusy": "The auto edit is running - stop it before reading a signal.",
   "forge.signalsBusy": "Reading {0}…",

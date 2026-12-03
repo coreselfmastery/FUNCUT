@@ -292,7 +292,6 @@
   "export.mediaMissing": "{0} فایل رسانه روی دیسک نیست — پیش از برون‌ریزی دوباره پیوندشان کنید",
   "export.mixingAudio": "در حال میکس کردن صدا",
   "export.nameNeedsToBeAFileName": "نام باید نام یک فایل باشد: خالی نباشد و بدون / \\ : * ? \" < > |",
-  "export.mediaMissing": "{0} فایل رسانه روی دیسک نیست — پیش از برون‌ریزی دوباره پیوندشان کنید",
   "export.noRoomOnDisk": "برای خروجی گرفتن فضای کافی روی دیسک نیست: حدود {0} لازم است و {1} خالی است.",
  "export.notOnThisDevice": "در این دستگاه نیست",
   "export.nothingTimelineExport": "چیزی روی تایم‌لاین برای خروجی گرفتن وجود ندارد",
@@ -385,8 +384,12 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "نمای {0} کپی نشد: {1}",
   "forge.forge": "Forge",
+<<<<<<< HEAD
   "forge.greyedAutoEdit": "در حال اجرا (AUTO EDIT پروژه را گرفته)",
   "forge.greyedNeedWords": "ابتدا متن یا گویندگی اضافه کنید",
+=======
+  "forge.hideKey": "پنهان",
+>>>>>>> origin/audit/completion-2026-12-03
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",
@@ -435,6 +438,7 @@
   "forge.running": "Running…",
   "forge.scriptPlaceholder": "Write or paste the script. The narration, and the whole video, hangs on it.",
   "forge.setupHint": "Connect points the forge harness at Concat's MCP server, and Install brings in this repository's funcut-director skill. Both need the forge CLI - docs/forge/FORGE.md.",
+  "forge.showKey": "نمایش",
   "forge.signalsAgentBusy": "The agent run is going - stop it before reading a signal.",
   "forge.signalsAutoBusy": "The auto edit is running - stop it before reading a signal.",
   "forge.signalsBusy": "Reading {0}…",

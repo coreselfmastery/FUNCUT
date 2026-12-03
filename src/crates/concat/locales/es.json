@@ -292,7 +292,6 @@
   "export.mediaMissing": "{0} archivo(s) de medios no están en el disco: revínculos antes de exportar",
   "export.mixingAudio": "Mezclando el audio",
   "export.nameNeedsToBeAFileName": "El nombre tiene que ser un nombre de archivo: no vacío y sin / \\ : * ? \" < > |",
-  "export.mediaMissing": "{0} archivo(s) de medios no están en el disco: revínculos antes de exportar",
   "export.noRoomOnDisk": "No hay espacio suficiente en el disco para la exportación: se necesitan unos {0} y hay {1} libres.",
  "export.notOnThisDevice": "No disponible en este dispositivo",
   "export.nothingTimelineExport": "No hay nada en la línea de tiempo que exportar",
@@ -385,8 +384,12 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "No se pudo copiar el metraje {0}: {1}",
   "forge.forge": "Forge",
+<<<<<<< HEAD
   "forge.greyedAutoEdit": "En marcha (AUTO EDIT usa el proyecto)",
   "forge.greyedNeedWords": "Añade un guion o una locución primero",
+=======
+  "forge.hideKey": "Ocultar",
+>>>>>>> origin/audit/completion-2026-12-03
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",
@@ -435,6 +438,7 @@
   "forge.running": "Running…",
   "forge.scriptPlaceholder": "Write or paste the script. The narration, and the whole video, hangs on it.",
   "forge.setupHint": "Connect points the forge harness at Concat's MCP server, and Install brings in this repository's funcut-director skill. Both need the forge CLI - docs/forge/FORGE.md.",
+  "forge.showKey": "Mostrar",
   "forge.signalsAgentBusy": "The agent run is going - stop it before reading a signal.",
   "forge.signalsAutoBusy": "The auto edit is running - stop it before reading a signal.",
   "forge.signalsBusy": "Reading {0}…",

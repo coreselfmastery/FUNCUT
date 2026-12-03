@@ -5,6 +5,7 @@ import { I18n } from "../i18n.slint";
 import { Theme } from "../primitives/primitives.slint";
 import { Select } from "../primitives/select.slint";
 import { Switch } from "../inspector/controls.slint";
+import { ScrollView } from "std-widgets.slint";
 
 // The library's Forge page (#12): an AI director for the project.
 //
@@ -54,6 +55,11 @@ export global Forge {
     /// The stage the auto-edit is in - the runner's own register,
     /// localized - or the terminal state's own word.
     in property <string> auto-edit-stage;
+    /// The stage's own count, localized - "Stage 7 of 22" (A7-13): the
+    /// count the sentence never spelled out loud, so a watcher knows
+    /// where the run stands without dividing a sliver of a bar in their
+    /// head. Empty while no stage has begun.
+    in property <string> auto-edit-stage-of;
     /// The auto-edit's elapsed clock, spelled "42s" or "1m 04s".
     in property <string> auto-edit-elapsed;
     /// How far through its program the auto-edit is, 0 to 1: the stages
@@ -248,42 +254,53 @@ export component ForgePage inherits VerticalLayout {
 
     // The script: the words the voiceover will say, which the plan is cut
     // to. Kept in the page between runs.
+    // It scrolls (A7-1): a faceless script is one to two thousand
+    // words, and the one field the whole product depends on was the
+    // smallest input on the page - fixed at a hundred and forty-eight
+    // pixels, no scroll, so nothing past the first screenful could be
+    // reached to read or edit.
     Rectangle {
+<<<<<<< HEAD
         // The box grows with what is typed, to a ceiling; past the ceiling
         // it stays put and the input carries the caret itself, which it
         // never did while the input was the taller of the box and the
         // script: its viewport was always the whole script, so the words
         // the box's clip cut off were cut off for good.
         height: Math.min(340px, Math.max(148px, input.preferred-height + 16px));
+=======
+        height: 220px;
+>>>>>>> origin/audit/completion-2026-12-03
         border-radius: Theme.r;
         background: Theme.field;
         clip: true;
 
-        Rectangle {
-            clip: true;
-
+        ScrollView {
             input := TextInput {
                 x: 8px;
                 y: 8px;
                 width: parent.width - 16px;
+<<<<<<< HEAD
                 // The box's height, never the script's: kept under the
                 // box's own edge, the input scrolls to follow its caret,
                 // so every word stays within reach.
                 height: parent.height - 16px;
+=======
+                height: self.preferred-height;
+>>>>>>> origin/audit/completion-2026-12-03
                 text <=> Forge.script;
                 font-size: Theme.fs-sm;
                 color: Theme.fg;
                 wrap: word-wrap;
                 enabled: !Forge.running;
             }
+        }
 
-            if Forge.script == "" && !input.has-focus: Text {
-                x: 8px;
-                y: 8px;
-                text: I18n.t("forge.scriptPlaceholder");
-                color: Theme.fg-dim;
-                font-size: Theme.fs-sm;
-            }
+        if Forge.script == "" && !input.has-focus: Text {
+            x: 8px;
+            y: 8px;
+            text: I18n.t("forge.scriptPlaceholder");
+            color: Theme.fg-dim;
+            font-size: Theme.fs-sm;
         }
     }
 
@@ -596,7 +613,7 @@ export component ForgePage inherits VerticalLayout {
 
                     for line in Forge.auto-edit-stages: LogLine {
                         line: line;
-                    }
+                   }
                 }
             }
         }
@@ -750,17 +767,28 @@ export component ForgePage inherits VerticalLayout {
                 border-color: key-input.has-focus ? Theme.accent : Theme.line;
                 clip: true;
 
+                // The key reads as a secret until the eye beside it says
+                // otherwise (A7-2): the field held provider keys in plain
+                // text - on the screen, on a screen share, in a recording
+                // - while the value it holds never changes; only how it
+                // reads does.
+                property <bool> masked: true;
+
                 key-input := TextInput {
                     x: 8px;
                     y: (parent.height - self.height) / 2;
-                    width: parent.width - 16px;
+                    width: parent.width - 44px;
                     height: self.preferred-height;
                     single-line: true;
                     color: Theme.fg;
                     font-size: Theme.fs-sm;
+<<<<<<< HEAD
                     // The key reads as dots, as the server token's field
                     // does: a screen other people look at carries no keys.
                     input-type: InputType.password;
+=======
+                    input-type: key-field.masked ? InputType.password : InputType.text;
+>>>>>>> origin/audit/completion-2026-12-03
                     text: row.id == "groq" ? Forge.groq-key
                         : row.id == "gemini" ? Forge.gemini-key
                         : row.id == "zai" ? Forge.zai-key
@@ -772,6 +800,27 @@ export component ForgePage inherits VerticalLayout {
                         : Forge.hf-key;
                     edited => { Forge.key-edited(row.id, self.text); }
                     accepted => { Forge.key-edited(row.id, self.text); }
+                }
+
+                reveal := TouchArea {
+                    x: parent.width - 34px;
+                    width: 26px;
+                    height: parent.height;
+                    mouse-cursor: pointer;
+                    clicked => { key-field.masked = !key-field.masked; }
+
+                    Text {
+                        // Two literal calls, not one ternary: the locale
+                        // inventory scans I18n.t("...") for its keys, and
+                        // a ternary hides both from it.
+                        text: key-field.masked
+                            ? I18n.t("forge.showKey")
+                            : I18n.t("forge.hideKey");
+                        color: reveal.has-hover ? Theme.fg : Theme.fg-muted;
+                        font-size: Theme.fs-xs;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
                 }
             }
         }

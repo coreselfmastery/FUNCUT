@@ -292,7 +292,6 @@
   "export.mediaMissing": "{0} tệp phương tiện không có trên đĩa — liên kết lại trước khi xuất",
   "export.mixingAudio": "Đang trộn âm thanh",
   "export.nameNeedsToBeAFileName": "Tên phải là tên tệp: không được để trống và không chứa / \\: * ? \" < > |",
-  "export.mediaMissing": "{0} tệp phương tiện không có trên đĩa — liên kết lại trước khi xuất",
   "export.noRoomOnDisk": "Không đủ dung lượng đĩa để xuất: cần khoảng {0}, còn trống {1}.",
  "export.notOnThisDevice": "Không có trên thiết bị này",
   "export.nothingTimelineExport": "Không có gì trên dòng thời gian để xuất",
@@ -385,8 +384,12 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "Không thể sao chép thước phim {0}: {1}",
   "forge.forge": "Forge",
+<<<<<<< HEAD
   "forge.greyedAutoEdit": "Đang chạy (AUTO EDIT đang giữ dự án)",
   "forge.greyedNeedWords": "Thêm kịch bản hoặc lời dẫn trước",
+=======
+  "forge.hideKey": "Ẩn",
+>>>>>>> origin/audit/completion-2026-12-03
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",
@@ -435,6 +438,7 @@
   "forge.running": "Running…",
   "forge.scriptPlaceholder": "Write or paste the script. The narration, and the whole video, hangs on it.",
   "forge.setupHint": "Connect points the forge harness at Concat's MCP server, and Install brings in this repository's funcut-director skill. Both need the forge CLI - docs/forge/FORGE.md.",
+  "forge.showKey": "Hiện",
   "forge.signalsAgentBusy": "The agent run is going - stop it before reading a signal.",
   "forge.signalsAutoBusy": "The auto edit is running - stop it before reading a signal.",
   "forge.signalsBusy": "Reading {0}…",

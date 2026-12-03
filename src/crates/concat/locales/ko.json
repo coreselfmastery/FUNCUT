@@ -292,7 +292,6 @@
   "export.mediaMissing": "미디어 파일 {0}개가 디스크에 없습니다. 내보내기 전에 다시 연결하세요",
   "export.mixingAudio": "오디오 믹싱 중",
   "export.nameNeedsToBeAFileName": "이름은 파일 이름이어야 합니다. 비워 둘 수 없고 / \\ : * ? \" < > | 는 쓸 수 없습니다",
-  "export.mediaMissing": "미디어 파일 {0}개가 디스크에 없습니다. 내보내기 전에 다시 연결하세요",
   "export.noRoomOnDisk": "내보내기를 위한 디스크 공간이 부족합니다: 약 {0} 필요, {1} 여유.",
  "export.notOnThisDevice": "이 기기에서 사용 불가",
   "export.nothingTimelineExport": "타임라인에 내보낼 것이 없습니다",
@@ -385,8 +384,12 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "영상 {0}을(를) 복사할 수 없습니다: {1}",
   "forge.forge": "Forge",
+<<<<<<< HEAD
   "forge.greyedAutoEdit": "실행 중 (AUTO EDIT이 프로젝트 사용 중)",
   "forge.greyedNeedWords": "먼저 대본이나 내레이션을 추가하세요",
+=======
+  "forge.hideKey": "숨기기",
+>>>>>>> origin/audit/completion-2026-12-03
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",
@@ -435,6 +438,7 @@
   "forge.running": "Running…",
   "forge.scriptPlaceholder": "Write or paste the script. The narration, and the whole video, hangs on it.",
   "forge.setupHint": "Connect points the forge harness at Concat's MCP server, and Install brings in this repository's funcut-director skill. Both need the forge CLI - docs/forge/FORGE.md.",
+  "forge.showKey": "표시",
   "forge.signalsAgentBusy": "The agent run is going - stop it before reading a signal.",
   "forge.signalsAutoBusy": "The auto edit is running - stop it before reading a signal.",
   "forge.signalsBusy": "Reading {0}…",

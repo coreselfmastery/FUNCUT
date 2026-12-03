@@ -899,6 +899,30 @@ _PLATFORMS = {
 _CORRECTIVE_HEADROOM_DB = 0.1
 _CORRECTIVE_MAX_SHAVE_DB = 3.0
 
+# The corrective re-normalize's own bound, in LU: a master whose band
+# miss is wider than this is a mix to re-shape, not a gain to correct
+# (A3-3) - and the verdict names it instead of stacking passes at it.
+_CORRECTIVE_MAX_RENORM_LU = 3.0
+
+
+def _corrective_renorm_db(after_i, target_i):
+    """The one corrective re-normalize, in dB, or None when this is not a
+    gain's to fix: a master whose integrated loudness landed OUTSIDE the
+    band - the .18 acceptance shipped -13.5 LUFS against a -14 target and
+    the run recorded the miss without repairing it (A3-3) - gets the
+    band's own correction: the measured miss as one volume gain. The
+    loudness half outranks the peak half here, because the platform's
+    gate holds the band first, so a master that missed both halves
+    spends its one corrective pass on the band. None while the loudness
+    half landed, or the miss is wider than one bounded gain."""
+    if after_i is None:
+        return None
+    miss = target_i - after_i
+    if abs(miss) <= 1.0:
+        # The loudness half landed: the band has nothing to correct.
+        return None
+    return miss if abs(miss) <= _CORRECTIVE_MAX_RENORM_LU else None
+
 
 def _corrective_shave_db(after_i, after_tp, target_i, target_tp):
     """The one corrective peak shave, in dB, or None when this is not a
@@ -974,43 +998,63 @@ def _normalize_loudness(spec):
     after_i, after_lra, after_tp = _vs._integrated(ff, out_path)
     mode = ("linear (one gain, no dynamics touched)" if linear else
             "dynamic (the range needed re-shaping)")
-    # The corrective micro-pass: loudnorm lands close, and the AAC encode
-    # can push the true peak back over the ceiling - the .18 acceptance
-    # shipped -13.5 LUFS with the platform band missed on exactly this
-    # (the loudness half inside, the peak half out). A master whose
-    # loudness half landed but whose peak half did not gets ONE corrective
-    # pass: the measured overshoot plus a tenth of a dB taken off the
-    # same loudnorm gain, re-encoded from the ORIGINAL mix - never from
-    # the normalized master, so the shipped file stays one normalize
-    # generation, never a stack - and then one corrective re-measure, and
-    # the verdict stands on it.
+    # The corrective micro-pass (A3-3): loudnorm lands close, and what it
+    # lands on can miss either half of the platform's band. ONE
+    # corrective re-encode from the ORIGINAL mix - never from the
+    # normalized master, so the shipped file stays one normalize
+    # generation, never a stack - and which half its one pass spends on
+    # is decided by what measured. The loudness half first: the band is
+    # what the platform's gate holds (the .18 acceptance shipped -13.5
+    # LUFS on exactly this miss, recorded but not repaired), and the
+    # measured miss rides the same chain as one volume gain. A master
+    # whose loudness half landed but whose peak half was pushed back over
+    # the ceiling by the AAC encode keeps the shave the .18 fix owned. A
+    # miss wider than one bounded pass is a mix to re-shape, and the
+    # verdict says so instead of stacking passes at it.
     corrective = None
     applied_shave = 0.0
-    shave = _corrective_shave_db(after_i, after_tp, target_i, target_tp)
-    if shave is not None:
-        peak_before = after_tp
+    renorm_db = _corrective_renorm_db(after_i, target_i)
+    shave_db = (None if renorm_db is not None else
+                _corrective_shave_db(after_i, after_tp, target_i, target_tp))
+    if renorm_db is not None or shave_db is not None:
+        gain_db = renorm_db if renorm_db is not None else -shave_db
+        before_i, before_tp = after_i, after_tp
         good, why = _write_atomic(
             ff,
             ["-i", str(audio)]
-            + _encode_args(out_path, f"{chain},volume={-shave:.2f}dB")
+            + _encode_args(out_path, f"{chain},volume={gain_db:.2f}dB")
             + _source_rate_args(probe, audio),
             out_path)
         if good:
             after_i, after_lra, after_tp = _vs._integrated(ff, out_path)
-            applied_shave = shave
-            mode += (f" + one corrective peak shave (-{shave:.1f} dB, "
-                     "re-encoded from the mix)")
-            corrective = {"shaveDb": round(shave, 2),
-                          "peakBeforeDbtp": peak_before,
-                          "peakAfterDbtp": after_tp,
-                          "ok": True}
+            if renorm_db is not None:
+                mode += (f" + one corrective re-normalize ({renorm_db:+.1f} dB, "
+                         "re-encoded from the mix)")
+                corrective = {"renormDb": round(renorm_db, 2),
+                              "loudnessBeforeLufs": before_i,
+                              "loudnessAfterLufs": after_i,
+                              "ok": True}
+            else:
+                applied_shave = shave_db
+                mode += (f" + one corrective peak shave (-{shave_db:.1f} dB, "
+                         "re-encoded from the mix)")
+                corrective = {"shaveDb": round(shave_db, 2),
+                              "peakBeforeDbtp": before_tp,
+                              "peakAfterDbtp": after_tp,
+                              "ok": True}
         else:
-            # The shave could not write: the first pass's master stands,
-            # and the reply says so rather than claiming a correction.
-            corrective = {"shaveDb": round(shave, 2),
-                          "peakBeforeDbtp": peak_before,
-                          "ok": False,
-                          "error": f"the corrective pass failed: {why}"}
+            # The corrective could not write: the first pass's master
+            # stands, and the reply says so rather than claiming a
+            # correction.
+            corrective = ({"renormDb": round(renorm_db, 2),
+                           "loudnessBeforeLufs": before_i,
+                           "ok": False,
+                           "error": f"the corrective pass failed: {why}"}
+                          if renorm_db is not None else
+                          {"shaveDb": round(shave_db, 2),
+                           "peakBeforeDbtp": before_tp,
+                           "ok": False,
+                           "error": f"the corrective pass failed: {why}"})
     # On target is both halves, both measured: the loudness inside its
     # band (widened by the shave the corrective pass traded for the
     # ceiling - the run's own gate holds the master to 3 LU) and the
@@ -1022,12 +1066,17 @@ def _normalize_loudness(spec):
     if on_target:
         note = None
     elif corrective is not None and not corrective["ok"]:
-        note = ("not on target: the corrective peak shave could not write; "
+        note = ("not on target: the corrective pass could not write; "
                 "the master is the first pass's - measure the result and "
                 "decide, do not stack passes")
     elif corrective is not None:
-        note = ("not on target: the corrective shave landed as close as one "
+        note = ("not on target: the corrective pass landed as close as one "
                 "pass can; measure the result and decide, do not stack passes")
+    elif after_i is not None and abs(after_i - target_i) > 1.0:
+        note = (f"not on target: the integrated loudness measured "
+                f"{after_i:.1f} LUFS, {abs(after_i - target_i):.1f} LU from "
+                f"the {target_i:.1f} LUFS band - wider than one corrective "
+                "gain; measure the result and decide, do not stack passes")
     elif after_tp is not None and after_tp > target_tp:
         note = (f"not on target: the true peak measured {after_tp:.1f} dBTP, "
                 f"{after_tp - target_tp:.1f} dB over the {target_tp:.1f} dBTP "
@@ -1048,7 +1097,7 @@ def _normalize_loudness(spec):
         corrective=corrective,
         note=note,
         source="ffmpeg (two-pass ebur128 loudnorm"
-               + (", one corrective peak shave" if corrective is not None else "")
+               + (", one corrective pass" if corrective is not None else "")
                + ")",
     )
 
@@ -1880,6 +1929,36 @@ def selftest(only=None):
                      for a_i, a_tp, t_i, t_tp, want in shave_cases]),
             "extra": "the .18 case shaves 0.4 dB; a miss on either other "
                      "half, or a wider overshoot, is not a shave's to fix",
+        })
+        # The corrective re-normalize's own decision, pure and measured
+        # before it is ever made (A3-3): a master whose integrated
+        # loudness landed outside the band was once only recorded, never
+        # repaired - the run's own gate then failed the master the pass
+        # had already shipped. Only a band miss inside one bounded gain
+        # is the band's own to correct, and the loudness half outranks
+        # the peak half because the platform's gate holds the band
+        # first.
+        renorm_cases = [
+            # (after_i, target_i, expected corrective gain in dB)
+            (-12.5, -14.0, -1.5),   # a band miss one gain lands
+            (-12.0, -14.0, -2.0),   # a wider miss, still one gain's worth
+            (-15.5, -14.0, 1.5),    # a miss the other way is corrected up
+            (-13.9, -14.0, None),   # inside the band: nothing to correct
+            (-10.0, -14.0, None),   # wider than one bounded gain: a mix to re-shape
+            (None, -14.0, None),    # unmeasured loudness is not a pass
+        ]
+        renorm_ok = all(
+            _corrective_renorm_db(a_i, t_i) == want
+            for a_i, t_i, want in renorm_cases)
+        checks.append({
+            "tool": "normalize_loudness (the corrective re-normalize's decision)",
+            "ok": renorm_ok,
+            "error": None if renorm_ok else
+                str([(_corrective_renorm_db(a_i, t_i), want)
+                     for a_i, t_i, want in renorm_cases]),
+            "extra": "a band miss inside one bounded gain is corrected "
+                     "from the mix; a wider miss, or a landed band, is not "
+                     "a re-normalize's to fix",
         })
     failed = [c for c in checks if not c.get("ok")]
     return {

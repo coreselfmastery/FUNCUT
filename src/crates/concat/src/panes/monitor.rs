@@ -381,12 +381,23 @@ impl MonitorPane {
             // proxy even at Full, temporarily trading sharpness for a frame
             // that can follow the pointer. Once the drag settles, the
             // studio's scrub beat requests the original frame again.
+            // A hover of the preview axis is the same fast interaction
+            // without the press - the frame has to follow the pointer
+            // across the lanes - so it takes the same trade under the
+            // same setting: it used to match none of the cases above and
+            // composite the original file at full quality for every
+            // distinct pointer position, which the studio now throttles
+            // to ~30 a second beside this (audit A2-10). The original
+            // comes back when the pointer leaves: the studio's end of
+            // the hover asks for the playhead's frame again, the way
+            // the scrub beat does after a drag.
             // Turning proxies off disables both paths, including old copies.
             proxy: studio.prefs.proxies()
                 && ((quality > 0
                     && (studio.playing
                         || studio.source.as_ref().is_some_and(|source| source.playing)))
-                    || (studio.prefs.proxies_on_scrub() && studio.scrubbing())),
+                    || (studio.prefs.proxies_on_scrub()
+                        && (studio.scrubbing() || studio.hovering()))),
             color_space: studio.project().active().video.color_space,
         };
         self.frame_was_proxied = spec.proxy;

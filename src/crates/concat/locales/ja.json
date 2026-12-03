@@ -292,7 +292,6 @@
   "export.mediaMissing": "{0}個のメディアファイルがディスク上に見つかりません。書き出す前に再リンクしてください",
   "export.mixingAudio": "オーディオをミックス中",
   "export.nameNeedsToBeAFileName": "名前はファイル名にしてください。空にせず、/ \\ : * ? \" < > | は使えません",
-  "export.mediaMissing": "{0}個のメディアファイルがディスク上に見つかりません。書き出す前に再リンクしてください",
   "export.noRoomOnDisk": "書き出しのためのディスクの空き容量が足りません: 約 {0} 必要、{1} 空き。",
  "export.notOnThisDevice": "このデバイスでは使用不可",
   "export.nothingTimelineExport": "タイムラインに書き出すものがありません",
@@ -385,8 +384,12 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "映像 {0} をコピーできませんでした: {1}",
   "forge.forge": "Forge",
+<<<<<<< HEAD
   "forge.greyedAutoEdit": "実行中（AUTO EDIT がプロジェクトを使用中）",
   "forge.greyedNeedWords": "まずスクリプトかナレーションを追加",
+=======
+  "forge.hideKey": "非表示",
+>>>>>>> origin/audit/completion-2026-12-03
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",
@@ -435,6 +438,7 @@
   "forge.running": "Running…",
   "forge.scriptPlaceholder": "Write or paste the script. The narration, and the whole video, hangs on it.",
   "forge.setupHint": "Connect points the forge harness at Concat's MCP server, and Install brings in this repository's funcut-director skill. Both need the forge CLI - docs/forge/FORGE.md.",
+  "forge.showKey": "表示",
   "forge.signalsAgentBusy": "The agent run is going - stop it before reading a signal.",
   "forge.signalsAutoBusy": "The auto edit is running - stop it before reading a signal.",
   "forge.signalsBusy": "Reading {0}…",

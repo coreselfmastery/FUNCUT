@@ -292,7 +292,6 @@
   "export.mediaMissing": "{0} berkas media tidak ada di disk — tautkan ulang sebelum mengekspor",
   "export.mixingAudio": "Mencampur audio",
   "export.nameNeedsToBeAFileName": "Nama harus berupa nama file: tidak kosong, dan tanpa / \\ : * ? \" < > |",
-  "export.mediaMissing": "{0} berkas media tidak ada di disk — tautkan ulang sebelum mengekspor",
   "export.noRoomOnDisk": "Ruang disk tidak cukup untuk ekspor: dibutuhkan sekitar {0}, tersedia {1}.",
  "export.notOnThisDevice": "Tidak tersedia di perangkat ini",
   "export.nothingTimelineExport": "Tidak ada apa pun di linimasa untuk diekspor",
@@ -385,8 +384,12 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "Cuplikan {0} tidak dapat disalin: {1}",
   "forge.forge": "Forge",
+<<<<<<< HEAD
   "forge.greyedAutoEdit": "Berjalan (AUTO EDIT memegang proyek)",
   "forge.greyedNeedWords": "Tambahkan skrip atau sulih suara dulu",
+=======
+  "forge.hideKey": "Sembunyikan",
+>>>>>>> origin/audit/completion-2026-12-03
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",
@@ -435,6 +438,7 @@
   "forge.running": "Running…",
   "forge.scriptPlaceholder": "Write or paste the script. The narration, and the whole video, hangs on it.",
   "forge.setupHint": "Connect points the forge harness at Concat's MCP server, and Install brings in this repository's funcut-director skill. Both need the forge CLI - docs/forge/FORGE.md.",
+  "forge.showKey": "Tampilkan",
   "forge.signalsAgentBusy": "The agent run is going - stop it before reading a signal.",
   "forge.signalsAutoBusy": "The auto edit is running - stop it before reading a signal.",
   "forge.signalsBusy": "Reading {0}…",

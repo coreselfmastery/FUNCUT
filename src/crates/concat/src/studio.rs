@@ -85,6 +85,22 @@ use crate::ui::*;
 /// beat. See [`Studio::scrubbing`].
 const SCRUB_LINGER: std::time::Duration = std::time::Duration::from_millis(250);
 
+/// The least time between two composites of one hover. Pointer events
+/// arrive far faster than any frame can follow them, and a hover that
+/// composited for every distinct pointer position - the original file at
+/// full quality, before the monitor's proxy half of the fix - spent a
+/// decode per event, dozens a second. ~30 a second is more than the eye
+/// follows under a moving pointer. See [`Studio::hover`] (A2-10).
+const HOVER_COMPOSITE_SPACING: std::time::Duration = std::time::Duration::from_millis(33);
+
+/// Whether a hover composite is owed, given when the last was asked for:
+/// the spacing above has passed since the last one, or none was asked for
+/// yet under this hover. The pointer's position is always written; this
+/// only holds the composite back (A2-10).
+fn hover_composite_due(last: Option<std::time::Instant>) -> bool {
+    last.is_none_or(|at| at.elapsed() >= HOVER_COMPOSITE_SPACING)
+}
+
 /// The monitor's output sizes, matching the picker's rows. 4:5 and 3:4
 /// are the upright frames an Instagram post is cut to: its feed and its
 /// grid. Typing 1080 x 1350 by hand was the only way to them.
@@ -1012,6 +1028,13 @@ pub struct Studio {
     pub hover: Option<f32>,
     /// Stops the burst of sound a hover with audio plays.
     hover_hush: slint::Timer,
+    /// When the last hover composite was asked for, while the pointer
+    /// crosses the lanes: no other is owed until
+    /// [`HOVER_COMPOSITE_SPACING`] has passed, so a sweep of the pointer
+    /// costs at most ~30 composites a second instead of one per pointer
+    /// event (A2-10). None while no hover is running, so a fresh hover's
+    /// first position composites at once.
+    last_hover_instant: Option<std::time::Instant>,
     /// One clip, held for Paste.
     pub clipboard: Vec<Held>,
     /// The monitor: its frame, and the requests for the next.
@@ -2600,6 +2623,7 @@ impl Studio {
             scrub_beat: slint::Timer::default(),
             hover: None,
             hover_hush: slint::Timer::default(),
+            last_hover_instant: None,
             clipboard: Vec::new(),
             monitor: crate::panes::monitor::MonitorPane::default(),
             export: Default::default(),
@@ -3751,6 +3775,17 @@ impl Studio {
         self.hover.unwrap_or(self.playhead)
     }
 
+    /// Whether the frame the monitor owes is the pointer's rather than the
+    /// playhead's: a hover over the lanes with the preview axis on, and no
+    /// library file on the monitor to take its place. A hover is a scrub
+    /// without the press, so the monitor reads the proxies for it for the
+    /// same reason it does for a drag - the frame has to follow the
+    /// pointer - and the end of the hover trades back the original
+    /// (A2-10).
+    pub fn hovering(&self) -> bool {
+        self.source.is_none() && self.hover.is_some()
+    }
+
     /// The pointer is over the lanes at `seconds`. Nothing while playing -
     /// the transport owns the monitor then - and nothing with the axis off.
     pub fn hover(&mut self, seconds: f32) {
@@ -3782,6 +3817,18 @@ impl Studio {
                 },
             );
         }
+        // The composite is owed at most once every HOVER_COMPOSITE_SPACING
+        // - ~30 a second, more than the eye follows under a moving
+        // pointer - while the position above is always written, so the
+        // audio's burst and the first composite after the spacing both
+        // read where the pointer is. Before this, and before the
+        // monitor's proxy half of the fix, every distinct pointer
+        // position composited the original file at full quality - a
+        // decode per event, dozens a second (A2-10).
+        if !hover_composite_due(self.last_hover_instant) {
+            return;
+        }
+        self.last_hover_instant = Some(std::time::Instant::now());
         self.request_preview();
     }
 
@@ -3789,6 +3836,10 @@ impl Studio {
     /// playhead's again.
     pub fn end_hover(&mut self) {
         if self.hover.take().is_some() {
+            // The spacing is a bound within one hover, not a debt the
+            // next one inherits: a fresh hover's first position
+            // composites at once (A2-10).
+            self.last_hover_instant = None;
             self.request_preview();
         }
     }
@@ -12658,6 +12709,7 @@ impl Studio {
             let available = self.forge.auto_edit_available(self);
             page.set_auto_edit_running(self.forge.auto.running);
             page.set_auto_edit_stage(self.forge.auto.stage.clone().into());
+            page.set_auto_edit_stage_of(self.forge.auto.stage_of.clone().into());
             page.set_auto_edit_elapsed(self.forge.auto.elapsed.clone().into());
             page.set_auto_edit_progress(self.forge.auto.fraction);
             page.set_auto_edit_visible(self.forge.auto.visible);
@@ -14645,5 +14697,29 @@ mod tests {
                 "one undo puts {id} back"
             );
         }
+    }
+
+    /// A hover composites at most once every spacing: the first position
+    /// of a fresh hover is owed one at once, a position inside the spacing
+    /// after the last composite is not, and one past the spacing is again.
+    /// The pointer arrives far faster than any frame can follow it, and
+    /// before the spacing every distinct position was a composite of the
+    /// original file at full quality (A2-10).
+    #[test]
+    fn a_hover_composites_at_most_once_every_spacing() {
+        assert!(
+            super::hover_composite_due(None),
+            "a fresh hover's first position composites at once"
+        );
+        assert!(
+            !super::hover_composite_due(Some(std::time::Instant::now())),
+            "a composite just asked for owes no other yet"
+        );
+        assert!(
+            super::hover_composite_due(Some(
+                std::time::Instant::now() - super::HOVER_COMPOSITE_SPACING
+            )),
+            "the spacing passed: the next position is owed one"
+        );
     }
 }

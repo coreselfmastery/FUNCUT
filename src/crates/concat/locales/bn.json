@@ -292,7 +292,6 @@
   "export.mediaMissing": "{0}টি মিডিয়া ফাইল ডিস্কে নেই — এক্সপোর্টের আগে সেগুলি পুনরায় লিংক করুন",
   "export.mixingAudio": "অডিও মিক্স করা হচ্ছে",
   "export.nameNeedsToBeAFileName": "নামটি একটি ফাইলের নাম হতে হবে: খালি নয়, এবং / \\ : * ? \" < > | এগুলো থাকবে না",
-  "export.mediaMissing": "{0}টি মিডিয়া ফাইল ডিস্কে নেই — এক্সপোর্টের আগে সেগুলি পুনরায় লিংক করুন",
   "export.noRoomOnDisk": "এক্সপোর্টের জন্য ডিস্কে পর্যাপ্ত জায়গা নেই: প্রায় {0} দরকার, {1} খালি আছে।",
  "export.notOnThisDevice": "এই ডিভাইসে নেই",
   "export.nothingTimelineExport": "টাইমলাইনে এক্সপোর্ট করার মতো কিছু নেই",
@@ -385,8 +384,12 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "ফুটেজ {0} কপি করা যায়নি: {1}",
   "forge.forge": "Forge",
+<<<<<<< HEAD
   "forge.greyedAutoEdit": "চলছে (AUTO EDIT প্রজেক্ট ধরে আছে)",
   "forge.greyedNeedWords": "আগে স্ক্রিপ্ট বা ভয়েসওভার যোগ করুন",
+=======
+  "forge.hideKey": "লুকান",
+>>>>>>> origin/audit/completion-2026-12-03
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",
@@ -435,6 +438,7 @@
   "forge.running": "Running…",
   "forge.scriptPlaceholder": "Write or paste the script. The narration, and the whole video, hangs on it.",
   "forge.setupHint": "Connect points the forge harness at Concat's MCP server, and Install brings in this repository's funcut-director skill. Both need the forge CLI - docs/forge/FORGE.md.",
+  "forge.showKey": "দেখান",
   "forge.signalsAgentBusy": "The agent run is going - stop it before reading a signal.",
   "forge.signalsAutoBusy": "The auto edit is running - stop it before reading a signal.",
   "forge.signalsBusy": "Reading {0}…",

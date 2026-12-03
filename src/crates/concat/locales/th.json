@@ -292,7 +292,6 @@
   "export.mediaMissing": "ไฟล์สื่อ {0} ไฟล์ไม่อยู่บนดิสก์ — เชื่อมโยงใหม่ก่อนส่งออก",
   "export.mixingAudio": "กำลังมิกซ์เสียง",
   "export.nameNeedsToBeAFileName": "ชื่อต้องเป็นชื่อไฟล์ที่ใช้ได้: ห้ามว่าง และห้ามมี / \\ : * ? \" < > |",
-  "export.mediaMissing": "ไฟล์สื่อ {0} ไฟล์ไม่อยู่บนดิสก์ — เชื่อมโยงใหม่ก่อนส่งออก",
   "export.noRoomOnDisk": "พื้นที่ดิสก์ไม่พอสำหรับการส่งออก: ต้องการประมาณ {0} เหลืออยู่ {1}",
  "export.notOnThisDevice": "ไม่มีในอุปกรณ์นี้",
   "export.nothingTimelineExport": "ไม่มีอะไรบนไทม์ไลน์ให้ส่งออก",
@@ -385,8 +384,12 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "คัดลอกฟุตเทจ {0} ไม่ได้: {1}",
   "forge.forge": "Forge",
+<<<<<<< HEAD
   "forge.greyedAutoEdit": "กำลังทำงาน (AUTO EDIT ใช้โปรเจกต์อยู่)",
   "forge.greyedNeedWords": "เพิ่มสคริปต์หรือเสียงบรรยายก่อน",
+=======
+  "forge.hideKey": "ซ่อน",
+>>>>>>> origin/audit/completion-2026-12-03
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",
@@ -435,6 +438,7 @@
   "forge.running": "Running…",
   "forge.scriptPlaceholder": "Write or paste the script. The narration, and the whole video, hangs on it.",
   "forge.setupHint": "Connect points the forge harness at Concat's MCP server, and Install brings in this repository's funcut-director skill. Both need the forge CLI - docs/forge/FORGE.md.",
+  "forge.showKey": "แสดง",
   "forge.signalsAgentBusy": "The agent run is going - stop it before reading a signal.",
   "forge.signalsAutoBusy": "The auto edit is running - stop it before reading a signal.",
   "forge.signalsBusy": "Reading {0}…",

@@ -22,7 +22,7 @@ use concat_project::model::{self, MediaItem, MediaOrigin, Project};
 
 use crate::format::wave_path;
 use crate::host::spawn_in_project;
-use crate::i18n::{t, tf};
+se crate::i18n::{t, tf};
 use crate::panes::Msg;
 use crate::studio::Studio;
 use crate::ui::{MediaFilter, MediaItemData, MediaKind};
@@ -54,7 +54,7 @@ pub enum MediaMsg {
     /// The import's worker is done probing: each file's answer beside
     /// the file's own name, so a refusal can say what it refused.
     Imported(Vec<Result<MediaSummary, ImportFailure>>),
-    /// Everything selected goes on the timeline at the playhead.
+   /// Everything selected goes on the timeline at the playhead.
     AddSelectedAtPlayhead,
 }
 
@@ -337,7 +337,7 @@ impl MediaBin {
                                         reason,
                                     }
                                 })
-                            })
+                           })
                             .collect::<Vec<_>>()
                     },
                     |studio, _, _, results| studio.handle(Msg::Media(MediaMsg::Imported(results))),
@@ -346,6 +346,7 @@ impl MediaBin {
             MediaMsg::Imported(results) => {
                 let mut commands = Vec::new();
                 let mut failures = Vec::new();
+<<<<<<< HEAD
                 // What a fresh placement of each import plays, for the
                 // pre-warm: a file with sound, and a length real enough
                 // that a clip holds it (a clip's duration is held to a
@@ -367,6 +368,14 @@ impl MediaBin {
                             });
                         }
                         Err(error) => failures.push(error),
+=======
+                for (name, result) in results {
+                    match result {
+                        Ok(summary) => commands.push(Command::AddMedia {
+                            item: summary.to_new_media(),
+                        }),
+                        Err(error) => failures.push((name, error)),
+>>>>>>> origin/audit/completion-2026-12-03
                     }
                 }
                 let added = commands.len();
@@ -403,7 +412,7 @@ impl MediaBin {
                     // first alone: which files to re-encode is the question
                     // the toast exists to answer (audit A7-3).
                     studio.notify(&import_failed(&failures), true);
-                } else if added > 0 {
+               } else if added > 0 {
                     studio.notify(
                         &if added == 1 {
                             t("mediaBin.importedOneFile")

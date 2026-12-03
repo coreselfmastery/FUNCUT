@@ -292,7 +292,6 @@
   "export.mediaMissing": "{0} 個媒體檔案不在磁碟上——匯出前請重新連結",
   "export.mixingAudio": "正在混合音訊",
   "export.nameNeedsToBeAFileName": "名稱必須是檔案名稱：不能為空，也不能含有 / \\ : * ? \" < > |",
-  "export.mediaMissing": "{0} 個媒體檔案不在磁碟上——匯出前請重新連結",
   "export.noRoomOnDisk": "磁碟空間不足以完成匯出：約需 {0}，僅剩 {1}。",
  "export.notOnThisDevice": "此裝置不支援",
   "export.nothingTimelineExport": "時間軸上沒有可匯出的內容",
@@ -385,8 +384,12 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "無法複製影片素材 {0}：{1}",
   "forge.forge": "Forge",
+<<<<<<< HEAD
   "forge.greyedAutoEdit": "進行中（AUTO EDIT 佔用專案）",
   "forge.greyedNeedWords": "請先新增腳本或旁白",
+=======
+  "forge.hideKey": "隱藏",
+>>>>>>> origin/audit/completion-2026-12-03
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",
@@ -435,6 +438,7 @@
   "forge.running": "Running…",
   "forge.scriptPlaceholder": "Write or paste the script. The narration, and the whole video, hangs on it.",
   "forge.setupHint": "Connect points the forge harness at Concat's MCP server, and Install brings in this repository's funcut-director skill. Both need the forge CLI - docs/forge/FORGE.md.",
+  "forge.showKey": "顯示",
   "forge.signalsAgentBusy": "The agent run is going - stop it before reading a signal.",
   "forge.signalsAutoBusy": "The auto edit is running - stop it before reading a signal.",
   "forge.signalsBusy": "Reading {0}…",

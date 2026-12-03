@@ -143,9 +143,11 @@ struct Weighing<'a> {
 
 impl Weighing<'_> {
     /// One pixel of the picture, `sample` its straight colour and alpha in
-    /// `0..=255` at `u`, `v` across the picture, blended into `under`.
+    /// `0..=255` at `u`, `v` across the picture, blended into `under` - the
+    /// destination pixel `x`, `y` in the frame naming the dither plate's
+    /// placement, so two paths that dither alike stay comparable (A5-9).
     #[inline]
-    fn blend_into(&self, under: &mut [u8], sample: [f32; 4], u: f32, v: f32) {
+    fn blend_into(&self, under: &mut [u8], sample: [f32; 4], x: u32, y: u32, u: f32, v: f32) {
         if !self.shading.keeps(u) {
             return;
         }
@@ -166,12 +168,29 @@ impl Weighing<'_> {
         for channel in 0..3 {
             let colour = self.shading.colour(channel, linear(sample[channel]));
             let ground = linear(f32::from(under[channel]));
-            under[channel] = encoded(mix(self.blend, colour, ground, alpha))
+            under[channel] = (encoded(mix(self.blend, colour, ground, alpha)) + plate(x, y) - 0.5)
                 .round()
                 .clamp(0.0, 255.0) as u8;
         }
         under[3] = 255;
     }
+}
+
+/// The ordered-dither plate the eight-bit quantize shakes with (A5-9):
+/// the same classic 4x4 Bayer matrix the GPU's resolve adds before its
+/// quantize, spelled here so the parity suite still compares two paths
+/// that dither alike - one of sixteen placements per pixel of each
+/// four-by-four tile, centred at one half, one least significant bit
+/// peak-to-peak, no DC.
+#[inline]
+fn plate(x: u32, y: u32) -> f32 {
+    const BAYER4: [[f32; 4]; 4] = [
+        [0.0, 8.0, 2.0, 10.0],
+        [12.0, 4.0, 14.0, 6.0],
+        [3.0, 11.0, 1.0, 9.0],
+        [15.0, 7.0, 13.0, 5.0],
+    ];
+    (BAYER4[(y % 4) as usize][(x % 4) as usize] + 0.5) / 16.0
 }
 
 /// A stored eight-bit level, `0..=255`, as linear light `0..1`: BT.1886's
@@ -290,7 +309,14 @@ fn blend_transformed(
             let (sx, sy) = geometry.source_of(u, v, flip_h, flip_v);
             let sample = sample_bilinear(picture, sx, sy);
             let at = y as usize * dst_stride + x as usize * BYTES_PER_PIXEL;
-            weigh.blend_into(&mut dst_pixels[at..at + BYTES_PER_PIXEL], sample, u, v);
+            weigh.blend_into(
+                &mut dst_pixels[at..at + BYTES_PER_PIXEL],
+                sample,
+                x,
+                y,
+                u,
+                v,
+            );
         }
     }
 }
@@ -350,7 +376,14 @@ fn blend_aligned(output: &mut Frame, picture: &Frame, geometry: &Geometry, weigh
                 f32::from(src_pixel[2]),
                 f32::from(src_pixel[3]),
             ];
-            weigh.blend_into(dst_pixel, sample, u, v);
+            weigh.blend_into(
+                dst_pixel,
+                sample,
+                dst_x + column as u32,
+                dst_y + row as u32,
+                u,
+                v,
+            );
         }
     }
 }

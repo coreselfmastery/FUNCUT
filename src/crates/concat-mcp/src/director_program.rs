@@ -31456,7 +31456,7 @@ mod tests {
             entities: vec![entity("Acme", 2.0), entity("Acme", 3.0)],
             ..Default::default()
         };
-        let once = segment_content_terms(&[read.clone()], &[], "/t/a.wav", 2.0, 4.0);
+        let once = segment_content_terms(std::slice::from_ref(&read), &[], "/t/a.wav", 2.0, 4.0);
         assert_eq!(
             once,
             vec!["Acme company".to_owned()],
@@ -31530,7 +31530,7 @@ mod tests {
             confidence: Some(0.9),
         };
         assert_eq!(
-            rerank_query(&slot, &[read.clone()], &[], Some(&register)),
+            rerank_query(&slot, std::slice::from_ref(&read), &[], Some(&register)),
             "server room location dark corridor night city".to_owned(),
             "content before register, register never alone"
         );
@@ -31544,7 +31544,7 @@ mod tests {
         // A line the emotional read never named answers with the
         // slot's own words alone beside the content.
         assert_eq!(
-            rerank_query(&slot, &[read.clone()], &[], None),
+            rerank_query(&slot, std::slice::from_ref(&read), &[], None),
             "server room location dark corridor".to_owned(),
             "no register read is no empty query"
         );

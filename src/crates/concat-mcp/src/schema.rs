@@ -591,14 +591,12 @@ mod tests {
         // the "vlm" word in the download's kind description - so the
         // one preflight call a cold machine makes names every family
         // it fetches.
-<<<<<<< HEAD
         // 282,000 -> 288,000: the semantic pool rides openvid.search's
         // schema (A8-4) - the field docs that teach a query vector how
         // to join the first page by cosine - beside the sibling growths
         // the t-branches carry (the read-back keys, the watched run's
         // two doors, 284,112 measured with the pair); function, not
         // prose, and the room holds them together.
-=======
         // 282,000 -> 288,000: the words the merged releases wrote while
         // the budget was not looking. The Creative Cut's per-sentence
         // treatments (edit_apply's card vocabulary, the seeded query
@@ -617,7 +615,6 @@ mod tests {
         // the sticker's words and the journal landed; the words after
         // the measurement keep their own room in the number. Function,
         // not prose.
->>>>>>> origin/main
         assert!(total < 288_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");

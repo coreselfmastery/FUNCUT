@@ -520,6 +520,8 @@ fn start(
         app.global::<crate::ui::Forge>()
             .set_log(ModelRc::from(models.forge_log.clone()));
         app.global::<crate::ui::Forge>()
+            .set_auto_edit_stages(ModelRc::from(models.forge_stage_rows.clone()));
+        app.global::<crate::ui::Forge>()
             .set_signal_families(ModelRc::from(models.forge_signal_families.clone()));
         app.global::<crate::ui::Forge>()
             .set_signal_rows(ModelRc::from(models.forge_signal_rows.clone()));
@@ -754,6 +756,48 @@ fn start(
     macro_rules! on_dock {
         ($($handler:tt)*) => { handler!(publish_dock, $($handler)*) };
     }
+    // The light tiers (A2-5). A callback that turned one scalar over pays
+    // one scalar's worth of publishing - the tray's and the brushes'
+    // readouts - and none of the lanes' model construction; a keystroke
+    // into the font picker's search box pays the picker's stamp-guarded
+    // lists alone.
+    macro_rules! on_tray {
+        ($($handler:tt)*) => { handler!(publish_tray, $($handler)*) };
+    }
+    macro_rules! on_fonts {
+        ($($handler:tt)*) => { handler!(publish_fonts, $($handler)*) };
+    }
+    // The lightest tier: mutate and refresh the art, and publish nothing.
+    // A pointer crossing the lanes only moves the ask the monitor will
+    // answer through `spawn_frame`'s own publish, so the crossing itself
+    // must not pay one - the lanes' full rebuild per pointer event was
+    // the audit's hover cost (A2-5).
+    macro_rules! on_bare {
+        (|$state:ident $(, $arg:ident : $ty:ty)*| $body:block) => {{
+            move |$($arg : $ty),*| {
+                Shell::with(|shell, _app| {
+                    {
+                        let mut $state = shell.studio.borrow_mut();
+                        #[allow(clippy::redundant_closure_call)]
+                        (|| $body)();
+                    }
+                    shell.studio.borrow_mut().refresh_art();
+                });
+            }
+        }};
+    }
+
+    // The dock's arrangement, remembered the way every other preference
+    // is: written into the settings file the moment it changes, and read
+    // back by the next launch's own startup (A7-8). The compact dock is
+    // not the wide dock - the wide arrangement is what the codec carries,
+    // so a change made while compact waits for the wide one to show it.
+    fn save_dock(state: &mut crate::studio::Studio) {
+        if !state.compact {
+            state.prefs.dock = Some(state.dock.encoded());
+            state.prefs.save(&state.host.dirs);
+        }
+    }
 
     let editor = app.global::<Editor>();
 
@@ -837,6 +881,7 @@ fn start(
         if let Dock::Leaf(held) = state.dock.at_mut(&path) {
             *held = kind;
         }
+        save_dock(&mut state);
     }));
     editor.on_dock_dropped(on_dock!(|state, from: i32, onto: i32, side: DockSide| {
         let (from, onto) = (from.max(0) as usize, onto.max(0) as usize);
@@ -865,9 +910,11 @@ fn start(
         };
         state.dock.split_leaf(&onto_path, taken, side);
         state.dock.remove_leaf(&from_path);
+        save_dock(&mut state);
     }));
     editor.on_dock_add(on_dock!(|state, kind: PaneKind| {
         add_pane(&mut state, kind);
+        save_dock(&mut state);
     }));
     // Not on a phone or in the compact dock: there the two seats are the
     // monitor and the timeline, and a third would squeeze both.
@@ -881,6 +928,7 @@ fn start(
             return;
         };
         state.dock.remove_leaf(&path);
+        save_dock(&mut state);
     }));
     editor.on_divider_pressed(on_dock!(|state, index: i32| {
         let index = index.max(0) as usize;
@@ -909,6 +957,7 @@ fn start(
             SEAT_MIN_GRAB.min(extent / 2.0)
         } / extent;
         *ratio = (from + delta / extent).clamp(floor, 1.0 - floor);
+        save_dock(&mut state);
     }));
 
     // ── the bin ──
@@ -1104,39 +1153,40 @@ fn start(
     }));
 
     // ── the tray ──
-    editor.on_tool_changed(on_window!(|state, tool: TimelineTool| {
+    editor.on_tool_changed(on_tray!(|state, tool: TimelineTool| {
         state.handle(Msg::Timeline(TimelineMsg::ToolChanged(tool)));
     }));
-    editor.on_pan_changed(on_window!(|state, on: bool| {
+    editor.on_pan_changed(on_tray!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::PanChanged(on)));
     }));
-    editor.on_snap_changed(on_window!(|state, snap: bool| {
+    editor.on_snap_changed(on_tray!(|state, snap: bool| {
         state.handle(Msg::Timeline(TimelineMsg::SnapChanged(snap)));
     }));
-    editor.on_magnetic_changed(on_window!(|state, on: bool| {
+    editor.on_magnetic_changed(on_tray!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::MagneticChanged(on)));
     }));
     editor.on_linkage_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::LinkageChanged(on)));
     }));
-    editor.on_trim_follow_changed(on_window!(|state, on: bool| {
+    editor.on_trim_follow_changed(on_tray!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::TrimFollowChanged(on)));
     }));
-    editor.on_meters_shown_changed(on_window!(|state, on: bool| {
+    editor.on_meters_shown_changed(on_tray!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::MetersShownChanged(on)));
     }));
-    editor.on_preview_axis_changed(on_window!(|state, on: bool| {
+    editor.on_preview_axis_changed(on_tray!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::PreviewAxisChanged(on)));
     }));
-    editor.on_preview_axis_audio_changed(on_window!(|state, on: bool| {
+    editor.on_preview_axis_audio_changed(on_tray!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::PreviewAxisAudioChanged(on)));
     }));
     // The preview axis: on every move of the pointer across the lanes, so
-    // it publishes the lanes and no more, the way a scrub does.
-    editor.on_hovered(on_lanes!(|state, seconds: f32| {
+    // it publishes nothing at all - the frame it asks for lands through
+    // `spawn_frame`'s own publish, and nothing else it moves is read.
+    editor.on_hovered(on_bare!(|state, seconds: f32| {
         state.handle(Msg::Timeline(TimelineMsg::Hovered(seconds)));
     }));
-    editor.on_hover_ended(on_lanes!(|state| {
+    editor.on_hover_ended(on_bare!(|state| {
         state.handle(Msg::Timeline(TimelineMsg::HoverEnded));
     }));
     editor.on_add_track(on_window!(|state, bottom: bool| {
@@ -1177,7 +1227,7 @@ fn start(
     editor.on_scrolled(on_lanes!(|state, seconds: f32| {
         state.handle(Msg::Timeline(TimelineMsg::Scrolled(seconds)));
     }));
-    editor.on_track_scroll_changed(on_lanes!(|state, pixels: f32| {
+    editor.on_track_scroll_changed(on_tray!(|state, pixels: f32| {
         state.lanes.track_scroll = pixels;
     }));
     editor.on_zoom(on_lanes!(|state, factor: f32, anchor: f32| {
@@ -1517,7 +1567,7 @@ fn start(
         state.play_toggle();
     }));
     app.global::<FontSearch>()
-        .on_query_changed(on_window!(|state, text: SharedString| {
+        .on_query_changed(on_fonts!(|state, text: SharedString| {
             state.font_query = text.to_string();
         }));
     app.global::<Meters>().on_clip_cleared({
@@ -1875,10 +1925,10 @@ fn start(
     editor.on_cutout_mode(on_window!(|state, mode: i32| {
         state.cutout_mode(mode);
     }));
-    editor.on_cutout_tool(on_window!(|state, index: i32| {
+    editor.on_cutout_tool(on_tray!(|state, index: i32| {
         state.cutout_tool(index);
     }));
-    editor.on_cutout_size(on_lanes!(|state, size: f32| {
+    editor.on_cutout_size(on_tray!(|state, size: f32| {
         state.cutout_size(size);
     }));
     editor.on_cutout_painting(on_window!(|state, on: bool| {
@@ -2372,7 +2422,7 @@ fn start(
     app.on_settings_gpu_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Settings(SettingsMsg::GpuChanged(on)));
     }));
-    app.on_settings_magnetic_changed(on_window!(|state, on: bool| {
+    app.on_settings_magnetic_changed(on_tray!(|state, on: bool| {
         state.handle(Msg::Settings(SettingsMsg::MagneticChanged(on)));
     }));
     app.on_settings_download_source_changed(on_window!(|state, index: i32| {

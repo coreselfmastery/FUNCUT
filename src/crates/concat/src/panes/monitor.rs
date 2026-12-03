@@ -35,7 +35,7 @@ use concat_host::preview::FrameSpec;
 use concat_project::model::Project;
 
 use crate::host::{spawn_detached, spawn_frame};
-use crate::i18n::tf;
+use crate::i18n::{t, tf};
 use crate::panes::Msg;
 use crate::studio::Studio;
 
@@ -350,10 +350,7 @@ impl MonitorPane {
             return;
         }
         self.warned_software = true;
-        studio.notify_warning(
-            "The preview draws in software rather than on the GPU, so preview \
-             quality is lowered to keep it smooth.",
-        );
+        studio.notify_warning(&t("monitor.softwarePreview"));
     }
 
     /// Asks the engine for the frame at the playhead - or under the pointer,

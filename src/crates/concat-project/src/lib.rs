@@ -4254,10 +4254,15 @@ mod tests {
         );
         assert_eq!(
             editor.project().timelines[1].clips.len(),
-            1,
-            "the edit on the second timeline still came back"
+            0,
+            "the edit on the second timeline was taken back"
         );
         assert!(editor.redo());
+        assert_eq!(
+            editor.project().timelines[1].clips.len(),
+            1,
+            "the edit on the second timeline came back with the redo"
+        );
         assert_eq!(
             editor.project().active_timeline_id,
             first,

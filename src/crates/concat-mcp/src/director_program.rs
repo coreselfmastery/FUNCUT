@@ -27305,6 +27305,8 @@ mod tests {
             orientation: None,
             frame_rate: None,
             monetized: false,
+            voice: None,
+            no_export: false,
         };
         let mut program = auto_edit_program(&source);
         let ProgramStep::Derived(script_voice) = program
@@ -27454,6 +27456,8 @@ mod tests {
             orientation: None,
             frame_rate: None,
             monetized: false,
+            voice: None,
+            no_export: false,
         };
         let mut program = auto_edit_program(&source);
         let ProgramStep::Derived(script_voice) = program
@@ -30730,6 +30734,7 @@ mod tests {
             false,
             &crate::creative::DirectorNotes::default(),
             1.0,
+            "/edits/Reel",
         );
         assert!(
             specs
@@ -36343,6 +36348,8 @@ mod tests {
                 orientation: None,
                 frame_rate: None,
                 monetized: true,
+                voice: None,
+                no_export: false,
             };
             let mut program = auto_edit_program(&source);
             let ProgramStep::Derived(captions) = program
@@ -36567,6 +36574,8 @@ mod tests {
             orientation: None,
             frame_rate: None,
             monetized: true,
+            voice: None,
+            no_export: false,
         };
         let mut program = auto_edit_program(&source);
         let ProgramStep::Derived(captions) = program
@@ -40502,6 +40511,7 @@ mod tests {
                 false,
                 &crate::creative::DirectorNotes::default(),
                 project,
+                1.0,
             )
             .into_iter()
             .map(|spec| spec.preset)
@@ -40662,6 +40672,8 @@ mod tests {
             &[],
             false,
             &crate::creative::DirectorNotes::default(),
+            1.0,
+            "/edits/Reel",
         );
         assert_eq!(
             specs.len(),
@@ -40685,6 +40697,8 @@ mod tests {
             &[],
             true,
             &crate::creative::DirectorNotes::default(),
+            1.0,
+            "/edits/Reel",
         );
         assert!(
             with_captions.is_empty(),
@@ -44774,7 +44788,7 @@ mod tests {
                 { "id": "a1", "kind": "audio", "start": 0.0, "duration": 4.0 }
             ]}
         });
-        let (commands, _) = revise_commands(&[craft.clone(), speaking]);
+        let (commands, _) = revise_commands(&[craft.clone(), speaking], None);
         assert!(
             commands
                 .iter()

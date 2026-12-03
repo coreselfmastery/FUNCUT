@@ -614,6 +614,10 @@ mod tests {
         // run's two doors on the merged tree (A9-6 with
         // auto_edit_status and job_cancel): two lines' growth, one
         // ladder - function, not prose.
+        // The same room holds the loudness probe's `audioOnly` word
+        // (A9-7): the word rides export_start's schema beside the
+        // description that says what it buys - one word on a budget the
+        // ladder already paid for. Function, not prose.
 
         // 282,000 -> 288,000: the words the merged releases wrote while
         // the budget was not looking. The Creative Cut's per-sentence

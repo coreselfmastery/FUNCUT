@@ -708,10 +708,10 @@ mod tests {
     /// the same file the engine's own mix tests write, so a machine that
     /// mixes here mixes there.
     fn tone_wav(path: &std::path::Path, seconds: f64) {
-        let count = (seconds * f64::from(concat_media::MIX_RATE)) as usize;
+        let count = (seconds * f64::from(concat_media::audio::MIX_RATE)) as usize;
         let mut data = Vec::with_capacity(count * 4);
         for index in 0..count {
-            let t = index as f64 / f64::from(concat_media::MIX_RATE);
+            let t = index as f64 / f64::from(concat_media::audio::MIX_RATE);
             let value = (0.5 * (2.0 * std::f64::consts::PI * 440.0 * t).sin() * 32767.0) as i16;
             data.extend_from_slice(&value.to_le_bytes());
             data.extend_from_slice(&value.to_le_bytes());
@@ -723,8 +723,8 @@ mod tests {
         bytes.extend_from_slice(&16u32.to_le_bytes());
         bytes.extend_from_slice(&1u16.to_le_bytes());
         bytes.extend_from_slice(&2u16.to_le_bytes());
-        bytes.extend_from_slice(&concat_media::MIX_RATE.to_le_bytes());
-        bytes.extend_from_slice(&(concat_media::MIX_RATE * 4).to_le_bytes());
+        bytes.extend_from_slice(&concat_media::audio::MIX_RATE.to_le_bytes());
+        bytes.extend_from_slice(&(concat_media::audio::MIX_RATE * 4).to_le_bytes());
         bytes.extend_from_slice(&4u16.to_le_bytes());
         bytes.extend_from_slice(&16u16.to_le_bytes());
         bytes.extend_from_slice(b"data");
@@ -742,7 +742,7 @@ mod tests {
         duration: f64,
         kind: MediaKind,
     ) {
-        session
+        let media_id = session
             .apply(Command::AddMedia {
                 item: NewMedia {
                     path: path.to_owned(),

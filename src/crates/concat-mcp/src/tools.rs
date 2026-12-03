@@ -827,9 +827,8 @@ pub fn catalogue() -> Vec<Tool> {
             "export_start",
             "Start an export",
             "Start rendering the timeline to a movie; a job whose progress export_status reports. \
-             With audioOnly true, writes the timeline's mix alone (.m4a, or .wav as PCM) - the loudness \
-             probe measure_loudness reads, at the cost of the mix and not the whole picture; the \
-             picture's knobs are refused.",
+             With audioOnly true, writes the timeline's mix alone (.m4a, or .wav as PCM), without \
+             the picture's knobs.",
             "export.run",
             Raw,
         ),
@@ -6374,8 +6373,12 @@ mod tests {
     fn export_start_offers_the_audio_only_probe_the_api_accepts() {
         let toolbox = Toolbox::new();
         let (_, schema) = toolbox.find("export_start").expect("the tool is listed");
+        // The API's own word is `Option<bool>` - a probe that says
+        // nothing means the full picture - so the schema cut from it is
+        // the nullable boolean, exactly what the type generates.
         assert_eq!(
-            schema["properties"]["audioOnly"]["type"], "boolean",
+            schema["properties"]["audioOnly"]["type"],
+            json!(["boolean", "null"]),
             "the probe's word is the schema's own: {schema}"
         );
         let probe = json!({ "path": "/tmp/Cut", "output": "/tmp/probe.m4a", "audioOnly": true });

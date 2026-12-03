@@ -36441,9 +36441,9 @@ mod tests {
         assert_eq!(style["fontFamily"], json!("Hanken Grotesk"));
         assert_eq!(style["maxWidth"], json!(0.72));
         assert_eq!(style["background"], json!("#00000066"));
-            let spoken = style
-                .get("textCase")
-                .is_none_or(|case| case == json!("original"));
+        let spoken = style
+            .get("textCase")
+            .is_none_or(|case| case == json!("original"));
         assert!(
             spoken,
             "the default leaves the case to the words the speaker said"

@@ -384,12 +384,8 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "לא ניתן היה להעתיק את הצילום {0}: {1}",
   "forge.forge": "Forge",
-<<<<<<< HEAD
   "forge.greyedAutoEdit": "רץ (AUTO EDIT מחזיק בפרויקט)",
-  "forge.greyedNeedWords": "הוסף קודם תסריט או קריינות",
-=======
-  "forge.hideKey": "הסתר",
->>>>>>> origin/audit/completion-2026-12-03
+  "forge.greyedNeedWords": "הוסף קודם תסריט או קריינות",  "forge.hideKey": "הסתר",
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",

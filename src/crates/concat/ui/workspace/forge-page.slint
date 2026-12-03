@@ -260,16 +260,12 @@ export component ForgePage inherits VerticalLayout {
     // pixels, no scroll, so nothing past the first screenful could be
     // reached to read or edit.
     Rectangle {
-<<<<<<< HEAD
         // The box grows with what is typed, to a ceiling; past the ceiling
         // it stays put and the input carries the caret itself, which it
         // never did while the input was the taller of the box and the
         // script: its viewport was always the whole script, so the words
         // the box's clip cut off were cut off for good.
         height: Math.min(340px, Math.max(148px, input.preferred-height + 16px));
-=======
-        height: 220px;
->>>>>>> origin/audit/completion-2026-12-03
         border-radius: Theme.r;
         background: Theme.field;
         clip: true;
@@ -279,14 +275,10 @@ export component ForgePage inherits VerticalLayout {
                 x: 8px;
                 y: 8px;
                 width: parent.width - 16px;
-<<<<<<< HEAD
                 // The box's height, never the script's: kept under the
                 // box's own edge, the input scrolls to follow its caret,
                 // so every word stays within reach.
                 height: parent.height - 16px;
-=======
-                height: self.preferred-height;
->>>>>>> origin/audit/completion-2026-12-03
                 text <=> Forge.script;
                 font-size: Theme.fs-sm;
                 color: Theme.fg;
@@ -782,13 +774,9 @@ export component ForgePage inherits VerticalLayout {
                     single-line: true;
                     color: Theme.fg;
                     font-size: Theme.fs-sm;
-<<<<<<< HEAD
                     // The key reads as dots, as the server token's field
                     // does: a screen other people look at carries no keys.
                     input-type: InputType.password;
-=======
-                    input-type: key-field.masked ? InputType.password : InputType.text;
->>>>>>> origin/audit/completion-2026-12-03
                     text: row.id == "groq" ? Forge.groq-key
                         : row.id == "gemini" ? Forge.gemini-key
                         : row.id == "zai" ? Forge.zai-key

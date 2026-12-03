@@ -139,19 +139,8 @@ pub(super) fn apply(
             // once, while one a sound made its own is appended after it.
             // Handing back only the first sound's chain dropped what the
             // others carried (audit Deep Dive 4, A4-3).
-            sounds.sort_by_key(|sound| sound.audio_stream);
-            let mut kept: Vec<&[AppliedFilter]> = Vec::new();
-            for sound in &sounds {
-                let chain = sound.filters.as_slice();
-                if kept.iter().all(|taken| *taken != chain) {
-                    kept.push(chain);
-                }
-            }
             let video = timeline.clip_mut(&video_id).expect("checked above");
             video.muted = None;
-<<<<<<< HEAD
-            video.filters = kept.concat();
-=======
             // The sound chains come back together, in stream order (A4-3):
             // the sounds were detached as one chain per stream, and a
             // reattach once handed the video only the FIRST one's - the
@@ -193,7 +182,6 @@ pub(super) fn apply(
                     .flat_map(|sound| sound.filters.clone())
                     .collect()
             };
->>>>>>> origin/audit/completion-2026-12-03
             // Reaching here means at least one sound clip was deleted.
             Ok(Outcome {
                 created_id: None,

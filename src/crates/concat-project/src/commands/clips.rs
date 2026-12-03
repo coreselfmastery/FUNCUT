@@ -51,29 +51,6 @@ pub(super) fn apply(
             clip_id,
             source_start,
         } => {
-<<<<<<< HEAD
-            let media_id = project
-                .active()
-                .clip(&clip_id)
-                .map(|clip| clip.media_id.clone());
-            // How much source the clip consumes: its timeline span at its
-            // rate, which a curve's clip carries as its mean - the window
-            // `split_source` cuts and `SetClipSpeed` holds constant, not
-            // the timeline span alone.
-            let span = project
-                .active()
-                .clip(&clip_id)
-                .map(|clip| clip.duration * clip.speed)
-                .unwrap_or(0.0);
-            let source_length = media_id
-                .as_deref()
-                .and_then(|id| project.media_by_id(id))
-                .and_then(|media| media.duration)
-                .unwrap_or(0.0);
-            // The in-point may not push the clip past the media's end:
-            // the last frame on the timeline is the last frame the file has.
-            let limit = (source_length - span).max(0.0);
-=======
             let (media_id, duration, curve_peak) = {
                 let Some(clip) = project.active().clip(&clip_id) else {
                     return Ok(Outcome::default());
@@ -104,7 +81,6 @@ pub(super) fn apply(
             // correctly; this bound now agrees with it. Under a speed
             // curve the peak rate is the honest bound.
             let limit = (source_length - duration * curve_peak).max(0.0);
->>>>>>> origin/audit/completion-2026-12-03
             let timeline = project.active_mut();
             let Some(clip) = timeline.clip_mut(&clip_id) else {
                 return Ok(Outcome::default());
@@ -1204,46 +1180,6 @@ pub(crate) fn follow_main(timeline: &mut Timeline, main: Option<&str>, lane: &st
                     })
             };
             timeline.clips.retain(|clip| !spoken_over_nothing(clip));
-<<<<<<< HEAD
-            let pulled = |clip: &Clip| {
-                clip.track_id != lane && spans.iter().any(|&(start, _)| start < clip.start)
-            };
-            // Each pulled lane, walked front to back: the pull takes a clip
-            // back by everything the main lane lost before it, but a clip
-            // that ran across the loss - a music bed - stays where it is,
-            // and one that only started inside what went moves back by
-            // part of it. The pull must not land the clip behind on top of
-            // the one before it, so each is stopped at its predecessor's
-            // end, after the predecessor's own stop: the lane keeps the law
-            // `placement.rs` states, that no two clips share a span of it.
-            let mut lanes: Vec<String> = timeline
-                .clips
-                .iter()
-                .filter(|clip| pulled(clip))
-                .map(|clip| clip.track_id.clone())
-                .collect();
-            lanes.sort();
-            lanes.dedup();
-            for track in lanes {
-                let mut on_lane: Vec<(f64, String)> = timeline
-                    .clips
-                    .iter()
-                    .filter(|clip| clip.track_id == track)
-                    .map(|clip| (clip.start, clip.id.clone()))
-                    .collect();
-                on_lane.sort_by(|a, b| a.0.total_cmp(&b.0));
-                let mut behind = 0.0;
-                for (_, id) in on_lane {
-                    let Some(clip) = timeline.clip_mut(&id) else {
-                        continue;
-                    };
-                    if pulled(clip) {
-                        clip.start = (clip.start - removed_before(&spans, clip.start))
-                            .max(0.0)
-                            .max(behind);
-                    }
-                    behind = clip.start + clip.duration;
-=======
             // The shifts the removal asks of every other lane's clips are
             // applied lane by lane, in timeline order, each moving clip
             // bounded by the end of the clip before it on its own lane
@@ -1287,7 +1223,6 @@ pub(crate) fn follow_main(timeline: &mut Timeline, main: Option<&str>, lane: &st
                         clip.start + clip.duration
                     };
                     floor = floor.max(end);
->>>>>>> origin/audit/completion-2026-12-03
                 }
             }
         }

@@ -384,12 +384,8 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "ফুটেজ {0} কপি করা যায়নি: {1}",
   "forge.forge": "Forge",
-<<<<<<< HEAD
   "forge.greyedAutoEdit": "চলছে (AUTO EDIT প্রজেক্ট ধরে আছে)",
-  "forge.greyedNeedWords": "আগে স্ক্রিপ্ট বা ভয়েসওভার যোগ করুন",
-=======
-  "forge.hideKey": "লুকান",
->>>>>>> origin/audit/completion-2026-12-03
+  "forge.greyedNeedWords": "আগে স্ক্রিপ্ট বা ভয়েসওভার যোগ করুন",  "forge.hideKey": "লুকান",
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",

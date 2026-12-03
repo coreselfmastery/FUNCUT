@@ -1134,12 +1134,6 @@ mod tests {
             })
             .expect("removes");
         assert_eq!(start_of(&editor, &rest[1]), 10.0, "the main lane closes up");
-<<<<<<< HEAD
-        assert_eq!(
-            start_of(&editor, &other[0]),
-            12.0,
-            "started in what went, and stopped at the words that ran across the cut"
-=======
         // The linked lane's own order survives the ripple (A4-1): the
         // words that run across the cut stay where they were, and the
         // sounds follow the footage only as far as the lane's own clips
@@ -1153,16 +1147,11 @@ mod tests {
             start_of(&editor, &other[0]),
             12.0,
             "started in what went, after the words that crossed the cut"
->>>>>>> origin/audit/completion-2026-12-03
         );
         assert_eq!(
             start_of(&editor, &other[1]),
             22.0,
-<<<<<<< HEAD
-            "follows its footage, and stops at the clip before it on its lane"
-=======
             "follows its footage, never into the sound ahead of it"
->>>>>>> origin/audit/completion-2026-12-03
         );
         assert_eq!(
             start_of(&editor, &over_the_kept),

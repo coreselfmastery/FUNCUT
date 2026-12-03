@@ -384,12 +384,8 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "Cuplikan {0} tidak dapat disalin: {1}",
   "forge.forge": "Forge",
-<<<<<<< HEAD
   "forge.greyedAutoEdit": "Berjalan (AUTO EDIT memegang proyek)",
-  "forge.greyedNeedWords": "Tambahkan skrip atau sulih suara dulu",
-=======
-  "forge.hideKey": "Sembunyikan",
->>>>>>> origin/audit/completion-2026-12-03
+  "forge.greyedNeedWords": "Tambahkan skrip atau sulih suara dulu",  "forge.hideKey": "Sembunyikan",
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",

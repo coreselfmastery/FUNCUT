@@ -384,12 +384,8 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "Het beeldmateriaal {0} kon niet worden gekopieerd: {1}",
   "forge.forge": "Forge",
-<<<<<<< HEAD
   "forge.greyedAutoEdit": "Bezig (AUTO EDIT houdt het project vast)",
-  "forge.greyedNeedWords": "Voeg eerst een script of voice-over toe",
-=======
-  "forge.hideKey": "Verbergen",
->>>>>>> origin/audit/completion-2026-12-03
+  "forge.greyedNeedWords": "Voeg eerst een script of voice-over toe",  "forge.hideKey": "Verbergen",
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",

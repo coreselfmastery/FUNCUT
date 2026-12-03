@@ -384,12 +384,8 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "Не вдалося скопіювати зйомку {0}: {1}",
   "forge.forge": "Forge",
-<<<<<<< HEAD
   "forge.greyedAutoEdit": "Триває (AUTO EDIT тримає проєкт)",
-  "forge.greyedNeedWords": "Спочатку додайте сценарій або озвучку",
-=======
-  "forge.hideKey": "Приховати",
->>>>>>> origin/audit/completion-2026-12-03
+  "forge.greyedNeedWords": "Спочатку додайте сценарій або озвучку",  "forge.hideKey": "Приховати",
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",

@@ -384,12 +384,8 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "無法複製影片素材 {0}：{1}",
   "forge.forge": "Forge",
-<<<<<<< HEAD
   "forge.greyedAutoEdit": "進行中（AUTO EDIT 佔用專案）",
-  "forge.greyedNeedWords": "請先新增腳本或旁白",
-=======
-  "forge.hideKey": "隱藏",
->>>>>>> origin/audit/completion-2026-12-03
+  "forge.greyedNeedWords": "請先新增腳本或旁白",  "forge.hideKey": "隱藏",
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",

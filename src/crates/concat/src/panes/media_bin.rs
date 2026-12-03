@@ -346,7 +346,6 @@ impl MediaBin {
             MediaMsg::Imported(results) => {
                 let mut commands = Vec::new();
                 let mut failures = Vec::new();
-<<<<<<< HEAD
                 // What a fresh placement of each import plays, for the
                 // pre-warm: a file with sound, and a length real enough
                 // that a clip holds it (a clip's duration is held to a
@@ -368,14 +367,6 @@ impl MediaBin {
                             });
                         }
                         Err(error) => failures.push(error),
-=======
-                for (name, result) in results {
-                    match result {
-                        Ok(summary) => commands.push(Command::AddMedia {
-                            item: summary.to_new_media(),
-                        }),
-                        Err(error) => failures.push((name, error)),
->>>>>>> origin/audit/completion-2026-12-03
                     }
                 }
                 let added = commands.len();

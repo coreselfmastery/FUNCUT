@@ -384,12 +384,8 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "Snimku {0} nije bilo moguće kopirati: {1}",
   "forge.forge": "Forge",
-<<<<<<< HEAD
   "forge.greyedAutoEdit": "U tijeku (AUTO EDIT drži projekt)",
-  "forge.greyedNeedWords": "Prvo dodajte skriptu ili naraciju",
-=======
-  "forge.hideKey": "Sakrij",
->>>>>>> origin/audit/completion-2026-12-03
+  "forge.greyedNeedWords": "Prvo dodajte skriptu ili naraciju",  "forge.hideKey": "Sakrij",
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",

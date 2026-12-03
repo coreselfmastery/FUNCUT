@@ -384,12 +384,8 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "Die Aufnahme {0} konnte nicht kopiert werden: {1}",
   "forge.forge": "Forge",
-<<<<<<< HEAD
   "forge.greyedAutoEdit": "Läuft (AUTO EDIT hält das Projekt)",
-  "forge.greyedNeedWords": "Zuerst Skript oder Voiceover hinzufügen",
-=======
-  "forge.hideKey": "Verbergen",
->>>>>>> origin/audit/completion-2026-12-03
+  "forge.greyedNeedWords": "Zuerst Skript oder Voiceover hinzufügen",  "forge.hideKey": "Verbergen",
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",

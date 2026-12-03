@@ -384,12 +384,8 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "फुटेज {0} कॉपी नहीं किया जा सका: {1}",
   "forge.forge": "Forge",
-<<<<<<< HEAD
   "forge.greyedAutoEdit": "चल रहा है (AUTO EDIT प्रोजेक्ट पकड़े है)",
-  "forge.greyedNeedWords": "पहले स्क्रिप्ट या वॉइसओवर जोड़ें",
-=======
-  "forge.hideKey": "छिपाएँ",
->>>>>>> origin/audit/completion-2026-12-03
+  "forge.greyedNeedWords": "पहले स्क्रिप्ट या वॉइसओवर जोड़ें",  "forge.hideKey": "छिपाएँ",
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",

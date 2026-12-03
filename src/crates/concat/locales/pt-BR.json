@@ -384,12 +384,8 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "Não foi possível copiar a filmagem {0}: {1}",
   "forge.forge": "Forge",
-<<<<<<< HEAD
   "forge.greyedAutoEdit": "Em andamento (AUTO EDIT ocupa o projeto)",
-  "forge.greyedNeedWords": "Adicione um roteiro ou uma narração primeiro",
-=======
-  "forge.hideKey": "Ocultar",
->>>>>>> origin/audit/completion-2026-12-03
+  "forge.greyedNeedWords": "Adicione um roteiro ou uma narração primeiro",  "forge.hideKey": "Ocultar",
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",

@@ -384,12 +384,8 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "Kadr {0} köçürülə bilmədi: {1}",
   "forge.forge": "Forge",
-<<<<<<< HEAD
   "forge.greyedAutoEdit": "İşləyir (AUTO EDIT layihəni tutub)",
-  "forge.greyedNeedWords": "Əvvəlcə ssenari və ya səs əlavə edin",
-=======
-  "forge.hideKey": "Gizlət",
->>>>>>> origin/audit/completion-2026-12-03
+  "forge.greyedNeedWords": "Əvvəlcə ssenari və ya səs əlavə edin",  "forge.hideKey": "Gizlət",
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",

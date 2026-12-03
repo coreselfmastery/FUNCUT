@@ -384,12 +384,8 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "Không thể sao chép thước phim {0}: {1}",
   "forge.forge": "Forge",
-<<<<<<< HEAD
   "forge.greyedAutoEdit": "Đang chạy (AUTO EDIT đang giữ dự án)",
-  "forge.greyedNeedWords": "Thêm kịch bản hoặc lời dẫn trước",
-=======
-  "forge.hideKey": "Ẩn",
->>>>>>> origin/audit/completion-2026-12-03
+  "forge.greyedNeedWords": "Thêm kịch bản hoặc lời dẫn trước",  "forge.hideKey": "Ẩn",
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",

@@ -384,12 +384,8 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "คัดลอกฟุตเทจ {0} ไม่ได้: {1}",
   "forge.forge": "Forge",
-<<<<<<< HEAD
   "forge.greyedAutoEdit": "กำลังทำงาน (AUTO EDIT ใช้โปรเจกต์อยู่)",
-  "forge.greyedNeedWords": "เพิ่มสคริปต์หรือเสียงบรรยายก่อน",
-=======
-  "forge.hideKey": "ซ่อน",
->>>>>>> origin/audit/completion-2026-12-03
+  "forge.greyedNeedWords": "เพิ่มสคริปต์หรือเสียงบรรยายก่อน",  "forge.hideKey": "ซ่อน",
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",

@@ -384,12 +384,8 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "映像 {0} をコピーできませんでした: {1}",
   "forge.forge": "Forge",
-<<<<<<< HEAD
   "forge.greyedAutoEdit": "実行中（AUTO EDIT がプロジェクトを使用中）",
-  "forge.greyedNeedWords": "まずスクリプトかナレーションを追加",
-=======
-  "forge.hideKey": "非表示",
->>>>>>> origin/audit/completion-2026-12-03
+  "forge.greyedNeedWords": "まずスクリプトかナレーションを追加",  "forge.hideKey": "非表示",
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",

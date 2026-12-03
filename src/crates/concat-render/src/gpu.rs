@@ -349,33 +349,9 @@ var<private> BAYER4: array<f32, 16> = array<f32, 16>(
 fn fs_resolve(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
     let colour = textureLoad(picture, vec2<i32>(at.xy), 0);
     let clipped = clamp(colour.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-<<<<<<< HEAD
     let encoded = pow(clipped, vec3<f32>(1.0 / 2.4));
     // The ordered dither, ahead of the unorm write: see BAYER.
     return vec4<f32>(encoded + vec3<f32>(dither_of(at)), colour.a);
-=======
-    let srgb = pow(clipped, vec3<f32>(1.0 / 2.4));
-    // Ordered 4x4 dither before the eight-bit quantize (A5-9): a smooth
-    // gradient through the sRGB curve quantizes to bands a viewer follows
-    // across the whole frame. The plate is the classic ordered matrix -
-    // one sixteenth of a code value, zero-centred, its own placement at
-    // every pixel of every four-by-four tile - added AFTER the transfer
-    // function, where the eye sits, magnitude one least significant bit:
-    // below it nothing changes, above it the noise reads before the
-    // gradient does.
-    let tile = (vec2<i32>(at.xy) & vec2<i32>(3, 3));
-    let index = tile.y * 4 + tile.x;
-    // The placement, one of sixteen, centred at one half: (M + 0.5)/16
-    // runs 1/32..31/32, mean 0.5, so the offset below is one half LSB
-    // either side - one LSB peak-to-peak, no DC.
-    let plate = (BAYER4[index] + 0.5) / 16.0;
-    let dithered = clamp(
-        srgb + vec3<f32>((plate - 0.5) / 255.0),
-        vec3<f32>(0.0),
-        vec3<f32>(1.0),
-    );
-    return vec4<f32>(dithered, colour.a);
->>>>>>> origin/audit/completion-2026-12-03
 }
 
 // An HDR file: the light on Rec. 2020's primaries, encoded HLG or PQ, and

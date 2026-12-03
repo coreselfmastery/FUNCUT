@@ -384,12 +384,8 @@
   "forge.exited": "The run ended with {0}",
   "forge.footageCopyFailed": "Impossibile copiare le riprese {0}: {1}",
   "forge.forge": "Forge",
-<<<<<<< HEAD
   "forge.greyedAutoEdit": "In corso (AUTO EDIT tiene il progetto)",
-  "forge.greyedNeedWords": "Prima aggiungi uno script o una voce",
-=======
-  "forge.hideKey": "Nascondi",
->>>>>>> origin/audit/completion-2026-12-03
+  "forge.greyedNeedWords": "Prima aggiungi uno script o una voce",  "forge.hideKey": "Nascondi",
   "forge.install": "Install skill",
   "forge.installFailed": "Could not install the skill",
   "forge.installFailedDetail": "Could not install the skill: {0}",

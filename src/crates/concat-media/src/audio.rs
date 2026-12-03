@@ -739,6 +739,47 @@ pub fn mix_to_file(
         .map_err(|error| ffi::fail("write trailer", destination, error))
 }
 
+/// Decodes one plain span of a file's audio straight to PCM: `[start,
+/// start + duration)` of the file's audio stream - the first, or `stream`
+/// by its index - written to `destination` as 16-bit stereo 48 kHz WAV.
+///
+/// This is the shape the playback cache holds. `concat-host`'s playback
+/// decodes every audible clip once to exactly this format and memory-maps
+/// the file, and its decode "mirrors the exporter's treatment of filters
+/// and speed"; a plain span has neither, so this - the exporter's own mix
+/// of the same span - produces the samples that path produces. The
+/// importer uses it to pay a fresh file's first-play decode at import
+/// time, off the event loop, so the first play reads the cache instead of
+/// waiting on a whole-span decode (audit A2-20).
+///
+/// The span arrives plain on purpose: speed, filters, gain and fades are
+/// baked into a decode, so a decode that is to be shared must bake none
+/// of them. A caller that needs them shapes its own [`mix_to_file`].
+pub fn decode_span_pcm(
+    path: &Path,
+    stream: Option<usize>,
+    start: f64,
+    duration: f64,
+    destination: &Path,
+) -> Result<()> {
+    let (start, duration) = (start.max(0.0), duration.max(0.0));
+    let clip = AudioClip {
+        path: path.to_path_buf(),
+        stream,
+        start: 0.0,
+        duration,
+        source_start: start,
+        speed: 1.0,
+        preserve_pitch: true,
+        volume: 1.0,
+        volume_curve: Track::default(),
+        fade_in: 0.0,
+        fade_out: 0.0,
+        filter_chain: String::new(),
+    };
+    mix_to_file(&[clip], duration, destination, None)
+}
+
 /// Joins an already-encoded video file and audio file into `output`.
 ///
 /// Streams are copied, not re-encoded: the picture is already exactly as
@@ -1513,6 +1554,52 @@ mod tests {
         }
         assert_eq!(samples.len(), 6007 * 2, "exact stereo sample count");
         assert!(samples.iter().any(|sample| i32::from(*sample).abs() > 1000));
+        std::fs::remove_dir_all(dir).expect("removes test files");
+    }
+
+    /// A plain span decodes to the playback cache's own format: PCM s16le
+    /// stereo at the mix rate, exactly the span long, and the samples are
+    /// the source's own through the cut - what an import's pre-warm writes
+    /// for the first play to read (A2-20).
+    #[test]
+    fn a_plain_span_decodes_to_the_pcm_the_playback_cache_holds() {
+        use crate::{AudioDecoder, AudioOptions};
+        let dir = std::env::temp_dir().join(format!("concat-span-pcm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("creates a folder");
+        let source = dir.join("tone.wav");
+        tone_wav(&source, 4.0);
+        let output = dir.join("span.wav");
+        decode_span_pcm(&source, None, 1.0, 2.5, &output).expect("decodes the span");
+        {
+            let input = ffmpeg::format::input(&output).expect("opens the span");
+            let stream = input
+                .streams()
+                .best(ffmpeg::media::Type::Audio)
+                .expect("has audio");
+            assert_eq!(
+                stream.parameters().id(),
+                ffmpeg::codec::Id::PCM_S16LE,
+                "the playback cache maps 16-bit little-endian stereo"
+            );
+        }
+        let mut decoder =
+            AudioDecoder::open(&output, &AudioOptions::default()).expect("Concat opens the span");
+        let mut samples: Vec<i16> = Vec::new();
+        while let Some(frame) = decoder.next_i16().expect("Concat decodes the span") {
+            samples.extend(frame);
+        }
+        // 2.5 s of stereo 48 kHz: the span, not the file.
+        assert_eq!(samples.len(), 120_000 * 2, "exactly the span's samples");
+        // And they are the source's own, from the in-point: the tone at
+        // 1.0 s + k samples in, both channels, not re-made.
+        for (index, &sample) in samples.iter().enumerate() {
+            let t = 1.0 + (index / 2) as f64 / f64::from(MIX_RATE);
+            let want = (0.5 * (2.0 * std::f64::consts::PI * 440.0 * t).sin() * 32767.0) as i16;
+            assert!(
+                (i32::from(sample) - i32::from(want)).abs() <= 2,
+                "sample {index} is {sample}, the source says {want}"
+            );
+        }
         std::fs::remove_dir_all(dir).expect("removes test files");
     }
 }

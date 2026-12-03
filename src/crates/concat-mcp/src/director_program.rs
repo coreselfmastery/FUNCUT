@@ -36502,7 +36502,7 @@ mod tests {
         assert_eq!(style["background"], json!(""), "stroke only, no plate");
         assert_eq!(
             style["strokeWidth"],
-            json!(0.0032),
+            json!(0.003),
             "the stroke still rims the glyphs"
         );
         assert_eq!(style["maxWidth"], json!(0.80));

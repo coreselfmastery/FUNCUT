@@ -16,9 +16,7 @@ use crate::model::{
     AppliedFilter, AudioTrack, Background, Clip, ClipKind, ClipMask, ColorRange, ColorSpace, Crop,
     CustomFont, Cutout, CutoutMode, Enhanced, Framing, KeyEase, KeyProperty, Marker, MediaItem,
     MediaKind, MediaOrigin, MotionClip, Project, RunStyle, ShapeStyle, SpeedPoint, Stabilize,
-    StockSource,
-
-    Stroke, TextStyle, Timeline, Track, Transition, VideoSettings,
+    StockSource, Stroke, TextStyle, Timeline, Track, Transition, VideoSettings,
 };
 
 mod audio;

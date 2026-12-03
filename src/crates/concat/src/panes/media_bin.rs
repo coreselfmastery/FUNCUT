@@ -54,7 +54,7 @@ pub enum MediaMsg {
     /// The import's worker is done probing: each file's answer beside
     /// the file's own name, so a refusal can say what it refused.
     Imported(Vec<Result<MediaSummary, ImportFailure>>),
-   /// Everything selected goes on the timeline at the playhead.
+    /// Everything selected goes on the timeline at the playhead.
     AddSelectedAtPlayhead,
 }
 
@@ -337,7 +337,7 @@ impl MediaBin {
                                         reason,
                                     }
                                 })
-                           })
+                            })
                             .collect::<Vec<_>>()
                     },
                     |studio, _, _, results| studio.handle(Msg::Media(MediaMsg::Imported(results))),
@@ -403,7 +403,7 @@ impl MediaBin {
                     // first alone: which files to re-encode is the question
                     // the toast exists to answer (audit A7-3).
                     studio.notify(&import_failed(&failures), true);
-               } else if added > 0 {
+                } else if added > 0 {
                     studio.notify(
                         &if added == 1 {
                             t("mediaBin.importedOneFile")

@@ -150,7 +150,8 @@ pub enum Action {
     /// Read or write the project's persisted creative brief.
     CreativeBrief,
     /// The optional intelligence layer: `llm_enrich`.
-    LlmEnrich,    /// One allowlisted file written into the open project's folder: the
+    LlmEnrich,
+    /// One allowlisted file written into the open project's folder: the
     /// plan the acceptance gate re-reads from disk, the memory the skill
     /// keeps, the rights the run must honour, and the director's own
     /// notes - confined the way every other write this layer makes is.
@@ -1734,7 +1735,8 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
         Action::PlanValidate => plan_validate_schema(),
         Action::AutoEdit => Some(auto_edit_schema()),
         Action::AutoEditStatus => Some(auto_edit_status_schema()),
-        Action::JobCancel => Some(job_cancel_schema()),        Action::ProjectFileWrite => Some(project_file_write_schema()),
+        Action::JobCancel => Some(job_cancel_schema()),
+        Action::ProjectFileWrite => Some(project_file_write_schema()),
         Action::AudioLevelsDb => audio_levels_schema(schemas),
         Action::ExportWait => {
             let mut schema = schemas.method("export.status")?;
@@ -3380,7 +3382,8 @@ fn run(
         Action::Sense(name) => crate::sense::sense_family(name, arguments),
         Action::SenseFamily(family) => crate::sense::sense_family_action(family, arguments),
         Action::CreativeBrief => crate::sense::creative_brief(arguments, backend),
-        Action::LlmEnrich => crate::llm::llm_enrich(arguments, backend),        Action::ProjectFileWrite => project_file_write(arguments, backend),
+        Action::LlmEnrich => crate::llm::llm_enrich(arguments, backend),
+        Action::ProjectFileWrite => project_file_write(arguments, backend),
         Action::MotionOverlay => crate::sense::motion_overlay(arguments, backend),
         Action::MotionImport => crate::motion::import(arguments),
         Action::MeasureLoudness => crate::sense::measure_loudness(arguments),

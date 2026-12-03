@@ -2102,7 +2102,7 @@ impl ForgePane {
                     progress.stage_index + 1,
                     progress.total_stages,
                     false,
-               );
+                );
                 // A new stage's slot starts empty: the reading the last
                 // stage's wait filled is not this stage's to claim.
                 if let Some(job) = &self.auto.job {

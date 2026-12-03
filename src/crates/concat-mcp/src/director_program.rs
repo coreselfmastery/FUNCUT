@@ -5270,7 +5270,8 @@ fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
         "funcut.sting.wordmark"
     } else {
         return None;
-    })}
+    })
+}
 
 /// The cards a cold-open hook may wear: the chapter chip that names the
 /// chapter the surprise opened, or the editorial glass that names the
@@ -5511,7 +5512,7 @@ fn motion_specs(
     // over the craft memory's design verdict, clamped by the caller. A
     // run with no counsel and no memory passes 1.0, which is the .18
     // law exactly as it shipped.
-    density: f64,    // The project whose own seed deals each line's card from the hand
+    density: f64, // The project whose own seed deals each line's card from the hand
     // its reading earned: the path hashed with the line's index (the
     // bed's own variety pattern), so the same project ships the same
     // cards in every run while two projects of the same mood ship
@@ -6109,7 +6110,8 @@ fn motion_specs(
                 let at = timeline_of(spec);
                 if at >= runtime * 0.8 {
                     spec.preset = "funcut.cta.endcard";
-                }            }
+                }
+            }
         }
     }
     // The coverage rung of the gather's rescue ladder (A8-3): a line whose
@@ -6187,7 +6189,8 @@ fn motion_specs(
                 (timeline_of(other) - at).abs() < spacing
             });
             if !crowded {
-                kept.push(spec);            }
+                kept.push(spec);
+            }
         }
     }
 
@@ -20581,7 +20584,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     let (caption_style, caption_refusal) = match caption_style_of(&project) {
         Ok(style) => (style, None),
         Err(sentence) => (&CAPTION_STYLE_PACKS[0], Some(sentence)),
-    };    // The look the author forced, when they did (the creative line's own
+    }; // The look the author forced, when they did (the creative line's own
     // word, "classic" or "pop"): it rides inside the captions stage and
     // outranks the pack's per-line verdict the way it always outranked
     // the delivery's - the pack dresses the words, the forced look
@@ -21923,7 +21926,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             &motion_director,
                             // The density the author and the memory set:
                             // captured before the stage began, spent here.
-                            motion_density,                            // The project's own seed, dealt through the
+                            motion_density, // The project's own seed, dealt through the
                             // cards' own hands: the same project ships
                             // the same cards in every run, and two
                             // projects of the same mood ship different
@@ -26538,8 +26541,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // GOP is this ask's to make (A5-13): two seconds
                             // of the project's own rate, read the companion
                             // frame-set's way from the view the run ends on.
-                        let keyint =
-                            keyint_of(latest_view(log).map(rate_of).unwrap_or((30, 1)));
+                            let keyint =
+                                keyint_of(latest_view(log).map(rate_of).unwrap_or((30, 1)));
 
                             return Some(call(
                                 "export_start",
@@ -29601,7 +29604,6 @@ mod tests {
                 // capability ask left named at the one point the run
                 // asked it. Steps are the walk, the 22-stage register
                 // is the map.
-
                 "preflight",
                 "preflight",
                 "handoff-voiceover",
@@ -30703,7 +30705,8 @@ mod tests {
             &claims,
             false,
             &crate::creative::DirectorNotes::default(),
-            1.0,            "/edits/Reel",
+            1.0,
+            "/edits/Reel",
         );
         let card = specs
             .iter()
@@ -40394,7 +40397,8 @@ mod tests {
             &[],
             false,
             &crate::creative::DirectorNotes::default(),
-            1.0,            "/edits/Reel",
+            1.0,
+            "/edits/Reel",
         );
         assert_eq!(specs.len(), 1);
         assert_eq!(specs[0].at, 2.5, "the card opens on the stressed word");
@@ -44382,7 +44386,8 @@ mod tests {
             &[],
             false,
             &director,
-            1.0,            "/edits/Reel",
+            1.0,
+            "/edits/Reel",
         );
         assert_eq!(specs.len(), 2, "the named line and the bare span both ship");
         let named = specs
@@ -44412,7 +44417,8 @@ mod tests {
             &[],
             false,
             &crate::creative::DirectorNotes::default(),
-            1.0,            "/edits/Reel",
+            1.0,
+            "/edits/Reel",
         );
         assert!(without.iter().all(|spec| spec.earned_by != "director"));
     }

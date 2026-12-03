@@ -225,10 +225,14 @@ fn scale_value(value: &str, property: &str, scale: Scale) -> String {
             let positional = components.iter().filter(|c| !c.is_empty()).count() > 1;
             components
                 .into_iter()
-                .map(|component| {
-                    scale_px_tokens(component, &mut |index| {
+                .enumerate()
+                .map(|(position, component)| {
+                    scale_px_tokens(component, &mut |_index| {
+                        // The side is the component's own place in the
+                        // value: a token inside one component never says
+                        // which side a letter names.
                         if positional {
-                            box_side(index, scale)
+                            box_side(position, scale)
                         } else {
                             scale.uniform()
                         }
@@ -386,8 +390,10 @@ fn scale_transform(value: &str, scale: Scale) -> String {
             ("translateX", arguments)
         } else if let Some(arguments) = rest.strip_prefix("translateY") {
             ("translateY", arguments)
-        } else if let Some(arguments) = rest.strip_prefix("translate(") {
-            ("translate", arguments)
+        } else if rest.starts_with("translate(") {
+            // The family's shortest word: the parenthesis stays with the
+            // arguments, the way the X and Y spellings keep theirs.
+            ("translate", &rest["translate".len()..])
         } else {
             // Not a translate this pass knows; keep the word and go on
             // looking from after it.
@@ -574,7 +580,7 @@ mod tests {
             .expect("the card");
         // The card's own CSS anchored it at left 120 of 1920 and top 776
         // of 1080; the same share of the new frame is 67.5 across and
-        // 1381 down.
+        // 776/1080 of 1920 - 1379.56 - down.
         let NodeKind::Html {
             css, width, height, ..
         } = &card.kind
@@ -582,7 +588,7 @@ mod tests {
             panic!("the lower third is markup");
         };
         assert!(css.contains("left: 67.5px"), "{css}");
-        assert!(css.contains("top: 1380.98px"), "{css}");
+        assert!(css.contains("top: 1379.56px"), "{css}");
         // A font has no direction of its own: the smaller axis sizes it,
         // so 52px of type reads at 29.25 on the narrow frame.
         assert!(css.contains("font-size: 29.25px"), "{css}");
@@ -624,13 +630,14 @@ mod tests {
             shorts(),
         );
         // The bare `0` offset carries no unit and is left exactly as
-        // written; the px lengths move.
+        // written; the px lengths move - the first offset across the
+        // frame, the second down it, the way CSS letters a shadow.
         assert!(
-            scaled.contains("box-shadow: 0 17.78px 15.75px rgba(0,0,0,0.35)"),
+            scaled.contains("box-shadow: 0 5.62px 49.78px rgba(0,0,0,0.35)"),
             "{scaled}"
         );
         assert!(
-            scaled.contains("text-shadow: 0 3.56px 4.5px #000"),
+            scaled.contains("text-shadow: 0 1.12px 14.22px #000"),
             "{scaled}"
         );
     }

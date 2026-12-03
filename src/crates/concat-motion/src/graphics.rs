@@ -1157,6 +1157,23 @@ fn bar_chart(
     let slot = plot.width / data.len() as f64;
     let bar_width = (slot * 0.56).min(plot_width_cap(plot.width));
 
+    // The baseline's zero letter goes in first, so the axis reads from
+    // its own rule up: zero, then the hairlines' quarters.
+    if chart.show_axis {
+        axis_tick(
+            id,
+            at,
+            span,
+            label_size,
+            0,
+            0.0,
+            baseline,
+            plot.x - gutter,
+            gutter,
+            &chart.format,
+            nodes,
+        );
+    }
     if chart.show_grid && high > 0.0 {
         for g in 1..=3 {
             let tick = high * g as f64 / 4.0;
@@ -1217,21 +1234,6 @@ fn bar_chart(
         entrance(0.0, fraction_of(span, 0.35), &Curve::EASE_OUT),
     );
     nodes.push(axis);
-    // The baseline is a tick too: zero, at the rule every column grows
-    // from.
-    axis_tick(
-        id,
-        at,
-        span,
-        label_size,
-        0,
-        0.0,
-        baseline,
-        plot.x - gutter,
-        gutter,
-        &chart.format,
-        nodes,
-    );
 
     for (i, point) in data.iter().enumerate() {
         let start = stagger * (i + 1) as f64;
@@ -1698,6 +1700,7 @@ fn bar_race(
             if let NodeKind::Text(boxed) = &mut value.kind {
                 boxed.align = TextAlign::Left;
             }
+            value.parent = Some(format!("{id}.row.{i}"));
             value
                 .tracks
                 .insert("opacity".into(), entrance(start, hold, &Curve::EASE_OUT));
@@ -3729,7 +3732,7 @@ mod tests {
         assert_eq!(ticks[2].0, "66");
         assert_eq!(ticks[3].0, "99");
         // Each tick sits at its own hairline's height, counting up.
-        assert!(ticks[0].1 > ticks[1].1 && ticks[1].1 > ticks[2].1 && ticks[2].1 > ticks[3].1);
+        assert!(ticks[0].2 > ticks[1].2 && ticks[1].2 > ticks[2].2 && ticks[2].2 > ticks[3].2);
         // And in the gutter the plot held back: left of every column.
         let a_bar = nodes
             .iter()
@@ -3754,8 +3757,8 @@ mod tests {
             .find(|node| node.id == "g.bar.0")
             .expect("a column");
         assert!(
-            plain_bar.transform.position.expect("placed").x > bar_x,
-            "the unnamed axis gave the columns the gutter back"
+            plain_bar.transform.position.expect("placed").x < bar_x,
+            "the unnamed axis gave the columns the gutter back: the columns start at the box's own left"
         );
     }
 

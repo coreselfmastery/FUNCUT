@@ -741,6 +741,7 @@ impl Api {
                 limit,
                 offset,
                 exclude_ids,
+                exclude_sources,
             } => Ok(Reply::OpenvidFound(self.openvid_search(
                 query,
                 min_aesthetic,
@@ -757,6 +758,7 @@ impl Api {
                 limit,
                 offset,
                 exclude_ids,
+                exclude_sources,
             )?)),
             Request::OpenvidGet { ids } => Ok(Reply::OpenvidClips(self.openvid_get(&ids)?)),
             Request::OpenvidFetch { id } => Ok(Reply::OpenvidClips(self.openvid_fetch(id)?)),
@@ -1523,6 +1525,7 @@ impl Api {
         limit: Option<u32>,
         offset: Option<u32>,
         exclude_ids: Vec<i64>,
+        exclude_sources: Vec<String>,
     ) -> Result<OpenvidFound, ApiError> {
         self.openvid_ready()?;
         let source = source
@@ -1536,6 +1539,21 @@ impl Api {
                 ))),
             })
             .transpose()?;
+        // The shelves the caller will not shop, each parsed the same way
+        // the positive filter is, so a misspelled shelf is refused by
+        // name rather than silently shopping everything.
+        let exclude_sources = exclude_sources
+            .iter()
+            .map(|name| match name.to_ascii_lowercase().as_str() {
+                "pixabay" => Ok(Source::Pixabay),
+                "pexels" => Ok(Source::Pexels),
+                "celebv" => Ok(Source::CelebV),
+                "other" => Ok(Source::Other),
+                other => Err(ApiError::failed(format!(
+                    "the excluded source must be pixabay, pexels, celebv or other, not {other:?}"
+                ))),
+            })
+            .collect::<Result<Vec<Source>, ApiError>>()?;
         let orientation = orientation
             .map(|name| match name.to_ascii_lowercase().as_str() {
                 "vertical" => Ok(Orientation::Vertical),
@@ -1577,6 +1595,7 @@ impl Api {
             limit: limit.unwrap_or(20).clamp(1, 100),
             offset: offset.unwrap_or(0),
             exclude_ids,
+            exclude_sources,
         };
         let found = self.library().search(&search).map_err(ApiError::failed)?;
         Ok(OpenvidFound {
@@ -4885,6 +4904,41 @@ mod tests {
         assert!(
             !other.message.contains("no verified licence"),
             "without the flag the refusal is the index's own: {other}"
+        );
+    }
+
+    /// The omitted licence word answers the restrictive way: a bare
+    /// `openvid.import` - one that does not say `monetized` - refuses
+    /// before anything is fetched, exactly as an explicit `true` does.
+    /// Research stock is an opt-in, never the unattended default.
+    #[test]
+    fn a_bare_openvid_import_is_refused() {
+        let (mut api, _scratch, _events) = api();
+        let request: Request = serde_json::from_value(json!({
+            "method": "openvid.import",
+            "path": "/nowhere",
+            "ids": [7],
+        }))
+        .expect("a bare import parses");
+        let refused = err(api.dispatch(request));
+        assert!(
+            refused.message.contains("no verified licence"),
+            "the bare import is refused the licence way: {refused}"
+        );
+
+        // The opt-in answers the index's own reason instead, proving the
+        // refusal is the flag's, not the shape's.
+        let request: Request = serde_json::from_value(json!({
+            "method": "openvid.import",
+            "path": "/nowhere",
+            "ids": [7],
+            "monetized": false,
+        }))
+        .expect("the opt-in parses");
+        let other = err(api.dispatch(request));
+        assert!(
+            !other.message.contains("no verified licence"),
+            "the explicit opt-in is answered the index's own way: {other}"
         );
     }
 

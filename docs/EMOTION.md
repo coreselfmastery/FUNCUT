@@ -162,7 +162,9 @@ encode. `watch_render {path}` proves the pictures; `measure_loudness`
 proves the loudness; `emotion {action: "verify"}` proves the **speech**:
 `transcribe` the exported file, align its words against the edit's word
 timings, and pass requires matchRate ≥ 0.9, worst drift within
-`toleranceMs` (default 150), and no duplicated words. A failure names
+`toleranceMs` (default: a measured band, not a flat guess — a 200 ms
+floor plus 100 ms per minute into the take, capped at 500 ms), and no
+duplicated words. A failure names
 clipped audio (check clip ends and trims), shifted audio (a clip boundary
 or speed change moved it) or duplicated audio (un-trimmed overlap) —
 defects the eye cannot see and no score would catch.

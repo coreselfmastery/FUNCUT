@@ -156,17 +156,32 @@ impl Key {
 }
 
 /// A property's keys, in order.
-#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Default, Serialize)]
 #[serde(transparent)]
 pub struct Track {
-    /// The keys, sorted by `at` when sampled.
+    /// The keys, kept sorted by `at` - the order [`Track::new`],
+    /// deserialization and [`Track::sort_keys`] hold, so a sample
+    /// walks them linearly instead of re-sorting them per frame. Code
+    /// that pushes onto this field directly owes the same order; call
+    /// [`Track::sort_keys`] after the last push.
     pub keys: Vec<Key>,
 }
 
 impl Track {
-    /// A track from keys.
+    /// A track from keys, sorted by `at` - the order every later
+    /// sample walks, so the sort is paid once here rather than by
+    /// every frame that samples the track.
     pub fn new(keys: Vec<Key>) -> Track {
-        Track { keys }
+        let mut track = Track { keys };
+        track.sort_keys();
+        track
+    }
+
+    /// The keys back in `at` order: what code that pushes onto
+    /// `keys` directly owes the sampler.
+    pub fn sort_keys(&mut self) {
+        self.keys
+            .sort_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal));
     }
 
     /// A track holding one value for the whole span.
@@ -185,29 +200,45 @@ impl Track {
     ///
     /// Before the first key the first value holds; after the last, the last -
     /// `animation-fill-mode: both`, which is what a designer means when they
-    /// key two frames of an entrance.
+    /// key two frames of an entrance. The keys arrive sorted (see
+    /// [`Track::keys`]), so this is one linear walk - no allocation, no
+    /// sort, nothing per frame that [`Track::new`] has not already paid.
     pub fn sample(&self, at: f64) -> Option<Value> {
-        if self.keys.is_empty() {
-            return None;
+        let first = self.keys.first()?;
+        if at <= first.at {
+            return Some(first.value.clone());
         }
-        let mut keys: Vec<&Key> = self.keys.iter().collect();
-        keys.sort_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal));
-        if at <= keys[0].at {
-            return Some(keys[0].value.clone());
-        }
-        for pair in keys.windows(2) {
-            let (a, b) = (pair[0], pair[1]);
-            if at <= b.at {
-                let span = b.at - a.at;
+        let mut previous = first;
+        for key in &self.keys[1..] {
+            if at <= key.at {
+                let span = key.at - previous.at;
                 if span.abs() < 1e-12 {
-                    return Some(b.value.clone());
+                    return Some(key.value.clone());
                 }
-                let linear = (at - a.at) / span;
-                let eased = a.curve.as_ref().unwrap_or(&Curve::Linear).apply(linear);
-                return Some(Value::mix(&a.value, &b.value, eased));
+                let linear = (at - previous.at) / span;
+                let eased = previous
+                    .curve
+                    .as_ref()
+                    .unwrap_or(&Curve::Linear)
+                    .apply(linear);
+                return Some(Value::mix(&previous.value, &key.value, eased));
             }
+            previous = key;
         }
-        Some(keys[keys.len() - 1].value.clone())
+        Some(self.keys[self.keys.len() - 1].value.clone())
+    }
+}
+
+/// Read the way the transparent form writes: a bare array of keys,
+/// put in `at` order on the way in - the document's order is the
+/// author's, and the sampler's is the track's own.
+impl<'de> Deserialize<'de> for Track {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let keys = Vec::<Key>::deserialize(deserializer)?;
+        Ok(Track::new(keys))
     }
 }
 
@@ -298,5 +329,73 @@ mod tests {
     #[test]
     fn an_empty_track_samples_nothing() {
         assert!(Track::default().sample(0.5).is_none());
+    }
+
+    #[test]
+    fn a_track_sorts_its_keys_on_the_way_in() {
+        let track = Track::new(vec![
+            Key::new(0.75, Value::number(3.0)),
+            Key::new(0.25, Value::number(1.0)),
+            Key::new(1.0, Value::number(4.0)),
+        ]);
+        let ats: Vec<f64> = track.keys.iter().map(|key| key.at).collect();
+        assert_eq!(ats, vec![0.25, 0.75, 1.0]);
+        // The bracket a sample lands in: 0.5 sits between 0.25 and 0.75.
+        assert!((track.sample(0.5).unwrap().as_number().unwrap() - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_track_built_backwards_reads_the_same_as_one_built_forwards() {
+        let keys: Vec<Key> = (0..=10)
+            .map(|i| Key::new(f64::from(i) / 10.0, Value::number(f64::from(i))))
+            .collect();
+        let forwards = Track::new(keys.clone());
+        let backwards = Track::new(keys.into_iter().rev().collect());
+        for step in 0..=100 {
+            let at = f64::from(step) / 100.0;
+            assert_eq!(forwards.sample(at), backwards.sample(at), "at {at}");
+        }
+    }
+
+    #[test]
+    fn a_deserialized_track_walks_in_sorted_order() {
+        let track: Track = serde_json::from_str(
+            r#"[
+                {"at": 0.8, "value": {"kind": "number", "value": 3.0}},
+                {"at": 0.2, "value": {"kind": "number", "value": 1.0}}
+            ]"#,
+        )
+        .expect("a bare array of keys is a track");
+        let ats: Vec<f64> = track.keys.iter().map(|key| key.at).collect();
+        assert_eq!(ats, vec![0.2, 0.8]);
+        assert!((track.sample(0.5).unwrap().as_number().unwrap() - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn sort_keys_pays_the_order_a_direct_push_owes() {
+        let mut track = Track::new(vec![Key::new(0.6, Value::number(6.0))]);
+        track.keys.push(Key::new(0.2, Value::number(2.0)));
+        track.sort_keys();
+        let ats: Vec<f64> = track.keys.iter().map(|key| key.at).collect();
+        assert_eq!(ats, vec![0.2, 0.6]);
+        assert!((track.sample(0.4).unwrap().as_number().unwrap() - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn keys_that_share_a_moment_keep_their_written_order() {
+        let track = Track::new(vec![
+            Key::new(0.5, Value::number(1.0)),
+            Key::new(0.0, Value::number(0.0)),
+            Key::new(0.5, Value::number(2.0)),
+        ]);
+        let held: Vec<f64> = track
+            .keys
+            .iter()
+            .filter(|key| (key.at - 0.5).abs() < 1e-12)
+            .filter_map(|key| key.value.as_number())
+            .collect();
+        assert_eq!(held, vec![1.0, 2.0], "the sort is stable");
+        // The first-written 0.5 key holds the moment it shares.
+        assert_eq!(track.sample(0.5).unwrap().as_number(), Some(1.0));
     }
 }

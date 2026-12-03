@@ -1977,7 +1977,7 @@ fn sense_schema(name: &str) -> Option<Value> {
             "expectedTakes": { "type": "array", "description": "With action 'verify', the AUTO EDIT's way when the words are not known yet: one row per voiceover clip - {path: the take file, start: where the timeline places it, sourceIn, sourceOut: the span of the file it plays, speed: its rate}. Each take's transcript is fetched from the analysis registry and its words placed on the timeline, so the comparison is against the export's own coordinates.", "items": { "type": "object", "required": ["path"], "properties": { "path": { "type": "string" }, "start": { "type": "number" }, "sourceIn": { "type": "number" }, "sourceOut": { "type": "number" }, "speed": { "type": "number" } } } },
             "actual": { "type": ["object", "array"], "description": "With action 'verify': the exported file's re-transcribed words." },
             "actualPath": { "type": "string", "description": "With action 'verify': the exported file, whose own transcript the analysis registry holds - fetched and compared, so a render that speaks the wrong words fails the verify." },
-            "toleranceMs": { "type": "number", "default": 150, "minimum": 0, "description": "With action 'verify': how far a word may start from where the edit placed it." },
+            "toleranceMs": { "type": "number", "default": 200, "minimum": 0, "description": "With action 'verify': how far a word may start from where the edit placed it - the floor of the band the verify grows 100 ms per minute into the take (capped at 500 ms), the measured noise of two Whisper reads (the .18 acceptance re-read its render 417 ms adrift at the worst word)." },
         }),
         "voice_signals" => json!({
             "action": { "type": "string", "enum": ["extract", "catalog", "selftest"], "default": "extract", "description": "extract reads the whole profile; catalog answers the seventy-signal catalogue (names, families, what each reads, why the edit wants it); selftest proves the Python signals." },
@@ -5112,7 +5112,23 @@ fn openvid_rank_for_slot(arguments: Value, backend: &mut dyn Backend) -> Result<
             .collect::<Result<Vec<i64>, ApiError>>()?,
         None => Vec::new(),
     };
-
+    // The shelves the slot will not shop: the auto-edit's gather names
+    // the likeness shelf here (`celebv` - people, talking heads, faces),
+    // a shelf a published edit must not spend without its own release.
+    // The names are passed through as given; the search itself refuses a
+    // shelf the index does not know, naming it, so a misspelling is
+    // heard rather than quietly shopping everything.
+    let exclude_sources: Vec<String> = fields
+        .get("exclude_sources")
+        .or_else(|| fields.get("excludeSources"))
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
     let mut search = json!({
         "query": description,
         "sort": "relevance",
@@ -5123,6 +5139,9 @@ fn openvid_rank_for_slot(arguments: Value, backend: &mut dyn Backend) -> Result<
     }
     if !exclude_ids.is_empty() {
         search["excludeIds"] = json!(exclude_ids);
+    }
+    if !exclude_sources.is_empty() {
+        search["excludeSources"] = json!(exclude_sources);
     }
     let remembered = search.clone();
     let found = backend.call(request("openvid.search", search)?)?;

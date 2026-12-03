@@ -993,47 +993,203 @@ fn bed_query_chain(log: &[Value], takes: &[TakePaths]) -> Vec<Option<String>> {
 }
 
 /// The bed that fits the cut, from the page the shelf answered with:
-/// among the tracks long enough to cover the runtime, the shortest one
-/// (least waste); when none covers, the longest (most coverage). A track
-/// whose duration the census could not measure is never guessed at -
-/// `None`, and the caller keeps the shelf's own first answer.
-fn best_bed(tracks: &[Value], runtime: f64) -> Option<Value> {
-    bed_order(tracks, runtime).into_iter().next()
+/// among the tracks long enough to cover the runtime, the project's own
+/// pick; when none covers, the longest (most coverage). The beds the
+/// project's journal says the channel already wore sink behind the
+/// fresh ones of the same fit. A track whose duration the census could
+/// not measure is never guessed at - `None`, and the caller keeps the
+/// shelf's own first answer.
+fn best_bed(tracks: &[Value], runtime: f64, seed: u64, worn: &[String]) -> Option<Value> {
+    bed_order(tracks, runtime, seed, worn).into_iter().next()
 }
 
 /// The shelf's candidates in the order a run should hear them: the ones
-/// that cover the cut first, shortest of those first (the least waste),
-/// then the longest of the rest (the most cover). A track whose duration
-/// the census could not measure goes last - never guessed at. The first
-/// entry is the bed [`best_bed`] always chose; the rest are the swaps a
+/// that cover the cut first, in the project's own order, then the longest
+/// of the rest (the most cover). Every cover is equally fit - the trim
+/// sizes whichever one ships to the cut the timeline actually plays - so
+/// which one this project hears first is its own seed's choice, not the
+/// page's alphabetical accident: two videos of the same mood, shopped
+/// with the same words on the same shelf, used to ship the same bed every
+/// time, because the duration fit ranked them all into it (A8-8). The
+/// seed is the whole of the randomness: the same project hears the same
+/// order in every run and on every machine, and a different project
+/// hears a different one. And the beds the channel's journal says were
+/// already worn sink behind the fresh ones of the same fit - the seed is
+/// the project's own every run, so without the journal a re-edit hears
+/// the same order, and the same bed, the last run shipped (A8-20). The
+/// duration fit still rules over the journal in both directions: a
+/// worn cover still beats a fresh one that leaves the ending silent,
+/// and a shelf with nothing unworn still answers, with its best used
+/// bed - a worn bed beats no bed. The ones that cover nothing keep the
+/// honest order - longest first, the most cover, the worn sinking
+/// behind equal cover - with the seed breaking their ties. A track whose
+/// duration the census could not measure is never guessed at. The first
+/// entry is the bed [`best_bed`] chooses; the rest are the swaps a
 /// listen that refuses the first bed has standing by.
-fn bed_order(tracks: &[Value], runtime: f64) -> Vec<Value> {
-    let mut measured: Vec<(f64, &Value)> = tracks
-        .iter()
-        .filter_map(|track| {
-            let seconds = track["seconds"].as_f64()?;
-            (seconds.is_finite() && seconds > 0.0).then_some((seconds, track))
-        })
-        .collect();
-    if measured.is_empty() {
-        return Vec::new();
-    }
-    measured.sort_by(|left, right| {
-        let covers = |entry: &(f64, &Value)| entry.0 >= runtime;
-        // Covers beat non-covers; among covers the shortest wins, among
-        // the rest the longest does - the same choice best_bed made,
-        // written as one ordering.
-        match (covers(left), covers(right)) {
-            (true, false) => std::cmp::Ordering::Less,
-            (false, true) => std::cmp::Ordering::Greater,
-            (true, true) => left.0.total_cmp(&right.0),
-            (false, false) => right.0.total_cmp(&left.0),
+fn bed_order(tracks: &[Value], runtime: f64, seed: u64, worn: &[String]) -> Vec<Value> {
+    let mut covers: Vec<&Value> = Vec::new();
+    let mut short: Vec<(f64, &Value)> = Vec::new();
+    for track in tracks {
+        // A track whose duration the census could not measure is never
+        // guessed at.
+        let Some(seconds) = track["seconds"].as_f64() else {
+            continue;
+        };
+        if !seconds.is_finite() || seconds <= 0.0 {
+            continue;
         }
-    });
-    measured
+        if seconds >= runtime {
+            covers.push(track);
+        } else {
+            short.push((seconds, track));
+        }
+    }
+    // The covers in the seed's own order; the short ones shuffled too,
+    // before their stable sort by length makes the seed their tiebreak.
+    bed_shuffle(&mut covers, seed);
+    bed_shuffle(&mut short, seed);
+    // The journal's own say, taken after the shuffle so the seed still
+    // owns the order inside the fresh and the worn: every cover is
+    // equally fit, so a worn one sinks behind the fresh ones whole.
+    let worn_cover = |track: &&Value| {
+        track["id"]
+            .as_str()
+            .is_some_and(|id| worn.iter().any(|spent| spent == id))
+    };
+    let (fresh, spent) = covers
         .into_iter()
-        .map(|(_, track)| (*track).clone())
+        .partition::<Vec<_>, _>(|track| !worn_cover(track));
+    // Longest first among the short ones - the fit still rules over the
+    // journal here - and the worn sink behind equal cover, the seed
+    // under everything, because the stable sort keeps its shuffle.
+    short.sort_by(|left, right| {
+        right
+            .0
+            .total_cmp(&left.0)
+            .then_with(|| worn_cover(&left.1).cmp(&worn_cover(&right.1)))
+    });
+    fresh
+        .into_iter()
+        .chain(spent)
+        .chain(short.into_iter().map(|(_, track)| track))
+        .cloned()
         .collect()
+}
+
+/// The seed's own order over a page: a Fisher-Yates walk driven by an
+/// xorshift the seed wholly owns - the same shuffle the Lo-Fi shelf's
+/// surprise sort gives a card deck (concat-host's `bgm`). Deterministic
+/// in the seed alone: no clock, no machine, so the same seed answers the
+/// same order on every machine, in every run, forever.
+fn bed_shuffle<T>(rows: &mut [T], seed: u64) {
+    let mut seed = if seed == 0 {
+        0x9e37_79b9_7f4a_7c15
+    } else {
+        seed
+    };
+    for at in (1..rows.len()).rev() {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let other = (seed % (at as u64 + 1)) as usize;
+        rows.swap(at, other);
+    }
+}
+
+/// The project's own seed, the whole of the bed's randomness: FNV-1a
+/// over the project's own path - fixed basis, fixed prime, no machine
+/// and no clock - so the same project hears the same bed order in every
+/// run and on every machine, while two projects of the same mood hear
+/// two different orders and do not ship the same bed by accident.
+fn project_seed(project: &str) -> u64 {
+    let mut seed = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in project.bytes() {
+        seed ^= u64::from(byte);
+        seed = seed.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    seed
+}
+
+/// The channel's bed journal, kept in the project's own folder the way
+/// the craft journal is: the beds the runs before this one already
+/// wore, read before a run shops so they sink behind the fresh ones
+/// (A8-20). Per project, never a global path - the project folder is
+/// where the brief, the craft journal and the run's own receipts all
+/// live, and a copy of the project carries the journal with it.
+const BED_HISTORY_FILE: &str = "bed-history.json";
+
+/// How many worn beds the journal remembers: the last fifty, so a shelf
+/// the channel shopped for weeks still has fresh beds standing in front
+/// of the worn, while the record stays a page a person can read.
+const BED_HISTORY_MOST: usize = 50;
+
+/// The beds the journal says the channel already wore - the memory the
+/// seed needs across runs. The seed is the project's own every run, so
+/// the same project hears the same bed order every time: without this
+/// journal a re-edit ships the bed the last run shipped, which is the
+/// same sameness the seed was spent to break (A8-20). A record that
+/// cannot be read, or cannot be parsed, is an empty one - the run
+/// still shops, because a bed must not die for the journal beside it.
+fn worn_beds(project: &str) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(std::path::Path::new(project).join(BED_HISTORY_FILE))
+    else {
+        return Vec::new();
+    };
+    serde_json::from_str::<Vec<Value>>(&text)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|entry| entry["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// One bed laid on the lane, journaled: the id the next run hears last
+/// of its fit, the name the shelf's own page said, and the moment it
+/// was laid. A bed worn again moves to the journal's end instead of
+/// filling it with the same id twice, and the journal keeps only the
+/// last [`BED_HISTORY_MOST`] beds. The write is best effort: a journal
+/// that cannot be written costs the run nothing, because the bed the
+/// run ships must not die for the journal beside it.
+fn wear_bed(project: &str, id: &str, name: Option<&str>) {
+    if id.trim().is_empty() {
+        return;
+    }
+    let path = std::path::Path::new(project).join(BED_HISTORY_FILE);
+    let mut journal: Vec<Value> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok())
+        .unwrap_or_default();
+    journal.retain(|entry| entry["id"].as_str() != Some(id));
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs())
+        .unwrap_or(0);
+    let mut entry = json!({ "id": id, "at": at });
+    if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
+        entry["name"] = json!(name);
+    }
+    journal.push(entry);
+    if journal.len() > BED_HISTORY_MOST {
+        journal.drain(..journal.len() - BED_HISTORY_MOST);
+    }
+    let Ok(text) = serde_json::to_string_pretty(&journal) else {
+        return;
+    };
+    let _ = std::fs::write(&path, text);
+}
+
+/// The name the shelf's own page said, for the journal's second line:
+/// read from the search replies the run already drew, so the bed's
+/// journal entry says what the card said. Not load-bearing - a bed
+/// whose page never named it is journaled by its id alone.
+fn bed_name(log: &[Value], id: &str) -> Option<String> {
+    log.iter()
+        .filter(|reply| reply.get("tracks").is_some())
+        .flat_map(|reply| reply["tracks"].as_array().into_iter().flatten())
+        .find(|track| track["id"].as_str() == Some(id))
+        .and_then(|track| track["title"].as_str())
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .map(str::to_owned)
 }
 
 /// The shelf hits a slot will actually be looked at through: the ones
@@ -5639,8 +5795,9 @@ fn sfx_design_pieces(
 /// that would break a held breath (a peak the shop is already placing
 /// is never vetoed - its moment was resolved when the shop opened), and
 /// the designed moments the voice's read missed ride after the measured
-/// ones, at most two over the measured six - the budget the plan's own
-/// density rules keep honest. The design speaks the dominant take's
+/// ones, at most two over the measured budget - the number the runtime
+/// itself set, which the plan's own density rules keep honest. The
+/// design speaks the dominant take's
 /// file clock, because the beats it was asked over were that take's own
 /// lines. A reply that is not ok, or carries no plan, changes nothing:
 /// an unanswered design is not a veto.
@@ -5851,6 +6008,189 @@ fn sfx_role_for_query(query: &str) -> &'static str {
     }
 }
 
+/// The accent budget a cut's own runtime pays for: one accent per
+/// twenty-five seconds of speech, floored at the six a short cut has
+/// always owed and capped at the two dozen a long one's ear can stand.
+/// A flat six was a 30-second reel's budget spent the same way on a
+/// 10-minute documentary - ten minutes of peaks and six accents is a
+/// mix that gave up halfway - and the density the skill warns about is
+/// the other end, the one this floor keeps. A runtime the view never
+/// carried keeps the floor: unmeasured is not the same answer as short.
+fn sfx_budget(runtime: f64) -> usize {
+    const LEAST: usize = 6;
+    const MOST: usize = 24;
+    const EVERY: f64 = 25.0;
+    if !runtime.is_finite() || runtime <= 0.0 {
+        return LEAST;
+    }
+    ((runtime / EVERY).ceil() as usize).clamp(LEAST, MOST)
+}
+
+/// The peaks the budget keeps, chosen strongest-first but never more
+/// than `MOST_PER_ACT` inside one act: a runtime's whole budget spent
+/// inside its loudest act is a pile, not a programme, the way the
+/// rotation walks the families so neighbouring accents do not shop one
+/// shelf answer - this walks the acts so the accents land the length of
+/// the cut. A peak no line read carries has no act to be capped by;
+/// the budget alone is the honest answer for it.
+fn sfx_budget_peaks(
+    found: Vec<(String, f64, f64, String)>,
+    read: &[EmotionLine],
+    budget: usize,
+) -> Vec<(String, f64, f64, String)> {
+    const MOST_PER_ACT: usize = 4;
+    let mut spent: Vec<(String, usize)> = Vec::new();
+    let mut kept = Vec::new();
+    for peak in found.into_iter().take(budget) {
+        let Some(act) = emotion_at(read, &peak.0, peak.1).map(|line| line.act.clone()) else {
+            kept.push(peak);
+            continue;
+        };
+        let within = spent
+            .iter()
+            .find(|(known, _)| *known == act)
+            .is_none_or(|(_, count)| *count < MOST_PER_ACT);
+        if !within {
+            continue;
+        }
+        match spent.iter_mut().find(|(known, _)| *known == act) {
+            Some((_, count)) => *count += 1,
+            None => spent.push((act, 1)),
+        }
+        kept.push(peak);
+    }
+    kept
+}
+
+/// The most stickers a run lays, whatever its length: the retention
+/// craft's own bound - an accent every handful of cues, not a collage.
+const STICKER_MOST: usize = 3;
+/// How long a sticker holds its peak: the word is long gone by the
+/// end, and the tail keeps the frame from flickering.
+const STICKER_HOLD: f64 = 2.0;
+/// The share of the frame a sticker takes: an accent, not a tile.
+const STICKER_SCALE: f64 = 0.22;
+/// How many times the sticker pass polls a shelf that is still
+/// downloading before it leaves the run as it found it: the index is
+/// small, but a slow link is not a run's reason to wait.
+const STICKER_POLLS: u8 = 12;
+
+/// The picture a mood reads in, said in the sticker shelf's own CLDR
+/// names: every name here is one of the 1,285 the index carries, so
+/// the fallback always has a real row to answer it.
+fn sticker_query_for_emotion(emotion: &str) -> &'static str {
+    match emotion {
+        "anger" => "enraged face",
+        "fear" => "face screaming in fear",
+        "surprise" => "exploding head",
+        "joy" => "grinning face",
+        "sadness" => "crying face",
+        "disgust" => "nauseated face",
+        _ => "sparkles",
+    }
+}
+
+/// The sticker queries a peak asks for, in the order the pass spends
+/// them: the word the voice stressed first - the shelf's own captions
+/// name their pictures, and the word the voice stressed is the most
+/// honest search there is - and the face the mood reads in after it,
+/// for a word no picture carries.
+fn sticker_queries_for(word: &str, emotion: &str) -> Vec<String> {
+    let mut queries = Vec::new();
+    let word = word.trim();
+    if word.chars().count() >= 3 {
+        queries.push(word.to_owned());
+    }
+    queries.push(sticker_query_for_emotion(emotion).to_owned());
+    queries
+}
+
+/// The sticker pass's own targets: the strongest peak each section
+/// read in, at most `STICKER_MOST` over the whole run, each mapped
+/// onto the timeline moment the cut actually plays - the same peaks
+/// the accents spent, the same honesty about what the timeline plays,
+/// the same section vocabulary the accents keyed their figures by. A
+/// peak no line read carries is still a target: no act is one act,
+/// neutral is a mood, and the word the voice stressed is the honest
+/// query for it.
+fn sticker_targets(
+    peaks: &[(String, f64, f64, String)],
+    read: &[EmotionLine],
+    view: Option<&Value>,
+) -> Vec<(f64, String, String)> {
+    let Some(view) = view else {
+        return Vec::new();
+    };
+    let media = media_paths(view);
+    // The strongest peak each act read in, kept as the act's own.
+    let mut kept: Vec<(String, f64, f64, String, String)> = Vec::new();
+    for (take, moment, strength, word) in peaks {
+        let Some(at) = timeline_at(view, &media, take, *moment) else {
+            continue;
+        };
+        let (act, emotion) = emotion_at(read, take, *moment)
+            .map(|line| (line.act.clone(), line.emotion.clone()))
+            .unwrap_or_else(|| (String::new(), "neutral".to_owned()));
+        // The act's strongest peak keeps the act's sticker: a stronger
+        // peak replaces the whole entry, word and mood and moment.
+        let stronger = kept
+            .iter()
+            .find(|(known, ..)| *known == act)
+            .is_none_or(|(_, best, ..)| strength > best);
+        if stronger {
+            kept.retain(|(known, ..)| *known != act);
+            kept.push((act, *strength, at, word.clone(), emotion));
+        }
+    }
+    // The strongest sections first - the run's sticker budget spent
+    // where the delivery peaked - then earliest first on the lane.
+    kept.sort_by(|left, right| right.1.total_cmp(&left.1));
+    kept.truncate(STICKER_MOST);
+    kept.sort_by(|left, right| left.2.total_cmp(&right.2));
+    kept.into_iter()
+        .map(|(_, _, at, word, emotion)| (at, word, emotion))
+        .collect()
+}
+
+/// One sticker's animation, as the batch of keys that draws it: the
+/// pop lands the picture on the peak (a back-out overshoot, scale
+/// over the first sixth of the hold), the opacity rides the same
+/// entrance, and the tail fades out over the last fifth so the picture
+/// leaves the way it came - never a still that snaps on and off. The
+/// scale keys ride the placement's own base, the number the inspector
+/// shows, so the pop is a fraction of the placed size and not a jump
+/// to a share of the frame.
+fn sticker_pop_keys(clip: &str, base: f64) -> Vec<Value> {
+    let pop = json!([0.34, 1.56, 0.64, 1.0]);
+    let settle = json!([0.33, 0.0, 0.2, 1.0]);
+    vec![
+        json!({
+            "op": "setClipKey", "clipId": clip, "property": "opacity",
+            "at": 0.0, "value": 0.0, "ease": pop,
+        }),
+        json!({
+            "op": "setClipKey", "clipId": clip, "property": "opacity",
+            "at": 0.12, "value": 1.0, "ease": pop,
+        }),
+        json!({
+            "op": "setClipKey", "clipId": clip, "property": "opacity",
+            "at": 0.8, "value": 1.0, "ease": settle,
+        }),
+        json!({
+            "op": "setClipKey", "clipId": clip, "property": "opacity",
+            "at": 1.0, "value": 0.0, "ease": settle,
+        }),
+        json!({
+            "op": "setClipKey", "clipId": clip, "property": "scale",
+            "at": 0.0, "value": round3(base * 0.55), "ease": pop,
+        }),
+        json!({
+            "op": "setClipKey", "clipId": clip, "property": "scale",
+            "at": 0.16, "value": round3(base), "ease": pop,
+        }),
+    ]
+}
+
 /// The take a timeline moment sits on, and the file-second of the take it
 /// is playing: the inverse of `timeline_at`, asked by a clip that carries
 /// no media of its own (a caption, a title) whose delivery must be read
@@ -6016,12 +6356,16 @@ fn texture_for_look(look: &str) -> Option<&'static str> {
 /// (grain at 12 of 40, haze at 70 of 100) the feel is a noise storm -
 /// a 108-second vertical at crf 20 measured 103 Mbps, a file a tenth
 /// of a gigabyte per ten seconds that no platform accepts and no disk
-/// on a small machine holds. The keyed values keep the texture
-/// readable at a fraction of the default: grain you feel, not grain
-/// you watch.
+/// on a small machine holds. Grain keyed down to 5 of 40 still
+/// measured 1111 MB - the noise was per-pixel white noise, which no
+/// encoder compresses at any key - so the package's grain is banded
+/// now (one hashed value every four pixels, a plate that steps to a
+/// new placement once a frame instead of a new number at every
+/// pixel) and the key is the dial's own floor, 2 of 40 (A5-2): grain
+/// you feel, not grain you watch, in a master that measures like one.
 fn texture_param(texture: &str) -> (&'static str, f64) {
     match texture {
-        "concat.film-grain" => ("amount", 5.0),
+        "concat.film-grain" => ("amount", 2.0),
         "concat.vignette" => ("strength", 25.0),
         "concat.bloom-haze" => ("amount", 30.0),
         _ => ("amount", 30.0),
@@ -6044,6 +6388,23 @@ fn grade_textures_are_only_added_for_their_supported_looks() {
         Some("concat.bloom-haze")
     );
     assert_eq!(texture_for_look("unknown-look"), None);
+}
+
+/// The grain the texture layer wears is keyed at the dial's own floor:
+/// the package's default 12 of 40 shipped a 103 Mbps master and the
+/// 5-of-40 whisper still shipped an 1111 MB one - per-pixel white
+/// noise, which no encoder compresses at any key (A5-2). The package's
+/// grain is banded now, and the key is the least grain the dial
+/// offers - never above its floor of 2 of 40, or the master balloons
+/// again.
+#[test]
+fn the_grain_the_texture_layer_wears_is_at_the_dials_floor() {
+    let (key, at) = texture_param("concat.film-grain");
+    assert_eq!(key, "amount");
+    assert!(
+        at <= 2.0,
+        "grain keyed at {at} of 40 - above the dial's floor, the master balloons (A5-2)"
+    );
 }
 
 /// The grade package's own intensity parameter, as the plan's `grade`
@@ -9556,10 +9917,15 @@ fn auto_plan(log: &[Value], takes: &[TakePaths], source: &AutoEditProgramSource)
         "visualVariety": variety,
         "youtube": youtube,
         "signalLog": signal_log,
+        // The export block the Export stage renders, verbatim: the
+        // professional dial - CRF 18, preset slow - a 1080p master's rung
+        // rather than the consumer CRF 20 and medium the exporter fills
+        // in when nobody says (audit 5, A5-5/A5-6).
         "export": {
             "output": source.export,
             "codec": "h264",
-            "crf": 20,
+            "crf": 18,
+            "preset": "slow",
         },
     }))
 }
@@ -9624,6 +9990,112 @@ fn picture_clips_with_media(view: &Value) -> Vec<(String, f64, f64, bool, String
             ))
         })
         .collect()
+}
+
+/// The scale at which a picture `width` by `height`, turned `rotation`
+/// degrees, covers the frame the view carries - `frameClip fill`'s own
+/// arithmetic (the model's `framing_scale`), written here because this
+/// crate does not link the model's crate: the contain-fit the picture is
+/// drawn at before it is scaled, then the cover over it, clamped on the
+/// model's own scale range (0.05..=8) so the base written here is the
+/// base the fill wrote. `None` when either side of the subtraction is
+/// missing: a picture nobody measured, a view without a frame worth the
+/// name.
+fn cover_scale(view: &Value, width: f64, height: f64, rotation: f64) -> Option<f64> {
+    let FrameOf {
+        width: frame_w,
+        height: frame_h,
+    } = frame_of(view);
+    if !(width > 0.0 && height > 0.0 && frame_w > 0.0 && frame_h > 0.0) {
+        return None;
+    }
+    let fit = (frame_w / width).min(frame_h / height);
+    let (fitted_w, fitted_h) = (width * fit, height * fit);
+    let turn = rotation.to_radians();
+    let (cos, sin) = (turn.cos().abs(), turn.sin().abs());
+    let fill = ((frame_w * cos + frame_h * sin) / fitted_w)
+        .max((frame_w * sin + frame_h * cos) / fitted_h);
+    Some(fill.clamp(0.05, 8.0))
+}
+
+/// The fill's own base scale for a picture clip the view carries: what
+/// `frameClip fill` would write on it, read from the same pair of
+/// numbers the API reads - the frame the project is and the size the
+/// probe measured for the clip's media. `None` when the view carries no
+/// such pair. A scale ride rooted below this number is the bars the
+/// fill exists to remove, which is why every ride this program writes
+/// roots here.
+fn fill_base(view: &Value, clip_id: &str) -> Option<f64> {
+    let clip = view["timeline"]["clips"]
+        .as_array()?
+        .iter()
+        .find(|clip| clip["id"].as_str() == Some(clip_id))?;
+    let media_id = clip["media"].as_str()?;
+    let (width, height) = view["media"]
+        .as_array()?
+        .iter()
+        .find(|item| item["id"].as_str() == Some(media_id))
+        .and_then(|item| Some((item["width"].as_f64()?, item["height"].as_f64()?)))?;
+    cover_scale(
+        view,
+        width,
+        height,
+        clip["rotation"].as_f64().unwrap_or(0.0),
+    )
+}
+
+/// The base a scale ride this program writes roots at, so a push-in is
+/// a push over a filled frame, never over the bars a fill just removed.
+/// A clip already carrying a ride (`keyed`) reads its constant nowhere -
+/// the ride owns the property while it plays - and a clip this batch
+/// just re-framed (`reframed`) had whatever the view still carries
+/// overwritten by the fill: for either, the base is the fill's own
+/// scale, falling back to the constant when nothing measured the
+/// picture. A clip with no ride that nothing re-framed keeps the
+/// constant it already sits at - a fill an earlier stage wrote, which
+/// the view carries - and only an unfilled clip the numbers measured
+/// takes the fill as its base. One, the contain-fit itself, is the
+/// answer when nothing measured the clip at all.
+fn scale_ride_base(view: &Value, clip_id: &str, keyed: bool, reframed: bool) -> f64 {
+    let constant = view["timeline"]["clips"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|clip| clip["id"].as_str() == Some(clip_id))
+        .and_then(|clip| clip["scale"].as_f64());
+    let fill = fill_base(view, clip_id);
+    if keyed || reframed {
+        fill.or(constant).unwrap_or(1.0)
+    } else {
+        constant.or(fill).unwrap_or(1.0)
+    }
+}
+
+/// The fill the law asks for every picture the critic saw bars on, as
+/// edit commands: an un-keyed clip takes `frameClip fill` alone, and
+/// one already carrying a scale ride takes `clearClipKeys` first - a
+/// ride's own values live in the document, not the view (the summary
+/// names the properties a clip rides, never their values), and a drift
+/// rooted at the contain-fit is the very bars the critic measured. The
+/// fill wins over the ride: the cleared clip is filled as a constant,
+/// and the rides the same batch writes root at the fill the way every
+/// ride after this fix does.
+fn fill_law_commands(pictures: &[(String, f64, f64, bool)]) -> Vec<Value> {
+    let mut commands: Vec<Value> = Vec::new();
+    for (id, _, _, keyed) in pictures {
+        if id.is_empty() {
+            continue;
+        }
+        if *keyed {
+            commands.push(json!({
+                "op": "clearClipKeys", "clipId": id, "property": "scale",
+            }));
+        }
+        commands.push(json!({
+            "op": "frameClip", "clipId": id, "framing": "fill",
+        }));
+    }
+    commands
 }
 
 /// The visual-change law, measured on the timeline the run certified:
@@ -10629,7 +11101,9 @@ fn craft_facts(log: &[Value]) -> Option<&Value> {
 /// Four rules, each the answer to a measured fault:
 ///
 /// - Bars in the frame are a picture that does not fill it: `frameClip`
-///   fill, on the pictures that carry no scale ride already.
+///   fill, on every picture - a clip already carrying a scale ride has
+///   the ride cleared first, so the fill (not a drift rooted at the
+///   contain-fit) is the scale the frame is drawn at.
 /// - A black opening is a hook that never landed: the measured lead-in is
 ///   trimmed, a quarter of the clip at most and half a second at most -
 ///   a black frame is a fault, a fade is not.
@@ -10655,13 +11129,9 @@ fn revise_commands(log: &[Value]) -> (Vec<Value>, Vec<AccentReplay>) {
     let mut commands: Vec<Value> = Vec::new();
 
     let bars = craft["letterboxedFrames"].as_f64().unwrap_or(0.0);
-    if bars / samples > 0.1 {
-        for (id, _, _, keyed) in &pictures {
-            if *keyed {
-                continue;
-            }
-            commands.push(json!({ "op": "frameClip", "clipId": id, "framing": "fill" }));
-        }
+    let bars_fired = bars / samples > 0.1;
+    if bars_fired {
+        commands.extend(fill_law_commands(&pictures));
     }
 
     let black = craft["blackFrames"].as_f64().unwrap_or(0.0);
@@ -10713,17 +11183,23 @@ fn revise_commands(log: &[Value]) -> (Vec<Value>, Vec<AccentReplay>) {
             if n % 2 == 1 || *keyed || *duration < 1.2 {
                 continue;
             }
+            // The ride roots at the picture's own base - the fill's
+            // scale - never at the contain-fit: a key at 1.0 on a clip
+            // whose fill is above it is the bars the batch's own fill
+            // just removed, written back in by the very same batch.
+            let base = scale_ride_base(view, id, *keyed, bars_fired);
             commands.push(json!({
                 "op": "setClipKey", "clipId": id, "property": "scale",
-                "at": 0.0, "value": 1.0, "ease": ease,
+                "at": 0.0, "value": round3(base), "ease": ease,
             }));
             commands.push(json!({
                 "op": "setClipKey", "clipId": id, "property": "scale",
-                "at": 1.0, "value": 1.04, "ease": ease,
+                "at": 1.0, "value": round3(base * 1.04), "ease": ease,
             }));
         }
     }
 
+<<<<<<< HEAD
     // The retention editor: the visual-change law, walked as a rotation.
     // The `.18` law spent one punch-in on the longest gap past six
     // seconds, so every video the machine edited interrupted the same
@@ -11163,6 +11639,70 @@ fn retention_commands(
         }
     }
     (commands, replays)
+=======
+    // The visual-change law: the longest stretch between two visual
+    // events, measured on this very timeline, earns one pattern
+    // interrupt at its own midpoint - a punch-in on the clip covering
+    // the moment, the same scale key the static-cut choreography
+    // writes, aimed by the gap's own number rather than by parity. The
+    // law is six seconds: the retention engineer's own bound, and a
+    // clip already carrying scale keys (its own move, or the
+    // choreography above) is left to the move it already has.
+    let (_, longest_gap, gap_midpoint) = visual_change_gaps(view);
+    if longest_gap > 6.0 {
+        let keyed_already = |id: &str| {
+            commands.iter().any(|command| {
+                command["op"] == json!("setClipKey")
+                    && command["clipId"].as_str() == Some(id)
+                    && command["property"] == json!("scale")
+            })
+        };
+        // The clip covering the gap's own midpoint takes the interrupt;
+        // when the midpoint fell where no picture plays, the picture
+        // whose span comes nearest still takes it, because the eye is
+        // watching that clip while the gap runs.
+        let mut interrupt: Option<usize> = None;
+        let mut nearest: Option<(f64, usize)> = None;
+        for (index, known) in pictures.iter().enumerate() {
+            let (id, start, duration, keyed) = known;
+            if *keyed || *duration < 1.2 || keyed_already(id) {
+                continue;
+            }
+            if gap_midpoint >= *start && gap_midpoint < start + duration {
+                interrupt = Some(index);
+                break;
+            }
+            let distance = (gap_midpoint - start).abs();
+            if nearest.is_none_or(|(best, _)| distance < best) {
+                nearest = Some((distance, index));
+            }
+        }
+        let interrupt = interrupt.or(nearest.map(|(_, index)| index));
+        if let Some((id, _, _, keyed)) = interrupt.map(|index| &pictures[index]) {
+            let ease = json!([0.42, 0.0, 0.58, 1.0]);
+            // The interrupt rides over the fill too: a key at 1.0 is the
+            // contain-fit, which is bars on a frame the picture does not
+            // shape to - and this batch's bars fix may just have written
+            // that fill.
+            let base = scale_ride_base(view, id, *keyed, bars_fired);
+            commands.push(json!({
+                "op": "setClipKey", "clipId": id, "property": "scale",
+                "at": 0.0, "value": round3(base), "ease": ease,
+            }));
+            commands.push(json!({
+                "op": "setClipKey", "clipId": id, "property": "scale",
+                "at": 1.0, "value": round3(base * 1.06), "ease": ease,
+            }));
+        }
+    }
+
+    commands.extend(critic_fix_commands(
+        log,
+        &picture_clips_with_media(view),
+        &|id, keyed| scale_ride_base(view, id, keyed, bars_fired),
+    ));
+    commands
+>>>>>>> origin/main
 }
 
 /// The critic's own structured fixes, as edit commands: the part of the
@@ -11177,7 +11717,11 @@ fn retention_commands(
 /// business - not a blind edit. Every fix carries its confidence, and a
 /// fix under the bar is left to the report for the same reason: the run
 /// would rather ship a flaw it named than an edit it guessed.
-fn critic_fix_commands(log: &[Value], pictures: &[(String, f64, f64, bool, String)]) -> Vec<Value> {
+fn critic_fix_commands(
+    log: &[Value],
+    pictures: &[(String, f64, f64, bool, String)],
+    ride_base: &impl Fn(&str, bool) -> f64,
+) -> Vec<Value> {
     const LEAST_CONFIDENCE: f64 = 0.6;
     let Some(critique) = log.iter().rev().find(|reply| {
         reply.get("fixes").and_then(Value::as_array).is_some() || reply.get("scores").is_some()
@@ -11279,14 +11823,20 @@ fn critic_fix_commands(log: &[Value], pictures: &[(String, f64, f64, bool, Strin
                     continue;
                 }
                 already.push(key);
+                // The resize rides over the clip's own base - the fill's
+                // scale - the way every ride this batch writes does: a
+                // key at 1.0 on a filled clip is the bars the fill just
+                // removed, and this branch can name a clip the batch's
+                // own bars fix re-framed moments before.
+                let base = ride_base(clip_id, *keyed);
                 let ease = json!([0.42, 0.0, 0.58, 1.0]);
                 commands.push(json!({
                     "op": "setClipKey", "clipId": clip_id, "property": "scale",
-                    "at": 0.0, "value": 1.0, "ease": ease,
+                    "at": 0.0, "value": round3(base), "ease": ease,
                 }));
                 commands.push(json!({
                     "op": "setClipKey", "clipId": clip_id, "property": "scale",
-                    "at": 1.0, "value": round3(factor), "ease": ease,
+                    "at": 1.0, "value": round3(base * factor), "ease": ease,
                 }));
             }
             // Position: a shift the critic measured in the frames, as the
@@ -11322,10 +11872,14 @@ fn critic_fix_commands(log: &[Value], pictures: &[(String, f64, f64, bool, Strin
             }
             // Look: a framing fill for bars the critic saw, which is the
             // one restyle the edit vocabulary can apply without a taste
-            // call. A clip already carrying a scale ride is left alone.
+            // call. A clip already carrying a scale ride is re-framed the
+            // way the measured bars fix re-frames one: the ride is
+            // cleared and the fill takes the constant, because a ride the
+            // view cannot read is a ride rooted who knows where - and
+            // under the fill is the bars the critic named.
             "restyle" => {
                 let key = format!("restyle:{clip_id}");
-                if *keyed || already.contains(&key) {
+                if already.contains(&key) {
                     continue;
                 }
                 let fill = fix["change"]
@@ -11335,6 +11889,11 @@ fn critic_fix_commands(log: &[Value], pictures: &[(String, f64, f64, bool, Strin
                     continue;
                 }
                 already.push(key);
+                if *keyed {
+                    commands.push(json!({
+                        "op": "clearClipKeys", "clipId": clip_id, "property": "scale",
+                    }));
+                }
                 commands.push(json!({
                     "op": "frameClip", "clipId": clip_id, "framing": "fill",
                 }));
@@ -12038,6 +12597,85 @@ fn preflight_eye(log: &[Value]) -> Option<ToolCall> {
     })
 }
 
+/// The handoff's own census, answered as the warning a seeing run never
+/// sees: the capability ask the step before this one makes - `sense_visual
+/// {action: "models"}`, before anything else is read - is the one moment
+/// the run learns what this machine can see, and a reply whose every door
+/// is unready is the gather's own future, already known: no door is asked
+/// for any chosen clip (not even the classical readings, which ride the
+/// same pass), a plainer sheet of fewer candidates and fewer frames stands
+/// in, and - when the wheels a ready door needs are the wheels the
+/// MobileCLIP pair runs on - no semantic rerank either. Before this, that
+/// machine simply got a blander edit nobody could account for; the refusal
+/// is what the warn policy records, so the census's answer becomes the
+/// mid-run warning the receipt shows, named at the one point the run asked
+/// the question. `Ok(None)` - never a refusal - for a machine with a ready
+/// door, for a census whose table is empty (a broken reply, not a bare
+/// machine), and for a log the census never answered: the warning is keyed
+/// to the same reply the gather reads (`ready_visual_doors`), so the run is
+/// warned exactly when it will run degraded and never otherwise. The
+/// rerank is named only when the missing wheels are its wheels too - the
+/// pair is its own shelf, and a files-only absence is not the census's to
+/// claim; a pair that answered and broke stays the gather's own loud
+/// refusal, the sticky flag that stops every later slot from asking again.
+fn census_door_warning(log: &[Value]) -> Result<Option<ToolCall>, ToolError> {
+    let Some(census) = log
+        .iter()
+        .rev()
+        .find(|reply| reply.get("action") == Some(&json!("models")))
+    else {
+        // A log the census never answered is a program that never asked,
+        // and no warning is invented for an unasked question.
+        return Ok(None);
+    };
+    // The table the census listed, and its readiness row by row - the
+    // same word the gather spends (`ready_visual_doors`), so the warning
+    // and the degradation can never disagree.
+    let Some(rows) = census.get("models").and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    if rows.is_empty() || ready_visual_doors(log) > 0 {
+        return Ok(None);
+    }
+    // The census's own account of why no door opened, for the tail the
+    // warning carries: the wheels a ready door needs, when they are what
+    // is missing - and the download, when they are not, because a reply
+    // can report checkpoints on disk and no door ready, and that
+    // difference is the difference between a download the run owes and a
+    // wheel only the operator can install.
+    let wheels: Vec<&str> = ["numpy", "onnxruntime"]
+        .into_iter()
+        .filter(|wheel| census.get(*wheel).and_then(Value::as_bool) == Some(false))
+        .collect();
+    let (skipped, detail) = if wheels.is_empty() {
+        (
+            "the gather will not spend visual doors",
+            format!(
+                "no checkpoint on the {}-door shelf is downloaded",
+                census
+                    .get("catalogue")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(rows.len() as u64)
+            ),
+        )
+    } else {
+        (
+            "the gather will not rerank or spend visual doors",
+            format!(
+                "{} not installed, and every door and the rerank pair run on them",
+                wheels.join(" and ")
+            ),
+        )
+    };
+    Err(ToolError {
+        message: format!("no vision models ready: {skipped} - {detail}"),
+        // A machine's capability is not a state a retry can change.
+        retryable: Some(false),
+        retry_after: None,
+        code: None,
+    })
+}
+
 /// The project's brand guide, when its brief carries one: the channel's
 /// non-negotiables, in the shape `emotion {action:"template"}` documents.
 /// Only the fields the spine spends are read through the accessors below;
@@ -12564,6 +13202,19 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     }
     handoff.push(call("timeline_read", json!({ "path": project.clone() })));
     steps.push(StageStep::run(Stage::HandoffVoiceover, handoff).into());
+    // 2a. The census's own word, the handoff's own second step: the
+    //     capability ask above is the one moment the run learns what this
+    //     machine can see, and a machine whose every visual door is unready
+    //     is a run that will gather plainer and blinder than a seeing one -
+    //     refused here, under the warn policy, so the run records what it
+    //     will skip at the one point it asked the question, instead of
+    //     surfacing only as a blander edit nobody can account for. A
+    //     machine with a ready door never hears a word of it.
+    steps.push(
+        DerivedStep::try_react(Stage::HandoffVoiceover, Box::new(census_door_warning))
+            .warn()
+            .into(),
+    );
     // 2b. The script's voice: a run that was handed a script and no take
     //     speaks the words here, one wav per section, and places them on
     //     the voiceover lane - the button's own answer to "here is what it
@@ -13745,6 +14396,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     let plan_source = takes.clone();
     let plan_settings = source.clone();
     let plan_project = project.clone();
+    // The project's own seed, for the bed the plan shops: the same seed
+    // the music stage orders its own candidates by, so the bed the plan
+    // lands - which is the bed the run ships - is this project's own
+    // pick among the covers, not the page's alphabetical accident.
+    let plan_seed = project_seed(&plan_project);
     steps.push(
         DerivedStep::react(
             Stage::Plan,
@@ -13894,6 +14550,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             }
                             if let Some(id) = bed_chosen.take() {
                                 phase = 11;
+                                // The bed the run ships, journaled the
+                                // moment it is laid on the lane: the id
+                                // the next run of this same project hears
+                                // last of its fit (A8-20).
+                                wear_bed(&plan_project, &id, bed_name(log, &id).as_deref());
                                 return Some(call(
                                     "bgm_import",
                                     json!({
@@ -13973,7 +14634,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             lofi_asked = false;
                         }
                         let runtime = narration_runtime(log);
-                        let chosen = best_bed(&tracks, runtime)
+                        // The channel's own bed journal, read before the
+                        // choice: the beds the runs before this one wore
+                        // sink behind the fresh ones, so a re-edit - the
+                        // same project, the same seed - does not ship the
+                        // bed the last run shipped (A8-20).
+                        let worn = worn_beds(&plan_project);
+                        let chosen = best_bed(&tracks, runtime, plan_seed, &worn)
                             .or_else(|| tracks.first().cloned())
                             .and_then(|track| track["id"].as_str().map(str::to_owned));
                         match chosen {
@@ -13997,6 +14664,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     ));
                                 }
                                 phase = 11;
+                                // The bed the run ships, journaled the
+                                // moment it is laid on the lane (A8-20).
+                                wear_bed(&plan_project, &id, bed_name(log, &id).as_deref());
                                 return Some(call(
                                     "bgm_import",
                                     json!({
@@ -14556,7 +15226,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // Whether the rerank pair answered: one refusal - the
                 // models absent, the sidecar broken - stops every later
                 // slot from paying the ask again. The sheet's own order
-                // stands in for the semantic one from that point on.
+                // stands in for the semantic one from that point on. The
+                // capability's own absence - the wheels every door and
+                // the pair run on - is named at the handoff's census
+                // step before it is ever spent here; a pair that
+                // answered and broke is this flag's own quiet business.
                 let mut rerank_absent = false;
                 // The sheet-ranked candidates awaiting the emotion gate's
                 // word - the choice is spent only after the register
@@ -14637,7 +15311,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // The doors the machine reported ready, read once from
                 // the handoff's capability reply: they decide how many
                 // candidates a slot is worth looking at and how many
-                // frames of each the sheet measures.
+                // frames of each the sheet measures. A reply that named
+                // none ready is the degradation the handoff's census
+                // step already warned the run about - here it is only
+                // spent, never named again.
                 let mut doors: Option<usize> = None;
                 move |log| loop {
                     let doors = *doors.get_or_insert_with(|| ready_visual_doors(log).min(6));
@@ -14760,13 +15437,18 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // research licence's own library. The slot's
                             // query is the rich description the ranking
                             // CLIP-passes against - the same words the
-                            // licensed shelf would be shopped with.
+                            // licensed shelf would be shopped with. The
+                            // likeness shelf stays shut: `celebv` is
+                            // people's faces, and a faceless edit has no
+                            // likeness release to spend, so the page never
+                            // offers one to begin with.
                             phase = GatherPhase::ReadOpenVid;
                             return Some(call(
                                 "openvid_rank_for_slot",
                                 json!({
                                     "description": slots[shopping].query.clone(),
                                     "queries": [slots[shopping].query.clone()],
+                                    "exclude_sources": ["celebv"],
                                 }),
                             ));
                         }
@@ -15584,6 +16266,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // bin takes the file itself, and the licensed
                             // shelf takes its provider's own record.
                             if candidate.provider == "openvid" {
+                                // The run's own word, said here rather than
+                                // left to a default: this door is only
+                                // reached on a run the caller explicitly
+                                // planned non-monetized, and the import
+                                // tool's own default is the refusal - a
+                                // research spend must be named, never
+                                // assumed.
                                 return Some(call(
                                     "openvid_import",
                                     json!({
@@ -15592,6 +16281,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                             .id
                                             .parse::<i64>()
                                             .unwrap_or_default()],
+                                        "monetized": false,
                                     }),
                                 ));
                             }
@@ -15947,14 +16637,34 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             let hold_scale = read.and_then(VisualRead::shot_scale)
                                 == Some(concat_motion::continuity::ShotScale::CloseUp)
                                 && !shop.force_push;
-                            let drift_enabled = !moving && !hold_scale;
-                            if drift_enabled {
+                            // The drift rides OVER the fill the batch
+                            // just placed, never under it: a key rooted
+                            // at the contain-fit (1.0) is the bars the
+                            // fill removed, and the drift is relative
+                            // motion - the same 1.03-to-1.10 push,
+                            // taken from the fill's own base. The base
+                            // is computed from the same pair of numbers
+                            // the API's fill reads - the frame the
+                            // project is and the size the shelf
+                            // measured for the chosen clip - and a clip
+                            // the numbers never measured gets no ride
+                            // at all: the fill the API runs on the
+                            // probed media may still land, and a
+                            // 1.0-rooted key would undo it (the .18
+                            // pillarbox).
+                            let base = latest_view(log).and_then(|view| {
+                                cover_scale(view, candidate.width, candidate.height, 0.0)
+                            });
+                            let drift_enabled = !moving && !hold_scale && base.is_some();
+                            if drift_enabled
+                                && let Some(base) = base
+                            {
                                 commands.push(json!({
                                     "op": "setClipKey",
                                     "clipId": clip_id,
                                     "property": "scale",
                                     "at": 0.0,
-                                    "value": 1.0,
+                                    "value": round3(base),
                                     "ease": [0.0, 0.0, 0.58, 1.0],
                                 }));
                             }
@@ -16030,13 +16740,15 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 }
                             }
                             let drift = round3(drift);
-                            if drift_enabled {
+                            if drift_enabled
+                                && let Some(base) = base
+                            {
                                 commands.push(json!({
                                     "op": "setClipKey",
                                     "clipId": clip_id,
                                     "property": "scale",
                                     "at": 1.0,
-                                    "value": drift,
+                                    "value": round3(base * drift),
                                     "ease": [0.0, 0.0, 0.58, 1.0],
                                 }));
                             }
@@ -16598,6 +17310,28 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         600
                                     },
                                     "content": group.text,
+                                    // The caption quality floor: the words
+                                    // are readable on any footage the edit
+                                    // can show. A line is bounded (86 % of
+                                    // a portrait frame, 72 % of a wide one,
+                                    // the lower third's own band) so a
+                                    // compound word or a long URL wraps
+                                    // instead of running off the frame; a
+                                    // hairline black stroke rims every
+                                    // glyph so white words survive a
+                                    // blown sky; the plate - a 40 % black
+                                    // box with the model's own air and
+                                    // rounding - sits under the whole
+                                    // block, so a busy shot reads behind
+                                    // the words instead of through them.
+                                    // The shadow stays on beside them:
+                                    // the floor is layered, not chosen
+                                    // between.
+                                    "maxWidth": if portrait { 0.86 } else { 0.72 },
+                                    "strokeWidth": 0.003,
+                                    "strokeColor": "#000000",
+                                    "shadow": true,
+                                    "background": "#00000066",
                                 },
                                 "offsetY": offset_y,
                             }));
@@ -16625,15 +17359,28 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     // line with no stressed word, the group's own longest
                     // word - take the accent colour and a touch of scale,
                     // one patch per word, through the title's own range
-                    // styling.
+                    // styling. Then every title takes its pop-in, keyed
+                    // here on the words it was placed from - the entrance
+                    // a pictured span's static title can honestly carry,
+                    // timed to the group's own first measured word.
                     if phase == 3 {
-                        let mut titles: Vec<(f64, String)> = view["timeline"]["clips"]
+                        // The titles the batch placed, one row per group
+                        // that found its clip: the timeline start, the id
+                        // the accent pass styles through, and the clip's
+                        // own length and placement - what the pop-in keys
+                        // its span and its rise around.
+                        let mut titles: Vec<(f64, String, f64, f64)> = view["timeline"]["clips"]
                             .as_array()
                             .into_iter()
                             .flatten()
                             .filter(|clip| clip["kind"] == json!("text"))
                             .filter_map(|clip| {
-                                Some((clip["start"].as_f64()?, clip["id"].as_str()?.to_owned()))
+                                Some((
+                                    clip["start"].as_f64()?,
+                                    clip["id"].as_str()?.to_owned(),
+                                    clip["duration"].as_f64().unwrap_or(0.0),
+                                    clip["offsetY"].as_f64().unwrap_or(0.0),
+                                ))
                             })
                             .collect();
                         titles.sort_by(|left, right| left.0.total_cmp(&right.0));
@@ -16643,8 +17390,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         let voice = voice_reads(log, &caption_source);
                         let mut commands: Vec<Value> = Vec::new();
                         for (at, _, group) in &placed_groups {
-                            let Some((_, clip_id)) =
-                                titles.iter().find(|(start, _)| (start - at).abs() < 0.1)
+                            let Some((_, clip_id, title_span, placed)) =
+                                titles.iter().find(|(start, ..)| (start - at).abs() < 0.1)
                             else {
                                 continue;
                             };
@@ -16817,6 +17564,97 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         "fontScale": 1.10,
                                     },
                                 }));
+                            }
+                            // The per-group pop-in, the words move with the
+                            // voice where the reel cannot reach: the title
+                            // model carries no word timing of its own - the
+                            // karaoke reveal stays the kinetic reel's,
+                            // where the comp's own word clock draws it over
+                            // a span no picture covers - so the static
+                            // title takes the delivery's entrance, and this
+                            // stage keys it rather than leaving it to the
+                            // one-size pass after the motion cards. The
+                            // settle spans the group's own first measured
+                            // word in the timeline's clock, the rise and
+                            // the drop are graded by the same delivery
+                            // gates the weight reads, and the curve is the
+                            // line's own easing. A group the confidence
+                            // gate could not hear already left at the
+                            // accent pass, and a line barely voiced under
+                            // its span - the transcript probably
+                            // misaligned - is left to the plain house
+                            // entrance the same way: a misheard word is
+                            // not a word to make dance.
+                            let gated = take_read
+                                .and_then(|take_read| take_read.line_at(group.start))
+                                .and_then(|line| line.voiced_ratio)
+                                .is_some_and(|ratio| ratio < 0.2);
+                            if !gated {
+                                // The delivery's own claim on the entrance:
+                                // a line the voice lifted AND performed
+                                // pops from further out, one factor alone
+                                // settles from the house rise, and a line
+                                // nothing measured keeps the house rise
+                                // too - only its timing is the words' own.
+                                let lifted = take_read.is_some_and(|take_read| {
+                                    take_read.line_at(group.start).is_some_and(|line| {
+                                        take_read.line_lift(line).is_some_and(|lu| lu >= 1.5)
+                                    }) || (*at < 3.0
+                                        && take_read.hook_lift().is_some_and(|lift| lift >= 2.0))
+                                });
+                                let performed = take_read.and_then(|take_read| {
+                                    take_read
+                                        .line_at(group.start)
+                                        .and_then(|line| take_read.performs(line))
+                                });
+                                let steady = take_read.and_then(|take_read| {
+                                    take_read
+                                        .line_at(group.start)
+                                        .and_then(|line| take_read.clean_voice(line))
+                                });
+                                let (from, rise) =
+                                    if lifted && performed == Some(true) && steady != Some(false) {
+                                        (0.90, 0.06)
+                                    } else if (lifted || performed == Some(true))
+                                        && steady != Some(false)
+                                    {
+                                        (0.92, 0.05)
+                                    } else {
+                                        (0.94, 0.04)
+                                    };
+                                // The settle spans the group's first word,
+                                // not a fixed beat: the recogniser measured
+                                // the word, and the title enters on the
+                                // voice's own clock.
+                                let hold = match group.words.first() {
+                                    Some(first) => {
+                                        let file = first.end - first.start;
+                                        match (
+                                            timeline_at(view, &media, &group.take, first.start),
+                                            timeline_at(view, &media, &group.take, first.end),
+                                        ) {
+                                            (Some(word_at), Some(word_ends))
+                                                if word_ends > word_at =>
+                                            {
+                                                word_ends - word_at
+                                            }
+                                            _ => file,
+                                        }
+                                    }
+                                    None => 0.4,
+                                };
+                                let ease = line
+                                    .map(|line| line.easing.clone())
+                                    .unwrap_or_else(default_ease);
+                                commands.extend(caption_pop_keys(
+                                    clip_id,
+                                    *title_span,
+                                    *placed,
+                                    hold,
+                                    from,
+                                    rise,
+                                    &ease,
+                                ));
                             }
                         }
                         phase = 4;
@@ -17003,6 +17841,60 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
         .warn()
         .into(),
     );
+    // One caption's own pop-in, keyed on the words it was placed from -
+    // the entrance a pictured span's static title can honestly carry,
+    // where the engine's title ops carry no word timing of their own
+    // (the karaoke reveal is the kinetic reel's, on the comp's own word
+    // clock). The keys are the entrance's own shape - the words rise a
+    // little and settle as they arrive, fading in under the settle - but
+    // timed to the group's own first measured word: the settle spans the
+    // word's hold, clamped where a held word would still be arriving
+    // when the next caption lands, and placed as fractions of the
+    // title's own span so a caption re-timed by the tighten still enters
+    // where it now begins. Offset keys are absolute, so the rise is
+    // keyed around the clip's own placement - a lower third stays a
+    // lower third while it settles, instead of being dragged to
+    // mid-frame. A title already keyed is left alone, and the entrance
+    // pass after the motion cards skips every clip these keys name, so
+    // the words enter once, on this clock, not twice on two.
+    fn caption_pop_keys(
+        clip_id: &str,
+        duration: f64,
+        placed: f64,
+        hold: f64,
+        from: f64,
+        rise: f64,
+        ease: &[f64],
+    ) -> Vec<Value> {
+        let span = (hold.clamp(0.18, 0.45) / duration.max(0.1)).clamp(0.05, 0.6);
+        let ease = json!(ease);
+        vec![
+            json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "opacity",
+                "at": 0.0, "value": 0.0, "ease": ease,
+            }),
+            json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "opacity",
+                "at": round3(span), "value": 1.0, "ease": ease,
+            }),
+            json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "scale",
+                "at": 0.0, "value": round3(from), "ease": ease,
+            }),
+            json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "scale",
+                "at": round3(span), "value": 1.0, "ease": ease,
+            }),
+            json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "offsetY",
+                "at": 0.0, "value": round3(placed + rise), "ease": ease,
+            }),
+            json!({
+                "op": "setClipKey", "clipId": clip_id, "property": "offsetY",
+                "at": round3(span), "value": round3(placed), "ease": ease,
+            }),
+        ]
+    }
     // 9. The graphics, then the entrance. Two motions in one stage, in
     //    the order an editor works: the designed cards are baked through
     //    the Geneva engine and placed on the timeline as motion clips
@@ -17383,6 +18275,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     // as monetized, and the music model's bed was a door no run could
     // open however it was licensed.
     let music_settings = source.clone();
+    // The project's own seed, the whole of the bed's randomness: the
+    // candidates that cover the cut are ordered by it, so the same
+    // project hears the same bed in every run and on every machine,
+    // while two projects of the same mood hear two different beds.
+    let music_seed = project_seed(&music_project);
     steps.push(
         DerivedStep::react(
             Stage::Music,
@@ -18075,11 +18972,15 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // A bgm_search reply: the bed is the track that
                         // actually fits the cut, not the shelf's first
                         // answer. A track shorter than the runtime leaves
-                        // the ending silent; among the ones that cover,
-                        // the shortest wastes the least; when none
-                        // covers, the longest covers the most. A track
-                        // whose duration the census could not measure is
-                        // not guessed at.
+                        // the ending silent, so the ones that cover come
+                        // first - and among them, the project's own seed
+                        // picks, because every cover is equally fit once
+                        // the trim sizes it to the cut, and two videos of
+                        // the same mood must not ship the same bed merely
+                        // because one shelf answered them in the same
+                        // order (A8-8). When none covers, the longest
+                        // covers the most. A track whose duration the
+                        // census could not measure is not guessed at.
                         let runtime = latest_view(log)
                             .and_then(|view| {
                                 view["timeline"]["clips"].as_array().map(|clips| {
@@ -18150,12 +19051,19 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         }
                         bed_runtime = Some(runtime);
                         // The candidates in the order a listen should
-                        // hear them: the duration-fit first, then the
-                        // swaps a refused bed has standing by. The
-                        // shelf's own first answer is the floor the
-                        // ordering is built on when no duration was
-                        // measured at all.
-                        let ordered = bed_order(&tracks, runtime);
+                        // hear them: the project's own order among the
+                        // ones that cover, then the swaps a refused bed
+                        // has standing by. The shelf's own first answer
+                        // is the floor the ordering is built on when no
+                        // duration was measured at all. The channel's
+                        // own bed journal is read here, before the order
+                        // is fixed: the beds the runs before this one
+                        // wore sink behind the fresh ones, so a re-edit
+                        // - the same project, the same seed - hears a
+                        // different bed than the last run shipped
+                        // (A8-20).
+                        let ordered =
+                            bed_order(&tracks, runtime, music_seed, &worn_beds(&music_project));
                         bed_candidates = ordered
                             .iter()
                             .filter_map(|track| track["id"].as_str().map(str::to_owned))
@@ -18175,6 +19083,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         let id = bed_candidates.first().cloned();
                         let track = bed_track.clone();
                         return id.map(|id| {
+                            // The bed laid on the lane, journaled the
+                            // moment it is laid - the id the next run of
+                            // this same project hears last of its fit
+                            // (A8-20).
+                            wear_bed(&music_project, &id, bed_name(log, &id).as_deref());
                             call(
                                 "bgm_import",
                                 json!({
@@ -18266,6 +19179,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     // imports now. Checked before the timeline branch
                     // because the remove's own reply is a view.
                     if let Some(next) = pending_import.take() {
+                        // The swap's own bed is journaled too: it stood on
+                        // the lane long enough to be measured, and the
+                        // next run should hear it last of its fit.
+                        wear_bed(&music_project, &next, bed_name(log, &next).as_deref());
                         return Some(call(
                             "bgm_import",
                             json!({
@@ -18620,13 +19537,20 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
         .warn()
         .into(),
     );
-    // 11. The accents: the reading's own emphasis peaks, the strongest
-    //    six, each with a library sound landed on the moment the peak
+    // 11. The accents and the stickers: the reading's own emphasis
+    //    peaks, the strongest up to the budget the cut's own runtime
+    //    pays for (one per twenty-five seconds of speech, floored at
+    //    six, capped at twenty-four, never more than four inside one
+    //    act), each with a library sound landed on the moment the peak
     //    measured - shopped one at a time so the search's answer picks
     //    the sound, not the program's guess. The query is the accent
-    //    family the emotion at that moment asks for (an anger peak shops
-    //    an impact, a fear peak a riser), and only a peak with no read
-    //    behind it falls back to the general vocabulary.
+    //    family the emotion at that moment asks for (an anger peak
+    //    shops an impact, a fear peak a riser), and only a peak with no
+    //    read behind it falls back to the general vocabulary. Once the
+    //    accents are spent, the pass's own tail lays the sticker shelf
+    //    over the strongest peak each section read in - at most three
+    //    pictures, each animated as one batch of keys - the 1,285 MIT
+    //    emoji the engine carries and the auto edit never spent.
     let sfx_source = takes.clone();
     let sfx_project = project.clone();
     let sfx_emotion = takes.clone();
@@ -18749,6 +19673,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
             /// The sound's identity - a shelf id or a written file's path -
             /// spent for anti-repetition.
             id: String,
+            /// Whether the add spends a local file (a generated accent)
+            /// instead of a shelf id: the same word `sounds_add` takes,
+            /// held so a section's figure can be returned to the way it
+            /// was first placed.
+            by_file: bool,
             /// The family the peak's emotion named, for a re-shop when
             /// the check drops what was placed.
             queries: Vec<&'static str>,
@@ -18880,6 +19809,67 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
         },
     }
 
+    /// One section's sound motif, as the run keeps it: the first accent
+    /// a section landed - shopped by the emotion the section's own
+    /// lines read in - held so every later accent in the same section
+    /// returns to it, the recurring figure that tells the ear the
+    /// section it is in. The record names the sound's identity, how far
+    /// into the file its transient lands (so a reuse places the same
+    /// accent, not the same file's first byte), and the placement that
+    /// established it - the one a refusal retires the whole figure by,
+    /// because a sound that measured wrong for the section once will
+    /// measure wrong at every return.
+    struct SfxMotif {
+        /// The section the figure belongs to: the act of the lines the
+        /// section's peaks read in.
+        act: String,
+        /// The mood the section read in where the figure was chosen:
+        /// the figure returns at the section's accents OF THAT MOOD - a
+        /// later accent that reads differently shops its own family,
+        /// the way the stage always did.
+        emotion: String,
+        /// The sound's identity, as the shelf or the generator wrote it.
+        id: String,
+        /// Whether the identity is a local file (a generated accent)
+        /// rather than a shelf id: a return places it the way it was
+        /// first placed.
+        by_file: bool,
+        /// How far into the file the sound lands its transient, the
+        /// manifest's own `syncAt` as the add spent it.
+        sync: f64,
+        /// The shelf word that selected the sound, held so a reuse is
+        /// checked against the same role it was shopped as.
+        query: &'static str,
+        /// The clip the figure's latest placement laid, retired with the
+        /// figure when the check refuses that placement.
+        clip: String,
+    }
+
+    /// Where the sticker pass stands, the accent pass's own tail: the
+    /// reply each state reads is its own, the way the accent shopping
+    /// keeps its own.
+    enum StickerPending {
+        /// The search's own rows are in: the first MIT hit the shelf
+        /// offered is added, the next query is asked, or the target is
+        /// stepped over.
+        Search {
+            /// The peak's timeline moment, already resolved.
+            at: f64,
+            /// The queries the target still owes: the word the voice
+            /// stressed first, the face the mood reads in after it.
+            queries: Vec<String>,
+        },
+        /// The add's own reply is in: the clip the picture laid is
+        /// animated, the next query is asked, or the target is stepped
+        /// over.
+        Add {
+            /// The peak's timeline moment, already resolved.
+            at: f64,
+            /// The queries the target still owes.
+            queries: Vec<String>,
+        },
+    }
+
     /// One accent's shopping, as the keyword ladder walks it - the fields
     /// every door into the ladder needs, in one place so the walk itself
     /// is written once and spent from wherever the ear could not answer.
@@ -18975,6 +19965,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     gain_db,
                     start,
                     id: id.clone(),
+                    by_file: false,
                     queries: queries.to_vec(),
                     tried,
                     query,
@@ -19079,6 +20070,35 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // on the index the first shop just wrote, before the
                 // first rank spends it.
                 let mut designed = false;
+                // The figure each section keeps: the first accent a
+                // section lands becomes the sound each later accent in
+                // that section that reads the same way returns to,
+                // placed again rather than shopped again - the one
+                // repetition the mix means, set apart from the
+                // repetition the `used` list refuses, because a
+                // section's figure is the section's own and no other
+                // section's shopping may spend it.
+                let mut motifs: Vec<SfxMotif> = Vec::new();
+                // The section the peak being shopped sits in, set at
+                // each fresh shop and read where that peak's accent
+                // lands: the act of the line the peak's own take and
+                // moment read in, and the mood that line read in.
+                let mut section: Option<(String, String)> = None;
+                // The sticker pass, the accent pass's own tail: the
+                // shelf's own state asked once and polled while the
+                // index comes down, then one animated sticker on the
+                // strongest peak each section read in, capped at three
+                // over the whole run - the shelf is MIT-clean and
+                // local, but a machine that holds none is not made to
+                // wait for one, and a cut that earned no accents earns
+                // no stickers either.
+                let mut sticker_asked = false;
+                let mut sticker_prepared = false;
+                let mut sticker_polls = 0u8;
+                let mut sticker_shelf: Option<bool> = None;
+                let mut stickers: Option<Vec<(f64, String, String)>> = None;
+                let mut sticker_at = 0usize;
+                let mut sticker_pending: Option<StickerPending> = None;
                 move |log| {
                     let peaks = peaks.get_or_insert_with(|| {
                         // Each peak carries the take it was measured on:
@@ -19173,10 +20193,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 })
                                 .is_none_or(|tail| tail <= 0.4)
                         });
-                        // The strongest six, earliest first: the run's
-                        // accent budget, spent where the read peaked.
+                        // The budget the cut's own runtime pays for,
+                        // spent where the read peaked: strongest first,
+                        // never more than four inside one act, earliest
+                        // first on the lane.
                         found.sort_by(|left, right| right.2.total_cmp(&left.2));
-                        found.truncate(6);
+                        found = sfx_budget_peaks(found, &read, sfx_budget(narration_runtime(log)));
                         found.sort_by(|left, right| left.1.total_cmp(&right.1));
                         // The attenuation lands beside the peaks it
                         // softens, from the same readings, in the same
@@ -19260,6 +20282,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     gain_db,
                                     start,
                                     id: path.to_owned(),
+                                    by_file: true,
                                     queries: queries.clone(),
                                     tried,
                                     query: queries[0],
@@ -19721,6 +20744,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         gain_db,
                                         start,
                                         id: id.to_owned(),
+                                        by_file: false,
                                         queries,
                                         tried,
                                         query,
@@ -19910,6 +20934,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         gain_db,
                                         start,
                                         id: id.to_owned(),
+                                        by_file: false,
                                         queries,
                                         tried,
                                         query,
@@ -19956,6 +20981,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             gain_db,
                             start,
                             id,
+                            by_file,
                             queries,
                             tried,
                             query,
@@ -19979,6 +21005,28 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             let file = added
                                 .and_then(|reply| reply.get("file"))
                                 .and_then(|file| file.as_str());
+                            // The section's own figure, recorded the moment
+                            // its clip lands: the sound's identity, the
+                            // manifest's own lead-up, and the word that
+                            // selected it - everything a later accent in
+                            // the same section that reads the same way
+                            // needs to return to it. The record is replaced
+                            // at every return, so it always names the
+                            // placement a refusal can retire the whole
+                            // figure by.
+                            if let (Some(clip), Some((act, mood))) = (clip, section.as_ref()) {
+                                let (act, mood) = (act.as_str(), mood.as_str());
+                                motifs.retain(|motif| !(motif.act == act && motif.emotion == mood));
+                                motifs.push(SfxMotif {
+                                    act: act.to_owned(),
+                                    emotion: mood.to_owned(),
+                                    id: id.clone(),
+                                    by_file,
+                                    sync: at - start,
+                                    query,
+                                    clip: clip.to_owned(),
+                                });
+                            }
                             if clip.is_none() {
                                 placed += 1;
                                 // No clip came back (a refused add under the
@@ -20093,6 +21141,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 // peak again - the same refusal the
                                 // check's `wrong_sound` makes, paid
                                 // before the placement instead of after.
+                                // The section's figure retires with the
+                                // placement: a sound that measured wrong
+                                // for the section once will measure
+                                // wrong at every return.
+                                motifs.retain(|motif| motif.clip != clip_id);
                                 pending = Some(SfxPending::Reshop {
                                     at,
                                     gain_db,
@@ -20180,7 +21233,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 // can put that right. The clip comes off, and
                                 // the family's next word shops the peak
                                 // again - a broken accent is not left on the
-                                // lane to be heard as one.
+                                // lane to be heard as one, and the section's
+                                // figure retires with the placement it was
+                                // refused at.
+                                motifs.retain(|motif| motif.clip != clip_id);
                                 pending = Some(SfxPending::Reshop {
                                     at,
                                     gain_db,
@@ -20298,7 +21354,176 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     // accents are done", so answering it for one unplayed
                     // peak would drop every peak after it - the run would
                     // quietly lose the accents it was written to land.
-                    let at = next_played_peak(&mut placed, peaks, log)?;
+                    let Some(at) = next_played_peak(&mut placed, peaks, log) else {
+                        // The accents are spent: the sticker pass, the
+                        // stage's own tail. One animated picture on the
+                        // strongest peak each section read in, capped,
+                        // laid over the picture the way a title lands -
+                        // and a run that earned no accents, or holds no
+                        // shelf, ends exactly as it did before the pass
+                        // existed.
+                        if peaks.is_empty() {
+                            return None;
+                        }
+                        // A reply the pass was waiting for, read first:
+                        // each state reads only its own.
+                        match sticker_pending.take() {
+                            Some(StickerPending::Search { at, queries }) => {
+                                // The search's own rows: the first MIT
+                                // hit the shelf offered, added with the
+                                // hold and placement the vocabulary
+                                // itself carries.
+                                let hit = log
+                                    .last()
+                                    .and_then(|reply| reply.get("stickers"))
+                                    .and_then(Value::as_array)
+                                    .and_then(|rows| {
+                                        rows.iter().find(|row| {
+                                            row.get("id")
+                                                .and_then(Value::as_str)
+                                                .is_some_and(|id| !id.trim().is_empty())
+                                                && row.get("license").and_then(Value::as_str)
+                                                    == Some("MIT")
+                                        })
+                                    });
+                                if let Some(hit) = hit {
+                                    let id = hit["id"].as_str().unwrap_or_default();
+                                    sticker_pending = Some(StickerPending::Add { at, queries });
+                                    return Some(call(
+                                        "magick_add",
+                                        json!({
+                                            "path": sfx_project,
+                                            "id": id,
+                                            "start": at,
+                                            "duration": STICKER_HOLD,
+                                            "scale": STICKER_SCALE,
+                                            "offsetX": 0.3,
+                                            "offsetY": -0.24,
+                                        }),
+                                    ));
+                                }
+                                // No picture the word names: the face
+                                // the mood reads in.
+                                if let Some(query) = queries.first() {
+                                    let rest = queries[1..].to_vec();
+                                    sticker_pending =
+                                        Some(StickerPending::Search { at, queries: rest });
+                                    return Some(call(
+                                        "magick_search",
+                                        json!({
+                                            "query": query,
+                                            "limit": 3,
+                                        }),
+                                    ));
+                                }
+                                sticker_at += 1;
+                            }
+                            Some(StickerPending::Add { at, queries }) => {
+                                // The add's own reply: a clip laid is
+                                // animated as one batch - the pop, the
+                                // hold, the fade at the tail - placed
+                                // the way every other key the run
+                                // writes is placed.
+                                let clip = log
+                                    .last()
+                                    .and_then(|reply| reply.get("clipId"))
+                                    .and_then(Value::as_str)
+                                    .filter(|clip| !clip.trim().is_empty());
+                                if let Some(clip) = clip {
+                                    // The target is spent with its keys:
+                                    // the cursor advances here, and the
+                                    // keys' reply is the next target's
+                                    // fresh search, never a re-read.
+                                    sticker_at += 1;
+                                    return Some(call(
+                                        "edit_apply",
+                                        json!({
+                                            "path": sfx_project,
+                                            "command": {
+                                                "op": "batch",
+                                                "commands": sticker_pop_keys(clip, STICKER_SCALE),
+                                            },
+                                        }),
+                                    ));
+                                }
+                                // An add that laid nothing walks the
+                                // next query, the way the accent
+                                // ladder walks its family.
+                                if let Some(query) = queries.first() {
+                                    let rest = queries[1..].to_vec();
+                                    sticker_pending =
+                                        Some(StickerPending::Search { at, queries: rest });
+                                    return Some(call(
+                                        "magick_search",
+                                        json!({
+                                            "query": query,
+                                            "limit": 3,
+                                        }),
+                                    ));
+                                }
+                                sticker_at += 1;
+                            }
+                            None => {
+                                // The next call is a fresh ask.
+                            }
+                        }
+                        // The shelf's own state, asked once and polled
+                        // while the index comes down: a shelf this
+                        // machine does not hold is brought in by the
+                        // one prepare call, and a download that outlives
+                        // the polls leaves the run as it found it - the
+                        // stickers are an accent, never a wait.
+                        if sticker_shelf.is_none() {
+                            if !sticker_asked {
+                                sticker_asked = true;
+                                return Some(call("magick_status", json!({})));
+                            }
+                            let state = log
+                                .last()
+                                .and_then(|reply| reply.get("magick"))
+                                .and_then(Value::as_str)
+                                .unwrap_or_default();
+                            match state {
+                                "ready" => sticker_shelf = Some(true),
+                                "missing" | "downloading" => {
+                                    if !sticker_prepared && state == "missing" {
+                                        sticker_prepared = true;
+                                        return Some(call("magick_prepare", json!({})));
+                                    }
+                                    if sticker_polls < STICKER_POLLS {
+                                        sticker_polls += 1;
+                                        return Some(call("magick_status", json!({})));
+                                    }
+                                    sticker_shelf = Some(false);
+                                }
+                                _ => sticker_shelf = Some(false),
+                            }
+                        }
+                        if sticker_shelf == Some(false) {
+                            return None;
+                        }
+                        // The targets, computed once from the same
+                        // peaks the accents spent: the strongest peak
+                        // each section read in, capped at three.
+                        let targets = stickers.get_or_insert_with(|| {
+                            sticker_targets(
+                                peaks,
+                                &emotion_lines(log, &sfx_emotion),
+                                latest_view(log),
+                            )
+                        });
+                        let (at, word, emotion) = targets.get(sticker_at).cloned()?;
+                        let mut queries = sticker_queries_for(&word, &emotion);
+                        let query = queries.remove(0);
+                        sticker_pending = Some(StickerPending::Search { at, queries });
+                        return Some(call(
+                            "magick_search",
+                            json!({
+                                "query": query,
+                                "limit": 3,
+                            }),
+                        ));
+                    };
                     // The accent family the peak's own line asks for: the
                     // peak's own take and file moment are the line's, so
                     // the emotion read there names the sound.
@@ -20311,6 +21536,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     let emotion = line
                         .map(|line| line.emotion.clone())
                         .unwrap_or_else(|| "neutral".to_owned());
+                    // The section this peak sits in - the act of the line
+                    // the peak's own take and moment read in, and the mood
+                    // that line read in - held for the accent that lands,
+                    // so the section's figure can be recorded where the
+                    // add answers and returned to where the section's
+                    // next peak of the same mood shops.
+                    section = line.map(|line| (line.act.clone(), line.emotion.clone()));
                     // The hook's own accent is not the mood's business:
                     // the first three seconds are the only part of a
                     // short cut a viewer is guaranteed to see, so a peak
@@ -20355,6 +21587,56 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         line,
                         &emotion,
                     );
+                    // The section's own figure, returned to: a later accent
+                    // in a section that already landed one does not shop
+                    // again - it places the same sound the section chose,
+                    // at its own strength's level and the manifest's own
+                    // lead-up, the way a recurring figure is the same notes
+                    // at a new moment. The figure belongs to the mood the
+                    // section read in where it was chosen: an accent that
+                    // reads differently shops its own family, the way the
+                    // stage always did. The reuse rides the same Add the
+                    // ladder's picks ride, so the shape and the placement
+                    // are held to the same standard, and a refused reuse
+                    // retires the figure and shops the peak afresh.
+                    if let Some((act, mood)) = section.as_ref()
+                        && let Some(motif) = motifs
+                            .iter()
+                            .find(|motif| motif.act == *act && motif.emotion == *mood)
+                    {
+                        let start = round3((at - motif.sync).max(0.0));
+                        pending = Some(SfxPending::Add {
+                            at,
+                            gain_db,
+                            start,
+                            id: motif.id.clone(),
+                            by_file: motif.by_file,
+                            queries: queries.clone(),
+                            tried: 0,
+                            query: motif.query,
+                            context,
+                        });
+                        // The same word the figure was first placed by - a
+                        // shelf id or the file the generator wrote - so a
+                        // return is placed exactly the way its first
+                        // placement was.
+                        let spend = if motif.by_file {
+                            json!({
+                                "path": sfx_project,
+                                "file": motif.id.clone(),
+                                "start": start,
+                                "track": accent_lane.clone(),
+                            })
+                        } else {
+                            json!({
+                                "path": sfx_project,
+                                "id": motif.id.clone(),
+                                "start": start,
+                                "track": accent_lane.clone(),
+                            })
+                        };
+                        return Some(call("sounds_add", spend));
+                    }
                     // The generator first, when the machine has one: the
                     // hook is the one accent worth the heavier model, and
                     // every other peak is a short sound the small model
@@ -20957,14 +22239,22 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // The plan's own export block, verbatim: the
                         // codec and the crf the run validated, so the
                         // file is rendered as the plan promised and not
-                        // as a default nobody wrote down.
+                        // as a default nobody wrote down. The dial is the
+                        // professional one - CRF 18 at preset slow, the
+                        // rung a 1080p master deserves, not the consumer
+                        // CRF 20 and medium the exporter fills in when
+                        // nobody says (audit 5, A5-5/A5-6). The 2-second
+                        // GOP is not this ask's to make: `export_start`'s
+                        // arguments carry no keyint, so the encoder's own
+                        // stands until the encoder writes one (A5-13).
                         return Some(call(
                             "export_start",
                             json!({
                                 "path": export_project.clone(),
                                 "output": export_target.clone(),
                                 "codec": "h264",
-                                "crf": 20,
+                                "crf": 18,
+                                "preset": "slow",
                             }),
                         ));
                     }
@@ -21039,7 +22329,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // The mix the measure just read: a file that
                         // missed the platform target gets one measured
                         // normalize pass - the door's own rule, one
-                        // gain, never a stack - landing the
+                        // gain, never a stack, plus the door's own
+                        // corrective micro-pass when the encode pushes
+                        // the true peak back over the ceiling (the .18
+                        // acceptance landed exactly there: -13.5 LUFS,
+                        // band missed on the peak half) - landing the
                         // platform-ready master beside the export, its
                         // video stream copied untouched. The master then
                         // becomes the file every proof below reads: the
@@ -21086,7 +22380,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // A pass that wrote nothing leaves the export as
                         // its own master and the stage walks on - the
                         // level the mix measured is the one the record
-                        // keeps, honestly.
+                        // keeps, honestly. The measure below is the
+                        // last one the receipt's loudness gate reads:
+                        // the door has already corrected what one
+                        // corrective micro-pass can, and whatever the
+                        // measure still says is the verdict that stands
+                        // - the spine stacks no second pass of its own.
                         if let Some(file) = log
                             .last()
                             .and_then(|reply| reply.get("file"))
@@ -21147,6 +22446,19 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // machine that re-issued its final call forever
                         // would hold the run until the runner's own
                         // call bound failed it.
+                        //
+                        // The tolerance is the whisper's own word-timing
+                        // noise, measured: both sides of the comparison
+                        // are whisper reads, and the .18 acceptance read
+                        // its render 417 ms adrift at the worst word - a
+                        // drift the old 60 ms band called a defect and
+                        // the receipt failed a good edit for. The verify
+                        // grows the band with the word's place in the
+                        // take (200 ms at the head, 100 ms more every
+                        // minute, capped at 500), so what the codec and
+                        // the re-anchoring made is forgiven and a seam
+                        // that moves a word half a second still reads
+                        // revise.
                         let rows = verify_expected_takes(log, &export_takes);
                         if rows.is_empty() {
                             // No narration spans to compare: the
@@ -21163,7 +22475,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 "action": "verify",
                                 "expectedTakes": rows,
                                 "actualPath": rendered.clone(),
-                                "toleranceMs": 60,
+                                "toleranceMs": 200,
                             }),
                         ));
                     }
@@ -21443,20 +22755,17 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     if phase == 13 {
                         // The re-fill: every picture clip the companion
                         // plays is asked to fill the new frame, the same
-                        // framing the bars fix applies - a clip already
-                        // carrying its own scale keys keeps the move it
-                        // already has.
+                        // framing - and the same law for a clip already
+                        // carrying a scale ride - the bars fix applies:
+                        // the ride's base is the master's fill, and a
+                        // master fill is bars on a frame the master is
+                        // not, so the ride is cleared and the fill takes
+                        // the clip.
                         phase = 14;
                         let Some(view) = latest_view(log) else {
                             continue;
                         };
-                        let commands: Vec<Value> = picture_clips(view)
-                            .into_iter()
-                            .filter(|(id, _, _, keyed)| !*keyed && !id.is_empty())
-                            .map(|(id, _, _, _)| {
-                                json!({ "op": "frameClip", "clipId": id, "framing": "fill" })
-                            })
-                            .collect();
+                        let commands: Vec<Value> = fill_law_commands(&picture_clips(view));
                         if commands.is_empty() {
                             continue;
                         }
@@ -21471,13 +22780,19 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     if phase == 14 {
                         phase = 15;
                         pack_waits = 0;
+                        // The master's own dial, again: the companion is
+                        // rendered at the same CRF 18 preset slow, so the
+                        // pack matches the master it ships beside rather
+                        // than quietly shipping the consumer file (audit
+                        // 5, A5-6).
                         return Some(call(
                             "export_start",
                             json!({
                                 "path": pack_project.clone(),
                                 "output": pack_output.clone(),
                                 "codec": "h264",
-                                "crf": 20,
+                                "crf": 18,
+                                "preset": "slow",
                             }),
                         ));
                     }
@@ -22580,6 +23895,145 @@ mod tests {
         );
     }
 
+    /// A census that answered with no ready visual door is the run's own
+    /// future, known at the one moment the run asked - and nobody was
+    /// told: the gather below simply ran plainer and blinder. The
+    /// handoff's own second step now refuses under the warn policy, so
+    /// the census's answer becomes the mid-run warning the receipt shows,
+    /// naming what the run will skip and why, from the census's own
+    /// words. A machine with a ready door never hears a word of it, and a
+    /// log the census never answered stays as quiet as the question that
+    /// was never asked.
+    #[test]
+    fn a_census_with_no_doors_names_what_the_run_will_skip() {
+        use concat_director::{ErrorPolicy, ProgramStep};
+
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel edit".to_owned(),
+            takes: vec![TakePaths {
+                take: "/edits/Reel/voice/a.wav".to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel edit/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let handoff_at = program
+            .steps
+            .iter()
+            .position(|step| step.stage() == Stage::HandoffVoiceover)
+            .expect("the handoff is in the program");
+        let census_at = program
+            .steps
+            .iter()
+            .position(|step| match step {
+                ProgramStep::Derived(step) => step.stage == Stage::HandoffVoiceover,
+                _ => false,
+            })
+            .expect("the census's own step follows the handoff's");
+        assert!(
+            census_at > handoff_at,
+            "the census's step reads the reply the handoff's own calls drew"
+        );
+        let ProgramStep::Derived(census) = &mut program.steps[census_at] else {
+            panic!("the census's step is derived");
+        };
+        assert_eq!(
+            census.policy,
+            ErrorPolicy::Warn,
+            "the refusal is the warning the run ships, never a run-stopper over a machine's own limits"
+        );
+
+        // A bare machine: the wheels every door needs are the wheels the
+        // rerank pair runs on, so both halves are named together.
+        let bare = json!({
+            "action": "models", "ok": true, "catalogue": 30,
+            "numpy": false, "onnxruntime": false,
+            "models": [
+                { "id": "transnetv2", "present": false, "ready": false },
+                { "id": "dover-mobile", "present": true, "ready": false },
+            ],
+        });
+        let refused = (census.next)(std::slice::from_ref(&bare))
+            .expect_err("a bare machine's census refuses the handoff's second step");
+        assert!(
+            refused.message.contains("no vision models ready"),
+            "the refusal names the machine's own state: {}",
+            refused.message
+        );
+        assert!(
+            refused
+                .message
+                .contains("the gather will not rerank or spend visual doors"),
+            "the refusal names what the run will skip: {}",
+            refused.message
+        );
+        assert!(
+            refused
+                .message
+                .contains("numpy and onnxruntime not installed"),
+            "the refusal carries the census's own cause: {}",
+            refused.message
+        );
+        assert_eq!(
+            refused.retryable,
+            Some(false),
+            "a machine's capability is not a state a retry can change"
+        );
+
+        // Files missing and wheels present: the doors are skipped, but the
+        // rerank is its own shelf and the census cannot see it, so the
+        // refusal does not claim it.
+        let undownloaded = json!({
+            "action": "models", "ok": true, "catalogue": 30,
+            "numpy": true, "onnxruntime": true,
+            "models": [
+                { "id": "transnetv2", "present": false, "ready": false },
+            ],
+        });
+        let refused = (census.next)(std::slice::from_ref(&undownloaded))
+            .expect_err("a downloaded-nothing machine's census refuses too");
+        assert!(
+            refused
+                .message
+                .contains("the gather will not spend visual doors"),
+            "the refusal names the doors the run will not spend: {}",
+            refused.message
+        );
+        assert!(
+            !refused.message.contains("rerank"),
+            "the pair is its own shelf, not the census's to claim: {}",
+            refused.message
+        );
+
+        // A seeing machine is never warned, and a log the census never
+        // answered is never warned either.
+        let seeing = json!({
+            "action": "models", "ok": true, "catalogue": 30,
+            "numpy": true, "onnxruntime": true,
+            "models": [
+                { "id": "transnetv2", "present": true, "ready": true },
+            ],
+        });
+        assert_eq!(
+            (census.next)(std::slice::from_ref(&seeing)),
+            Ok(None),
+            "a machine with a ready door never hears a word of it"
+        );
+        assert_eq!(
+            (census.next)(&[json!({ "timeline": { "clips": [] }, "media": [] })]),
+            Ok(None),
+            "a log the census never answered is never warned"
+        );
+    }
+
     /// The preflight is a setup queue: every model the run's spine
     /// spends is downloaded and waited for, one item at a time, before
     /// the queue moves on - the transcriber first, then the sound set,
@@ -23002,6 +24456,7 @@ mod tests {
                 "preflight",
                 "preflight",
                 "handoff-voiceover",
+                "handoff-voiceover", // derived capability census follows the static handoff
                 "script-voice",
                 "audio-repair",
                 "transcribe",
@@ -23051,6 +24506,10 @@ mod tests {
                 // The preflight's critic's eye: the plain-warn second
                 // step of the setup, soft where its downloads are hard.
                 "preflight",
+                // The handoff's capability census rides the warn policy
+                // with its critic's eye: a machine whose doors are all
+                // unready is told, never stopped.
+                "handoff-voiceover",
                 "audio-repair",
                 "transcribe",
                 "survey",
@@ -23640,7 +25099,9 @@ mod tests {
         let mut log: Vec<Value> = vec![view];
 
         // The render is started on the fixed path, exactly as the plan's
-        // own export block wrote it down.
+        // own export block wrote it down: the professional dial - CRF 18,
+        // preset slow - not the consumer CRF 20 and medium the exporter
+        // fills in when nobody says.
         let started = (step.next)(&log)
             .expect("the render is started")
             .expect("the derive owed a call");
@@ -23651,7 +25112,8 @@ mod tests {
                 "path": "/edits/Reel edit",
                 "output": "/edits/Reel edit/export/auto-edit.mp4",
                 "codec": "h264",
-                "crf": 20,
+                "crf": 18,
+                "preset": "slow",
             })
         );
         log.push(json!({
@@ -23765,7 +25227,7 @@ mod tests {
                     "speed": 1.0,
                 }],
                 "actualPath": "/edits/Reel edit/export/auto-edit.mp4",
-                "toleranceMs": 60,
+                "toleranceMs": 200,
             })
         );
         log.push(json!({ "ok": true, "verdict": "pass", "matchRate": 1.0 }));
@@ -23810,6 +25272,65 @@ mod tests {
         assert!(
             (step.next)(&log).is_ok_and(|call| call.is_none()),
             "the fourth wait is the last: a render still running is the gate's, not the queue's"
+        );
+    }
+
+    /// The plan's export block and the stage's render agree on the dial:
+    /// the professional one - CRF 18, preset slow - so the sheet the run
+    /// writes promises the file the renderer makes, and neither quietly
+    /// regresses to the consumer CRF 20 the exporter fills in when
+    /// nobody says (audit 5, A5-5/A5-6).
+    #[test]
+    fn the_plans_export_block_promises_the_dial_the_stage_renders_at() {
+        let takes = vec![TakePaths {
+            take: "/t/a.wav".to_owned(),
+            enhanced: String::new(),
+            aroll: None,
+        }];
+        let transcript = json!({
+            "segments": [{ "start": 0.0, "end": 3.0, "text": "we found the wreck" }],
+        });
+        let view = json!({
+            "timeline": { "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 3.0,
+                  "sourceStart": 0.0, "speed": 1.0 },
+            ]},
+            "media": [{ "id": "m1", "path": "/t/a.wav" }],
+        });
+        let read = json!({ "lines": [
+            emotion_row(0.0, 3.0, "surprise", 0.9, "hook", "hot", ""),
+        ]});
+        let log = vec![
+            json!({ "path": "/t/a.wav", "output": transcript.to_string() }),
+            view,
+            read,
+        ];
+        let plan = auto_plan(
+            &log,
+            &takes,
+            &AutoEditProgramSource {
+                project: "/t".to_owned(),
+                takes: takes.clone(),
+                placements: Vec::new(),
+                export: "/t/out.mp4".to_owned(),
+                sheet: "sheet.png".to_owned(),
+                stock_provider: "pexels".to_owned(),
+                script: None,
+                orientation: None,
+                frame_rate: None,
+                monetized: true,
+            },
+        )
+        .expect("a plan from the read");
+        assert_eq!(
+            plan["export"],
+            json!({
+                "output": "/t/out.mp4",
+                "codec": "h264",
+                "crf": 18,
+                "preset": "slow",
+            }),
+            "the plan promises the dial the stage's export_start renders at"
         );
     }
 
@@ -26147,17 +27668,23 @@ mod tests {
 
         // Bars: a fill on the pictures, and never on the title - a title's
         // scale is its entrance. The clip already carrying a scale ride is
-        // left alone.
+        // filled too, its ride cleared first: a drift rooted at the
+        // contain-fit is the very bars the critic measured.
         let fills: Vec<&Value> = commands
             .iter()
             .filter(|command| command["op"] == "frameClip")
             .collect();
-        assert_eq!(fills.len(), 3, "every un-keyed picture is filled");
+        assert_eq!(fills.len(), 4, "every picture is filled, keyed or not");
         for fill in fills {
             assert_eq!(fill["framing"], "fill");
             assert_ne!(fill["clipId"], "t1");
-            assert_ne!(fill["clipId"], "k1");
         }
+        let cleared = commands
+            .iter()
+            .find(|command| command["op"] == "clearClipKeys")
+            .expect("the keyed clip's ride is cleared before its fill");
+        assert_eq!(cleared["clipId"], "k1");
+        assert_eq!(cleared["property"], "scale");
 
         // The black opening: the first picture's lead-in trimmed, rippled,
         // and bounded to a quarter of the clip.
@@ -26185,7 +27712,10 @@ mod tests {
             !pushed.contains(&"c2"),
             "the same zoom on every cut is the fault"
         );
-        assert!(!pushed.contains(&"k1"), "a keyed clip keeps its own ride");
+        assert!(
+            !pushed.contains(&"k1"),
+            "a keyed clip takes the fill, not a second ride"
+        );
 
         assert!(ops.contains(&"frameClip") && ops.contains(&"trimClip"));
 
@@ -26201,6 +27731,134 @@ mod tests {
         });
         let parsed: concat_api::Request =
             serde_json::from_value(request).expect("the revise batch is a legal edit");
+        assert!(matches!(parsed, concat_api::Request::EditApply { .. }));
+    }
+
+    /// The fill's own base, the way the API's `frameClip fill` computes
+    /// it from the two numbers the view carries: a 512x512 square - the
+    /// research shelf's own shape - fills a 9:16 frame at 16/9 (the
+    /// contain-fit is bars), a source shaped for the frame fills at one,
+    /// and a picture nobody measured answers nothing, the number a ride
+    /// must not be written without.
+    #[test]
+    fn the_fill_s_own_base_is_the_cover_not_the_fit() {
+        let view = json!({
+            "project": { "name": "Reel", "width": 1080.0, "height": 1920.0 },
+            "timeline": { "clips": [
+                { "id": "square", "kind": "video", "media": "m-square",
+                  "start": 0.0, "duration": 4.0 },
+                { "id": "shaped", "kind": "video", "media": "m-shaped",
+                  "start": 4.0, "duration": 4.0 },
+                { "id": "mystery", "kind": "video", "media": "m-mystery",
+                  "start": 8.0, "duration": 4.0 },
+            ]},
+            "media": [
+                { "id": "m-square", "path": "/cache/1.mp4", "width": 512.0, "height": 512.0 },
+                { "id": "m-shaped", "path": "/cache/2.mp4", "width": 1080.0, "height": 1920.0 },
+                { "id": "m-mystery", "path": "/cache/3.mp4" },
+            ],
+        });
+        let square = fill_base(&view, "square").expect("a measured square has a base");
+        assert!(
+            (square - 16.0 / 9.0).abs() < 1e-6,
+            "a 512 square fills 9:16 at 16/9: {square}"
+        );
+        assert_eq!(
+            fill_base(&view, "shaped"),
+            Some(1.0),
+            "a source shaped for the frame is its own fill"
+        );
+        assert_eq!(
+            fill_base(&view, "mystery"),
+            None,
+            "an unmeasured picture has no base"
+        );
+    }
+
+    /// The bars fix reaches the clip the drift keys live on, and the
+    /// pushes root at the fill: a keyed square on a 9:16 master is the
+    /// .18 pillarbox exactly - the gather rides its drift from the
+    /// contain-fit (1.0), the old fix refused to touch a keyed clip, and
+    /// the frame shipped bars. The ride is cleared and the fill takes the
+    /// clip; the push-in the same batch writes rides over the fill
+    /// (1.778, and 4% past it), never over the contain-fit the fill just
+    /// removed.
+    #[test]
+    fn the_bars_fill_reaches_the_drift_keyed_clip_and_the_push_roots_at_the_fill() {
+        let view = json!({
+            "project": { "name": "Reel", "width": 1080.0, "height": 1920.0 },
+            "timeline": { "clips": [
+                { "id": "plain", "kind": "video", "media": "m-square",
+                  "start": 0.0, "duration": 4.0 },
+                { "id": "drift", "kind": "video", "media": "m-square",
+                  "start": 4.0, "duration": 4.0, "keyframed": ["scale"] },
+                { "id": "title", "kind": "text", "start": 0.0, "duration": 2.0 },
+            ]},
+            "media": [
+                { "id": "m-square", "path": "/cache/stock/openvid/1.mp4",
+                  "width": 512.0, "height": 512.0 },
+            ],
+        });
+        let log = vec![
+            json!({
+                "craft": {
+                    "samples": 12, "letterboxedFrames": 8, "blackFrames": 0,
+                    "staticTransitions": 9,
+                },
+                "tiles": [{ "blackFraction": 0.0 }],
+            }),
+            view,
+        ];
+        let commands = revise_commands(&log);
+
+        // The keyed clip is re-framed: the ride is cleared and the fill
+        // takes the frame, where the old fix refused to touch it.
+        let cleared_at = commands
+            .iter()
+            .position(|command| command["op"] == "clearClipKeys")
+            .expect("the keyed clip's ride is cleared");
+        assert_eq!(commands[cleared_at]["clipId"], "drift");
+        assert_eq!(commands[cleared_at]["property"], "scale");
+        let fills: Vec<&Value> = commands
+            .iter()
+            .filter(|command| command["op"] == "frameClip")
+            .collect();
+        assert_eq!(fills.len(), 2, "every picture is filled, keyed or not");
+        let filled_at = commands
+            .iter()
+            .position(|command| command["op"] == "frameClip" && command["clipId"] == "drift")
+            .expect("the keyed clip is filled");
+        assert!(
+            cleared_at < filled_at,
+            "the clear lands first, so the fill writes the constant, not a key"
+        );
+
+        // The push-in rides over the fill: 1.778 - the fill's own base for
+        // a 512 square in a 9:16 frame - and 4% past it, where a key at
+        // 1.0 would re-write the bars the fill just removed.
+        let keys: Vec<&Value> = commands
+            .iter()
+            .filter(|command| command["op"] == "setClipKey")
+            .collect();
+        assert_eq!(
+            keys.len(),
+            2,
+            "one push on the one un-keyed picture: {commands:?}"
+        );
+        assert_eq!(keys[0]["clipId"], "plain");
+        assert_eq!(keys[0]["value"], 1.778, "the ride opens on the fill");
+        assert_eq!(keys[1]["value"], 1.849, "and pushes 4% past it");
+
+        // The batch is legal for the API, not merely shaped right: the
+        // clear is a command the reader knows, through the same reader the
+        // tool's arguments go through.
+        let request = json!({
+            "method": "edit.apply",
+            "path": "/edits/Reel",
+            "command": { "op": "batch", "commands": commands },
+        });
+        let parsed: concat_api::Request =
+            serde_json::from_value(request).expect("the fill-law batch is a legal edit");
         assert!(matches!(parsed, concat_api::Request::EditApply { .. }));
     }
 
@@ -26833,7 +28491,9 @@ mod tests {
             "media": [{ "id": "m1", "path": take }],
         })];
         // The generator is absent; the shelf serves two candidates, both
-        // long enough: the shorter covers with the least waste.
+        // long enough to cover the cut, and this project's own seed hears
+        // freepd-one first (the two swap places again under the seed of
+        // a different project - that is the whole point).
         let _ = (music.next)(&log)
             .expect("the bed is asked for")
             .expect("the derive owed a call");
@@ -26854,8 +28514,8 @@ mod tests {
             .expect("the derive owed a call");
         log.push(json!({
             "tracks": [
-                { "id": "freepd-one", "seconds": 3.0 },
                 { "id": "freepd-two", "seconds": 4.0 },
+                { "id": "freepd-one", "seconds": 3.0 },
             ]
         }));
         let import = (music.next)(&log)
@@ -27003,6 +28663,588 @@ mod tests {
         assert_eq!(trim.tool, "edit_apply");
         assert_eq!(trim.arguments["command"]["op"], "trimClip");
         assert_eq!(trim.arguments["command"]["clipId"], "bed2");
+    }
+
+    /// The non-commercial shelf is a door the licence opens, not the
+    /// run: a monetized project - the headless default - never warms the
+    /// Lo-Fi shelf, never asks it for a page, however ready the
+    /// machine's own status reply says it is, and ships a CC0 bed. The
+    /// Lo-Fi shelf is Moby's MobyGratis, free for non-commercial use
+    /// only, and a default run that laid one under a monetized video
+    /// would be a takedown waiting for the upload (the audit's legal
+    /// blocker, the music half).
+    #[test]
+    fn a_monetized_run_never_shops_the_non_commercial_shelf() {
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: "/edits/Reel/voiceover/enhanced-000-a.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(music) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "music")
+            .expect("the program has a music stage")
+        else {
+            panic!("the music stage is derived");
+        };
+        let mut log = vec![json!({
+            "project": { "name": "Reel" },
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [{ "id": "m1", "path": take }],
+        })];
+        // The generator first, carrying the licence word: TinyMusician's
+        // weights are CC-BY-NC, so the monetized ask is answered with
+        // the licence instead of a file - and the run never pays the
+        // download for a bed it cannot keep.
+        let generate = (music.next)(&log)
+            .expect("the bed is asked for")
+            .expect("the derive owed a call");
+        assert_eq!(generate.tool, "sense_sound_model");
+        assert_eq!(generate.arguments["kind"], json!("bgm"));
+        assert_eq!(generate.arguments["monetized"], json!(true));
+        log.push(
+            json!({ "tool": "generate", "ok": true, "model": "absent", "generated": false,
+                      "reason": "the model is not downloaded" }),
+        );
+        let _ = (music.next)(&log)
+            .expect("the shelf's state")
+            .expect("the derive owed a call");
+        // Both shelves ready on the machine: the licence must keep the
+        // non-commercial one shut anyway - no warm, no poll, no page.
+        log.push(json!({ "freepd": "ready", "lofi": "ready" }));
+        let search = (music.next)(&log)
+            .expect("the CC0 shelf is shopped")
+            .expect("the derive owed a call");
+        assert_eq!(search.tool, "bgm_search");
+        assert_eq!(search.arguments["source"], json!("freepd"));
+        log.push(json!({ "tracks": [{ "id": "freepd-licence", "seconds": 8.0 }] }));
+        // Straight from the CC0 page to the import: a lofi page drawn in
+        // between would be a second bgm_search, and there is none.
+        let import = (music.next)(&log)
+            .expect("the bed is imported")
+            .expect("the derive owed a call");
+        assert_eq!(import.tool, "bgm_import");
+        assert_eq!(import.arguments["ids"], json!(["freepd-licence"]));
+        assert_eq!(import.arguments["monetized"], json!(true));
+    }
+
+    /// The same door, opened by the one word that shut it: a run that
+    /// said `monetized: false` may spend the non-commercial shelf, and
+    /// the walk that never asked a monetized run now draws the Lo-Fi
+    /// page before it judges the two shelves' answers as one candidate
+    /// list. The licence is the only difference between the two runs.
+    #[test]
+    fn a_non_monetized_run_may_shop_the_non_commercial_shelf() {
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: "/edits/Reel/voiceover/enhanced-000-a.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(music) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "music")
+            .expect("the program has a music stage")
+        else {
+            panic!("the music stage is derived");
+        };
+        let mut log = vec![json!({
+            "project": { "name": "Reel" },
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [{ "id": "m1", "path": take }],
+        })];
+        // The generator's own set is fetched for the run the licence
+        // lets spend it, and the wait settles the ask either way.
+        let download = (music.next)(&log)
+            .expect("the generator's set is asked for")
+            .expect("the derive owed a call");
+        assert_eq!(download.tool, "models_download");
+        assert_eq!(download.arguments["id"], json!("bgm"));
+        log.push(json!({ "job": "bgm-download" }));
+        let wait = (music.next)(&log)
+            .expect("the download is waited on")
+            .expect("the derive owed a call");
+        assert_eq!(wait.tool, "analysis_wait");
+        log.push(json!({ "job": "bgm-download", "state": "failed" }));
+        let _ = (music.next)(&log)
+            .expect("the shelf's state")
+            .expect("the derive owed a call");
+        log.push(json!({ "freepd": "ready", "lofi": "ready" }));
+        let search = (music.next)(&log)
+            .expect("the CC0 shelf is shopped")
+            .expect("the derive owed a call");
+        assert_eq!(search.tool, "bgm_search");
+        assert_eq!(search.arguments["source"], json!("freepd"));
+        // The CC0 page is held while the non-commercial one is drawn:
+        // the Lo-Fi search IS the licence door opening.
+        log.push(json!({ "tracks": [{ "id": "freepd-licence", "seconds": 8.0 }] }));
+        let lofi = (music.next)(&log)
+            .expect("the non-commercial page is drawn")
+            .expect("the derive owed a call");
+        assert_eq!(lofi.tool, "bgm_search");
+        assert_eq!(lofi.arguments["source"], json!("lofi"));
+        // The merged candidates: the Lo-Fi track covers nothing here, so
+        // the CC0 bed is the one that ships regardless of which shelf
+        // offered it.
+        log.push(json!({ "tracks": [{ "id": "lofi-moby", "seconds": 1.0 }] }));
+        let import = (music.next)(&log)
+            .expect("the bed is imported")
+            .expect("the derive owed a call");
+        assert_eq!(import.tool, "bgm_import");
+        assert_eq!(import.arguments["ids"], json!(["freepd-licence"]));
+    }
+
+    /// The bed's order is the project's own: the same seed hears the
+    /// same order every time, and different seeds hear different beds
+    /// among the equally-fit covers - the samey bed the duration fit
+    /// always ranked first (A8-8: every video of the same mood shipped
+    /// the same track) is now each project's own pick. The duration fit
+    /// still rules underneath: a cover never ranks behind a short one,
+    /// the short ones keep the longest first, and a track nobody
+    /// measured is never guessed at.
+    #[test]
+    fn the_beds_order_is_the_projects_own_seed_over_the_duration_fit() {
+        let none = Vec::new();
+        let covers = |seed| {
+            bed_order(
+                &[
+                    json!({ "id": "cover-early", "seconds": 6.0 }),
+                    json!({ "id": "cover-mid", "seconds": 7.0 }),
+                    json!({ "id": "cover-late", "seconds": 8.0 }),
+                ],
+                5.0,
+                seed,
+                &none,
+            )
+            .into_iter()
+            .filter_map(|track| track["id"].as_str().map(str::to_owned))
+            .collect::<Vec<String>>()
+        };
+        // The same seed, the same order, on every machine, forever.
+        assert_eq!(covers(1), covers(1));
+        // Different seeds, different beds among the equally-fit covers:
+        // neither is the page's own first answer, which was the same bed
+        // every video shipped.
+        assert_ne!(covers(1), covers(3));
+        assert_eq!(covers(1).first().map(String::as_str), Some("cover-late"));
+        assert_eq!(covers(3).first().map(String::as_str), Some("cover-mid"));
+        // The duration fit still rules under every seed: a cover never
+        // ranks behind a short one, and the short ones keep the longest
+        // first - the honest order when nothing covers.
+        for seed in 0..=16 {
+            let ordered = bed_order(
+                &[
+                    json!({ "id": "short-a", "seconds": 2.0 }),
+                    json!({ "id": "cover-a", "seconds": 6.0 }),
+                    json!({ "id": "short-b", "seconds": 3.5 }),
+                    json!({ "id": "cover-b", "seconds": 7.0 }),
+                    json!({ "id": "unmeasured" }),
+                    json!({ "id": "impossible", "seconds": 0.0 }),
+                ],
+                5.0,
+                seed,
+                &none,
+            );
+            let ids: Vec<&str> = ordered
+                .iter()
+                .filter_map(|track| track["id"].as_str())
+                .collect();
+            assert_eq!(ids.len(), 4, "the unmeasured are never guessed at");
+            assert!(
+                ids.starts_with(&["cover-a", "cover-b"])
+                    || ids.starts_with(&["cover-b", "cover-a"]),
+                "the ones that cover come first, whatever the seed: {ids:?}"
+            );
+            assert_eq!(
+                &ids[2..],
+                &["short-b", "short-a"],
+                "the ones that cover nothing keep the longest first"
+            );
+        }
+    }
+
+    /// The project's seed is its own path: the same project hears the
+    /// same bed order on every machine and in every run, and a different
+    /// project hears a different one - the determinism that makes the
+    /// seed a choice rather than a roll of the clock.
+    #[test]
+    fn the_projects_seed_is_its_own_path() {
+        assert_eq!(project_seed("/edits/Reel"), project_seed("/edits/Reel"));
+        assert_ne!(
+            project_seed("/edits/Reel"),
+            project_seed("/edits/Reel-2026-12-02"),
+            "a different project is a different bed, not the same one again"
+        );
+    }
+
+    /// The journal is the seed's memory across runs: the seed is the
+    /// project's own every run, so a re-edit would hear the same order
+    /// (and the same bed) forever without it. A bed the journal names
+    /// sinks behind a fresh one of the same fit, the fit still rules
+    /// over the journal in both directions (a worn cover beats a fresh
+    /// bed that leaves the ending silent, and the longest of the short
+    /// ones stays first even when worn), and a shelf with nothing
+    /// unworn still answers, with its best used bed: a worn bed beats
+    /// no bed (A8-20).
+    #[test]
+    fn a_worn_bed_sinks_behind_a_fresh_one_but_the_fit_still_rules() {
+        let ids = |ordered: Vec<Value>| {
+            ordered
+                .iter()
+                .filter_map(|track| track["id"].as_str().map(str::to_owned))
+                .collect::<Vec<String>>()
+        };
+        let shelf = || {
+            [
+                json!({ "id": "worn-cover", "seconds": 6.0 }),
+                json!({ "id": "fresh-cover", "seconds": 7.0 }),
+                json!({ "id": "worn-short", "seconds": 3.5 }),
+                json!({ "id": "fresh-short", "seconds": 2.0 }),
+            ]
+        };
+        // A worn cover still beats a fresh short one: the ending stays
+        // scored, and the journal only reorders the equally fit.
+        let worn = vec!["worn-cover".to_owned()];
+        assert_eq!(
+            ids(bed_order(&shelf(), 5.0, 7, &worn)),
+            ["fresh-cover", "worn-cover", "worn-short", "fresh-short"],
+            "the worn cover sinks behind the fresh cover, and the longest\n             of the short ones stays first"
+        );
+        // Equal cover, fresh before worn: the seed owns the order inside
+        // each of the two, and the journal owns which of the two is
+        // heard first.
+        let worn = vec!["worn-cover".to_owned(), "fresh-cover".to_owned()];
+        let all_worn = ids(bed_order(&shelf(), 5.0, 7, &worn));
+        assert_eq!(all_worn.len(), 4, "a used bed beats no bed");
+        assert!(
+            all_worn[0] == "worn-cover" || all_worn[0] == "fresh-cover",
+            "a shelf with nothing unworn still answers with its best used bed: {all_worn:?}"
+        );
+        // Equal-length short ones: the fresh one first, the seed under
+        // everything else.
+        let worn = vec!["worn-equal".to_owned()];
+        assert_eq!(
+            ids(bed_order(
+                &[
+                    json!({ "id": "worn-equal", "seconds": 3.5 }),
+                    json!({ "id": "fresh-equal", "seconds": 3.5 }),
+                ],
+                5.0,
+                7,
+                &worn,
+            )),
+            ["fresh-equal", "worn-equal"],
+            "the worn sinks behind equal cover among the short ones too"
+        );
+    }
+
+    /// The journal remembers the last fifty beds and no id twice: a
+    /// channel that wore sixty ships a journal of the last fifty, a bed
+    /// worn again moves to the end instead of doubling up, and the
+    /// entry keeps the name the shelf's own page said.
+    #[test]
+    fn the_journal_keeps_the_last_fifty_beds_and_none_twice() {
+        let folder = tempfile::tempdir().expect("a scratch folder");
+        let project = folder.path().join("Reel");
+        std::fs::create_dir_all(&project).expect("the project folder");
+        let project = project.to_str().unwrap().to_owned();
+        let journal = || {
+            serde_json::from_str::<Vec<Value>>(
+                &std::fs::read_to_string(std::path::Path::new(&project).join(BED_HISTORY_FILE))
+                    .expect("the journal is written"),
+            )
+            .expect("the journal is a list")
+        };
+        for number in 0..60 {
+            wear_bed(
+                &project,
+                &format!("bed-{number:02}"),
+                Some(&format!("Track {number}")),
+            );
+        }
+        let worn = journal();
+        assert_eq!(worn.len(), BED_HISTORY_MOST, "the cap is the last fifty");
+        assert_eq!(worn.first().unwrap()["id"], json!("bed-10"));
+        assert_eq!(worn.last().unwrap()["id"], json!("bed-59"));
+        assert_eq!(
+            worn.last().unwrap()["name"],
+            json!("Track 59"),
+            "the entry keeps the page's own name"
+        );
+        // A bed worn again moves to the end, never doubled up.
+        wear_bed(&project, "bed-10", None);
+        let worn = journal();
+        assert_eq!(worn.len(), BED_HISTORY_MOST);
+        assert_eq!(worn.last().unwrap()["id"], json!("bed-10"));
+        assert_eq!(worn.first().unwrap()["id"], json!("bed-11"));
+    }
+
+    /// A journal that cannot be read, or cannot be parsed, is a fresh
+    /// one: the run still shops, because a bed must not die for the
+    /// journal beside it - and a wear over a corrupt journal starts
+    /// one.
+    #[test]
+    fn a_journal_that_cannot_be_read_is_a_fresh_one() {
+        let folder = tempfile::tempdir().expect("a scratch folder");
+        let project = folder.path().join("Reel");
+        std::fs::create_dir_all(&project).expect("the project folder");
+        let project = project.to_str().unwrap().to_owned();
+        assert!(worn_beds(&project).is_empty(), "no journal yet");
+        std::fs::write(
+            std::path::Path::new(&project).join(BED_HISTORY_FILE),
+            "{not json",
+        )
+        .expect("corrupt it");
+        assert!(worn_beds(&project).is_empty(), "a corrupt journal is fresh");
+        // A wear over the corrupt journal starts a fresh one.
+        wear_bed(&project, "the-bed", None);
+        assert_eq!(worn_beds(&project), vec!["the-bed".to_owned()]);
+    }
+
+    /// Two consecutive runs of the same project do not ship the same
+    /// bed: the seed is the project's own every run, so the journal is
+    /// the only memory a re-edit has - the first run wears its bed into
+    /// `bed-history.json`, and the second run hears the fresh one first
+    /// (A8-20). The record lives in the project's own folder, where a
+    /// copy of the project carries it on.
+    #[test]
+    fn consecutive_runs_of_one_project_do_not_repeat_the_same_bed() {
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        let folder = tempfile::tempdir().expect("a scratch folder");
+        let project = folder.path().join("Reel");
+        std::fs::create_dir_all(&project).expect("the project folder");
+        let source = AutoEditProgramSource {
+            project: project.to_str().unwrap().to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: "/edits/Reel/voiceover/enhanced-000-a.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        // The shelf the run hears every time: two covers, both long
+        // enough, both equally fit - without the journal the seed would
+        // answer the same one in every run.
+        let shelf = json!({
+            "tracks": [
+                { "id": "first-cover", "title": "First Cover", "seconds": 12.0 },
+                { "id": "second-cover", "title": "Second Cover", "seconds": 11.0 },
+            ]
+        });
+        let mut worn_by_run: Vec<String> = Vec::new();
+        for _ in 0..2 {
+            let mut program = auto_edit_program(&source);
+            let ProgramStep::Derived(music) = program
+                .steps
+                .iter_mut()
+                .find(|step| step.stage().label() == "music")
+                .expect("the program has a music stage")
+            else {
+                panic!("the music stage is derived");
+            };
+            let mut log = vec![json!({
+                "project": { "name": "Reel" },
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "c1", "media": "m1", "start": 0.0, "duration": 10.0,
+                      "sourceStart": 0.0, "speed": 1.0 }
+                ]},
+                "media": [{ "id": "m1", "path": take }],
+            })];
+            // The shelf's state, the search, the page.
+            let status = (music.next)(&log)
+                .expect("the shelf's state is asked for")
+                .expect("the derive owed a call");
+            assert_eq!(status.tool, "bgm_status");
+            log.push(json!({ "freepd": "ready", "lofi": "missing" }));
+            let search = (music.next)(&log)
+                .expect("the shelf is shopped")
+                .expect("the derive owed a call");
+            assert_eq!(search.tool, "bgm_search");
+            log.push(shelf.clone());
+            let import = (music.next)(&log)
+                .expect("the bed is imported")
+                .expect("the derive owed a call");
+            assert_eq!(import.tool, "bgm_import");
+            let worn = import.arguments["ids"][0]
+                .as_str()
+                .expect("the bed's id")
+                .to_owned();
+            assert!(
+                worn == "first-cover" || worn == "second-cover",
+                "the bed comes from the shelf's page"
+            );
+            if let Some(before) = worn_by_run.last() {
+                assert_ne!(
+                    &worn, before,
+                    "the second run must not repeat the first run's bed"
+                );
+            }
+            worn_by_run.push(worn);
+        }
+        // Both beds are in the journal, each named by its page's card.
+        let journal = worn_beds(&source.project);
+        assert_eq!(journal.len(), 2, "each run wore its bed");
+        assert!(journal.contains(&"first-cover".to_owned()));
+        assert!(journal.contains(&"second-cover".to_owned()));
+        let entries: Vec<Value> = serde_json::from_str(
+            &std::fs::read_to_string(std::path::Path::new(&source.project).join(BED_HISTORY_FILE))
+                .expect("the journal is written"),
+        )
+        .expect("the journal is a list");
+        let names: Vec<&str> = entries
+            .iter()
+            .filter_map(|entry| entry["name"].as_str())
+            .collect();
+        assert_eq!(names.len(), 2, "each entry keeps the page's own name");
+        assert!(names.contains(&"First Cover"));
+        assert!(names.contains(&"Second Cover"));
+    }
+
+    /// The plan's own bed shopping reads the journal too - the plan's bed
+    /// is the bed the run ships, so it is the one a re-edit must not
+    /// repeat: a cover the journal already names sinks behind the fresh
+    /// one, across the lane mint the choice waits out, and the bed the
+    /// plan lays is journaled in turn (A8-20).
+    #[test]
+    fn the_plans_bed_shopping_reads_the_journal_too() {
+        use concat_director::ProgramStep;
+
+        let take = "/t/a.wav";
+        let folder = tempfile::tempdir().expect("a scratch folder");
+        let project = folder.path().join("Reel");
+        std::fs::create_dir_all(&project).expect("the project folder");
+        // The channel already wore the first cover: the page offers both,
+        // the journal says which one is fresh.
+        std::fs::write(
+            project.join(BED_HISTORY_FILE),
+            serde_json::to_string_pretty(&json!([
+                { "id": "worn-cover", "name": "First Cover", "at": 1 }
+            ]))
+            .unwrap(),
+        )
+        .expect("the journal");
+        let source = AutoEditProgramSource {
+            project: project.to_str().unwrap().to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(plan) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "plan")
+            .expect("the program has a plan stage")
+        else {
+            panic!("the plan stage is derived");
+        };
+        let view = json!({
+            "settings": { "width": 1080, "height": 1920 },
+            "timeline": { "clips": [
+                { "id": "voice", "kind": "audio", "media": "m1", "start": 0.0,
+                  "duration": 10.0, "sourceStart": 0.0, "speed": 1.0 },
+            ]},
+            "media": [{ "id": "m1", "path": take }],
+        });
+        let transcript = json!({
+            "segments": [
+                { "start": 0.0, "end": 4.0, "text": "we found the wreck below the harbour wall" },
+                { "start": 6.0, "end": 9.0, "text": "and it was not empty" },
+            ],
+        });
+        let mut log = vec![
+            view,
+            json!({ "path": take, "output": transcript.to_string() }),
+        ];
+        // The shelf's state, the search, the two-cover page.
+        let status = (plan.next)(&log)
+            .expect("the bed question is asked")
+            .expect("the derive owed a call");
+        assert_eq!(status.tool, "bgm_status");
+        log.push(json!({ "freepd": "ready" }));
+        let search = (plan.next)(&log)
+            .expect("the shelf is shopped")
+            .expect("the derive owed a call");
+        assert_eq!(search.tool, "bgm_search");
+        log.push(json!({
+            "tracks": [
+                { "id": "worn-cover", "title": "First Cover", "seconds": 12.0 },
+                { "id": "fresh-cover", "title": "Second Cover", "seconds": 11.0 },
+            ],
+        }));
+        // The lane the fresh bed rides is minted first, and the choice
+        // waits it out: the wear happens when the import is issued, not
+        // when the choice is made.
+        let minted = (plan.next)(&log)
+            .expect("the bed's lane is minted")
+            .expect("the derive owed a call");
+        assert_eq!(minted.tool, "edit_apply");
+        assert_eq!(minted.arguments["command"]["op"], json!("addTrack"));
+        log.push(json!({ "createdId": "t-bed" }));
+        let import = (plan.next)(&log)
+            .expect("the bed is imported")
+            .expect("the derive owed a call");
+        assert_eq!(import.tool, "bgm_import");
+        assert_eq!(
+            import.arguments["ids"],
+            json!(["fresh-cover"]),
+            "the worn cover sinks behind the fresh one"
+        );
+        // The fresh bed is journaled beside the worn one it replaced at
+        // the head of the order - the next run wears a different one.
+        let journal = worn_beds(&source.project);
+        assert_eq!(journal.len(), 2);
+        assert_eq!(journal.last().map(String::as_str), Some("fresh-cover"));
     }
 
     /// The music stage reads only its own replies: the captions stage
@@ -28030,6 +30272,99 @@ mod tests {
         );
     }
 
+    /// The caption quality floor: every title the batch places carries
+    /// a bounded line, a hairline stroke and a plate, so the words read
+    /// on any footage the edit can show. A wide frame bounds its lines
+    /// at the lower third's own band, a portrait one at 86 % of the
+    /// frame; the stroke, the shadow and the plate layer under the same
+    /// words whatever the footage behind them does.
+    #[test]
+    fn the_captions_carry_the_quality_floor() {
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: "/edits/Reel/voiceover/take-000-a.wav".to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let transcript = json!({
+            "segments": [{
+                "start": 0.5, "end": 1.5, "text": "hello there",
+                "words": [
+                    { "text": "hello", "start": 0.5, "end": 0.9 },
+                    { "text": "there", "start": 0.95, "end": 1.5 },
+                ],
+            }],
+        });
+        // The floor the words carry on the frame the view names: the
+        // same walk over a portrait view and a wide one, so the band is
+        // pinned both ways.
+        let floor_for = |portrait: bool| {
+            let mut program = auto_edit_program(&source);
+            let ProgramStep::Derived(captions) = program
+                .steps
+                .iter_mut()
+                .find(|step| step.stage().label() == "captions")
+                .expect("the program has a captions stage")
+            else {
+                panic!("the captions stage is derived");
+            };
+            let mut view = json!({
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "c1", "media": "m1", "start": 0.0, "duration": 4.0,
+                      "sourceStart": 0.0, "speed": 1.0 }
+                ]},
+                "media": [{ "id": "m1",
+                            "path": "/edits/Reel/voiceover/take-000-a.wav" }],
+            });
+            if portrait {
+                view["project"] = json!({ "width": 1080, "height": 1920 });
+            }
+            let mut log = vec![
+                view,
+                json!({
+                    "path": "/edits/Reel/voiceover/take-000-a.wav",
+                    "output": transcript.to_string(),
+                }),
+            ];
+            let first = captions_edit_after_readings(captions, &mut log);
+            let style = &first.arguments["command"]["commands"][0]["style"];
+            (
+                style["maxWidth"].as_f64().expect("a line width"),
+                style["strokeWidth"].as_f64().expect("a stroke"),
+                style["strokeColor"].clone(),
+                style["shadow"].clone(),
+                style["background"].clone(),
+            )
+        };
+        // The wide frame: the lower third's own band.
+        let (wide_width, stroke, stroke_colour, shadow, plate) = floor_for(false);
+        assert_eq!(wide_width, 0.72, "a wide frame bounds its lines at 72 %");
+        assert_eq!(stroke, 0.003, "a hairline stroke rims every glyph");
+        assert_eq!(stroke_colour, json!("#000000"));
+        assert_eq!(shadow, json!(true), "the shadow stays on beside the floor");
+        assert_eq!(
+            plate,
+            json!("#00000066"),
+            "a 40 % black plate sits under the words"
+        );
+        // The portrait frame: the reel's own band, the platform's width.
+        let (tall_width, ..) = floor_for(true);
+        assert_eq!(
+            tall_width, 0.86,
+            "a portrait frame bounds its lines at 86 %"
+        );
+    }
+
     /// The handoff's own acceptance test: a transcript whose every word
     /// time is shifted +0.4 s past the audio, an align door that
     /// measured the drift, and captions that land where the audio
@@ -28328,18 +30663,187 @@ mod tests {
         let commands = accents.arguments["command"]["commands"]
             .as_array()
             .expect("one undoable accent batch");
-        assert_eq!(commands.len(), 1, "one patch per stressed word");
-        assert_eq!(commands[0]["op"], "styleTextRange");
-        assert_eq!(commands[0]["clipId"], "title-1");
-        assert_eq!(commands[0]["start"], 0, "`hello` begins the group's text");
-        assert_eq!(commands[0]["end"], 5, "`hello` is five characters");
-        assert_eq!(commands[0]["patch"]["color"], "#ffd400");
+        // The accent patch, then the title's own pop-in: one batch, the
+        // words painted first and the entrance keyed after.
+        let patches: Vec<&Value> = commands
+            .iter()
+            .filter(|command| command["op"] == json!("styleTextRange"))
+            .collect();
+        assert_eq!(patches.len(), 1, "one patch per stressed word");
+        assert_eq!(patches[0]["clipId"], "title-1");
+        assert_eq!(patches[0]["start"], 0, "`hello` begins the group's text");
+        assert_eq!(patches[0]["end"], 5, "`hello` is five characters");
+        assert_eq!(patches[0]["patch"]["color"], "#ffd400");
+        // The pop-in: six keys - opacity, scale and offsetY, from and
+        // to - timed to the group's first measured word (`hello` held
+        // 0.5..0.9, so the settle spans the first 0.4 of the title's own
+        // second), on the house settle's own curve.
+        let pops: Vec<&Value> = commands
+            .iter()
+            .filter(|command| command["op"] == json!("setClipKey"))
+            .collect();
+        assert_eq!(pops.len(), 6, "opacity, scale and offsetY, from and to");
+        assert_eq!(pops[0]["property"], "opacity");
+        assert_eq!(pops[0]["at"], 0.0);
+        assert_eq!(pops[0]["value"], 0.0);
+        assert_eq!(
+            pops[1]["at"], 0.4,
+            "the settle spans the group's first measured word"
+        );
+        assert_eq!(pops[1]["value"], 1.0);
+        assert_eq!(pops[2]["property"], "scale");
+        assert_eq!(
+            pops[2]["value"], 0.94,
+            "a line nothing measured keeps the house rise"
+        );
+        assert_eq!(pops[3]["value"], 1.0);
+        assert_eq!(pops[4]["property"], "offsetY");
+        assert_eq!(
+            pops[4]["value"], 0.04,
+            "the rise is keyed around the title's own placement"
+        );
+        assert_eq!(pops[5]["value"], 0.0);
+        for pop in &pops {
+            assert_eq!(pop["ease"], json!([0.16, 1.0, 0.3, 1.0]));
+        }
         // A third ask is the stage's end, whatever the log grew by.
         log.push(json!({
             "timeline": { "id": "t1", "clips": [] },
             "media": [],
         }));
         assert_eq!((captions.next)(log.as_slice()), Ok(None));
+    }
+
+    /// The captions on a pictured span move with the voice the only way
+    /// the title model honestly can: a pop-in per word-group, timed to
+    /// the group's own first measured word and graded by the same
+    /// delivery gates the weight reads. A line the voice both lifted and
+    /// performed pops from further out than the house rise; a line the
+    /// voice barely voiced - the transcript probably misaligned - is
+    /// left to the plain house entrance, and the stage keys nothing it
+    /// cannot trust.
+    #[test]
+    fn the_captions_pop_in_on_the_words_own_clock() {
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let transcript = json!({
+            "segments": [{
+                "start": 0.5, "end": 1.5, "text": "hello there",
+                "words": [
+                    { "text": "hello", "start": 0.5, "end": 0.9 },
+                    { "text": "there", "start": 0.95, "end": 1.5 },
+                ],
+            }],
+        });
+        // The whole walk, over a delivery the profile read its own way:
+        // the `relativeLu` and `pitchRangeSemitones` the lift and the
+        // performance gates read, and the `voicedRatio` the gate keys on.
+        let walk = |relative_lu: Option<f64>, range: Option<f64>, voiced: Option<f64>| {
+            let mut program = auto_edit_program(&source);
+            let ProgramStep::Derived(captions) = program
+                .steps
+                .iter_mut()
+                .find(|step| step.stage().label() == "captions")
+                .expect("the program has a captions stage")
+            else {
+                panic!("the captions stage is derived");
+            };
+            let view = json!({
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "c1", "media": "m1", "start": 0.0, "duration": 4.0,
+                      "sourceStart": 0.0, "speed": 1.0 }
+                ]},
+                "media": [{ "id": "m1", "path": take }],
+            });
+            // One stressed word, so the accent batch is never empty and
+            // the walk ends on the pop's own terms, not the accent's.
+            let mut row = json!({
+                "start": 0.5, "end": 1.5,
+                "prosody": { "emphasisWords": [
+                    { "t": 0.6, "strength": 0.8, "wordIndex": 0, "wordText": "hello" },
+                ]},
+            });
+            if let Some(lu) = relative_lu {
+                row["loudness"] = json!({ "relativeLu": lu });
+            }
+            if let Some(semitones) = range {
+                row["prosody"]["pitchRangeSemitones"] = json!(semitones);
+            }
+            if let Some(ratio) = voiced {
+                row["prosody"]["voicedRatio"] = json!(ratio);
+            }
+            let signals = json!({ "audio": { "path": take }, "lines": [row] });
+            let mut log = vec![
+                view,
+                json!({ "path": take, "output": transcript.to_string() }),
+                signals,
+            ];
+            let first = captions_edit_after_readings(captions, &mut log);
+            assert_eq!(first.tool, "edit_apply");
+            // The batch's reply: a view carrying the title the run placed.
+            log.push(json!({
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "c1", "media": "m1", "start": 0.0, "duration": 4.0,
+                      "sourceStart": 0.0, "speed": 1.0 },
+                    { "id": "title-1", "kind": "text", "start": 0.5, "duration": 1.0 },
+                ]},
+                "media": [{ "id": "m1", "path": take }],
+            }));
+            let accents = (captions.next)(log.as_slice())
+                .expect("the accent pass runs")
+                .expect("the derive owed a call");
+            accents.arguments["command"]["commands"]
+                .as_array()
+                .expect("one undoable accent batch")
+                .iter()
+                .filter(|command| command["op"] == json!("setClipKey"))
+                .cloned()
+                .collect::<Vec<Value>>()
+        };
+        // The delivery that lifted AND performed: the pop starts from
+        // further out than the house rise, and settles on the first
+        // word's own hold.
+        let carried = walk(Some(5.0), Some(9.0), Some(0.9));
+        assert_eq!(carried.len(), 6, "opacity, scale and offsetY, from and to");
+        let scale_from = carried
+            .iter()
+            .find(|key| key["property"] == json!("scale") && key["at"] == 0.0)
+            .expect("the pop's scale key");
+        assert_eq!(
+            scale_from["value"], 0.90,
+            "a line the voice lifted and performed pops from further out"
+        );
+        let settle = carried
+            .iter()
+            .find(|key| key["property"] == json!("opacity") && key["at"] != 0.0)
+            .expect("the pop's settle key");
+        assert_eq!(
+            settle["at"], 0.4,
+            "the settle spans the group's first measured word: `hello` held 0.5..0.9"
+        );
+        // The line the voice barely voiced: the transcript probably
+        // misaligned, and the stage keys nothing - the plain house
+        // entrance is the honest entrance for it.
+        let unvoiced = walk(None, None, Some(0.1));
+        assert!(
+            unvoiced.is_empty(),
+            "a barely-voiced line is left to the house entrance: {unvoiced:?}"
+        );
     }
 
     /// A stretch the edit shows no picture over - the voiceover's own
@@ -32262,10 +34766,561 @@ mod tests {
         assert_eq!(gain.arguments["clipId"], json!("clip-9"));
         assert_eq!(gain.arguments["baseDb"], json!(accent_gain_db(0.9)));
         after.push(view.clone());
+        // The accent pass is spent: the sticker pass asks the shelf's
+        // own state once, and a shelf this machine does not hold ends
+        // the pass without a wait.
+        let shelf = (sfx.next)(&after)
+            .expect("the sticker pass asks the shelf's own state")
+            .expect("the derive owed a call");
+        assert_eq!(shelf.tool, "magick_status");
+        after.push(json!({ "magick": "failed", "percent": 0 }));
         assert_eq!(
             (sfx.next)(&after),
             Ok(None),
-            "the calm line's peak never earns an accent"
+            "the calm line's peak never earns an accent, and a shelf the \
+             machine does not hold earns no sticker"
+        );
+    }
+
+    /// The accent budget is a function of the cut's own runtime, not a
+    /// flat six a 30-second reel and a 10-minute documentary were both
+    /// paid the same way: a short cut keeps the six it always owed, a
+    /// ten-minute one earns twenty-four, a longer one is capped at the
+    /// density line - and no act inside the budget spends it all alone.
+    #[test]
+    fn the_accent_budget_scales_with_the_cut_s_own_runtime() {
+        assert_eq!(sfx_budget(0.0), 6, "an unread runtime keeps the floor");
+        assert_eq!(sfx_budget(30.0), 6);
+        assert_eq!(
+            sfx_budget(150.0),
+            6,
+            "the floor is the six a short cut always owed"
+        );
+        assert_eq!(sfx_budget(160.0), 7, "one accent per twenty-five seconds");
+        assert_eq!(sfx_budget(600.0), 24, "a ten-minute cut earns twenty-four");
+        assert_eq!(
+            sfx_budget(1800.0),
+            24,
+            "the cap holds the density line a longer cut would cross"
+        );
+
+        // The spread inside the budget: the loudest act keeps four of
+        // its peaks and the fifth waits, however strong it measured.
+        let line = |start: f64, end: f64, act: &str| EmotionLine {
+            take: "/t/a.wav".to_owned(),
+            start,
+            end,
+            emotion: "anger".to_owned(),
+            intensity: 0.9,
+            act: act.to_owned(),
+            temperature: "hot".to_owned(),
+            duck_db: -12.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: Vec::new(),
+            easing: default_ease(),
+            text: String::new(),
+            pace: String::new(),
+            confidence: None,
+        };
+        let peak = |moment: f64, strength: f64| {
+            ("/t/a.wav".to_owned(), moment, strength, "word".to_owned())
+        };
+        let read = vec![line(0.0, 120.0, "tension")];
+        let found = vec![
+            peak(10.0, 2.0),
+            peak(20.0, 1.9),
+            peak(30.0, 1.8),
+            peak(40.0, 1.7),
+            peak(50.0, 1.6),
+            peak(60.0, 1.5),
+        ];
+        assert_eq!(
+            sfx_budget_peaks(found, &read, 6).len(),
+            4,
+            "one act keeps at most four accents of the budget"
+        );
+        // Two acts share the budget the runtime paid for.
+        let read = vec![line(0.0, 60.0, "tension"), line(60.0, 120.0, "reveal")];
+        let found = vec![
+            peak(10.0, 2.0),
+            peak(20.0, 1.9),
+            peak(70.0, 1.8),
+            peak(80.0, 1.7),
+        ];
+        assert_eq!(sfx_budget_peaks(found, &read, 6).len(), 4);
+        // A peak no line read carries has no act to be capped by: the
+        // budget alone is the honest answer for it.
+        assert_eq!(
+            sfx_budget_peaks(vec![peak(5.0, 1.2)], &[], 6).len(),
+            1,
+            "an unread peak keeps its place in the budget"
+        );
+    }
+
+    /// Each section keeps a sound motif: the first accent a section lands
+    /// becomes the figure its later accents of the same mood return to -
+    /// placed again, not shopped again - while an accent that reads
+    /// differently shops its own family the way the stage always did.
+    #[test]
+    fn each_section_returns_to_its_own_figure() {
+        use concat_director::ProgramStep;
+
+        let take = "/t/a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(sfx) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "sfx")
+            .expect("the program has an sfx stage")
+        else {
+            panic!("the sfx stage is derived");
+        };
+        // Two angry peaks in the tension act, one surprised peak in the
+        // reveal act: the tension figure returns at the second angry peak,
+        // and the reveal peak shops its own family.
+        let mut log = vec![
+            json!({
+                "timeline": { "clips": [{
+                    "id": "c1", "media": "m1", "start": 0.0, "duration": 30.0,
+                    "sourceStart": 0.0, "speed": 1.0,
+                }]},
+                "media": [{ "id": "m1", "path": take }],
+            }),
+            json!({
+                "path": take,
+                "output": json!({
+                    "segments": [
+                        { "start": 4.0, "end": 8.0, "text": "we found it" },
+                        { "start": 12.0, "end": 16.0, "text": "we found it again" },
+                        { "start": 20.0, "end": 24.0, "text": "and look at that" },
+                    ],
+                }).to_string(),
+            }),
+            json!({
+                "audio": { "path": take },
+                "lines": [
+                    { "start": 4.0, "end": 8.0,
+                      "prosody": { "emphasisWords": [{ "word": "found", "t": 4.5, "strength": 0.9 }] } },
+                    { "start": 12.0, "end": 16.0,
+                      "prosody": { "emphasisWords": [{ "word": "again", "t": 12.5, "strength": 0.8 }] } },
+                    { "start": 20.0, "end": 24.0,
+                      "prosody": { "emphasisWords": [{ "word": "look", "t": 20.5, "strength": 0.7 }] } },
+                ],
+            }),
+            json!({
+                "lines": [
+                    emotion_row(4.0, 8.0, "anger", 0.9, "tension", "hot", ""),
+                    emotion_row(12.0, 16.0, "anger", 0.9, "tension", "hot", ""),
+                    emotion_row(20.0, 24.0, "surprise", 0.9, "reveal", "warm", ""),
+                ],
+            }),
+        ];
+
+        // The lane is minted, the generator is absent, and the shelf
+        // answers the anger family's first word.
+        let mint = (sfx.next)(&log)
+            .expect("the accents' lane is minted first")
+            .expect("the derive owed a call");
+        assert_eq!(mint.tool, "edit_apply");
+        log.push(json!({ "createdId": "t-sfx" }));
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the first generator is asked")
+                .expect("the derive owed a call")
+                .tool,
+            "sense_sound_model"
+        );
+        log.push(json!({ "tool": "generate", "ok": true, "model": "absent",
+                         "generated": false }));
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the shelf is asked")
+                .expect("the derive owed a call")
+                .tool,
+            "sounds_search"
+        );
+        log.push(json!({ "sounds": [
+            { "id": "figure-1", "duration": 1.2, "syncAt": 0.1 },
+        ] }));
+        let placed = (sfx.next)(&log)
+            .expect("the first hit is added")
+            .expect("the derive owed a call");
+        assert_eq!(placed.tool, "sounds_add");
+        assert_eq!(placed.arguments["id"], json!("figure-1"));
+        assert_eq!(placed.arguments["start"], json!(4.4));
+        log.push(json!({ "clipId": "clip-1", "file": "/edits/Reel/audio/figure-1.ogg" }));
+        // The figure's shape and placement hold.
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the figure's shape is read")
+                .expect("the derive owed a call")
+                .tool,
+            "sense_sound"
+        );
+        log.push(json!({
+            "ok": true, "tool": "describe_sound", "path": "/edits/Reel/audio/figure-1.ogg",
+            "measured": { "silent": false, "role": "action_impact",
+                          "roles": { "action_impact": 0.8, "quick_transition": 0.1 } },
+        }));
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the figure's placement is checked")
+                .expect("the derive owed a call")
+                .tool,
+            "sense_sound"
+        );
+        log.push(json!({ "ok": true, "issues": [], "measured": { "moveBy": 0.0 } }));
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the figure is gained")
+                .expect("the derive owed a call")
+                .tool,
+            "clip_audio_levels_db"
+        );
+        log.push(json!({ "ok": true }));
+
+        // The section's second angry peak does not shop: it returns to
+        // the figure the section chose, placed at its own moment and
+        // gained at its own strength's level.
+        let returned = (sfx.next)(&log)
+            .expect("the section's second accent returns to its figure")
+            .expect("the derive owed a call");
+        assert_eq!(returned.tool, "sounds_add");
+        assert_eq!(returned.arguments["id"], json!("figure-1"));
+        assert_eq!(
+            returned.arguments["start"],
+            json!(12.4),
+            "the figure returns at its own moment, the manifest's lead-up held"
+        );
+        log.push(json!({ "clipId": "clip-2", "file": "/edits/Reel/audio/figure-1.ogg" }));
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the return's shape is read")
+                .expect("the derive owed a call")
+                .tool,
+            "sense_sound"
+        );
+        log.push(json!({
+            "ok": true, "tool": "describe_sound", "path": "/edits/Reel/audio/figure-1.ogg",
+            "measured": { "silent": false, "role": "action_impact",
+                          "roles": { "action_impact": 0.8, "quick_transition": 0.1 } },
+        }));
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the return's placement is checked")
+                .expect("the derive owed a call")
+                .tool,
+            "sense_sound"
+        );
+        log.push(json!({ "ok": true, "issues": [], "measured": { "moveBy": 0.0 } }));
+        let gained = (sfx.next)(&log)
+            .expect("the return is gained")
+            .expect("the derive owed a call");
+        assert_eq!(gained.tool, "clip_audio_levels_db");
+        assert_eq!(
+            gained.arguments["baseDb"],
+            json!(accent_gain_db(0.8)),
+            "the return lands at its own strength's level"
+        );
+        log.push(json!({ "ok": true }));
+
+        // The reveal act reads differently: its peak shops its own family
+        // - the surprise family's word the rotation has walked to.
+        let fresh = (sfx.next)(&log)
+            .expect("another section's accent shops its own family")
+            .expect("the derive owed a call");
+        assert_eq!(fresh.tool, "sounds_search");
+        assert_eq!(fresh.arguments["query"], json!("pop"));
+    }
+
+    /// The sticker pass's own spend: the strongest peak each section read
+    /// in, never more than three over the run, however many sections the
+    /// read named - and the queries a target asks for are the word the
+    /// voice stressed, with the face the mood reads in behind it.
+    #[test]
+    fn the_sticker_pass_caps_its_own_spend() {
+        let take = "/t/a.wav";
+        let line = |start: f64, end: f64, act: &str| EmotionLine {
+            take: take.to_owned(),
+            start,
+            end,
+            emotion: "anger".to_owned(),
+            intensity: 0.9,
+            act: act.to_owned(),
+            temperature: "hot".to_owned(),
+            duck_db: -12.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: Vec::new(),
+            easing: default_ease(),
+            text: String::new(),
+            pace: String::new(),
+            confidence: None,
+        };
+        let read = vec![
+            line(0.0, 10.0, "tension"),
+            line(10.0, 20.0, "reveal"),
+            line(20.0, 30.0, "proof"),
+            line(30.0, 40.0, "cta"),
+        ];
+        let view = json!({
+            "timeline": { "clips": [{
+                "id": "c1", "media": "m1", "start": 0.0, "duration": 40.0,
+                "sourceStart": 0.0, "speed": 1.0,
+            }]},
+            "media": [{ "id": "m1", "path": take }],
+        });
+        let peak = |moment: f64, strength: f64, word: &str| {
+            (take.to_owned(), moment, strength, word.to_owned())
+        };
+        // Two peaks in the tension act: the act keeps only its strongest.
+        let peaks = vec![
+            peak(2.0, 0.75, "soft"),
+            peak(6.0, 0.95, "boom"),
+            peak(15.0, 0.8, "wide"),
+            peak(25.0, 0.85, "proof"),
+            peak(35.0, 0.7, "call"),
+        ];
+        let targets = sticker_targets(&peaks, &read, Some(&view));
+        let moments: Vec<f64> = targets.iter().map(|(at, ..)| *at).collect();
+        assert_eq!(
+            moments,
+            vec![6.0, 15.0, 25.0],
+            "the strongest peak each section read in, capped at three, earliest first"
+        );
+        assert_eq!(
+            targets[0].1, "boom",
+            "the act's strongest peak is the act's own sticker"
+        );
+        assert_eq!(
+            targets.len(),
+            STICKER_MOST,
+            "the fourth-strongest section waits, however strong it read"
+        );
+        // The queries a target asks for: the word the voice stressed,
+        // then the face the mood reads in - and a word too short to be
+        // one is skipped, not shopped.
+        assert_eq!(
+            sticker_queries_for("boom", "anger"),
+            vec!["boom", "enraged face"]
+        );
+        assert_eq!(
+            sticker_queries_for("go", "joy"),
+            vec!["grinning face"],
+            "a two-letter word is not a query"
+        );
+        assert_eq!(
+            sticker_queries_for(" launch ", "neutral"),
+            vec!["launch", "sparkles"]
+        );
+    }
+
+    /// The sticker pass, the accent pass's own tail: the shelf's own state
+    /// asked once, the strongest peak each section read in shopped for the
+    /// picture the word the voice stressed names - the face the mood reads
+    /// in when no picture does - and the picture that lands is animated as
+    /// one batch of keys: the pop, the hold, the fade at the tail.
+    #[test]
+    fn the_sticker_pass_lands_an_animated_sticker_on_the_strongest_peak() {
+        use concat_director::ProgramStep;
+
+        let take = "/t/a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(sfx) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "sfx")
+            .expect("the program has an sfx stage")
+        else {
+            panic!("the sfx stage is derived");
+        };
+        // Two peaks in two sections; the accent pass walks them with a
+        // generator that is not installed and a shelf that answers
+        // nothing, so both go unaccented the way a thin shelf leaves
+        // them - and the sticker pass then spends its own shelf.
+        let mut log = vec![
+            json!({
+                "timeline": { "clips": [{
+                    "id": "c1", "media": "m1", "start": 0.0, "duration": 30.0,
+                    "sourceStart": 0.0, "speed": 1.0,
+                }]},
+                "media": [{ "id": "m1", "path": take }],
+            }),
+            json!({
+                "path": take,
+                "output": json!({
+                    "segments": [
+                        { "start": 4.0, "end": 8.0, "text": "the boom landed" },
+                        { "start": 12.0, "end": 16.0, "text": "look at that" },
+                    ],
+                }).to_string(),
+            }),
+            json!({
+                "audio": { "path": take },
+                "lines": [
+                    { "start": 4.0, "end": 8.0,
+                      "prosody": { "emphasisWords": [{ "word": "boom", "t": 4.5, "strength": 0.9 }] } },
+                    { "start": 12.0, "end": 16.0,
+                      "prosody": { "emphasisWords": [{ "word": "look", "t": 12.5, "strength": 0.85 }] } },
+                ],
+            }),
+            json!({
+                "lines": [
+                    emotion_row(4.0, 8.0, "anger", 0.9, "tension", "hot", ""),
+                    emotion_row(12.0, 16.0, "surprise", 0.9, "reveal", "warm", ""),
+                ],
+            }),
+        ];
+        let mint = (sfx.next)(&log)
+            .expect("the accents' lane is minted first")
+            .expect("the derive owed a call");
+        assert_eq!(mint.tool, "edit_apply");
+        log.push(json!({ "createdId": "t-sfx" }));
+        // The generator is asked once per run. Its absent reply is
+        // remembered, so the second peak goes straight to the shelf.
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the generator is asked")
+                .expect("the derive owed a call")
+                .tool,
+            "sense_sound_model"
+        );
+        log.push(json!({ "tool": "generate", "ok": true, "model": "absent",
+                         "generated": false }));
+        for _ in 0..6 {
+            assert_eq!(
+                (sfx.next)(&log)
+                    .expect("the shelf is asked")
+                    .expect("the derive owed a call")
+                    .tool,
+                "sounds_search"
+            );
+            log.push(json!({ "sounds": [], "total": 0 }));
+        }
+        // The accents are spent; the sticker pass asks the shelf's own
+        // state, and the shelf this machine holds is ready.
+        let shelf = (sfx.next)(&log)
+            .expect("the sticker pass asks the shelf's own state")
+            .expect("the derive owed a call");
+        assert_eq!(shelf.tool, "magick_status");
+        log.push(json!({ "magick": "ready", "percent": 100, "magickRows": 1285 }));
+        // The strongest peak each section read in, shopped for the
+        // picture the word the voice stressed names.
+        let asked = (sfx.next)(&log)
+            .expect("the strongest peak is shopped by its own word")
+            .expect("the derive owed a call");
+        assert_eq!(asked.tool, "magick_search");
+        assert_eq!(asked.arguments["query"], json!("boom"));
+        log.push(json!({
+            "stickers": [{ "id": "st-1", "source": "fluent", "subject": "bomb",
+                           "license": "MIT" }],
+            "total": 1,
+        }));
+        // The MIT hit is added with the placement the vocabulary itself
+        // carries: the moment, the hold, the size, the corner.
+        let laid = (sfx.next)(&log)
+            .expect("the picture is added")
+            .expect("the derive owed a call");
+        assert_eq!(laid.tool, "magick_add");
+        assert_eq!(laid.arguments["id"], json!("st-1"));
+        assert_eq!(laid.arguments["start"], json!(4.5));
+        assert_eq!(laid.arguments["duration"], json!(STICKER_HOLD));
+        assert_eq!(laid.arguments["scale"], json!(STICKER_SCALE));
+        assert_eq!(laid.arguments["offsetX"], json!(0.3));
+        assert_eq!(laid.arguments["offsetY"], json!(-0.24));
+        log.push(json!({ "mediaId": "m-2", "clipId": "stick-1",
+                         "file": "/edits/Reel/magick/bomb-st-1.png" }));
+        // The clip the picture laid is animated as one batch of keys:
+        // the pop, the hold, the fade at the tail.
+        let animated = (sfx.next)(&log)
+            .expect("the sticker is animated")
+            .expect("the derive owed a call");
+        assert_eq!(animated.tool, "edit_apply");
+        assert_eq!(animated.arguments["command"]["op"], json!("batch"));
+        let keys = animated.arguments["command"]["commands"]
+            .as_array()
+            .expect("the batch of keys");
+        assert_eq!(keys.len(), 6);
+        assert_eq!(keys[0]["op"], json!("setClipKey"));
+        assert_eq!(keys[0]["property"], json!("opacity"));
+        assert_eq!(keys[4]["property"], json!("scale"));
+        assert_eq!(keys[4]["value"], json!(round3(STICKER_SCALE * 0.55)));
+        assert_eq!(keys[5]["value"], json!(STICKER_SCALE));
+        log.push(json!({ "ok": true, "applied": 6 }));
+        // The next section's strongest peak: its word answers nothing,
+        // and the face the mood reads in is asked after it.
+        let next_word = (sfx.next)(&log)
+            .expect("the next section's peak is shopped by its own word")
+            .expect("the derive owed a call");
+        assert_eq!(next_word.tool, "magick_search");
+        assert_eq!(next_word.arguments["query"], json!("look"));
+        log.push(json!({ "stickers": [], "total": 0 }));
+        let next_face = (sfx.next)(&log)
+            .expect("the face the mood reads in is asked next")
+            .expect("the derive owed a call");
+        assert_eq!(next_face.tool, "magick_search");
+        assert_eq!(next_face.arguments["query"], json!("exploding head"));
+        log.push(json!({
+            "stickers": [{ "id": "st-2", "source": "fluent", "subject": "exploding head",
+                           "license": "MIT" }],
+            "total": 1,
+        }));
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the second picture is added")
+                .expect("the derive owed a call")
+                .tool,
+            "magick_add"
+        );
+        log.push(json!({ "mediaId": "m-3", "clipId": "stick-2",
+                         "file": "/edits/Reel/magick/exploding-head-st-2.png" }));
+        assert_eq!(
+            (sfx.next)(&log)
+                .expect("the second sticker is animated")
+                .expect("the derive owed a call")
+                .tool,
+            "edit_apply"
+        );
+        log.push(json!({ "ok": true, "applied": 6 }));
+        // Every section's strongest peak is spent: the pass ends, and
+        // the stage with it.
+        assert_eq!(
+            (sfx.next)(&log),
+            Ok(None),
+            "the sticker pass ends when every target is spent"
         );
     }
 

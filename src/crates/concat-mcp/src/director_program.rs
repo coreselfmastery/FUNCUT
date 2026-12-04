@@ -7672,7 +7672,17 @@ fn card_entrance(log: &[Value], spec: &MotionSpec, clip_id: &str, hold: f64) -> 
     if let Some((hit_at, _strength, hit_scale)) =
         motion_emphasis_hit(log, &spec.take, spec.at, spec.end)
     {
-        let fraction = ((hit_at - spec.at) / hold.max(0.001)).clamp(scale_at + 0.1, 0.75);
+        // The pop's earliest moment is after the entrance settles - but
+        // the settle itself is capped at 0.7 (the scale_at cap above),
+        // and 0.7 + 0.1 inverts the window against the 0.75 ceiling: a
+        // clamp whose min exceeds its max is a panic, and a slow line
+        // with a deep stagger (span 0.55 + stagger 0.25) walked exactly
+        // into it - the whole auto edit died on one caption's pop. The
+        // floor now yields to the ceiling: on the deepest settles the
+        // pop lands at 0.72, still after the settle, never past the
+        // window the hold allows.
+        let floor = (scale_at + 0.1).min(0.72);
+        let fraction = ((hit_at - spec.at) / hold.max(0.001)).clamp(floor, 0.75);
         let settle = (fraction + 0.25).min(0.95);
         let pop = hit_scale.clamp(1.0, 1.16);
         keys.push(json!({
@@ -39859,6 +39869,81 @@ mod tests {
         assert!(
             (pulsed / 0.5).fract().abs() < 1.0e-6,
             "a pulsed hold lands on the beat, got {pulsed}"
+        );
+    }
+
+    /// A slow line with a deep stagger settles its entrance at the
+    /// scale_at cap (0.7), and the emphasis pop's window is [settle+0.1,
+    /// 0.75] - a window whose floor exceeds its ceiling is a panic in
+    /// std's clamp, and the 4 December acceptance run died whole on one
+    /// caption's pop ("min = 0.7999999999999999, max = 0.75"). The floor
+    /// yields to the ceiling now: the pop lands at 0.72, after the
+    /// settle, inside the window - and a fast line's pop still lands at
+    /// its own measured moment, after its own earlier settle.
+    #[test]
+    fn a_deep_settles_pop_never_inverts_its_window() {
+        let card = |speed: Option<f64>| MotionSpec {
+            take: "/t/a.wav".to_owned(),
+            at: 0.0,
+            end: 4.0,
+            preset: "kinetic.title",
+            words: "the wreck".to_owned(),
+            act: "reveal".to_owned(),
+            pace: "slow".to_owned(),
+            pitch_range: None,
+            pitch_lift: None,
+            earned_by: "emotion",
+            intensity: 0.5,
+            pulse: None,
+            motion_speed: speed,
+            chapter: false,
+            slot: None,
+            slots: Vec::new(),
+        };
+        let read = |stagger: f64| {
+            vec![json!({
+                "audio": { "path": "/t/a.wav" },
+                "motion": {
+                    "sentenceEntry": [{ "start": 0.0, "end": 4.0, "line": 0 }],
+                    "rhythmStagger": [{ "line": 0, "staggerSec": stagger }],
+                    "emphasisHits": [{ "at": 0.5, "strength": 0.8, "scale": 1.2 }],
+                },
+            })]
+        };
+        // The deep-settle shape: span 0.55 (speed 0.6) + stagger 0.25
+        // caps the settle at 0.7, and the pop answers at 0.72 - after
+        // the settle, inside the window, never a panic.
+        let keys = card_entrance(&read(0.25), &card(Some(0.6)), "clip-1", 4.3);
+        let scale_at: Vec<f64> = keys
+            .iter()
+            .filter(|key| key["property"] == json!("scale"))
+            .filter_map(|key| key["at"].as_f64())
+            .collect();
+        assert!(
+            scale_at.contains(&0.72),
+            "the pop lands at the yielded floor, got {scale_at:?}"
+        );
+        assert!(
+            scale_at.iter().filter(|at| **at > 0.0).all(|at| *at >= 0.7),
+            "no scale key lands between the settle cap and the pop"
+        );
+        // The fast line: an early settle (span 0.25, no stagger) puts the
+        // pop's floor at 0.35, and the hit's own moment (0.116 of the
+        // hold) waits for the settle the way the design reads - the pop
+        // lands at the floor, after the settle, never before it.
+        let quick = card_entrance(&read(0.0), &card(Some(1.4)), "clip-2", 4.3);
+        let quick_at: Vec<f64> = quick
+            .iter()
+            .filter(|key| key["property"] == json!("scale") && key["value"] != json!(1.0))
+            .filter_map(|key| key["at"].as_f64())
+            .collect();
+        assert!(
+            quick_at.iter().any(|at| (*at - 0.35).abs() < 0.01),
+            "a fast line's pop waits for its own settle's floor, got {quick_at:?}"
+        );
+        assert!(
+            quick_at.iter().all(|at| *at >= 0.25),
+            "no pop lands before the settle, got {quick_at:?}"
         );
     }
 

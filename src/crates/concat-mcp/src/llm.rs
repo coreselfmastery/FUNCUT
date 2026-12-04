@@ -362,9 +362,7 @@ fn call_endpoint(url: &str, api_key: &str, body: &Value) -> Result<String, Strin
                     ));
                 }
                 let transient = status == 429 || (500..=504).contains(&status);
-                if transient
-                    && let Some(seconds) = transient_waits.first().copied()
-                {
+                if transient && let Some(seconds) = transient_waits.first().copied() {
                     transient_waits.remove(0);
                     std::thread::sleep(std::time::Duration::from_secs(seconds));
                     continue;

@@ -9622,7 +9622,10 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
         .collect();
     let subjects: Vec<String> = {
         let mut kept: Vec<String> = Vec::new();
-        for entity in voice_reads(log, source).iter().flat_map(|read| read.entities.iter()) {
+        for entity in voice_reads(log, source)
+            .iter()
+            .flat_map(|read| read.entities.iter())
+        {
             if !matches!(
                 entity.kind.as_str(),
                 "ORG" | "PERSON" | "GPE" | "LOC" | "FAC" | "WORK_OF_ART" | "PRODUCT"
@@ -17875,9 +17878,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // the plan stands on its measured local feet.
                         if !enrich_tried {
                             enrich_tried = true;
-                            if crate::llm::LlmConfig::any()
-                                .is_some_and(|config| config.ready())
-                            {
+                            if crate::llm::LlmConfig::any().is_some_and(|config| config.ready()) {
                                 phase = 5;
                                 return Some(call(
                                     "llm_enrich",

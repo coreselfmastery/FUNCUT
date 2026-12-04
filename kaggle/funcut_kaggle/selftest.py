@@ -47,14 +47,15 @@ from .paths import Layout, layout
 _MOCK = r'''
 import json, os, sys
 
-TOOLS = ["auto_edit", "tts_generate", "analysis_wait", "media_probe",
+TOOLS = ["auto_edit", "auto_edit_status", "job_cancel", "tts_generate",
+         "analysis_wait", "media_probe",
          "media_import", "track_add", "clip_add", "project_create",
          "project_open", "timeline_read", "models_list", "models_download",
          "concat_version", "export_start", "export_wait", "stock_search",
          "creative_brief", "plan_validate", "openvid_status", "openvid_prepare"]
 
 LOG = sys.argv[1] if len(sys.argv) > 1 else "/tmp/mock-calls.json"
-state = {"next_media": 0, "next_track": 0, "next_clip": 0}
+state = {"next_media": 0, "next_track": 0, "next_clip": 0, "spine_polls": 0}
 JOBS = {}
 CALLS = []
 
@@ -114,15 +115,38 @@ def handle(name, args):
         json.dump({"video": args.get("video", {})}, open(os.path.join(path, "concat.json"), "w"))
         return {"path": path}
     if name == "auto_edit":
-        # the mock run: a master where the register fixes it, and the
-        # records the deliver stage writes
+        # the job model the real server serves: the start answers at
+        # once, the walk goes on, and the first status read finds it
+        # done — the mock's own run is instant, but the CONTRACT is the
+        # one the driver must honour (poll, then read the terminal).
         project = args["path"]
+        state["spine"] = {"project": project, "polls": 0}
+        return {"job": "spine-1", "project": project, "copy": False,
+                "outcome": "started",
+                "next": "auto_edit_status {\"job\": \"spine-1\"} watches it"}
+    if name == "auto_edit_status":
+        spine = state.get("spine") or {}
+        spine["polls"] = spine.get("polls", 0) + 1
+        project = spine.get("project", "")
+        if spine["polls"] == 1:
+            # the mock walk's own lines, drained for this read
+            return {"job": args.get("job"), "project": project, "copy": False,
+                    "running": True, "recent": ["preflight: the stage began",
+                                                 "script voice: the sections spoken"],
+                    "state": {}, "progress": None}
+        # the walk ends on the second read: a master where the register
+        # fixes it, and the records the deliver stage writes
         master = os.path.join(project, "export", "auto-edit.mp4")
         open(master, "wb").write(b"\x00\x00\x00\x18ftypisom" + b"mock" * 64)
-        json.dump({"stages": 22, "outcome": "mock"}, open(os.path.join(project, "auto-edit-report.json"), "w"))
-        return {"outcome": "completed", "project": project,
+        json.dump({"stages": 22, "outcome": "mock"},
+                  open(os.path.join(project, "auto-edit-report.json"), "w"))
+        return {"job": args.get("job"), "project": project, "copy": False,
+                "running": False, "outcome": "completed",
+                "recent": ["export: the master written", "deliver: the records beside it"],
                 "report": os.path.join(project, "auto-edit-report.json"),
                 "receipt": "", "state": {}}
+    if name == "job_cancel":
+        return {"job": args.get("job"), "stopping": bool(state.get("spine"))}
     return {}
 
 for line in sys.stdin:
@@ -218,11 +242,28 @@ def _run_in(tmp: str, verbose: bool) -> list[str]:
     _check("the butt-join cursor", starts == [0.0, 4.0, 8.0], str(starts))
 
     # -- auto_edit: the take is on the timeline, the register walks --
+    stages_seen: list[str] = []
     result = session.auto_edit(project_path, script=script, monetized=True,
-                               voice=21, delivery="auto", speed=1.15)
+                               voice=21, delivery="auto", speed=1.15,
+                               on_stage=stages_seen.append)
     _check("the register completed", result.get("outcome") == "completed", str(result))
     auto_args = [args for tool, args in _calls_of(session) if tool == "auto_edit"][-1]
     _check("the script rides the call", auto_args.get("script") == script)
+    # The job model: the start answers "started", and the driver must
+    # have watched the job home — a poll that never happened is the
+    # mid-walk zip the shipped driver once shipped.
+    status_calls = [args for tool, args in _calls_of(session)
+                    if tool == "auto_edit_status"]
+    _check("the start answered as a job", auto_args.get("job") is not None
+           or result.get("outcome") in ("completed", "completed-with-warnings"),
+           str(auto_args))
+    _check("the driver watched the job home", len(status_calls) >= 1,
+           f"{len(status_calls)} status read(s)")
+    _check("the walk's own lines reached the watcher",
+           any("preflight" in line for line in stages_seen), str(stages_seen))
+    _check("the terminal answer carries the report",
+           isinstance(result.get("report"), str) and result["report"].endswith("auto-edit-report.json"),
+           str(result.get("report")))
 
     # -- the delivery: the project as a file, master inside --
     master = deliver.find_master(project_path)

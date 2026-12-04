@@ -23,12 +23,20 @@ from typing import Any
 from .mcp import McpError, McpStdio, notification_line
 from .paths import Layout, layout
 
+# The register's own 22, as the runner names them (concat-director's
+# Stage::ALL) — the record this file keeps so a reader never has to
+# wonder what order the job they are watching walks.
 SPINE_STAGES = [
-    "preflight", "handoff", "script voice", "audio repair", "transcription",
-    "voice signals", "survey", "understanding", "plan", "timeline",
-    "the three-shelf gather", "captions", "motion", "music", "SFX",
-    "preview", "revise", "verify", "watch", "export", "deliver",
+    "preflight", "handoff-voiceover", "script voice", "audio repair",
+    "transcription", "voice signals", "survey", "understanding", "plan",
+    "timeline", "the three-shelf gather", "captions", "motion", "music",
+    "SFX", "preview", "revise", "timeline-ready", "verify", "watch",
+    "export", "deliver",
 ]
+
+# The terminal outcomes a register walk can answer with; anything else
+# ("started" above all) means the walk goes on.
+SPINE_TERMINAL = ("completed", "completed-with-warnings", "failed", "cancelled")
 
 TREATMENT_KINDS = [
     "stat", "count", "chart", "map", "timeline", "scene3d", "quote",
@@ -61,6 +69,9 @@ class FuncutSession:
         self.server: McpStdio | None = None
         self.handshake: dict[str, Any] = {}
         self.server_info: dict[str, Any] = {}
+        # The spine job this session started, if one is walking — the id
+        # `job_cancel` needs when the caller says stop.
+        self._spine_job: str | None = None
 
     # -- lifecycle -----------------------------------------------------------
 
@@ -304,14 +315,16 @@ class FuncutSession:
                   monetized: bool = True, brief: dict[str, Any] | None = None,
                   orientation: str | None = None,
                   voice: int | None = None, delivery: str = "auto",
-                  speed: float = 1.0, on_each=None) -> dict[str, Any]:
-        """One call, the whole 22-stage register.
+                  speed: float = 1.0, on_each=None, on_stage=None) -> dict[str, Any]:
+        """One call, the whole 22-stage register — started, then watched home.
 
         The brief is merged field-by-field into creative-brief.json before the
         run; treatments, aspects and the platform pack ride in it. The call
-        blocks for as long as the run takes — the server's own budget for it
-        is 3600 s — so the Studio runs it on a worker thread and reads the
-        notifications for the live log.
+        is a **job**: the server answers `outcome: "started"` with a job id
+        at once, and the walk goes on without this call — so this method
+        watches it home, `auto_edit_status` poll by poll, until the outcome
+        is terminal. A watcher that wants the run's own words as it walks
+        passes `on_stage`; the voice's own lines reach `on_each` as before.
 
         A `voice` numbered (the Kokoro shelf is 0-52) speaks the script into
         the project as its narration take *before* the register walks — the
@@ -332,7 +345,93 @@ class FuncutSession:
         if brief:
             arguments["brief"] = _clean_brief(brief)
         reply = self._call("auto_edit", arguments)
-        return reply if isinstance(reply, dict) else {}
+        if not isinstance(reply, dict):
+            return {}
+        job = reply.get("job")
+        if not job or reply.get("outcome") in SPINE_TERMINAL:
+            # A synchronous answer (an older server, or the run refused
+            # before it began): the walk already ended in this reply.
+            return reply
+        return self._watch_spine(job, on_stage=on_stage)
+
+    def _watch_spine(self, job: Any, on_stage=None,
+                     max_minutes: int = 170) -> dict[str, Any]:
+        """The started run watched home: `auto_edit_status`, poll by poll.
+
+        The status reply is bounded by design — state, progress, a bounded
+        batch of the run's own recent lines — so a poll every few seconds
+        costs nothing and a watcher that polls once a minute misses nothing
+        that matters. The terminal reply carries everything the synchronous
+        run ever answered: outcome, report, receipt, write errors, the
+        resume note. A failed or cancelled run answers as an error outcome
+        (the server marks the reply `isError`); its JSON is the same shape,
+        so it is recovered from the error's own words and returned, never
+        raised — the caller reads `outcome: "failed"` like any other end.
+        """
+        self._spine_job = str(job)
+        try:
+            deadline = time.time() + max_minutes * 60
+            while time.time() < deadline:
+                status = self._spine_status(job)
+                # The status reply's `recent` lines are drained per read —
+                # every line in every reply is new since the last one.
+                for line in status.get("recent") or []:
+                    if on_stage:
+                        try:
+                            on_stage(line)
+                        except Exception:
+                            pass
+                outcome = status.get("outcome")
+                if outcome in SPINE_TERMINAL:
+                    return status
+                if status.get("running") is False:
+                    # The walk stopped without its answer yet — one more
+                    # read after a settle, then the outcome is the truth.
+                    time.sleep(3.0)
+                    settled = self._spine_status(job)
+                    for line in settled.get("recent") or []:
+                        if on_stage:
+                            try:
+                                on_stage(line)
+                            except Exception:
+                                pass
+                    if settled.get("outcome") in SPINE_TERMINAL:
+                        return settled
+                    if settled.get("running") is False:
+                        return settled
+                time.sleep(5.0)
+            return {"outcome": "timeout",
+                    "job": job,
+                    "detail": f"the run was still walking after {max_minutes} minutes of watching"}
+        finally:
+            self._spine_job = None
+
+    def _spine_status(self, job: Any) -> dict[str, Any]:
+        """One status read; a failed run's error words carry its JSON."""
+        try:
+            status = self._call("auto_edit_status", {"job": job})
+        except McpError as error:
+            recovered = _json_after_colon(str(error))
+            if isinstance(recovered, dict):
+                return recovered
+            raise
+        return status if isinstance(status, dict) else {}
+
+    def cancel_spine(self) -> dict[str, Any]:
+        """`job_cancel` for the run this session started, if one is walking.
+
+        The ask lands at the next stage boundary; the reply says whether a
+        run was still walking to stop. A run that already ended is not an
+        error — there was nothing to stop.
+        """
+        job = self._spine_job
+        if not job:
+            return {"stopped": False, "detail": "no spine job of this session is walking"}
+        try:
+            reply = self._call("job_cancel", {"job": job})
+        except McpError as error:
+            return {"stopped": False, "detail": str(error)}
+        return reply if isinstance(reply, dict) else {"stopped": False}
 
     def creative_brief(self, project_path: str, brief: dict[str, Any] | None = None) -> dict[str, Any]:
         if brief is None:
@@ -419,6 +518,20 @@ class FuncutSession:
 
 
 # -- helpers ---------------------------------------------------------------------
+
+
+def _json_after_colon(message: str) -> Any:
+    """The JSON object a tool-error message carries after its tool prefix.
+
+    A failed run's `auto_edit_status` reply is marked `isError`, so the
+    client raises `McpError("auto_edit_status: {json…}")`; the JSON is the
+    run's own terminal answer and must not be lost to the raising.
+    """
+    text = message.split(":", 1)[1].strip() if ":" in message else message
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
 
 
 def _job_id(reply: Any) -> Any:

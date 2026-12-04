@@ -60,7 +60,8 @@ def log(*parts):
 def die(message, code="E500", path=None, help_=None, status=2):
     report = {
         "ok": False,
-        "diagnostics": [{"code": code, "message": message, "path": path, "help": help_}],
+        "diagnostics": [{"severity": "error", "code": code, "message": message,
+                         "path": path, "help": help_}],
         "summary": {},
     }
     print(json.dumps(report))
@@ -76,8 +77,12 @@ def find_chromium():
     candidates = []
     if env:
         candidates.append(Path(env))
-    local = ENGINE_DIR / "chrome-headless-shell-linux64" / "chrome-headless-shell"
-    candidates.append(local)
+    # The installer stages the shell under the arch's own directory name
+    # (install.sh's SYS: linux64 / linux-arm64); both are looked for, in
+    # that order, so an arm64 machine's successful install is actually
+    # found.
+    for staged in ("chrome-headless-shell-linux64", "chrome-headless-shell-linux-arm64"):
+        candidates.append(ENGINE_DIR / staged / "chrome-headless-shell")
     for name in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
                  "chrome-headless-shell", "headless_shell"):
         found = shutil.which(name)
@@ -731,6 +736,20 @@ class Page:
     def scale(self, factor):
         self.cdp.evaluate("__GC.scale(%r)" % factor)
 
+    def resize(self, width, height):
+        """The page's own viewport, resized after the build.
+
+        A smaller frame is a genuinely smaller PNG (the native engine's
+        contract): the device metrics change AND the stage scales from
+        its top-left origin, so the content fills the smaller viewport
+        instead of sitting shrunk in the corner of a full-size capture.
+        """
+        self.cdp.call("Emulation.setDeviceMetricsOverride", {
+            "width": int(width), "height": int(height),
+            "deviceScaleFactor": 1, "mobile": False,
+        })
+        self.width, self.height = int(width), int(height)
+
     def screenshot(self):
         result = self.cdp.call("Page.captureScreenshot", {"format": "png"}, timeout=180)
         return base64.b64decode(result["data"])
@@ -774,11 +793,19 @@ def pick_encoder(crf, codec="h264"):
     if gpu_count() > 0:
         candidate = ["-c:v", "h264_nvenc" if codec == "h264" else "hevc_nvenc",
                      "-rc", "vbr", "-cq", str(crf), "-b:v", "0", "-preset", "p5"]
-        probe = subprocess.run(
-            [ff, "-y", "-f", "lavfi", "-i", "color=black:size=64x64:rate=30:duration=0.1",
-             "-pix_fmt", "yuv420p"] + candidate + ["-f", "null", os.devnull],
-            capture_output=True, timeout=60)
-        if probe.returncode == 0:
+        try:
+            probe = subprocess.run(
+                [ff, "-y", "-f", "lavfi", "-i", "color=black:size=64x64:rate=30:duration=0.1",
+                 "-pix_fmt", "yuv420p"] + candidate + ["-f", "null", os.devnull],
+                capture_output=True, timeout=60)
+            ok = probe.returncode == 0
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            # A hung or missing ffmpeg in the probe is the probe's own
+            # failure, never the render's: the honest answer is the
+            # software fallback, not a traceback.
+            log("nvenc probe did not answer (%s), falling back to libx264" % type(exc).__name__)
+            ok = False
+        if ok:
             log("encoder: nvenc on", gpu_count(), "gpu(s)")
             return candidate
         log("nvenc probe failed, falling back to libx264")
@@ -1185,6 +1212,12 @@ def render_single_frame(timeline, stage_dir, out_path, at, width=None):
         page.build_timeline(timeline)
         page.wait_ready()
         if width and width != w:
+            # A smaller frame is a smaller PNG, not a full-size PNG with
+            # the card shrunk into its top-left corner: the viewport
+            # itself resizes and the stage scales to fill it, which is
+            # the native engine's own contract for the same flag.
+            target_h = max(1, round(h * width / w))
+            page.resize(width, target_h)
             page.scale(width / w)
         page.render_frame_png(at, out_path)
         page.close()
@@ -1366,8 +1399,8 @@ def validate_timeline(timeline, stage_dir, probe=False):
     diagnostics = []
 
     def err(code, message, path=None, help_=None):
-        diagnostics.append({"code": code, "message": message, "path": path,
-                            "help": help_ or explain_text(code)})
+        diagnostics.append({"severity": "error", "code": code, "message": message,
+                            "path": path, "help": help_ or explain_text(code)})
 
     out = timeline.get("output")
     if not isinstance(out, dict):
@@ -1578,7 +1611,13 @@ def main(argv):
     if verb == "probe":
         path = rest[0] if rest else ""
         exists = Path(path).is_file()
-        print(json.dumps({"ok": exists, "file": path, "exists": exists,
+        # A probe that reports a missing file is a SUCCESSFUL probe: the
+        # caller asked whether the file is there and got its answer. The
+        # ok:false this used to answer counted as a sidecar failure on
+        # the Rust side's circuit breaker, so an agent probing three
+        # missing media files inside a minute opened the breaker and
+        # every later bake was refused for sixty seconds.
+        print(json.dumps({"ok": True, "file": path, "exists": exists,
                           "size": Path(path).stat().st_size if exists else 0,
                           "kind": kind_of(path)}))
         return

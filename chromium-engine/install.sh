@@ -58,7 +58,15 @@ fetch_font Inter.ttf "$BASE/inter/Inter%5Bopsz%2Cwght%5D.ttf" || true
 fetch_font Montserrat.ttf "$BASE/montserrat/Montserrat%5Bwght%5D.ttf" || true
 fetch_font BebasNeue.ttf "$BASE/bebasneue/BebasNeue-Regular.ttf" || true
 fetch_font PlayfairDisplay.ttf "$BASE/playfairdisplay/PlayfairDisplay%5Bwght%5D.ttf" || true
-fetch_font JetBrainsMono.ttf "$BASE/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf" || true
+# The file stem IS the @font-face family, and the preset CSS spells the
+# families exactly these ways - "JetBrains Mono" for the mono chains,
+# "Archivo" (the variable family, weights 100-900) for the display
+# chains. The stem-spelled JetBrainsMono.ttf this line used to fetch
+# never matched "JetBrains Mono" in a single font-family list, so every
+# card's mono type silently fell to DejaVu Sans Mono on exactly the
+# machines that ran this installer.
+fetch_font "JetBrains Mono.ttf" "$BASE/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf" || true
+fetch_font "Archivo.ttf" "$BASE/archivo/Archivo%5Bwdth%2Cwght%5D.ttf" || true
 fetch_font ArchivoBlack.ttf "$BASE/archivoblack/ArchivoBlack-Regular.ttf" || true
 fetch_font SpaceGrotesk.ttf "$BASE/spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf" || true
 

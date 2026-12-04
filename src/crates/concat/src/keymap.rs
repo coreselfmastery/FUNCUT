@@ -704,9 +704,11 @@ mod tests {
         let prefs = Preferences::default();
         assert_eq!(resolve(&prefs, "shift+left"), Some("step-back-10"));
         assert_eq!(resolve(&prefs, "shift+right"), Some("step-forward-10"));
-        // A step key rebound: the ten follow it. J was nobody's.
+        // A step key rebound: the ten follow it. J was the transport's
+        // reverse shuttle; the rebind takes it from it, the way a rebind
+        // takes any key, and the displaced shuttle answers nothing.
         let mut prefs = prefs;
-        assert_eq!(bind(&mut prefs, "step-back", "j"), None);
+        assert_eq!(bind(&mut prefs, "step-back", "j"), Some("shuttle-reverse"));
         assert_eq!(resolve(&prefs, "j"), Some("step-back"));
         assert_eq!(resolve(&prefs, "shift+j"), Some("step-back-10"));
     }

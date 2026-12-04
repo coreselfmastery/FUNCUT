@@ -163,7 +163,34 @@ fn auto_edit_refuses_a_project_with_no_narration_audio() {
             "arguments": { "path": path, "copy": false }
         }),
     );
+    // The job model's door: the run starts, and the refusal comes from
+    // the walk - a sentence, not a run that pays for models first. Poll
+    // the way a watching agent would, until its answer lands.
     let result = &reply["result"];
+    assert_eq!(result["isError"], false, "{result}");
+    let said = &result["structuredContent"];
+    assert_eq!(said["outcome"], json!("started"), "{said}");
+    let job = said["job"].as_str().expect("the job id").to_owned();
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let (result, _) = loop {
+        let (_, reply) = agent.ask(
+            "tools/call",
+            json!({
+                "name": "auto_edit_status",
+                "arguments": { "job": job }
+            }),
+        );
+        let result = reply["result"].clone();
+        let said = result["structuredContent"].clone();
+        if said["running"] == json!(false) {
+            break (result, said);
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the started job never answered; last reading: {said}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
     assert_eq!(result["isError"], true, "{result}");
     let text = result["content"][0]["text"].as_str().unwrap_or_default();
     assert!(text.contains("no narration audio"), "{text}");

@@ -333,8 +333,23 @@ fn mix_graph_from(clips: &[AudioClip], leads: &[f64]) -> Result<String> {
     // transient, never on a voice - and `level=disabled` so nothing
     // pulls the limited mix back up. The loudness gate downstream still
     // decides the target; this only keeps the peaks honest on the way.
+    // The limiter looks 5 ms ahead, and a look-ahead filter answers
+    // late: without this, every mix ever written opened with the attack
+    // window's worth of silence and carried its whole self 5 ms behind
+    // the clock - unheard in an export, fatal to the playback cache,
+    // whose spans must be the source's own samples from the first one
+    // (A2-20). The look-ahead holds 240 samples and answers 239 frames
+    // late - measured against the pinned build, an impulse at frame
+    // 1000 landing at 1239 - so the trim pays back those 239 frames
+    // (0.00498 s keeps frame 239 and cuts the 239 before it), the
+    // restamp keeps the clock at zero, and the pad keeps the count
+    // whole at the tail. The EOF flush hands the held frames back, so
+    // the tail loses nothing; the number moves with the attack or not
+    // at all.
     chains.push(format!(
-        "{mix};[mixed]aresample={MIX_RATE},apad,alimiter=limit=0.944:attack=5:release=50:level=disabled[out]"
+        "{mix};[mixed]aresample={MIX_RATE},\
+         alimiter=limit=0.944:attack=5:release=50:level=disabled,\
+         atrim=start=0.00498,asetpts=PTS-STARTPTS,apad[out]"
     ));
 
     Ok(chains.join(";"))
@@ -1088,7 +1103,9 @@ mod tests {
         let graph = mix_graph(&[clip("a.mp4")]).expect("valid");
         assert!(
             graph.ends_with(
-                "aresample=48000,apad,alimiter=limit=0.944:attack=5:release=50:level=disabled[out]"
+                "aresample=48000,\
+                 alimiter=limit=0.944:attack=5:release=50:level=disabled,\
+                 atrim=start=0.00498,asetpts=PTS-STARTPTS,apad[out]"
             ),
             "graph was: {graph}"
         );
@@ -1106,7 +1123,9 @@ mod tests {
             graph.contains("[0:a]anull,atempo=2.000000"),
             "graph was: {graph}"
         );
-        assert!(!graph.contains("atrim=start"), "graph was: {graph}");
+        // The clip's own stage carries no cut; the final stage's 5 ms is
+        // the limiter's look-ahead paid back, not an out-point.
+        assert!(!graph.contains("[0:a]atrim=start"), "graph was: {graph}");
     }
 
     #[test]

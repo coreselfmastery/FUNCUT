@@ -6016,6 +6016,13 @@ fn motion_specs(
     // card already sits (the spacing pass enforces that too).
     if let Some(view) = latest_view(log) {
         for (from, to) in pictureless_spans(view, runtime) {
+            // A captions-on run keeps the centre band for its captions:
+            // the word backdrop is a centre-band card, the caption strip
+            // owns the same pixels, and a rescue that piles onto the
+            // captions is no rescue at all.
+            if captions_placed {
+                continue;
+            }
             if to - from < 2.5 {
                 continue;
             }
@@ -36441,12 +36448,14 @@ mod tests {
         assert_eq!(style["fontFamily"], json!("Hanken Grotesk"));
         assert_eq!(style["maxWidth"], json!(0.72));
         assert_eq!(style["background"], json!("#00000066"));
-        let spoken = style
-            .get("textCase")
-            .is_none_or(|case| case == json!("original"));
+        // The hook lifts the case: these words start under three
+        // seconds, and the .18 law gives the hook Upper in every look
+        // except the calm a brief forces - the source's own case is the
+        // calm's, never the hook's.
+        let case_lifted = style["textCase"] == json!("upper");
         assert!(
-            spoken,
-            "the default leaves the case to the words the speaker said"
+            case_lifted,
+            "the hook lifts the case the way the delivery earned it: {style:?}"
         );
         assert_eq!(
             pops.len(),
@@ -36461,10 +36470,12 @@ mod tests {
         assert_eq!(style["fontFamily"], json!("Hanken Grotesk"));
         assert_eq!(style["maxWidth"], json!(0.72));
         assert_eq!(style["background"], json!("#00000066"));
-        let spoken = style
-            .get("textCase")
-            .is_none_or(|case| case == json!("original"));
-        assert!(spoken);
+        // The hook lifts the case: these words start under three
+        // seconds, and the .18 law gives the hook Upper in every look
+        // except the calm a brief forces - the source's own case is the
+        // calm's, never the hook's.
+        let case_lifted = style["textCase"] == json!("upper");
+        assert!(case_lifted);
         assert_eq!(pops.len(), 6);
         assert_eq!(numbers_gold(&patches)["patch"]["color"], json!("#f5c518"));
         // hormozi: the karaoke look - Anton (the face the market's own
@@ -36495,10 +36506,12 @@ mod tests {
             "the stroke still rims the glyphs"
         );
         assert_eq!(style["maxWidth"], json!(0.80));
-        let spoken = style
-            .get("textCase")
-            .is_none_or(|case| case == json!("original"));
-        assert!(spoken);
+        // The hook lifts the case: these words start under three
+        // seconds, and the .18 law gives the hook Upper in every look
+        // except the calm a brief forces - the source's own case is the
+        // calm's, never the hook's.
+        let case_lifted = style["textCase"] == json!("upper");
+        assert!(case_lifted);
         assert!(
             pops.is_empty(),
             "the documentary takes the plain house entrance: {pops:?}"
@@ -36515,10 +36528,12 @@ mod tests {
         assert_eq!(style["fontFamily"], json!("Archivo Black"));
         assert_eq!(style["maxWidth"], json!(0.72));
         assert_eq!(style["background"], json!("#00000066"));
-        let spoken = style
-            .get("textCase")
-            .is_none_or(|case| case == json!("original"));
-        assert!(spoken);
+        // The hook lifts the case: these words start under three
+        // seconds, and the .18 law gives the hook Upper in every look
+        // except the calm a brief forces - the source's own case is the
+        // calm's, never the hook's.
+        let case_lifted = style["textCase"] == json!("upper");
+        assert!(case_lifted);
         assert_eq!(pops.len(), 6);
         let stressed = patches
             .iter()

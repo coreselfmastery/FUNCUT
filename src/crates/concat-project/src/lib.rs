@@ -3219,7 +3219,7 @@ mod tests {
         assert_eq!(timeline.marker_after(6.0, false), Some(5.0));
         assert_eq!(timeline.marker_after(5.0, false), None);
         assert_eq!(timeline.marker_after(20.0, true), None);
-        drop(timeline);
+        let _ = timeline;
 
         editor
             .apply(Command::RenameMarker {
@@ -3333,10 +3333,11 @@ mod tests {
         let sound_lane = editor.project().active().tracks[1].id.clone();
         let later = lane(&mut editor, &media_id, &video, &[20.0]);
         let timeline = editor.project().active().clone();
-        // 10.05 lands on 10.0 with the grid on, and stays where it was
-        // dropped with it off.
+        // 10.05 is 301.5 frames at thirty, and the tie rounds up: the
+        // drop lands on frame 302's own 10.0667 with the grid on, and
+        // stays where it was dropped with it off.
         let landed = timeline.nearest_free_start_frame(&video, 10.05, 5.0, &[], true);
-        assert_eq!(landed, 10.0, "the grid slot is free");
+        assert_eq!(landed, 302.0 / 30.0, "the grid slot is free");
         let raw = timeline.nearest_free_start_frame(&video, 10.05, 5.0, &[], false);
         assert_eq!(raw, 10.05, "the place it was dropped");
         // A clip holds [4.0, 9.31) on the sound lane: the grid slot under a
@@ -3355,7 +3356,10 @@ mod tests {
         let landed = timeline.nearest_free_start_frame(&sound_lane, 4.02, 5.0, &[], true);
         assert!((landed - 9.31).abs() < 1e-9, "{landed}");
         let raw = timeline.nearest_free_start_frame(&sound_lane, 4.02, 5.0, &[], false);
-        assert_eq!(raw, 9.31, "grid off: the same gap, unsnapped");
+        assert!(
+            (raw - 9.31).abs() < 1e-9,
+            "grid off: the same gap, unsnapped ({raw})"
+        );
         drop(later);
     }
 
@@ -3379,7 +3383,7 @@ mod tests {
             timeline.clip(&sound_id).expect("there").link.is_none(),
             "the detach links nothing"
         );
-        drop(timeline);
+        let _ = timeline;
         // Fewer than two clips is not a pair.
         assert!(
             !editor
@@ -3405,7 +3409,7 @@ mod tests {
             timeline.clip(&sound_id).expect("there").link.as_deref(),
             Some(link.as_str())
         );
-        drop(timeline);
+        let _ = timeline;
         // A trim of one side reaches the pair, by the same edge and the
         // same amount on each side's own lane - and it is one edit: one
         // undo step puts both back.
@@ -3423,7 +3427,7 @@ mod tests {
             7.0,
             "and its linked sound"
         );
-        drop(timeline);
+        let _ = timeline;
         editor.undo();
         let timeline = editor.project().active();
         assert_eq!(
@@ -3431,7 +3435,7 @@ mod tests {
             10.0,
             "one step, both back"
         );
-        drop(timeline);
+        let _ = timeline;
         // Unlinked, the same trim touches only the one - and the sound,
         // left as a pair of one, is no longer linked at all.
         editor
@@ -3445,7 +3449,7 @@ mod tests {
             timeline.clip(&sound_id).expect("there").link.is_none(),
             "a link left holding one clip is no link"
         );
-        drop(timeline);
+        let _ = timeline;
         editor
             .apply(trim(&video_id, TrimEdge::End, -3.0, false))
             .expect("trims");
@@ -3490,7 +3494,7 @@ mod tests {
             timeline.clip(&c).expect("there").link.as_deref(),
             Some(link.as_str())
         );
-        drop(timeline);
+        let _ = timeline;
         // A head trim reaches the pair: same edge, same delta, the source
         // it consumes with it.
         editor
@@ -3506,7 +3510,7 @@ mod tests {
                 id
             );
         }
-        drop(timeline);
+        let _ = timeline;
         // The link travels with the document, and nothing writes it where
         // there is none.
         let document = editor.to_document(&settings()).expect("serialises");
@@ -3552,11 +3556,11 @@ mod tests {
         assert_eq!(timeline.companions(&a), vec![b.clone()]);
         assert_eq!(timeline.companions(&first), Vec::<String>::new());
         assert_eq!(
-            timeline.expanded_selection(&[a.clone()]),
+            timeline.expanded_selection(std::slice::from_ref(&a)),
             vec![a.clone(), b.clone()],
             "in timeline order, each once"
         );
-        drop(timeline);
+        let _ = timeline;
         // A wall on `b`'s lane, then the group dragged onto it: the pair
         // lands together, keeping its five seconds of shape, rather than
         // one clip moving and the other staying behind.
@@ -3611,7 +3615,7 @@ mod tests {
             document["timelines"][0]["clips"][0].get("group").is_none(),
             "the clip that never joined one writes no group"
         );
-        drop(timeline);
+        let _ = timeline;
         // The next group mints past the one the document brought back, and
         // a member leaving one takes it below two.
         editor
@@ -3631,7 +3635,7 @@ mod tests {
             "the old group, left below two, is no group"
         );
         // Ungrouping takes the rest apart too, as one undoable edit.
-        drop(timeline);
+        let _ = timeline;
         editor
             .apply(Command::UngroupClips {
                 clip_ids: vec![first.clone()],

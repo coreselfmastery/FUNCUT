@@ -7991,10 +7991,10 @@ mod tests {
     /// and what rides back on the reply, not the download itself.
     /// `clip_cut_spans {paddingMs}`: the breath rule the engine now owns
     /// - each span shrinks by the padding on both sides before anything
-    /// is cut, the API sees only the padded spans (never the option),
-    /// and the reply's `cut` names the spans that were actually removed
-    /// and the total, the numbers to retime later transcript segments
-    /// by instead of the caller's own subtraction (A9-10).
+    ///   is cut, the API sees only the padded spans (never the option),
+    ///   and the reply's `cut` names the spans that were actually removed
+    ///   and the total, the numbers to retime later transcript segments
+    ///   by instead of the caller's own subtraction (A9-10).
     #[test]
     fn clip_cut_spans_pads_the_spans_and_names_what_it_actually_cut() {
         let toolbox = Toolbox::new();

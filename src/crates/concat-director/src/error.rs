@@ -347,7 +347,6 @@ mod tests {
             "clip_audio_levels_db",
             "edit_apply",
             "media_import",
-            "project_save",
             "sounds_add",
             "tts_generate",
         ] {

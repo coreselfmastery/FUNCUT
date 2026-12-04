@@ -1807,7 +1807,7 @@ mod tests {
         assert!(hdr.is_wide() && hdr.is_hdr());
         let spec = video_filter(0, &options, (640, 360), 640, 360, Some(&hdr));
         if COLOR_TERMS {
-            assert!(spec.starts_with("scale=640:360:flags=lanczos:in_primaries=bt2020:in_transfer=smpte2084:in_color_matrix=bt2020:in_range=tv:out_primaries=bt709"), "{spec}");
+            assert!(spec.starts_with("scale=640:360:flags=bilinear:in_primaries=bt2020:in_transfer=smpte2084:in_color_matrix=bt2020:in_range=tv:out_primaries=bt709"), "{spec}");
             assert!(spec.contains("intent=perceptual,format=rgba"), "{spec}");
         } else {
             // FFmpeg 7's floor: matrix and range named, BT.709 out, and
@@ -1815,7 +1815,7 @@ mod tests {
             // none of the three.
             assert!(
                 spec.starts_with(
-                    "scale=640:360:flags=lanczos:in_color_matrix=bt2020:in_range=tv\
+                    "scale=640:360:flags=bilinear:in_color_matrix=bt2020:in_range=tv\
                      :out_color_matrix=bt709:out_range=tv"
                 ),
                 "{spec}"

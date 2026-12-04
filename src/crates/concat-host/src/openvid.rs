@@ -872,13 +872,6 @@ impl Library {
         let Some(vector) = query.semantic.as_ref() else {
             return;
         };
-        if query.offset != 0 {
-            found.notes.push(
-                "the semantic pool joins only the first page; this page is the keyword one"
-                    .to_owned(),
-            );
-            return;
-        }
         let path = embeddings_path(&self.dirs);
         if !path.is_file() {
             found.notes.push(
@@ -929,6 +922,47 @@ impl Library {
             found.notes.push(
                 "every nearest caption is a clip this edit already used - \
                  the keyword page alone"
+                    .to_owned(),
+            );
+            return;
+        }
+        // The pool joined the first page only; a later page that still
+        // carried its clips would repeat them under every offset -
+        // nothing twice. A later page is the union's own continuation
+        // instead: the pool's remaining members first, in the nearest
+        // order the scan named, then the keyword page with the pool's
+        // members left out, so the same clip never answers twice.
+        if query.offset != 0 {
+            let start = query.offset as usize;
+            let end = start + query.limit.max(1) as usize;
+            let from_pool: Vec<i64> = if start < ids.len() {
+                ids[start..end.min(ids.len())].to_vec()
+            } else {
+                Vec::new()
+            };
+            let pool_here: std::collections::HashSet<i64> = ids.iter().copied().collect();
+            let from_keyword: Vec<i64> = found
+                .clips
+                .iter()
+                .map(|clip| clip.id)
+                .filter(|id| !pool_here.contains(id))
+                .collect();
+            let page: Vec<i64> = from_pool.into_iter().chain(from_keyword).collect();
+            if let Ok(fetched) = self.clips_by_id(&page) {
+                let scores: std::collections::HashMap<i64, f64> = nearest.iter().copied().collect();
+                let mut by_id: std::collections::HashMap<i64, Clip> =
+                    fetched.into_iter().map(|clip| (clip.id, clip)).collect();
+                let mut ordered: Vec<Clip> = Vec::with_capacity(page.len());
+                for id in &page {
+                    if let Some(mut clip) = by_id.remove(id) {
+                        clip.semantic = scores.get(id).copied();
+                        ordered.push(clip);
+                    }
+                }
+                found.clips = ordered;
+            }
+            found.notes.push(
+                "the semantic pool joins only the first page; this page is the union's own continuation"
                     .to_owned(),
             );
             return;
@@ -2584,7 +2618,9 @@ mod tests {
             "no score is dressed as one"
         );
 
-        // A later page: the pool joins the first page only.
+        // A later page: the pool leads the first page only; this page is
+        // the union's own continuation - the pool's remaining tail first,
+        // in the nearest order the scan named, carrying its own score.
         let found = library
             .search(&Query {
                 semantic: Some(vec![1.0, 0.0]),
@@ -2596,9 +2632,13 @@ mod tests {
         assert_eq!(
             found.clips.iter().map(|clip| clip.id).collect::<Vec<_>>(),
             vec![1],
-            "the second page is the keyword one"
+            "the second page is the pool's own tail, nothing twice"
         );
-        assert!(found.clips[0].semantic.is_none());
+        assert_eq!(
+            found.clips[0].semantic,
+            Some(0.0),
+            "the continuation carries the tail's own score"
+        );
 
         // No embeddings file at all: the note names the cure, the keyword
         // page answers whole.

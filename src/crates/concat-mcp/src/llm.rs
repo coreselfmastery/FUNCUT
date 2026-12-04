@@ -13,7 +13,9 @@
 //! machine with no VLM proceeds on the heuristic critic. The config is
 //! environment-shaped (`FUNCUT_LLM_BASE_URL`, `FUNCUT_LLM_API_KEY`,
 //! `FUNCUT_LLM_MODEL`), so a sandbox or a CI lane arms it with one export
-//! and never a file.
+//! and never a file - and a user whose only key is the Forge page's own
+//! Gemini key is armed too, through the provider's OpenAI-compatible root
+//! (see [`LlmConfig::gemini_fallback`]).
 //!
 //! The prompts send the WHOLE measured context - the full transcript, every
 //! emotion line with its intensity and act, the treatment candidates the
@@ -42,11 +44,14 @@ pub struct LlmConfig {
 }
 
 impl LlmConfig {
-    /// The configuration the environment carries, or `None` when any of
-    /// the three fields is missing. `FUNCUT_LLM_*` is the primary shape;
-    /// the plain `OPENAI_*` names answer for the same three fields so a
-    /// machine that already runs an OpenAI-compatible proxy needs no
-    /// second export.
+    /// The configuration the environment carries, or `None` when the layer
+    /// is not armed. `FUNCUT_LLM_*` is the primary shape; the plain
+    /// `OPENAI_*` names answer for the same three fields so a machine that
+    /// already runs an OpenAI-compatible proxy needs no second export. When
+    /// that shape is entirely unset, the Forge page's own Gemini key arms
+    /// the layer through the provider's OpenAI-compatible root - the one
+    /// key most users typed already, finally reaching the judgment layer
+    /// the way it always reached the vision critic.
     pub fn from_env() -> Option<LlmConfig> {
         let pick = |primary: &str, fallback: &str| {
             std::env::var(primary)
@@ -58,11 +63,55 @@ impl LlmConfig {
                         .filter(|value| !value.trim().is_empty())
                 })
         };
-        Some(LlmConfig {
+        let primary = LlmConfig {
             base_url: pick("FUNCUT_LLM_BASE_URL", "OPENAI_BASE_URL")?,
             api_key: pick("FUNCUT_LLM_API_KEY", "OPENAI_API_KEY")?,
             model: pick("FUNCUT_LLM_MODEL", "OPENAI_MODEL")?,
+        };
+        Some(primary)
+    }
+
+    /// The Forge page's own Gemini key, spent on the judgment layer. The
+    /// provider's OpenAI-compatible root serves `/chat/completions` with
+    /// the same bearer auth every other provider uses, so the one key a
+    /// user typed for the vision critic arms this layer too: the GUI
+    /// injects `GEMINI_API_KEY` from its Forge preferences before the
+    /// spine walks, and a headless or notebook server reads it from its
+    /// environment. Taken only when the layer's own `FUNCUT_LLM_*` /
+    /// `OPENAI_*` shape is entirely unset, so an endpoint configured by
+    /// hand is never mixed with another provider's key or model.
+    pub fn gemini_fallback() -> Option<LlmConfig> {
+        let api_key = std::env::var("GEMINI_API_KEY")
+            .ok()
+            .filter(|value| !value.trim().is_empty())?;
+        let hand_configured = [
+            "FUNCUT_LLM_BASE_URL",
+            "FUNCUT_LLM_API_KEY",
+            "FUNCUT_LLM_MODEL",
+            "OPENAI_BASE_URL",
+            "OPENAI_API_KEY",
+            "OPENAI_MODEL",
+        ]
+        .iter()
+        .any(|name| {
+            std::env::var(name)
+                .map(|value| !value.trim().is_empty())
+                .unwrap_or(false)
+        });
+        if hand_configured {
+            return None;
+        }
+        Some(LlmConfig {
+            base_url: GEMINI_OPENAI_ROOT.to_owned(),
+            api_key,
+            model: DEFAULT_GEMINI_MODEL.to_owned(),
         })
+    }
+
+    /// The layer the environment arms, primary shape first, the Gemini
+    /// fallback second.
+    pub fn any() -> Option<LlmConfig> {
+        LlmConfig::from_env().or_else(LlmConfig::gemini_fallback)
     }
 
     /// Whether the layer can run at all: the honest answer a `status` call
@@ -92,6 +141,17 @@ const TREATMENTS: [&str; 12] = [
     "lower-third",
 ];
 
+/// Gemini's OpenAI-compatible root: `/chat/completions` under it answers
+/// the same bearer auth every other provider uses, which is what lets the
+/// Forge page's vision-critic key serve the judgment layer unchanged.
+const GEMINI_OPENAI_ROOT: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
+
+/// The house's Gemini default for the judgment layer: the mid-tier flash,
+/// strong enough for the hook / curiosity-gap judgment the system prompt
+/// asks for and honest about a free tier's rate limits. `FUNCUT_LLM_MODEL`
+/// overrides it wherever the provider's own catalog prefers another name.
+const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash";
+
 /// The system prompt every enrich call carries: the craft brief a pro
 /// faceless editor works from, stated as rules the reply must follow. This
 /// is the "bigger context window" the 18 release promised - the model sees
@@ -101,7 +161,13 @@ fn system_prompt() -> String {
         "You are the story and design brain of a professional faceless YouTube editor.",
         "You will receive the FULL narration transcript with per-line emotion readings",
         "(emotion, intensity 0-1, narrative act), the subjects, the pacing, the local",
-        "treatment candidates already detected, and the creative brief as measured.",
+        "treatment candidates already detected, and the creative brief as measured -",
+        "plus the run's own measured evidence: signalBrief (the emotional arc, the",
+        "peak, the delivery and voice the take carried), signalEvidence (which signal",
+        "families were measured with what confidence, and what each decides) and",
+        "measured (the numeric truth: noise floor, SNR, loudness, speech rate, pause",
+        "structure). The numbers are what the cut is built on - let them shape the",
+        "judgment: a measured take deserves a different rhythm than a rushed one.",
         "",
         "Judge like a top retention editor, not a summarizer:",
         "- The hook (first 3-5 seconds) must create a question or a feeling. If the",
@@ -151,22 +217,22 @@ pub fn llm_enrich(arguments: Value, _backend: &dyn Backend) -> Result<Outcome, A
         .get("action")
         .and_then(Value::as_str)
         .unwrap_or("enrich");
-    let config = LlmConfig::from_env();
+    let config = LlmConfig::any();
     if action == "status" {
         return Ok(Outcome::json(json!({
             "ok": config.as_ref().is_some_and(LlmConfig::ready),
             "configured": config.is_some(),
             "baseUrl": config.as_ref().map(|config| config.base_url.clone()),
             "model": config.as_ref().map(|config| config.model.clone()),
-            "howTo": "export FUNCUT_LLM_BASE_URL (an OpenAI-compatible root, e.g. https://api.z.ai/api/paas/v4), FUNCUT_LLM_API_KEY and FUNCUT_LLM_MODEL (e.g. glm-4.5)",
+            "howTo": "export FUNCUT_LLM_BASE_URL (an OpenAI-compatible root, e.g. https://api.z.ai/api/paas/v4), FUNCUT_LLM_API_KEY and FUNCUT_LLM_MODEL (e.g. glm-4.5); with none of the three set, the Forge page's own GEMINI_API_KEY arms the layer on Gemini's OpenAI-compatible root (model gemini-3.5-flash)",
             "note": "an unconfigured layer never blocks a run; the local measured plan stands",
         })));
     }
     let Some(config) = config.filter(LlmConfig::ready) else {
         return Ok(Outcome::json(json!({
             "ok": false,
-            "reason": "no LLM configured: FUNCUT_LLM_BASE_URL, FUNCUT_LLM_API_KEY and FUNCUT_LLM_MODEL are how the layer is armed",
-            "howTo": "export FUNCUT_LLM_BASE_URL=<openai-compatible root> FUNCUT_LLM_API_KEY=<key> FUNCUT_LLM_MODEL=<model>",
+            "reason": "no LLM configured: FUNCUT_LLM_BASE_URL, FUNCUT_LLM_API_KEY and FUNCUT_LLM_MODEL are how the layer is armed - or a GEMINI_API_KEY alone, spent on the provider's OpenAI-compatible root",
+            "howTo": "export FUNCUT_LLM_BASE_URL=<openai-compatible root> FUNCUT_LLM_API_KEY=<key> FUNCUT_LLM_MODEL=<model>, or export GEMINI_API_KEY=<key> for the Gemini fallback",
         })));
     };
     let transcript = arguments
@@ -180,8 +246,10 @@ pub fn llm_enrich(arguments: Value, _backend: &dyn Backend) -> Result<Outcome, A
         ));
     }
     // The whole measured context, as one user turn: transcript first, then
-    // everything the run measured about it. Nothing is summarized away -
-    // the model judges on the same facts the local plan did.
+    // everything the run measured about it - the per-line readings, the
+    // signal digest and evidence, the numeric measurements. Nothing is
+    // summarized away - the model judges on the same facts the local plan
+    // and the vision critic both judged on.
     let user = json!({
         "transcript": transcript,
         "lines": arguments.get("lines").cloned().unwrap_or(Value::Null),
@@ -190,6 +258,9 @@ pub fn llm_enrich(arguments: Value, _backend: &dyn Backend) -> Result<Outcome, A
         "pacing": arguments.get("pacing").cloned().unwrap_or(Value::Null),
         "brief": arguments.get("brief").cloned().unwrap_or(Value::Null),
         "runtime": arguments.get("runtime").cloned().unwrap_or(Value::Null),
+        "signalBrief": arguments.get("signalBrief").cloned().unwrap_or(Value::Null),
+        "signalEvidence": arguments.get("signalEvidence").cloned().unwrap_or(Value::Null),
+        "measured": arguments.get("measured").cloned().unwrap_or(Value::Null),
     });
     let body = json!({
         "model": config.model,
@@ -197,9 +268,13 @@ pub fn llm_enrich(arguments: Value, _backend: &dyn Backend) -> Result<Outcome, A
             { "role": "system", "content": system_prompt() },
             { "role": "user", "content": serde_json::to_string_pretty(&user).unwrap_or_default() },
         ],
-        // The full judgment, not a summary: the ceiling is the endpoint's
-        // own, and a reply that runs out of room is retried once.
-        "max_tokens": 4096,
+        // The full judgment, not a summary. The ceiling is generous on
+        // purpose: a thinking-model tier spends its budget on reasoning
+        // before the JSON, and a reply that runs out of room mid-object
+        // is not the strict JSON asked for - 8192 covers the reasoning
+        // and the clamped reply with room to spare on every modern
+        // endpoint.
+        "max_tokens": 8192,
         "temperature": 0.7,
     });
     let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
@@ -246,31 +321,68 @@ pub fn llm_enrich(arguments: Value, _backend: &dyn Backend) -> Result<Outcome, A
 /// One POST to the endpoint, 120 s of budget, the key as a bearer token.
 /// The error strings are the ones a retry decision can branch on.
 fn call_endpoint(url: &str, api_key: &str, body: &Value) -> Result<String, String> {
+    // The transient codes a free-tier provider answers with - a rate limit
+    // (429) or a briefly overloaded tier (502/503/504) - are worth patient
+    // retries inside this one call, so the caller's own retry loop is
+    // never spent on a blip. An auth refusal (401/403) is terminal: no
+    // amount of waiting turns a wrong key right, and the reason is named
+    // at once instead of after two more 120-second timeouts.
     let agent = ureq::AgentBuilder::new()
         .timeout(std::time::Duration::from_secs(120))
         .build();
-    let response = agent
-        .post(url)
-        .set("Authorization", &format!("Bearer {api_key}"))
-        .set("Content-Type", "application/json")
-        .send_string(&serde_json::to_string(body).unwrap_or_default())
-        .map_err(|error: ureq::Error| error.to_string())?;
-    // ureq 2 answers the status as a bare u16.
-    let status = response.status();
-    if !(200..300).contains(&status) {
-        return Err(format!("HTTP {status}"));
+    // The waits a transient HTTP answer earns: patient enough for a free
+    // tier's rate window to pass. A transport blip earns one immediate
+    // retry of its own, tracked separately.
+    let mut transient_waits: Vec<u64> = vec![5, 15];
+    let mut transport_retries: u32 = 1;
+    loop {
+        let attempt = agent
+            .post(url)
+            .set("Authorization", &format!("Bearer {api_key}"))
+            .set("Content-Type", "application/json")
+            .send_string(&serde_json::to_string(body).unwrap_or_default());
+        match attempt {
+            Ok(response) => {
+                let text: String = response
+                    .into_string()
+                    .map_err(|error: std::io::Error| error.to_string())?;
+                let reply: Value = text
+                    .parse()
+                    .map_err(|error: serde_json::Error| error.to_string())?;
+                return reply
+                    .pointer("/choices/0/message/content")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .ok_or_else(|| "the reply carried no message content".to_owned());
+            }
+            Err(ureq::Error::Status(status, _)) => {
+                if (401..=403).contains(&status) {
+                    return Err(format!(
+                        "HTTP {status}: the key was refused - the layer's model or key is wrong for this endpoint"
+                    ));
+                }
+                let transient = status == 429 || (500..=504).contains(&status);
+                if transient
+                    && let Some(seconds) = transient_waits.first().copied()
+                {
+                    transient_waits.remove(0);
+                    std::thread::sleep(std::time::Duration::from_secs(seconds));
+                    continue;
+                }
+                return Err(format!("HTTP {status}"));
+            }
+            Err(ureq::Error::Transport(failure)) => {
+                // A transport blip (connection reset, a DNS hiccup) earns
+                // one immediate retry; anything that survives it is named.
+                if transport_retries > 0 {
+                    transport_retries -= 1;
+                    continue;
+                }
+                return Err(failure.to_string());
+            }
+            Err(other) => return Err(other.to_string()),
+        }
     }
-    let text: String = response
-        .into_string()
-        .map_err(|error: std::io::Error| error.to_string())?;
-    let reply: Value = text
-        .parse()
-        .map_err(|error: serde_json::Error| error.to_string())?;
-    reply
-        .pointer("/choices/0/message/content")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| "the reply carried no message content".to_owned())
 }
 
 /// The first balanced JSON object in the content, whatever the endpoint

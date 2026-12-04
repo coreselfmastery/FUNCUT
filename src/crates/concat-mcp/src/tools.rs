@@ -2605,6 +2605,13 @@ fn motion_schema(name: &str) -> Option<Value> {
                             }),
                         ),
                         (
+                            "font",
+                            json!({
+                                "type": "string", "minLength": 1, "maxLength": 64,
+                                "description": "The face the caption is drawn in: a language's own font, or a design's own face - a font family name, no paths."
+                            }),
+                        ),
+                        (
                             "kinetic",
                             json!({
                                 "type": ["boolean", "object"], "default": false,

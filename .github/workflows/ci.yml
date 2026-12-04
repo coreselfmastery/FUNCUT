@@ -271,7 +271,7 @@ jobs:
     # keeps five minutes of margin above the steps' own budgets, the same
     # shape 155 kept above 150; anything less and the longest legal run is
     # cancelled by the job it belongs to.
-    timeout-minutes: 250
+    timeout-minutes: 310
     env:
       # See build-app.yml: the version the ort crate is built against.
       # scripts/ci/deps.lock pins the file.
@@ -474,7 +474,13 @@ jobs:
       # path room to finish rather than die at the ceiling, the same trade
       # every budget in this file has been set by.
       - name: Build the tests
-        timeout-minutes: 90
+        # The cold link of the whole workspace's test bins - the window
+        # crate's whole - has outgrown 90: on 3 December three runs in a
+        # row died inside this step, an hour in, the log never uploaded,
+        # and main stayed red at this seam for nine hours. The budget
+        # takes the cold path the tree now asks for, the same trade the
+        # 90 once made for the tree it was measured on.
+        timeout-minutes: 150
         working-directory: src
         run: |
           # A sampler beside the build, for the same reason the nix lane

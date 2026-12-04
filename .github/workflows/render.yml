@@ -1,0 +1,134 @@
+# Cloud Render — render a FUNCUT Web project with FFmpeg on GitHub Actions,
+# then publish the result as a release asset. This is the cloud half of the
+# hybrid export: the browser app dispatches this workflow, watches the run,
+# and links the rendered file from the render-<run-number> release.
+
+name: Cloud Render
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_path:
+        description: 'Project JSON in this repo (e.g. web-projects/my-video.funcut.json)'
+        required: true
+        type: string
+      preset:
+        description: 'Canvas override'
+        required: false
+        default: 'auto'
+        type: choice
+        options: ['auto', '1280x720', '1920x1080', '2560x1440', '3840x2160', '1080x1920']
+      fps:
+        description: 'FPS override'
+        required: false
+        default: 'auto'
+        type: choice
+        options: ['auto', '24', '25', '30', '50', '60']
+      format:
+        description: 'Container / codec'
+        required: false
+        default: 'mp4'
+        type: choice
+        options: ['mp4', 'webm', 'gif']
+      quality:
+        description: 'Encode quality'
+        required: false
+        default: 'standard'
+        type: choice
+        options: ['draft', 'standard', 'high']
+      media_release:
+        description: 'Release tag holding the media pool (media-pool assets)'
+        required: false
+        default: 'media-pool'
+        type: string
+
+permissions:
+  contents: write   # publish the render-N release
+  actions: read
+
+concurrency:
+  group: cloud-render-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Show the toolchain
+        run: |
+          ffmpeg -version | head -1
+          python3 --version
+
+      - name: Download the media pool
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MEDIA_RELEASE: ${{ github.event.inputs.media_release || 'media-pool' }}
+        run: |
+          mkdir -p media
+          if gh release view "$MEDIA_RELEASE" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release download "$MEDIA_RELEASE" --repo "$GITHUB_REPOSITORY" --dir media --clobber
+            echo "media pool downloaded:"
+            ls -lh media || true
+          else
+            echo "no '$MEDIA_RELEASE' release — assuming the project needs no assets"
+          fi
+
+      - name: Render
+        env:
+          PROJECT: ${{ github.event.inputs.project_path }}
+          PRESET: ${{ github.event.inputs.preset }}
+          FPS: ${{ github.event.inputs.fps }}
+          FORMAT: ${{ github.event.inputs.format }}
+          QUALITY: ${{ github.event.inputs.quality }}
+        run: |
+          if [ ! -f "$PROJECT" ]; then
+            echo "::error::project not found: $PROJECT"
+            exit 1
+          fi
+          python3 web/render/render_edl.py \
+            --project "$PROJECT" \
+            --media-dir media \
+            --preset "$PRESET" \
+            --fps "$FPS" \
+            --format "$FORMAT" \
+            --quality "$QUALITY" \
+            --out "render/funcut-render"
+
+      - name: Publish the render to a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          FILE=$(ls render/funcut-render.* | head -1)
+          if [ -z "$FILE" ]; then echo "::error::no render output"; exit 1; fi
+          EXT="${FILE##*.}"
+          TAG="render-${RUN_NUMBER}"
+          gh release create "$TAG" "$FILE" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Cloud render ${RUN_NUMBER}" \
+            --notes "Rendered by the [Cloud Render workflow](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}) from \`${{ github.event.inputs.project_path }}\` (preset: ${{ github.event.inputs.preset }}, fps: ${{ github.event.inputs.fps }}, quality: ${{ github.event.inputs.quality }})." \
+            --latest=false || \
+          gh release upload "$TAG" "$FILE" --repo "$GITHUB_REPOSITORY" --clobber
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+
+      - name: Also upload the render as an artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloud-render-${{ github.run_number }}
+          path: render/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Summary
+        run: |
+          {
+            echo "## Cloud render ✅"
+            echo ""
+            echo "- Project: \`${{ github.event.inputs.project_path }}\`"
+            echo "- Canvas: ${{ github.event.inputs.preset }} · FPS: ${{ github.event.inputs.fps }} · Quality: ${{ github.event.inputs.quality }}"
+            echo "- Release: [\`$TAG\`](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/$TAG)"
+          } >> "$GITHUB_STEP_SUMMARY"

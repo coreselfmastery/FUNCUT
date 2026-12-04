@@ -380,7 +380,6 @@ fn call_endpoint(url: &str, api_key: &str, body: &Value) -> Result<String, Strin
                 }
                 return Err(failure.to_string());
             }
-            Err(other) => return Err(other.to_string()),
         }
     }
 }

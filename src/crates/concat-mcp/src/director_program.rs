@@ -9766,7 +9766,13 @@ fn apply_llm_retention(
             .collect::<String>();
         signal_log.push(json!({
             "at": 0.0,
-            "decision": "plan",
+            // "pacing", the same decision word its pattern-break sibling
+            // spends: a retention read is a pacing judgment. This entry
+            // used to say "plan", a word the plan schema's own signalLog
+            // vocabulary does not carry - a judgment layer that was never
+            // armed could never reach the line that writes it, so the
+            // refusal slept until the Gemini fallback lit the layer up.
+            "decision": "pacing",
             "signals": ["llmJudgment"],
             "confidence": 0.7,
             "note": note,

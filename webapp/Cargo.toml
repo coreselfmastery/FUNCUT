@@ -1,0 +1,70 @@
+[package]
+name = "funcut-web"
+version = "0.2.8"
+edition = "2024"
+rust-version = "1.93"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "The FUNCUT desktop editor window itself - the same Slint GUI, the same source tree, compiled to WebAssembly for GitHub Pages."
+
+# The browser build of the desktop editor: the same ui/*.slint tree the
+# desktop app compiles (src/crates/concat/ui), the same fonts, the same
+# locales, the same project model (concat-project). Not a re-write: a
+# re-target. Standalone so the engine's native-only test lane is not
+# asked to build it; built only by the Pages workflow with
+# `--target wasm32-unknown-unknown`.
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# The same GUI toolkit the desktop app draws with, pinned to the exact
+# version the desktop's lockfile carries (src/Cargo.lock: slint 1.18.1),
+# so the browser's GUI is compiled by the same compiler version as the
+# desk's. Taken without the desktop-only renderers: FemtoVG is the
+# renderer that runs in a browser canvas (WebGL); the patched Skia
+# renderer the desktop ships cannot be linked for wasm.
+slint = { version = "=1.18.1", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-femtovg",
+    # The window registers the base fonts and the script fallbacks with
+    # the renderer's own font collection, exactly as the desktop's fonts.rs
+    # does (see src/crates/concat/src/fonts.rs).
+    "unstable-fontique-011",
+] }
+wasm-bindgen = "0.2"
+# localStorage, for the projects a browser keeps; the same web-sys the
+# winit backend already brings, with the surfaces the glue touches.
+web-sys = { version = "0.3", features = ["Window", "Storage"] }
+
+# The engine's own project document model, the one the desktop edits:
+# pure Rust, so the same crate the window drives on a desk builds for
+# the browser unchanged. A web project is a real FUNCUT project.
+concat-project = { path = "../src/crates/concat-project" }
+serde_json = "1"
+
+[build-dependencies]
+slint-build = "=1.18.1"
+
+# The window crate's own build profile, carried over from the desktop's
+# Cargo.toml for the same reason it is there: the Slint compiler's
+# output is one enormous module, and a single codegen unit wants more
+# memory than a small machine holds. Line tables, not full debug
+# information; every piece a fraction of the size.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+[profile.dev.package.funcut-web]
+opt-level = 0
+codegen-units = 256
+
+# The shipping build, mirroring the desktop's release profile for the
+# window crate (opt-level 1 and many codegen units for the same
+# memory reason; thin LTO, which survives a lone builder).
+[profile.release]
+opt-level = 1
+lto = "thin"
+codegen-units = 256
+debug = "line-tables-only"
+panic = "abort"

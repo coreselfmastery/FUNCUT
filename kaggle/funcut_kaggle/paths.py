@@ -114,10 +114,26 @@ class Layout:
         # (geneva.rs: ENV_BIN). Without it in the allow-list the server would
         # never see the engine the bootstrap staged, and every motion bake
         # would fall back to the stock sidecar.
+        #
+        # The provider keys ride beside it: a Kaggle secret named the same
+        # way the GUI's Forge page spells it (GEMINI_API_KEY, GROQ_API_KEY,
+        # ZAI_API_KEY, OPENROUTER_API_KEY) arms the hosted vision critic's
+        # strong tier on the notebook exactly as it does on the PC, and the
+        # FUNCUT_LLM_* triple arms the judgment layer the Plan stage reads.
+        # Without them in the allow-list a secret typed into Kaggle never
+        # reached the server — the exact half-connection the AI-path audit
+        # found and this list closes.
         for name in ("TZ", "PEXELS_API_KEY", "PIXABAY_API_KEY", "FUNCUT_VLM_ENDPOINT",
                      "FUNCUT_VLM_API_KEY", "FUNCUT_VLM_MODEL", "FUNCUT_EMOTION_API_KEY",
                      "HF_TOKEN", "OPENVID_INDEX_PATH", "CONCAT_HARDWARE_DECODE",
-                     "CONCAT_HARDWARE_ENCODE", "FUNCUT_KEEP_ENV", "CONCAT_GENEVA_BIN"):
+                     "CONCAT_HARDWARE_ENCODE", "FUNCUT_KEEP_ENV", "CONCAT_GENEVA_BIN",
+                     # hosted-critic providers (the GUI's own spelling)
+                     "GEMINI_API_KEY", "GROQ_API_KEY", "ZAI_API_KEY",
+                     "OPENROUTER_API_KEY", "MISTRAL_API_KEY", "CEREBRAS_API_KEY",
+                     "SAMBANOVA_API_KEY", "NVIDIA_API_KEY",
+                     # the judgment layer's own triple
+                     "FUNCUT_LLM_BASE_URL", "FUNCUT_LLM_API_KEY", "FUNCUT_LLM_MODEL",
+                     "OPENAI_BASE_URL", "OPENAI_API_KEY", "OPENAI_MODEL"):
             value = os.environ.get(name)
             if value:
                 env[name] = value

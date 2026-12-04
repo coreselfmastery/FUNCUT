@@ -1027,9 +1027,30 @@ def ask(prompt: str, images=None, endpoint=None, model=None, timeout=90.0,
         headers = {"Content-Type": "application/json", "User-Agent": "concat-editor-vlm/1.0"}
         if key:
             headers["Authorization"] = f"Bearer {key}"
-        req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers)
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8", "replace"))
+        # The transient codes a free-tier hosted provider actually answers
+        # with - a rate limit (429) or a briefly overloaded tier (502/503/
+        # 504) - are worth one patient retry, not a lost critique: the
+        # strong tier's fallback would otherwise spend the exact provider
+        # the user configured on a blip. The wait honours Retry-After when
+        # the provider sends it, capped at the call's own remaining sense
+        # of patience.
+        transient = (429, 500, 502, 503, 504)
+        for attempt in (1, 2):
+            req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    return json.loads(resp.read().decode("utf-8", "replace"))
+            except urllib.error.HTTPError as exc:
+                if exc.code not in transient or attempt == 2:
+                    raise
+                wait = 2.5 * attempt
+                try:
+                    honoured = float(exc.headers.get("Retry-After") or 0)
+                    if 0 < honoured <= 30:
+                        wait = honoured
+                except (TypeError, ValueError):
+                    pass
+                time.sleep(wait)
 
     try:
         d = send(payload)

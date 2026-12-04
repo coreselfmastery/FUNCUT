@@ -129,6 +129,16 @@ class McpStdio:
             result = reply.get("result", {})
             if result.get("isError"):
                 text = " ".join(part.get("text", "") for part in result.get("content", []))
+                # A reply over the wire's own text ceiling sends its whole
+                # JSON as `structuredContent` and a truncation note as the
+                # text half - a failed run's terminal answer is exactly the
+                # reply that crosses the ceiling (it carries the report and
+                # the receipt), so the structured half rides the error's
+                # words too and a watcher can recover it instead of reading
+                # the note.
+                structured = result.get("structuredContent")
+                if isinstance(structured, dict):
+                    text = text + " " + json.dumps(structured, ensure_ascii=False)
                 raise McpError(f"{tool}: {text or 'the tool failed'}")
             return _content_json(result)
 
@@ -171,7 +181,18 @@ class McpStdio:
 
 
 def _content_json(result: dict[str, Any]) -> Any:
-    """The reply's first text part, as JSON when it parses, else as text."""
+    """The reply's structured half when it has one, else its first text
+    part as JSON when it parses, else as text.
+
+    A reply over the wire's own text ceiling (64 KiB) stops its text half
+    early with a note that says so - the whole JSON travels as
+    `structuredContent`. Reading that first is what keeps a 67 KB terminal
+    answer (a failed run carries its report and receipt) from arriving as
+    the truncation note.
+    """
+    structured = result.get("structuredContent")
+    if isinstance(structured, (dict, list)):
+        return structured
     for part in result.get("content", []):
         if part.get("type") == "text":
             text = part.get("text", "")

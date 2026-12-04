@@ -9620,18 +9620,27 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
         .iter()
         .filter_map(|line| line["text"].as_str().map(str::to_owned))
         .collect();
-    let subjects: Vec<String> = voice_reads(log, source)
-        .iter()
-        .flat_map(|read| read.entities.iter())
-        .filter(|entity| {
-            matches!(
+    let subjects: Vec<String> = {
+        let mut kept: Vec<String> = Vec::new();
+        for entity in voice_reads(log, source)
+            .iter()
+            .flat_map(|read| read.entities.iter())
+        {
+            if !matches!(
                 entity.kind.as_str(),
                 "ORG" | "PERSON" | "GPE" | "LOC" | "FAC" | "WORK_OF_ART" | "PRODUCT"
-            )
-        })
-        .map(|entity| entity.text.clone())
-        .take(6)
-        .collect();
+            ) {
+                continue;
+            }
+            if !kept.iter().any(|known| known == &entity.text) {
+                kept.push(entity.text.clone());
+            }
+            if kept.len() >= 24 {
+                break;
+            }
+        }
+        kept
+    };
     let treatments_detected: Vec<Value> = emotion_lines(log, source)
         .iter()
         .enumerate()
@@ -9650,12 +9659,28 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
                 .fold(0.0_f64, f64::max)
         })
         .unwrap_or(0.0);
-    let pacing = emotion_lines(log, source)
-        .iter()
-        .map(|line| line.pace.clone())
-        .find(|pace| !pace.is_empty())
-        .unwrap_or_default();
+    // Every distinct pace the take walked through, not just the first one
+    // that was non-empty - an arc that opens urgent and settles measured
+    // is a different edit from one that is urgent throughout.
+    let pacing: Vec<String> = {
+        let mut seen: Vec<String> = Vec::new();
+        for line in emotion_lines(log, source) {
+            if !line.pace.is_empty() && !seen.contains(&line.pace) {
+                seen.push(line.pace.clone());
+            }
+        }
+        seen
+    };
     let brief = authored_brief(project, monetized);
+    // The measured world the critic's own brief already carries: the
+    // signal digest (arc, peak, delivery, voice), the per-family
+    // confidence evidence with what each family decides, and the numeric
+    // measurements (noise floor, SNR, loudness, speech rate). The
+    // judgment layer used to see a fraction of this - a model that sees
+    // half the story plans half an edit.
+    let signal_brief_value = signal_brief(log);
+    let signal_evidence_value = signal_evidence(log);
+    let measured_value = measured_values(log);
     json!({
         "transcript": transcript.join("\n"),
         "lines": lines,
@@ -9664,6 +9689,9 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
         "pacing": pacing,
         "brief": brief,
         "runtime": round3(runtime),
+        "signalBrief": signal_brief_value,
+        "signalEvidence": signal_evidence_value,
+        "measured": measured_value,
     })
 }
 
@@ -9738,7 +9766,13 @@ fn apply_llm_retention(
             .collect::<String>();
         signal_log.push(json!({
             "at": 0.0,
-            "decision": "plan",
+            // "pacing", the same decision word its pattern-break sibling
+            // spends: a retention read is a pacing judgment. This entry
+            // used to say "plan", a word the plan schema's own signalLog
+            // vocabulary does not carry - a judgment layer that was never
+            // armed could never reach the line that writes it, so the
+            // refusal slept until the Gemini fallback lit the layer up.
+            "decision": "pacing",
             "signals": ["llmJudgment"],
             "confidence": 0.7,
             "note": note,
@@ -17850,9 +17884,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // the plan stands on its measured local feet.
                         if !enrich_tried {
                             enrich_tried = true;
-                            if crate::llm::LlmConfig::from_env()
-                                .is_some_and(|config| config.ready())
-                            {
+                            if crate::llm::LlmConfig::any().is_some_and(|config| config.ready()) {
                                 phase = 5;
                                 return Some(call(
                                     "llm_enrich",

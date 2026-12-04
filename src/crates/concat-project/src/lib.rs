@@ -3333,10 +3333,11 @@ mod tests {
         let sound_lane = editor.project().active().tracks[1].id.clone();
         let later = lane(&mut editor, &media_id, &video, &[20.0]);
         let timeline = editor.project().active().clone();
-        // 10.05 lands on 10.0 with the grid on, and stays where it was
-        // dropped with it off.
+        // 10.05 is 301.5 frames at thirty, and the tie rounds up: the
+        // drop lands on frame 302's own 10.0667 with the grid on, and
+        // stays where it was dropped with it off.
         let landed = timeline.nearest_free_start_frame(&video, 10.05, 5.0, &[], true);
-        assert_eq!(landed, 10.0, "the grid slot is free");
+        assert_eq!(landed, 302.0 / 30.0, "the grid slot is free");
         let raw = timeline.nearest_free_start_frame(&video, 10.05, 5.0, &[], false);
         assert_eq!(raw, 10.05, "the place it was dropped");
         // A clip holds [4.0, 9.31) on the sound lane: the grid slot under a

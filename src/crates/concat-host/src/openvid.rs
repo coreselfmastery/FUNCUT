@@ -873,8 +873,43 @@ impl Library {
             return;
         };
         if query.offset != 0 {
+            // The pool joined the first page only; a later page that still
+            // carried its clips would repeat them under every offset -
+            // nothing twice. This page is the union's own continuation:
+            // the pool's remaining members first, in the nearest order the
+            // scan named, then the keyword page with the pool's members
+            // left out, so the same clip never answers twice.
+            let start = query.offset as usize;
+            let end = start + query.limit.max(1) as usize;
+            let from_pool: Vec<i64> = if start < ids.len() {
+                ids[start..end.min(ids.len())].to_vec()
+            } else {
+                Vec::new()
+            };
+            let pool_here: std::collections::HashSet<i64> = ids.iter().copied().collect();
+            let from_keyword: Vec<i64> = found
+                .clips
+                .iter()
+                .map(|clip| clip.id)
+                .filter(|id| !pool_here.contains(id))
+                .collect();
+            let page: Vec<i64> = from_pool.into_iter().chain(from_keyword).collect();
+            if let Ok(fetched) = self.clips_by_id(&page) {
+                let scores: std::collections::HashMap<i64, f64> =
+                    nearest.iter().copied().collect();
+                let mut by_id: std::collections::HashMap<i64, Clip> =
+                    fetched.into_iter().map(|clip| (clip.id, clip)).collect();
+                let mut ordered: Vec<Clip> = Vec::with_capacity(page.len());
+                for id in &page {
+                    if let Some(mut clip) = by_id.remove(id) {
+                        clip.semantic = scores.get(id).copied();
+                        ordered.push(clip);
+                    }
+                }
+                found.clips = ordered;
+            }
             found.notes.push(
-                "the semantic pool joins only the first page; this page is the keyword one"
+                "the semantic pool joins only the first page; this page is the union's own continuation"
                     .to_owned(),
             );
             return;

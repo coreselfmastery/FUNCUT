@@ -3356,7 +3356,10 @@ mod tests {
         let landed = timeline.nearest_free_start_frame(&sound_lane, 4.02, 5.0, &[], true);
         assert!((landed - 9.31).abs() < 1e-9, "{landed}");
         let raw = timeline.nearest_free_start_frame(&sound_lane, 4.02, 5.0, &[], false);
-        assert_eq!(raw, 9.31, "grid off: the same gap, unsnapped");
+        assert!(
+            (raw - 9.31).abs() < 1e-9,
+            "grid off: the same gap, unsnapped ({raw})"
+        );
         drop(later);
     }
 

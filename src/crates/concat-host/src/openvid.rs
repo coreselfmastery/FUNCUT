@@ -2618,7 +2618,9 @@ mod tests {
             "no score is dressed as one"
         );
 
-        // A later page: the pool joins the first page only.
+        // A later page: the pool leads the first page only; this page is
+        // the union's own continuation - the pool's remaining tail first,
+        // in the nearest order the scan named, carrying its own score.
         let found = library
             .search(&Query {
                 semantic: Some(vec![1.0, 0.0]),
@@ -2630,9 +2632,13 @@ mod tests {
         assert_eq!(
             found.clips.iter().map(|clip| clip.id).collect::<Vec<_>>(),
             vec![1],
-            "the second page is the keyword one"
+            "the second page is the pool's own tail, nothing twice"
         );
-        assert!(found.clips[0].semantic.is_none());
+        assert_eq!(
+            found.clips[0].semantic,
+            Some(0.0),
+            "the continuation carries the tail's own score"
+        );
 
         // No embeddings file at all: the note names the cure, the keyword
         // page answers whole.

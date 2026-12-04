@@ -338,14 +338,18 @@ fn mix_graph_from(clips: &[AudioClip], leads: &[f64]) -> Result<String> {
     // window's worth of silence and carried its whole self 5 ms behind
     // the clock - unheard in an export, fatal to the playback cache,
     // whose spans must be the source's own samples from the first one
-    // (A2-20). The trim hands the held frames back to the head, the
+    // (A2-20). The look-ahead holds 240 samples and answers 239 frames
+    // late - measured against the pinned build, an impulse at frame
+    // 1000 landing at 1239 - so the trim pays back those 239 frames
+    // (0.00498 s keeps frame 239 and cuts the 239 before it), the
     // restamp keeps the clock at zero, and the pad keeps the count
-    // whole at the tail. The 0.005 is the attack's own number; they
-    // move together or not at all.
+    // whole at the tail. The EOF flush hands the held frames back, so
+    // the tail loses nothing; the number moves with the attack or not
+    // at all.
     chains.push(format!(
         "{mix};[mixed]aresample={MIX_RATE},\
          alimiter=limit=0.944:attack=5:release=50:level=disabled,\
-         atrim=start=0.005,asetpts=PTS-STARTPTS,apad[out]"
+         atrim=start=0.00498,asetpts=PTS-STARTPTS,apad[out]"
     ));
 
     Ok(chains.join(";"))
@@ -1101,7 +1105,7 @@ mod tests {
             graph.ends_with(
                 "aresample=48000,\
                  alimiter=limit=0.944:attack=5:release=50:level=disabled,\
-                 atrim=start=0.005,asetpts=PTS-STARTPTS,apad[out]"
+                 atrim=start=0.00498,asetpts=PTS-STARTPTS,apad[out]"
             ),
             "graph was: {graph}"
         );

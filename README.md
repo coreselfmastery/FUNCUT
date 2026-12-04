@@ -182,7 +182,7 @@ rustybuzz shaping, bidi, 41 bundled title faces, six script fallbacks (CJK, Arab
 
 ### Masks, stabilize, enhance
 
-Six analytic mask shapes, painted brush strokes, MediaPipe selfie (compiled in), Robust Video Matting, IS-Net, SlimSAM smart brushes. Stabilization uses Shi-Tomasi + pyramidal Lucas-Kanase + RANSAC + Gaussian smoothing. Enhance uses Real-ESRGAN 1×/2×/4× with a before/after preview.
+Six analytic mask shapes, painted brush strokes, MediaPipe selfie (compiled in), Robust Video Matting, IS-Net, SlimSAM smart brushes. Stabilization uses Shi-Tomasi + pyramidal Lucas-Kanade + RANSAC + Gaussian smoothing. Enhance uses Real-ESRGAN 1×/2×/4× with a before/after preview.
 
 ### Rendering and export
 

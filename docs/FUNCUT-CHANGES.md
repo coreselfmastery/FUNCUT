@@ -3860,3 +3860,47 @@ silently.
 - The planner's four defects found by its first real run are now selftest assertions (21/21 with models, 10/10 without).
 
 Not yet done: the settings sheet's sound-model section (the row data exists; the list is still built from the speech models), and the Director stage that calls `plan` and places its accents instead of shopping by keyword.
+
+
+## 79. The web edition: the editor on GitHub Pages, with GitHub as the backend
+
+The fork's editor is Linux-native Rust + Slint; this change gives it a browser
+edition that lives in `web/`, deploys itself to GitHub Pages, and uses GitHub
+itself as the whole backend — with a hybrid export where the person picks, per
+render, between the browser and an Actions runner.
+
+- **The app.** A zero-build static editor (`web/`): a multi-track timeline with
+  drag, trim, split, duplicate, snapping and zoom; video, image, audio and text
+  clips with transform, six colour filters, volume, entrance/exit animations;
+  the `funcut.*` text and motion preset shelf (title card, lower third, the
+  `.18` caption pop with its 0.82 → 1.055 → 1.0 back-out overshoot, stat card,
+  chapter, end card); autosave, undo, and one project JSON everywhere. No npm
+  dependency and no build step — what is committed is what runs.
+- **GitHub is the backend.** Pages hosts the site; the REST Contents API is the
+  project database (`web-projects/*.json`); Releases are the media store
+  (source files in the `media-pool` release, rendered outputs in `render-N`
+  releases); Actions is the render farm. The token a person pastes lives in
+  that browser's `localStorage` only and travels only to `api.github.com` and
+  `uploads.github.com` — a public Pages site never carries a secret.
+- **The hybrid export.** Local: one real-time pass of the preview canvas through
+  `captureStream` + WebAudio + `MediaRecorder` (MP4 where the browser records
+  H.264, WebM otherwise) — offline, no GitHub connection needed at all. Cloud:
+  `web/render/render_edl.py`, a pure-stdlib EDL → FFmpeg compiler (per-clip
+  trim, eq chain, contain-fit, alpha fades, overlay `enable` windows, drawtext
+  with plates and outline, `amix` audio, x264/VP9/GIF out), driven by the
+  `Cloud Render` workflow and dispatched, watched and collected from the
+  browser (upload → save → dispatch → poll → link).
+- **The deploy.** The `Pages` workflow enables the Pages site itself on its
+  first run (an idempotent `POST /repos/{repo}/pages` with
+  `build_type: workflow`), then deploys `web/` through the official Pages
+  actions; it re-runs on every push to `main` that touches `web/**`, and the
+  one-click fallback for a refused first enable is written in its header.
+- **Verified, not asserted.** `web/render/test_render.py` renders a
+  three-track EDL through real FFmpeg into MP4, WebM and GIF and probes each
+  output; the browser app was driven headlessly (clean boot, preset →
+  timeline → inspector, playback, both export paths, the GitHub panels, and a
+  pixel check of the composited caption). The honest limits are written where
+  they live — the top of `render_edl.py` and
+  [`docs/FUNCUT-WEB.md`](FUNCUT-WEB.md): cloud-side `zoom`/`pop` entrances
+  degrade to fades, cloud text wrap is measured by average character width,
+  and the local render is a real-time capture.

@@ -1,4 +1,16 @@
-# Pages — deploy FUNCUT Web (the web/ folder) to GitHub Pages.
+# Pages — deploy FUNCUT's window for the browser to GitHub Pages.
+#
+# What serves is not a web edition: it is the desktop editor's own window
+# (webapp/, the same src/crates/concat/ui tree the `concat` binary shows
+# on a desk) compiled to WebAssembly — the same GUI, the same fonts, the
+# same 26 locales, the same project document. When the desktop app's GUI
+# changes on `main`, the site changes with it: this workflow runs on
+# every `main` commit that touches the GUI the window compiles from, on
+# every published release, and by hand (`workflow_dispatch`).
+#
+# The first Pages edition (the hand-written browser editor under web/)
+# is gone; this workflow no longer names it, so its removal cannot break
+# the site — the deploy below reads only webapp/ and the GUI tree.
 #
 # The workflow enables the Pages site itself on the first run (the
 # "Ensure the Pages site exists" step is idempotent: POST /repos/{repo}/pages
@@ -15,8 +27,14 @@ on:
   push:
     branches: [main]
     paths:
-      - 'web/**'
+      - 'webapp/**'
+      - 'src/crates/concat/ui/**'
+      - 'src/crates/concat/locales/**'
+      - 'src/crates/concat-text/fonts/**'
+      - 'src/crates/concat-project/**'
       - '.github/workflows/pages.yml'
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -61,10 +79,58 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
-      - name: Upload the web edition as the Pages artifact
+      # The window's own compiler version, the same pin the desktop's CI
+      # reads (src/rust-toolchain.toml), so the browser's GUI is compiled
+      # by the same compiler version as the desk's.
+      - name: The pinned toolchain
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' src/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Install the pinned toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master (v1), 2026-10-09
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          targets: wasm32-unknown-unknown
+
+      # The build writes webapp/Cargo.lock on its first run (the crate is
+      # standalone, outside the workspace, so it carries no lock of its
+      # own); the cache below then carries the compiled world forward, so
+      # an ordinary GUI change costs only the changed crates.
+      - name: Cache the window's build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: webapp/Cargo.toml
+          prefix-key: webapp
+
+      - name: Build the window for the browser
+        run: cargo build --manifest-path webapp/Cargo.toml --target wasm32-unknown-unknown --release
+
+      # wasm-bindgen's CLI must be the exact version the library resolved
+      # to — the binder's output is version-locked to its library — so the
+      # version is read from the lockfile the build just wrote, not pinned
+      # here to a number that drifts.
+      - name: The binder version the wasm asks for
+        id: binder
+        run: |
+          version=$(awk '/^name = "wasm-bindgen"$/{getline; sub(/^version = "/, ""); sub(/"$/, ""); print; exit}' webapp/Cargo.lock)
+          [ -n "$version" ] || { echo "no wasm-bindgen in webapp/Cargo.lock" >&2; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install wasm-bindgen-cli
+        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: wasm-bindgen-cli@${{ steps.binder.outputs.version }}
+
+      - name: Bind the wasm and stage the site
+        run: |
+          wasm-bindgen --target web --out-dir webapp/pkg --out-name funcut_web \
+            webapp/target/wasm32-unknown-unknown/release/funcut_web.wasm
+          cp webapp/index.html webapp/pkg/
+
+      - name: Upload the window as the Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: web
+          path: webapp/pkg
 
       - name: Deploy to GitHub Pages
         id: deployment

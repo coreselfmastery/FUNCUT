@@ -128,6 +128,7 @@ fn restyle_node(node: &mut Node, scale: Scale) {
             markup,
             width,
             height,
+            ..
         } => {
             *css = scale_css(css, scale);
             *markup = scale_inline_styles(markup, scale);

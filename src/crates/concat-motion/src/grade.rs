@@ -33,7 +33,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::comp::{Blend, Comp, Length, Node, NodeKind};
+use crate::comp::{Blend, Comp, HtmlExtra, Length, Node, NodeKind};
 
 /// The seven temperatures the emotion read names, as the tuning a scene's
 /// grade starts from. Each fixes the tonal moves and the cast;
@@ -428,6 +428,7 @@ pub fn apply(comp: &mut Comp, grade: &Grade) -> Result<(), String> {
         effects: Vec::new(),
         tracks: Default::default(),
         kind: NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup: r#"<div class="funcut-grade"></div>"#.to_owned(),
             css: stylesheet,
             // A percentage box: the frame, whatever size the reel is,
@@ -444,7 +445,7 @@ pub fn apply(comp: &mut Comp, grade: &Grade) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::comp::{Comp, FORMAT, Rgba};
+    use crate::comp::{Comp, FORMAT, HtmlExtra, Rgba};
     use std::collections::BTreeMap;
 
     fn empty_comp() -> Comp {
@@ -657,6 +658,7 @@ mod tests {
             effects: Vec::new(),
             tracks: BTreeMap::new(),
             kind: NodeKind::Html {
+                extra: HtmlExtra::default(),
                 markup: "<div>wordmark</div>".into(),
                 css: String::new(),
                 width: Length::Px(1920.0),
@@ -671,6 +673,7 @@ mod tests {
         assert_eq!(grade.start, 0.0);
         assert_eq!(grade.duration, 0.0, "zero runs to the comp's end");
         let NodeKind::Html {
+            extra: _,
             markup,
             css,
             width,
@@ -704,6 +707,7 @@ mod tests {
             effects: Vec::new(),
             tracks: BTreeMap::new(),
             kind: NodeKind::Html {
+                extra: HtmlExtra::default(),
                 markup: String::new(),
                 css: String::new(),
                 width: Length::Percent(100.0),

@@ -5486,7 +5486,17 @@ fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
         return None;
     }
     let text = line.text.to_lowercase();
-    let words: Vec<&str> = text.split_whitespace().collect();
+    // A token is its letters and digits: a word at the end of a sentence
+    // carries its period, one mid-list its comma, and a matcher that
+    // compares the whole token never sees "tablet." when it looks for
+    // "tablet" - the generic "app" then won the device moment the
+    // sentence named a device for. Punctuation trims from the edges; a
+    // word's own apostrophes stay ("don't" is one word, not two).
+    let words: Vec<&str> = text
+        .split_whitespace()
+        .map(|token| token.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|token| !token.is_empty())
+        .collect();
     let contains = |needle: &str| text.contains(needle);
     let word = |needle: &str| words.contains(&needle);
     // A process the narration walks through: the steps diagram is the
@@ -34647,8 +34657,8 @@ mod tests {
         );
         assert_eq!(
             bed_for("duck_only"),
-            None,
-            "a take needing a clean gets no bed stacked on it"
+            Some("bgm_status".to_owned()),
+            "a take needing a clean keeps half a bed, not a silence (audit 1, FC-011)"
         );
     }
 
@@ -37995,7 +38005,10 @@ mod tests {
         })];
         let slots = broll_slots(&log, &takes);
         assert_eq!(slots.len(), 1, "one gap is long enough to hold a shot");
-        assert_eq!(slots[0].query, "city skyline at dusk tonight");
+        // The slot's words are the sentence's content words, not its raw
+        // tail: the stoplist drops the grammar ("the", "at") and the
+        // shelf is shopped with the picture the beat asks for.
+        assert_eq!(slots[0].query, "city skyline dusk tonight");
         assert_eq!(slots[0].from, 2.0);
         assert_eq!(slots[0].to, 4.0);
 
@@ -38087,8 +38100,10 @@ mod tests {
             "at most a seam is lost: {covered} of {surviving}"
         );
         // The words the first shot plays under are the words it shops
-        // with - not the tail of a line that has not happened yet.
-        assert_eq!(slots[0].query, "we found the city");
+        // with - not the tail of a line that has not happened yet - and
+        // the grammar drops out of the shopping the way it does for
+        // every shelf the gather spends.
+        assert_eq!(slots[0].query, "found city");
     }
 
     /// The audit's second smoking gun, answered: a slot bound that lands
@@ -38612,9 +38627,10 @@ mod tests {
 
     /// A machine with no shelf key is not a failed edit: the licensed
     /// shelf is skipped - no stock_search, the stage's own network ask -
-    /// and the slot falls through to what the bin and the open shelf
-    /// already offered. The derive ends cleanly, and the run ships with
-    /// its gaps unfilled rather than ending at the first refusal.
+    /// and the slot falls to the rescue ladder the shelf cannot answer,
+    /// whose last rung is a designed card baked from the local library.
+    /// The derive ends cleanly, and the run ships with its gaps walked
+    /// rather than ending at the first refusal.
     #[test]
     fn a_keyless_machine_skips_the_licensed_shelf_and_survives() {
         use concat_director::ProgramStep;
@@ -38679,9 +38695,21 @@ mod tests {
             json!({ "path": take, "output": transcript.to_string() }),
         ];
 
-        // The shelf is never asked: no stock_search, no network door -
-        // the derive ends with nothing owed rather than a call a
-        // keyless machine cannot pay.
+        // The shelf is never asked: no stock_search, no network door.
+        // The walk turns to the ladder the keyless shelf cannot answer -
+        // the planner's words, the register's, then the designed card -
+        // and the card rung's own ask is the local library read the bake
+        // bakes from, a call a keyless machine pays in full (audit 1,
+        // FC-001: the old walk jumped the slot and the ladder never
+        // ran).
+        assert_eq!(
+            (gather.next)(&log).ok().flatten().map(|call| call.tool),
+            Some("motion_presets".to_owned()),
+            "the keyless walk reaches the designed-card rung, never the shelf"
+        );
+        // No library in the log the card rung can bake from: the rung
+        // declines honestly and the walk ends with nothing owed rather
+        // than a call a keyless machine cannot pay.
         assert_eq!((gather.next)(&log), Ok(None));
         assert_eq!(
             (gather.next)(&log),
@@ -38765,9 +38793,12 @@ mod tests {
             .expect("the derive owed a call");
         assert_eq!(search.tool, "stock_search");
         assert_eq!(search.arguments["provider"], "pexels");
+        // The tile's words are the span's content words, in the order it
+        // said them - both segments the shot plays under, the grammar
+        // dropped the way every shelf the gather spends is shopped.
         assert_eq!(
             search.arguments["query"],
-            "the city skyline at dusk tonight"
+            "city skyline dusk tonight crowds crossing"
         );
         assert_eq!(
             search.arguments["orientation"], "vertical",
@@ -41939,7 +41970,7 @@ mod tests {
             .collect::<Vec<&'static str>>()
         };
         let reel = dealt_for("/edits/Reel");
-        let sister = dealt_for("/edits/Reel-2026");
+        let sister = dealt_for("/edits/Reel-2");
         assert_eq!(
             reel,
             dealt_for("/edits/Reel"),
@@ -41955,6 +41986,25 @@ mod tests {
         assert_ne!(
             reel, sister,
             "two projects of the same mood deal different cards"
+        );
+        // Variety is the design, not one pair's luck: a channel's run of
+        // sibling projects deals more than one card from the same hand -
+        // the A8-8 variety the seed exists to buy.
+        let mut dealt: Vec<&'static str> = [
+            "/edits/Reel",
+            "/edits/Sister",
+            "/edits/Reel-B",
+            "/edits/Second-Reel",
+            "/edits/A-Sister-Cut",
+        ]
+        .iter()
+        .flat_map(|project| dealt_for(project))
+        .collect();
+        dealt.sort_unstable();
+        dealt.dedup();
+        assert!(
+            dealt.len() > 1,
+            "a run of sibling projects deals more than one card: {dealt:?}"
         );
     }
 
@@ -42103,10 +42153,12 @@ mod tests {
         );
         assert_eq!(specs[0].earned_by, "backdrops");
         assert_eq!(specs[0].preset, "funcut.backdrop.word");
-        // The same hole with captions placed earns nothing: the reveal's
-        // wordmark owns the centre of the frame, the caption strip owns
-        // the same pixels, and a rescue that piles onto the captions is
-        // no rescue at all.
+        // The same hole with captions placed still earns its designed
+        // colour moment: the word rides centre-screen on the gradients,
+        // the caption strip owns the bottom band - the same zone the
+        // wordless mesh rung already shares with captions - so the
+        // captions own their pixels and the hole keeps its word instead
+        // of shipping as a plain hole (audit 1, FC-005).
         let with_captions = motion_specs(
             &log,
             &[line],
@@ -42121,10 +42173,12 @@ mod tests {
             1.0,
             "/edits/Reel",
         );
-        assert!(
-            with_captions.is_empty(),
-            "a captions-on run keeps the centre band for its captions"
+        assert_eq!(
+            with_captions.len(),
+            1,
+            "a captions-on run keeps its centre word beside the caption strip"
         );
+        assert_eq!(with_captions[0].preset, "funcut.backdrop.word");
     }
 
     /// The card is proved before the oven is paid for it: `motion_inspect`
@@ -42376,14 +42430,15 @@ mod tests {
         );
     }
 
-    /// The question card's collision veto reads the reel the captions
-    /// stage landed as captions: a timeline whose only caption is the
-    /// kinetic reel - a video clip whose media lives under the project's
-    /// motion/ - answers the question-card collision by not asking it,
-    /// exactly as the static titles it retired did. Stock footage under
-    /// the same question is not captions, and the card is still earned.
+    /// The question card rides beside the captions instead of losing
+    /// its moment to them: a captions-on run - the static titles, or the
+    /// kinetic reel that replaced them - deals the question from the
+    /// centre-band twin while the caption strip keeps the bottom band,
+    /// and stock footage under the same question deals the bottom-band
+    /// original. The card is earned in every case; the band is the
+    /// captions' answer, not a veto (audit 1, FC-005).
     #[test]
-    fn the_question_card_s_veto_reads_the_reel_as_captions() {
+    fn the_question_card_rides_beside_the_captions() {
         let take = "/edits/Reel/voiceover/take-000-a.wav";
         let source = AutoEditProgramSource {
             project: "/edits/Reel".to_owned(),
@@ -42442,29 +42497,32 @@ mod tests {
             ];
             (motion.next)(&log).ok().flatten().map(|call| call.tool)
         };
-        // The reel: the veto the titles held, held by the thing that
-        // replaced them - two caption systems on one screen collide
-        // whichever of them drew the words.
+        // The reel: a caption system on screen, and the question still
+        // earns its card - the centre-band twin, dealt beside the strip
+        // that owns the bottom band.
         let reel = first_ask(
             json!({ "id": "r1", "kind": "video", "media": "m9",
                     "start": 0.0, "duration": 4.0 }),
             json!({ "id": "m9", "path": "/edits/Reel/motion/captions-hello.mp4" }),
         );
         assert_eq!(
-            reel, None,
-            "a reel that replaced every title keeps the veto the titles held"
+            reel.as_deref(),
+            Some("motion_presets"),
+            "a reel that replaced every title still answers the question with a card"
         );
-        // The static titles themselves keep the veto they always held.
+        // The static titles: the same answer - the card is earned beside
+        // the words, in the band they do not own.
         let titles = first_ask(
             json!({ "id": "title-1", "kind": "text", "start": 0.0, "duration": 0.2 }),
             json!({ "id": "m2", "path": "/edits/Reel/stock/harbour.mp4" }),
         );
         assert_eq!(
-            titles, None,
-            "the static titles hold the veto they always held"
+            titles.as_deref(),
+            Some("motion_presets"),
+            "the static titles still answer the question with a card"
         );
-        // Stock footage: not captions, and the question still earns its
-        // card - the library is the stage's first ask.
+        // Stock footage: not captions, and the question earns the
+        // bottom-band original - the library is the stage's first ask.
         let stock = first_ask(
             json!({ "id": "b1", "kind": "video", "media": "m2",
                     "start": 0.0, "duration": 4.0 }),
@@ -42473,7 +42531,7 @@ mod tests {
         assert_eq!(
             stock.as_deref(),
             Some("motion_presets"),
-            "the question card is a captions-off run's answer"
+            "the question card is earned with or without captions on screen"
         );
     }
 

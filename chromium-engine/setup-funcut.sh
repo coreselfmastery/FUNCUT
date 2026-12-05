@@ -148,6 +148,17 @@ fetch "https://github.com/$REPO/releases/download/openvid-index-v1/openvid-index
       "9d3e83f190bcab9906910fa98b901d74ec9944674a891797d50a731d28682c09" || true
 say "      the sound shelf, the stickers and 937,957 keyless stock clips"
 
+# The app's own everything walk: every sound file, every sticker picture,
+# both music catalogs' measured census, the vision critic and the rerank
+# pair - the downloads only the editor knows how to place, fetched
+# through the same path a first use takes. Everything above it walks past.
+if [ -x "$BIN_DIR/concat" ]; then
+  say "      the app's own everything walk:"
+  "$BIN_DIR/concat" --prefetch || say "      (the walk named its refusals - the editor offers each again on first use)"
+else
+  say "      the everything walk needs the binary - run 'concat --prefetch' once it lands"
+fi
+
 say "3/5 · the Chromium motion engine"
 bash "$HERE/install.sh" || say "      the engine's own install will be offered again on first render"
 

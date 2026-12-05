@@ -1048,6 +1048,35 @@ if [ "$MODELS" != none ] && [ "$LIST_ONLY" = no ]; then
             say "  one-time download offers it again"
         fi
     fi
+
+    # ── the app's own everything walk ─────────────────────────────
+    # The downloads only the app knows how to place: every sound file
+    # (the digest-named cache entries the Audio shelf would fetch one
+    # at a time), every sticker picture, both music catalogs' measured
+    # census, the vision critic's GGUFs and the rerank pair - fetched
+    # by the editor's own `--prefetch` walk, through the same code path
+    # a first use takes, so what lands is what the editor would have
+    # landed. Everything bash already fetched above it walks past.
+    PREFETCH_BIN=""
+    case "$KIND" in
+        appimage) [ -n "$DEST" ] && PREFETCH_BIN="$DEST" ;;
+        *) [ -x /opt/concat/concat ] && PREFETCH_BIN="/opt/concat/concat" ;;
+    esac
+    if [ -n "$PREFETCH_BIN" ] && [ -x "$PREFETCH_BIN" ]; then
+        say ""
+        say "the app's own everything walk (every sound, every sticker, both music"
+        say "catalogs, the vision critic, the rerank pair - the editor fetches each"
+        say "through the same path a first use takes):"
+        if "$PREFETCH_BIN" --prefetch; then
+            :
+        else
+            say "  the walk named its refusals above - the editor offers each again on first use"
+        fi
+    else
+        say ""
+        say "the app's own everything walk: the binary is not in place to run it -"
+        say "run 'concat --prefetch' once it is, and every first-use download is paid now"
+    fi
 fi
 
 # ── the motion sidecar ───────────────────────────────────────

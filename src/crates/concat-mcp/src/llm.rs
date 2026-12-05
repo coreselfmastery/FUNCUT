@@ -119,8 +119,12 @@ impl LlmConfig {
     /// The hand-set variables that are exported but do not add up to a
     /// layer: a partial `FUNCUT_LLM_*` / `OPENAI_*` shape the `status`
     /// call names so the one missing export is a sentence the user reads,
-    /// not a silently dead judgment layer.
+    /// not a silently dead judgment layer. A shape that IS complete owns
+    /// the layer and strands nothing, so it names nothing.
     pub fn partial_config() -> Vec<&'static str> {
+        if LlmConfig::from_env().is_some() {
+            return Vec::new();
+        }
         [
             "FUNCUT_LLM_BASE_URL",
             "FUNCUT_LLM_API_KEY",

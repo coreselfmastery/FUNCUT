@@ -31,6 +31,8 @@
 mod analysis;
 mod job;
 pub mod message;
+#[cfg(feature = "speech")]
+pub mod prefetch;
 pub mod rpc;
 #[cfg(feature = "speech")]
 mod speech;

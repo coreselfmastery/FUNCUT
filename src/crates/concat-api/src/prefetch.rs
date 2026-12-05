@@ -132,7 +132,7 @@ pub fn everything(dirs: &AppDirs, cancel: &AtomicBool, say: &dyn Fn(&str)) -> Re
     let kokoro = Speech::new();
     // One family of models, one walk: the transcribers' status and the
     // voices' are different types, so each family names its own walk.
-    let mut walk = |transcriber: bool,
+    let walk = |transcriber: bool,
                     standing: Result<Vec<String>, String>,
                     kind: &str,
                     landed: &mut usize,

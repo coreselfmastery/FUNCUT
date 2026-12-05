@@ -2682,6 +2682,15 @@ def vlm_command(spec):
     try:
         if action == "status":
             return {"ok": True, **local_vlm.status()}
+        if action == "park":
+            # Stop the loopback llama-server this app started, so a finished
+            # run hands its half gigabyte back to the machine. A server an
+            # operator configured (FUNCUT_VLM_ENDPOINT, the saved config) is
+            # not this app's to stop: `park` in vlm.py only touches the one
+            # its own pid file names.
+            if not hasattr(local_vlm, "park"):
+                return {"ok": True, "parked": {"stopped": False, "note": "this vlm.py has no park; update the sense runtime"}}
+            return {"ok": True, "parked": local_vlm.park()}
         if action == "setup":
             p = spec.get("profile", "mini")
             if p not in local_vlm.PROFILES:

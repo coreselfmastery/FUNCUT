@@ -1522,9 +1522,18 @@ pub fn local_vlm(arguments: Value) -> Result<Outcome, ApiError> {
         .get("action")
         .and_then(Value::as_str)
         .unwrap_or("status");
-    if !["status", "setup", "configure", "providers", "clear"].contains(&action) {
+    if ![
+        "status",
+        "setup",
+        "configure",
+        "providers",
+        "clear",
+        "park",
+    ]
+    .contains(&action)
+    {
         return Err(invalid(
-            "action is `status`, `setup`, `configure`, `providers` or `clear`",
+            "action is `status`, `setup`, `configure`, `providers`, `clear` or `park`",
         ));
     }
     let profile = fields

@@ -813,6 +813,15 @@ def _quality(frames, work_width):
     contrast = _median([row["contrast"] for row in rows])
     letterbox = max(row["letterbox"] for row in rows)
     blown = max(row["blown"] for row in rows)
+    # The blown FRACTION the sheets' own reject line reads, as the
+    # verdict's own word: a frame that holds a twentieth of its pixels
+    # above 250 - persistently, not one flash frame - has no detail
+    # left where it matters, whatever its median brightness says. A
+    # single hot frame (a flash, a glint) does not refuse the clip: the
+    # median is the steady word, the max stays the reported one, and a
+    # clip every candidate matches keeps its place - the gather's own
+    # any-pass fallback stands down the vetoes only when it must.
+    blown_med = _median([row["blown"] for row in rows])
     if letterbox > 0.15:
         verdict = "letterbox"
     elif noise > 10.0:
@@ -823,7 +832,7 @@ def _quality(frames, work_width):
         verdict = "flat"
     elif brightness < 0.07:
         verdict = "dark"
-    elif brightness > 0.93:
+    elif brightness > 0.93 or blown_med > 0.05:
         verdict = "blown"
     else:
         verdict = "pass"

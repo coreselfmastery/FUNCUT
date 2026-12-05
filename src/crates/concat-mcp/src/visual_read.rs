@@ -142,7 +142,7 @@ impl VisualRead {
                 .get("blur")
                 .and_then(|blur| blur.get("blurredShare"))
                 .and_then(Value::as_f64)
-                .is_some_and(|share| share >= 0.5),
+                .is_some_and(|share| share >= 0.35),
             temperature: row
                 .get("palette")
                 .and_then(|palette| palette.get("temperature"))
@@ -418,6 +418,14 @@ mod tests {
         assert!(read.blurred);
         assert!(!read.usable());
         assert_eq!(read.temperature.as_deref(), Some("cool"));
+        // A third of the frames smeared is already a clip whose entrance
+        // reads as a smudge: the floor the gather's own veto reads, kept
+        // honest by the any-pass fallback that stands the vetoes down
+        // when every candidate matches it.
+        let mut smudge = row();
+        smudge["blur"] = json!({ "verdict": "directional blur", "blurredShare": 0.4 });
+        let read = VisualRead::parse(&smudge).expect("a measured row");
+        assert!(read.blurred && !read.usable(), "a 0.4 share smears");
         // A clean row carries no blur and no palette, and stays usable.
         let clean = VisualRead::parse(&row()).expect("a measured row");
         assert!(!clean.blurred && clean.usable());

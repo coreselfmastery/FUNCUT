@@ -690,22 +690,32 @@ def _probe_duration(probe: Any) -> float | None:
 
 
 def _clean_brief(brief: dict[str, Any]) -> dict[str, Any]:
-    """Drop the empty rows; a malformed row drops itself, never the run."""
+    """Drop the empty rows; a malformed row drops itself, never the run.
+
+    `director` is the one field whose wire shape is not the shape a caller
+    naturally writes: the schema wants an OBJECT (`{treatments: [...]}`),
+    while the Studio's rows and a hand-written brief both arrive as a bare
+    list. The list is wrapped here, so the plan validator sees the object
+    it requires instead of refusing the whole brief with "is not
+    [\\"object\\"]" - the failure the first B-roll run on the clean machine
+    paid for.
+    """
     cleaned: dict[str, Any] = {}
     for key, value in brief.items():
         if value is None or value == "" or value == [] or value == {}:
             continue
-        if key == "director" and isinstance(value, list):
-            rows = []
-            for row in value:
+        if key == "director":
+            rows = value.get("treatments") if isinstance(value, dict) else value
+            kept_rows = []
+            for row in rows if isinstance(rows, list) else []:
                 if not isinstance(row, dict):
                     continue
                 kept = {k: row[k] for k in ("start", "end", "kind", "words", "query", "note")
                         if row.get(k) not in (None, "", [])}
                 if kept.get("start") is not None and kept.get("end") is not None and kept.get("kind"):
-                    rows.append(kept)
-            if rows:
-                cleaned["director"] = rows
+                    kept_rows.append(kept)
+            if kept_rows:
+                cleaned["director"] = {"treatments": kept_rows}
             continue
         cleaned[key] = value
     return cleaned

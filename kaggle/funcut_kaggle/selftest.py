@@ -254,6 +254,23 @@ def _run_in(tmp: str, verbose: bool) -> list[str]:
     _check("the butt-join cursor", starts == [0.0, 4.0, 8.0], str(starts))
 
     # -- auto_edit: the take is on the timeline, the register walks --
+    # The director field's wire shape is an OBJECT ({treatments: [...]}),
+    # not the bare list the Studio's rows arrive as: the plan validator
+    # refuses the list, and the first B-roll run on a clean machine paid
+    # for it. The driver wraps the list either way.
+    from .driver import _clean_brief
+
+    wrapped = _clean_brief({"director": [{"start": 0, "end": 5, "kind": "broll",
+                                          "query": "city street night"}]})
+    _check("the director rows ride the object the schema wants",
+           isinstance(wrapped.get("director"), dict)
+           and wrapped["director"]["treatments"][0]["query"] == "city street night",
+           str(wrapped))
+    passed = _clean_brief({"director": {"treatments": [{"start": 1, "end": 2, "kind": "quote"}]}})
+    _check("an already-shaped director object passes unchanged",
+           passed.get("director") == {"treatments": [{"start": 1, "end": 2, "kind": "quote"}]},
+           str(passed))
+
     stages_seen: list[str] = []
     result = session.auto_edit(project_path, script=script, monetized=True,
                                voice=21, delivery="auto", speed=1.15,

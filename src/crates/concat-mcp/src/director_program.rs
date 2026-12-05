@@ -1877,7 +1877,19 @@ fn local_bin_match(view: Option<&Value>, query: &str) -> Option<(String, String)
     // the licensed shelf fetched is the shelf's answer wearing a local
     // path, and the bed is never B-roll. The watcher's own matcher keeps
     // the same rule, so the two sides of the seam never disagree.
-    const RUN_FOLDERS: [&str; 3] = ["/bgm/", "/stock/", "/openvid/"];
+    // A bed is never B-roll, so `/bgm/` stays out. `/stock/` and
+    // `/openvid/` used to be refused here as well, on the theory that a
+    // shelf's answer should never wear a local path - but on a machine
+    // with no API key that left the shelf's own fetched clips (the only
+    // picture that exists) invisible to every empty span, so the run laid
+    // cards over black while the footage sat in the bin. Fetched material
+    // is material.
+    const RUN_FOLDERS: [&str; 1] = ["/bgm/"];
+    // The run's import folders, ranked: a clip the shelf fetched is
+    // material (the keyless machine's only picture), but the user's
+    // own bytes beat any shelf's - an import only takes the slot when
+    // the bin's own media has no name-answer of its own.
+    const IMPORT_FOLDERS: [&str; 2] = ["/stock/", "/openvid/"];
     let view = view?;
     let query_words: Vec<String> = query
         .split_whitespace()
@@ -1890,7 +1902,7 @@ fn local_bin_match(view: Option<&Value>, query: &str) -> Option<(String, String)
     if query_words.is_empty() {
         return None;
     }
-    let mut best: Option<(usize, String, String)> = None;
+    let mut best: Option<(u8, usize, String, String)> = None;
     for (id, path) in media_paths(view) {
         let Some(name) = std::path::Path::new(&path)
             .file_name()
@@ -1912,14 +1924,17 @@ fn local_bin_match(view: Option<&Value>, query: &str) -> Option<(String, String)
         if hits == 0 {
             continue;
         }
-        if best
-            .as_ref()
-            .is_none_or(|(best_hits, _, _)| hits > *best_hits)
-        {
-            best = Some((hits, id, path));
+        // Own material ranks 0, a run import 1: the user's bytes beat
+        // any shelf's, and the word hits only settle it within one
+        // class - never a shelf import over the bin's own answer.
+        let rank: u8 = u8::from(IMPORT_FOLDERS.iter().any(|folder| path.contains(folder)));
+        if best.as_ref().is_none_or(|(best_rank, best_hits, _, _)| {
+            rank < *best_rank || (rank == *best_rank && hits > *best_hits)
+        }) {
+            best = Some((rank, hits, id, path));
         }
     }
-    best.map(|(_, id, path)| (id, path))
+    best.map(|(_, _, id, path)| (id, path))
 }
 
 impl SlotChoice {
@@ -18649,7 +18664,17 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     .to_owned();
                                 fetched = vec![StockCandidate {
                                     provider: "local".to_owned(),
-                                    id: String::new(),
+                                    // The continuity gate's schema demands a
+                                    // non-empty clipId (minLength 1): an
+                                    // empty id refused the whole gate at
+                                    // validation, so the colour, monotony and
+                                    // motion repair pass never ran whenever
+                                    // the bin's own footage took a slot -
+                                    // common since shelf-reuse made local
+                                    // material matchable. The file's own
+                                    // name is the id: unique in the bin,
+                                    // honest in the manifest.
+                                    id: name.clone(),
                                     url: String::new(),
                                     caption: name,
                                     author: "the project's own bin".to_owned(),
@@ -18915,7 +18940,19 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                             .as_i64()
                                             .map(|id| id.to_string())
                                     })
-                                    .unwrap_or_default();
+                                    // The gate's schema demands a non-empty
+                                    // clipId (minLength 1): a hit with no
+                                    // id of its own carries its file's
+                                    // name, so the manifest can never fail
+                                    // validation on an empty string again.
+                                    .filter(|id| !id.is_empty())
+                                    .unwrap_or_else(|| {
+                                        std::path::Path::new(&path)
+                                            .file_name()
+                                            .and_then(|name| name.to_str())
+                                            .unwrap_or("fetched")
+                                            .to_owned()
+                                    });
                                 fetched.push(StockCandidate {
                                     provider: hit["provider"]
                                         .as_str()
@@ -20102,6 +20139,18 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                                     "mediaId": media_id,
                                                     "trackId": lane,
                                                     "start": round3(at),
+                                                    // A seam move is only a move if
+                                                    // something renders in it: the
+                                                    // catalogue's cross-fade on
+                                                    // every same-lane neighbour,
+                                                    // which is where this run keeps
+                                                    // its B-roll. Before this the
+                                                    // timeline carried 0 transitions
+                                                    // and every cut was a hard slam.
+                                                    "transitionIn": {
+                                                        "id": "cross-fade",
+                                                        "duration": 0.3,
+                                                    },
                                                 },
                                             }),
                                         )
@@ -20150,6 +20199,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                                 "mediaId": media_id,
                                                 "trackId": lane,
                                                 "start": at,
+                                                "transitionIn": {
+                                                    "id": "cross-fade",
+                                                    "duration": 0.3,
+                                                },
                                             },
                                         }),
                                     )
@@ -21606,6 +21659,17 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     }
                                 },
                                 "fps": round3(rate_num as f64 / rate_den.max(1) as f64),
+                                // The take's own face, in the tree's schema:
+                                // a font family name. The refusal this once
+                                // worked around ("nothing is allowed here")
+                                // was the frozen 0.2.8 AppImage's older
+                                // schema, not this call's - against the tree
+                                // that call refused nothing and every reel
+                                // silently fell back to plain statics over a
+                                // dropped field. Sending it back keeps the
+                                // language mapping: a kinetic caption in the
+                                // preset's Latin face over a Devanagari or
+                                // Arabic take renders as boxes without it.
                                 "font": font,
                             }),
                         ));
@@ -37528,6 +37592,49 @@ mod tests {
     /// and detail for, black frames, blown ones, letterboxing and visual
     /// duplicates against - and a candidate the sheet never measured
     /// keeps its shelf order behind every measured one.
+    /// The continuity gate's schema demands a non-empty clipId
+    /// (minLength 1). A local-bin candidate used to carry an empty id, the
+    /// whole gate was refused at validation, and the run's colour,
+    /// monotony and motion repair pass never ran whenever the bin's own
+    /// footage took a slot - which the shelf-reuse fix made common. The
+    /// local candidate's id is its file's name; the manifest contract is
+    /// pinned here so no construction site can hand out "" again.
+    #[test]
+    fn the_manifest_never_carries_an_empty_clip_id() {
+        let local = SlotChoice {
+            id: "slot-3".to_owned(),
+            slot: BrollSlot {
+                take: "take-1.wav".to_owned(),
+                from: 11.2,
+                to: 18.0,
+                query: "stock market chart on computer screen".to_owned(),
+            },
+            candidates: vec![StockCandidate {
+                provider: "local".to_owned(),
+                id: "budget-planning-desk-paper.mp4".to_owned(),
+                url: String::new(),
+                caption: "budget-planning-desk-paper.mp4".to_owned(),
+                author: "the project's own bin".to_owned(),
+                local_path: "/data/video/cut/budget-planning-desk-paper.mp4".to_owned(),
+                width: 0.0,
+                height: 0.0,
+                tile: Value::Null,
+            }],
+            approved: vec![0],
+            chosen: 0,
+            held: false,
+            force_push: false,
+        };
+        let manifest = continuity_manifest(&[local], &[]);
+        assert_eq!(manifest.len(), 1, "the one shopped slot is manifested");
+        assert!(
+            manifest[0]["clipId"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty()),
+            "the gate's schema demands a non-empty clipId (minLength 1): {manifest:?}"
+        );
+    }
+
     #[test]
     fn the_visual_score_ranks_what_the_sheet_measured() {
         let candidate = |id: &str, tile: Value| StockCandidate {

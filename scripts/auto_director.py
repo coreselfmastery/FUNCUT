@@ -5866,6 +5866,13 @@ def _local_bin_match(media: list[dict[str, Any]], query: str) -> str | None:
     imports rather than the user's material, and a query with no
     significant word passes the bin by rather than matching everything
     in it."""
+    # The run's import folders are ranked, not refused: a clip the
+    # shelf fetched is material (the keyless machine's only picture),
+    # but the user's own bytes beat any shelf's, so an import only takes
+    # the slot when the bin's own media has no name-answer of its own.
+    # The Rust spine's local_bin_match keeps the same rule; the two
+    # sides of the seam never disagree.
+    import_folders = ("/stock/", "/openvid/")
     audio = (".wav", ".mp3", ".m4a", ".flac", ".aac")
     words = [
         "".join(ch for ch in word.lower() if ch.isalnum())
@@ -5874,7 +5881,7 @@ def _local_bin_match(media: list[dict[str, Any]], query: str) -> str | None:
     words = [word for word in words if len(word) >= 4]
     if not words:
         return None
-    best: tuple[int, str] | None = None
+    best: tuple[int, int, str] | None = None
     for item in media:
         path = item.get("path")
         if not isinstance(path, str) or not path.strip():
@@ -5882,14 +5889,17 @@ def _local_bin_match(media: list[dict[str, Any]], query: str) -> str | None:
         lowered = path.rsplit("/", 1)[-1].lower()
         if lowered.endswith(audio):
             continue
-        if "/bgm/" in path or "/stock/" in path or "/openvid/" in path:
+        if "/bgm/" in path:
             continue
         hits = sum(1 for word in words if word in lowered)
         if hits == 0:
             continue
-        if best is None or hits > best[0]:
-            best = (hits, path)
-    return best[1] if best is not None else None
+        # Own material ranks 0, a run import 1: the word hits only
+        # settle it within one class.
+        rank = int(any(folder in path for folder in import_folders))
+        if best is None or rank < best[0] or (rank == best[0] and hits > best[1]):
+            best = (rank, hits, path)
+    return best[2] if best is not None else None
 
 
 def _view_media(view: Any) -> list[dict[str, Any]]:

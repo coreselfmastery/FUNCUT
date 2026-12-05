@@ -1469,16 +1469,18 @@ impl Api {
         ) {
             return;
         }
-        std::thread::spawn(move || {
-            // This flag is never set: the download runs to its end. A
-            // cancel is the process going away, which takes the thread
-            // with it; the partial file is resumed by the next start.
-            let cancel = std::sync::atomic::AtomicBool::new(false);
-            // The outcome lands in the status the next caller reads:
-            // `Failed`, with these words, rather than a log line this
-            // crate has no facade for.
-            let _ = library.prepare(&cancel);
-        });
+        // The download used to run on a detached thread, so the caller was
+        // answered `missing` and the thread died with the process that
+        // started it. Under MCP every call is its own process: prepare
+        // returned, the process exited, the 435 MB index was never
+        // written, and no run could ever shop the shelf. Run it here, on
+        // the caller's thread, so the index is on disk when the reply
+        // lands. The tool call's own timeout is the bound.
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        // The outcome lands in the status the next caller reads:
+        // `Failed`, with these words, rather than a log line this crate
+        // has no facade for.
+        let _ = library.prepare(&cancel);
     }
 
     /// The cold-load's own cure, on a background thread: open the OpenVid

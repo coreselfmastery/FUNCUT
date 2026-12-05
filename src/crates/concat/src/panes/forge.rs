@@ -1067,6 +1067,18 @@ impl ForgePane {
             .unwrap_or_default();
         if !model.trim().is_empty() {
             command.arg("--model").arg(model.trim());
+        } else {
+            // No model named: forge's default router optimises for cost,
+            // and a model that cannot see images cannot judge the contact
+            // sheets the quality loop returns - said plainly, instead of
+            // the silent default routing the docs admit to (audit 1,
+            // FC-006).
+            studio.notify(
+                "No FUNCUT_FORGE_MODEL is set: forge's default router may pick a model \
+                 that cannot see images. Set FUNCUT_FORGE_MODEL to a vision-capable model \
+                 before trusting a craft_critique score.",
+                false,
+            );
         }
         command.arg(prompt);
         // The provider keys the page keeps are handed to the harness as
@@ -4246,8 +4258,11 @@ fn auto_director_prompt(source: &AutoEditSource, studio: &Studio) -> String {
          process becomes a purpose-built comp (ticker, chart, triptych, compare) - never a plain \
          text card. A textCard or titleCard carries a complete visual.storyboard accepted by \
          motion_reel; author the comp/ops document, motion_inspect it, motion_frame the \
-         entrance/settled/exit, then motion_bake at the cut size; use motion_overlay for \
-         transparent comps and captions_animate for word-timed kinetic captions. The plan's \
+         entrance/settled/exit, then motion_bake at the cut size - motion_bake places the \
+         comp itself, and the bake's own RGBA PNG sequence under cache/comps is the \
+         transparent layer clips_add_sequence places over footage when transparency is the \
+         point (motion_overlay composites a bake onto ONE plate as opaque video - it is \
+         not a transparency path). Use captions_animate for word-timed kinetic captions. The plan's \
          signalLog records the graphic decision and its reason.\n\n\
          LIVE TIMELINE: after every edit_apply batch, timeline_read the project; on the \
          window's own server, timeline_seek the moment just placed so the user sees it arrive. \
@@ -4271,7 +4286,9 @@ fn auto_director_prompt(source: &AutoEditSource, studio: &Studio) -> String {
          craft score.\n\n\
          THE DELIVERABLE IS THE TIMELINE, NOT A RENDER: do NOT call export_start or \
          export_wait. The user wants a finished timeline they can customize. Finish with \
-         project_save, then prove the timeline: watch_render the OPEN project with audio:true, \
+         project_save, then prove the timeline: watch_render the OPEN project for the picture \
+         (audio measurement reads movie files only - export nothing, and say the LUFS gate \
+         went unread), \
          craft_critique its sheet, collision_check the project, plan_validate the saved plan, and \
          timeline_read the project. The pane's independent acceptance runs the same timeline \
          checks; a skipped words/LUFS/export gate is honest, not a pass. Report the measured \
@@ -4336,12 +4353,37 @@ fn stock_shelves_ready(studio: &Studio) -> bool {
 /// answer so an unattended run either uses a generator that exists or says
 /// plainly that none does, instead of pretending an asset was made.
 fn ai_generator_ready() -> bool {
-    Command::new("higgsfield")
-        .arg("--version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+    // The probe's answer is cached for the session and the `--version`
+    // wait runs on its own thread, so the window's own thread never
+    // blocks on a foreign CLI - and the one bounded wait a first prompt
+    // may still pay is capped at three seconds instead of a hung
+    // process's forever (audit 1, FC-006).
+    static ANSWER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static PROBE: std::sync::Once = std::sync::Once::new();
+    if let Some(ready) = ANSWER.get() {
+        return *ready;
+    }
+    PROBE.call_once(|| {
+        std::thread::spawn(|| {
+            let ready = Command::new("higgsfield")
+                .arg("--version")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success());
+            let _ = ANSWER.set(ready);
+        });
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        if let Some(ready) = ANSWER.get() {
+            return *ready;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 /// Starts the Director over the AUTO EDIT's sibling: the same harness a
@@ -4358,6 +4400,18 @@ fn launch_auto_director(studio: &Studio, source: &AutoEditSource, kill: Arc<Atom
         .unwrap_or_default();
     if !model.trim().is_empty() {
         command.arg("--model").arg(model.trim());
+    } else {
+        // The same plain word the run-from-timeline site says: a default
+        // router may pick a model that cannot see images, and a quality
+        // loop that returns sheets needs one that can (audit 1, FC-006).
+        crate::host::on_ui(|studio, _, _| {
+            studio.notify(
+                "No FUNCUT_FORGE_MODEL is set: forge's default router may pick a model \
+                 that cannot see images. Set FUNCUT_FORGE_MODEL to a vision-capable model \
+                 before trusting a craft_critique score.",
+                false,
+            );
+        });
     }
     command.arg(prompt);
     let forge = &studio.prefs.forge;

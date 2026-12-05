@@ -82,13 +82,33 @@ fn preserve_recorded_take(project: &Path, index: usize, path: &Path) -> Result<(
         return Ok(());
     }
     let folder = project.join("auto-edit");
-    let metadata = std::fs::symlink_metadata(&folder).map_err(|error| {
-        format!(
-            "could not inspect the recorded-takes folder {}: {error}",
-            folder.display()
-        )
-    })?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+    let metadata = match std::fs::symlink_metadata(&folder) {
+        Ok(metadata) => Some(metadata),
+        // The folder the runner would create has not been created yet: a
+        // --no-copy run that preserves a take before any stage walked
+        // once read that as a hard error and the run died at its first
+        // recorded take. Create it the way the runner does - the same
+        // parent the project already owns - and keep going (audit 1,
+        // FC-012).
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(&folder).map_err(|error| {
+                format!(
+                    "could not create the recorded-takes folder {}: {error}",
+                    folder.display()
+                )
+            })?;
+            None
+        }
+        Err(error) => {
+            return Err(format!(
+                "could not inspect the recorded-takes folder {}: {error}",
+                folder.display()
+            ));
+        }
+    };
+    if let Some(metadata) = metadata
+        && (!metadata.is_dir() || metadata.file_type().is_symlink())
+    {
         return Err(format!(
             "the recorded-takes folder {} is not a real directory",
             folder.display()

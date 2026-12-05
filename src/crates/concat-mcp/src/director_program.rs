@@ -4791,6 +4791,64 @@ fn argument_pivots(log: &[Value], takes: &[TakePaths]) -> Vec<ArgumentPivot> {
     turns
 }
 
+/// The open loops the discourse read timed: curiosity cues ("turns
+/// out", "the catch", "little did", "until") and rhetorical questions,
+/// each with the line that opened it - the moments the narration plants
+/// a question the viewer is still holding. The retention read spends
+/// them where they open; a run that measured none keeps the brief's own
+/// words, and the plan never invents a question the script never asked.
+fn curiosity_gaps(log: &[Value], takes: &[TakePaths]) -> Vec<(String, f64, String)> {
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
+    let asked: Vec<&TakePaths> = takes
+        .iter()
+        .filter(|take| !spoken_lines(log, &take.take).is_empty())
+        .collect();
+    let mut gaps: Vec<(String, f64, String)> = Vec::new();
+    // The discourse's own curiosity flags.
+    for (take, reply) in asked
+        .iter()
+        .zip(discourse_replies(log, "analyze_discourse"))
+    {
+        for line in reply["perLine"].as_array().into_iter().flatten() {
+            if line["curiosity"] != json!(true) {
+                continue;
+            }
+            let (Some(at), Some(text)) = (
+                line["start"].as_f64(),
+                line["text"].as_str(),
+            ) else {
+                continue;
+            };
+            gaps.push((take.take.clone(), at, text.to_owned()));
+        }
+    }
+    // The speech acts' rhetorical questions: an asked question nobody
+    // answers in the same breath is the loop the curiosity cue only
+    // hints at.
+    for (take, reply) in asked.iter().zip(discourse_replies(log, "detect_speech_acts")) {
+        for line in reply["perLine"].as_array().into_iter().flatten() {
+            if line["primary"].as_str() != Some("rhetorical_question") {
+                continue;
+            }
+            let (Some(at), Some(text)) = (
+                line["start"].as_f64(),
+                line["text"].as_str(),
+            ) else {
+                continue;
+            };
+            if !gaps
+                .iter()
+                .any(|(gap_take, gap_at, _)| gap_take == &take.take && (*gap_at - at).abs() < 0.25)
+            {
+                gaps.push((take.take.clone(), at, text.to_owned()));
+            }
+        }
+    }
+    gaps.sort_by(|left, right| left.1.total_cmp(&right.1));
+    gaps
+}
+
 /// One agenda row: the line's own words, cut at a word boundary to the
 /// length a row reads in - the same trim `card_words` gives a card's
 /// title, at the shorter measure a list's rows carry.
@@ -8982,6 +9040,10 @@ fn short_candidates(
     read: &[EmotionLine],
     runtime: f64,
     aspect: &str,
+    // Where the discourse read timed the script's open loops, in the
+    // same clock the moments carry: a window that holds one is a window
+    // the viewer stays inside.
+    open_loops: &[f64],
 ) -> Vec<Value> {
     if moments.is_empty() || runtime < 5.0 {
         return Vec::new();
@@ -9028,6 +9090,13 @@ fn short_candidates(
                 || lower.contains("the result")
                 || lower.contains("which means")
         };
+        // A measured open loop inside the window: the discourse read
+        // timed a curiosity cue or a rhetorical question here, and a
+        // window holding the question the viewer is actually asking is
+        // the window that keeps them.
+        let opens_loop = open_loops
+            .iter()
+            .any(|at| *at >= *start && *at <= end);
         let intensity = read
             .iter()
             .filter(|line| line.start >= *start && line.start <= end)
@@ -9044,6 +9113,9 @@ fn short_candidates(
         }
         if payoff_signal {
             score += 0.15;
+        }
+        if opens_loop {
+            score += 0.1;
         }
         if (20.0..=55.0).contains(&duration) {
             score += 0.05;
@@ -9619,6 +9691,9 @@ fn youtube_package(
     findings: &Value,
     variety: &Value,
     profile_plan: &Value,
+    // Where the discourse read timed the script's open loops: a Short
+    // that holds one is the Short the viewer stays inside.
+    open_loops: &[f64],
 ) -> Value {
     let profile = (
         profile_plan["profile"].as_str().unwrap_or("general"),
@@ -9633,7 +9708,7 @@ fn youtube_package(
     } else {
         "reel"
     };
-    let mut shorts = short_candidates(moments, read, runtime, aspect);
+    let mut shorts = short_candidates(moments, read, runtime, aspect, open_loops);
     if shorts.is_empty() && runtime >= 5.0 {
         let text = moments
             .iter()
@@ -10533,6 +10608,11 @@ fn auto_plan(
     apply_profile_queries(&mut segments, &profile_plan);
     let retention_findings = retention_analysis(&spoken, &segments, &read, runtime);
     let variety = visual_variety(&segments);
+    // The open loops the discourse read timed, in the clock the
+    // transcript moments carry: the Shorts scorer spends them, and the
+    // plan's own retention block speaks them.
+    let measured_loops = curiosity_gaps(log, takes);
+    let loop_times: Vec<f64> = measured_loops.iter().map(|(_, at, _)| *at).collect();
     let youtube = youtube_package(
         mode,
         aspect,
@@ -10546,6 +10626,7 @@ fn auto_plan(
         &retention_findings,
         &variety,
         &profile_plan,
+        &loop_times,
     );
     brief.insert(
         "platform".to_owned(),
@@ -11920,15 +12001,37 @@ fn auto_plan(
         .first()
         .cloned()
         .unwrap_or_else(|| "the opening claim and the question it plants".to_owned());
+    // The open loops the plan speaks: the questions the discourse read
+    // actually timed - a curiosity cue, a rhetorical question - come
+    // first, in the order the script asked them, and the payoff's own
+    // question closes the list; the brief's stand-in words are the
+    // floor, never a replacement for a question the script did ask.
+    let mut loops: Vec<String> = measured_loops
+        .iter()
+        .map(|(_, _, text)| text.clone())
+        .take(3)
+        .collect();
+    loops.push(
+        brief.get("payoff")
+            .and_then(Value::as_str)
+            .unwrap_or("what proves it?")
+            .to_owned(),
+    );
+    if loops.len() < 2 {
+        loops.insert(
+            0,
+            brief.get("curiosityGap")
+                .and_then(Value::as_str)
+                .unwrap_or("what is the claim?")
+                .to_owned(),
+        );
+    }
     let retention = json!({
         "hook": hook,
         "turnAt": round3(turn_at.clamp(runtime * 0.2, runtime * 0.8)),
         "payoffAt": round3(payoff_at.clamp(runtime * 0.75, runtime)),
         "patternBreaks": pattern_breaks,
-        "openLoops": [
-            brief.get("curiosityGap").and_then(Value::as_str).unwrap_or("what is the claim?"),
-            brief.get("payoff").and_then(Value::as_str).unwrap_or("what proves it?"),
-        ],
+        "openLoops": loops,
         "analysis": retention_findings,
         "creativeAlternatives": alternatives,
     });
@@ -31846,7 +31949,7 @@ mod tests {
                 "The recording was erased that night.".to_owned(),
             ),
         ];
-        let candidates = short_candidates(&moments, &[], 32.0, "9:16");
+        let candidates = short_candidates(&moments, &[], 32.0, "9:16", &[]);
         assert!(!candidates.is_empty(), "a 32 second take has a Short");
         assert!(candidates.len() <= 3, "the plan keeps the top three");
         assert!(
@@ -31864,6 +31967,28 @@ mod tests {
                 "candidate windows are distinct: {left} and {right}"
             );
         }
+    }
+
+    /// A measured open loop inside the window is worth scoring: the
+    /// discourse read timed a curiosity cue or a rhetorical question
+    /// there, and the window holding the question the viewer is actually
+    /// asking outranks the same window without it.
+    #[test]
+    fn a_measured_open_loop_lifts_the_window_that_holds_it() {
+        let moments = vec![
+            (0.0, 3.0, "The harbour kept its ledgers.".to_owned()),
+            (3.0, 8.0, "The crates were still aboard at dawn.".to_owned()),
+            (8.0, 14.0, "The next ship left before the storm.".to_owned()),
+            (14.0, 20.0, "The recording was erased that night.".to_owned()),
+        ];
+        let plain = short_candidates(&moments, &[], 20.0, "9:16", &[]);
+        let looped = short_candidates(&moments, &[], 20.0, "9:16", &[4.5]);
+        let plain_score = plain[0]["score"].as_f64().expect("a score");
+        let looped_score = looped[0]["score"].as_f64().expect("a score");
+        assert!(
+            (looped_score - plain_score - 0.1).abs() < 1.0e-9,
+            "the measured loop is exactly its own tenth: {plain_score} -> {looped_score}"
+        );
     }
 
     /// A measured stress inside a span outranks the direction's rotation:

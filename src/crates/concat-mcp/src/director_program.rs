@@ -5701,6 +5701,13 @@ fn motion_specs(
         let pitch_lift = pitch_lift_at(voice, &take, at);
         let pulse = voice_read_of(voice, &take).and_then(|read| read.pulse_period());
         let motion_speed = motion_speed_at(log, &take, at);
+        let slots = populate_preset_slots(
+            preset,
+            line.map(|line| line.text.as_str()).unwrap_or(words.as_str()),
+            &words,
+            treatment.query.as_deref(),
+            None,
+        );
         ranked.push((
             1.5,
             MotionSpec {
@@ -5719,7 +5726,7 @@ fn motion_specs(
                 motion_speed,
                 chapter: false,
                 slot: None,
-                slots: Vec::new(),
+                slots,
             },
         ));
     }
@@ -5964,6 +5971,7 @@ fn motion_specs(
             continue;
         }
         let line_read = voice_line_at(voice, &line.take, at);
+        let slots = populate_preset_slots(preset, &line.text, &words, None, None);
         ranked.push((
             line.intensity * line.confidence.unwrap_or(0.8) * 0.85,
             MotionSpec {
@@ -5982,7 +5990,7 @@ fn motion_specs(
                 motion_speed: motion_speed_at(log, &line.take, at),
                 chapter: false,
                 slot: None,
-                slots: Vec::new(),
+                slots,
             },
         ));
     }
@@ -6023,6 +6031,13 @@ fn motion_specs(
             if !motion_line_reliable(voice, &line.take, at) {
                 continue;
             }
+            let slots = populate_preset_slots(
+                preset,
+                &line.text,
+                &words,
+                treatment.get("query").and_then(Value::as_str),
+                treatment.get("slots"),
+            );
             ranked.push((
                 0.85,
                 MotionSpec {
@@ -6042,7 +6057,7 @@ fn motion_specs(
                     motion_speed: motion_speed_at(log, &line.take, at),
                     chapter: false,
                     slot: None,
-                    slots: Vec::new(),
+                    slots,
                 },
             ));
         }
@@ -6275,18 +6290,329 @@ fn low_band(preset: &str) -> bool {
 fn llm_treatment_preset(word: &str) -> Option<&'static str> {
     Some(match word {
         "chart" => "funcut.chart.bars",
+        "line-chart" => "funcut.chart.line",
+        "donut" => "funcut.chart.donut",
+        "progress" => "funcut.chart.progress",
         "counter" => "funcut.ticker.count",
+        "stat" => "funcut.stats.triptych",
+        "social-stat" => "funcut.social.stat",
         "map" => "funcut.map.pin-route",
         "quote" => "funcut.quote.pull",
+        "social-quote" => "funcut.social.quote",
         "kinetic" => "funcut.caption.kinetic",
         "steps" => "funcut.explainer.steps",
         "agenda" => "funcut.chapter.agenda",
         "compare" => "funcut.compare.split",
+        "table" => "funcut.table.comparison",
+        "leaderboard" => "funcut.leaderboard.bar-race",
+        "timeline" => "funcut.timeline.horizontal",
+        "diagram" => "funcut.diagram.flowchart",
+        "headline" => "funcut.news.headline-flash",
+        "device" => "funcut.device.phone",
+        "terminal" => "funcut.code.terminal",
+        "scene3d" => "funcut.scene3d.showcase",
         "sting" => "funcut.sting.wordmark",
         "chapter" => "funcut.chapter.numbered",
         "lower-third" => "funcut.lower-third.minimal",
         _ => return None,
     })
+}
+
+fn canonical_slot_label(key: &str) -> Option<&'static str> {
+    let normalized: String = key
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|ch| if ch == '_' || ch == '-' { ' ' } else { ch })
+        .collect();
+    let normalized = normalized.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(match normalized.as_str() {
+        "name" => "Name",
+        "role" => "Role",
+        "kicker" => "Kicker",
+        "transcript line" | "transcript" | "caption" => "Transcript line",
+        "label 1" => "Label 1",
+        "number 1" | "stat 1" => "Number 1",
+        "number 2" | "stat 2" => "Number 2",
+        "label 2" => "Label 2",
+        "number 3" | "stat 3" => "Number 3",
+        "label 3" => "Label 3",
+        "wordmark" => "Wordmark",
+        "subline" | "subtitle" => "Subline",
+        "quote" => "Quote",
+        "attribution" | "author" | "source" => "Attribution",
+        "chapter" => "Chapter",
+        "number" | "value" | "metric" => "Number",
+        "title" => "Title",
+        "step 1" => "Step 1",
+        "step 2" => "Step 2",
+        "step 3" => "Step 3",
+        "word" => "Word",
+        "headline" => "Headline",
+        "button" => "Button",
+        "window title" => "Window title",
+        "chart title" => "Chart title",
+        "chart subline" => "Chart subline",
+        "after label" | "after" | "after text" => "After label",
+        "before text" | "before" => "Before text",
+        "before tag" => "Before tag",
+        "after tag" => "After tag",
+        "label" => "Label",
+        "heading" => "Heading",
+        "row 1" => "Row 1",
+        "row 2" => "Row 2",
+        "row 3" => "Row 3",
+        "row 4" => "Row 4",
+        "button one" => "Button one",
+        "button two" => "Button two",
+        "footer" => "Footer",
+        "file" => "File",
+        "removed line" => "Removed line",
+        "added line" => "Added line",
+        "leading share" | "share" => "Leading share",
+        "leader name" | "leader" => "Leader name",
+        "leader value" => "Leader value",
+        "second name" => "Second name",
+        "product a" => "Product A",
+        "product b" => "Product B",
+        "feature 1" => "Feature 1",
+        "feature 2" => "Feature 2",
+        "handle" => "Handle",
+        "likes" => "Likes",
+        "delta" | "change" => "Delta",
+        "timestamp" => "Timestamp",
+        "state" => "State",
+        "clock" => "Clock",
+        "primary chip" | "chip" => "Primary chip",
+        "origin label" | "origin" | "from" => "Origin label",
+        "destination label" | "destination" | "to" => "Destination label",
+        "waypoint label" | "waypoint" => "Waypoint label",
+        "first milestone" => "First milestone",
+        "last milestone" => "Last milestone",
+        "last note" => "Last note",
+        "outcome" => "Outcome",
+        "step one" => "Step one",
+        "step two" => "Step two",
+        _ => return None,
+    })
+}
+
+fn push_slot(out: &mut Vec<(&'static str, String)>, label: &'static str, value: &str) {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || out.iter().any(|(existing, _)| *existing == label) {
+        return;
+    }
+    let clamped: String = trimmed.chars().take(60).collect();
+    out.push((label, clamped));
+}
+
+fn extract_numbers(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for raw in text.split_whitespace() {
+        let cleaned = raw.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '$' && c != '%' && c != '.' && c != '+' && c != '-');
+        if cleaned.chars().any(|c| c.is_ascii_digit()) && !cleaned.is_empty() {
+            found.push(cleaned.to_owned());
+        }
+    }
+    found
+}
+
+fn split_contrast_clauses(text: &str) -> Option<(String, String)> {
+    let lower = text.to_ascii_lowercase();
+    for sep in [" versus ", " vs. ", " vs ", " instead of ", " rather than ", " than ", ", but "] {
+        if let Some(pos) = lower.find(sep) {
+            let left = text[..pos].trim();
+            let right = text[pos + sep.len()..].trim();
+            if !left.is_empty() && !right.is_empty() {
+                return Some((card_words(left), card_words(right)));
+            }
+        }
+    }
+    None
+}
+
+fn populate_preset_slots(
+    preset: &str,
+    text: &str,
+    words: &str,
+    query: Option<&str>,
+    explicit_slots: Option<&Value>,
+) -> Vec<(&'static str, String)> {
+    let mut slots: Vec<(&'static str, String)> = Vec::new();
+    if let Some(map) = explicit_slots.and_then(Value::as_object) {
+        for (k, v) in map {
+            if let (Some(label), Some(val)) = (canonical_slot_label(k), v.as_str()) {
+                push_slot(&mut slots, label, val);
+            }
+        }
+    }
+    let nums = extract_numbers(text);
+    let clauses: Vec<String> = text
+        .split([',', ';', ':'])
+        .map(card_words)
+        .filter(|part| !part.is_empty())
+        .collect();
+    let subline = query
+        .map(str::trim)
+        .filter(|q| !q.is_empty() && *q != words)
+        .unwrap_or(words);
+    match preset {
+        "funcut.ticker.count" | "funcut.chart.progress" | "funcut.social.stat" => {
+            if let Some(num) = nums.first() {
+                push_slot(&mut slots, "Number", num);
+                push_slot(&mut slots, "Label", words);
+            }
+            if preset == "funcut.social.stat"
+                && let Some(delta) = nums.get(1).map(String::as_str).or_else(|| {
+                    query.filter(|q| q.contains('%') || q.contains('+') || q.contains('x'))
+                })
+            {
+                push_slot(&mut slots, "Delta", delta);
+            }
+        }
+        "funcut.stats.triptych" => {
+            if let Some(n1) = nums.first() {
+                push_slot(&mut slots, "Label 1", words);
+                push_slot(&mut slots, "Number 1", n1);
+            } else {
+                push_slot(&mut slots, "Label 1", words);
+            }
+            if let Some(n2) = nums.get(1) {
+                push_slot(&mut slots, "Number 2", n2);
+                if let Some(c2) = clauses.get(1) {
+                    push_slot(&mut slots, "Label 2", c2);
+                }
+            }
+            if let Some(n3) = nums.get(2) {
+                push_slot(&mut slots, "Number 3", n3);
+                if let Some(c3) = clauses.get(2) {
+                    push_slot(&mut slots, "Label 3", c3);
+                }
+            }
+        }
+        "funcut.compare.split" => {
+            if let Some((before, after)) = split_contrast_clauses(text) {
+                push_slot(&mut slots, "Before text", &before);
+                push_slot(&mut slots, "After label", &after);
+                push_slot(&mut slots, "Before tag", "BEFORE");
+                push_slot(&mut slots, "After tag", "AFTER");
+            } else {
+                push_slot(&mut slots, "After label", words);
+                push_slot(&mut slots, "After tag", "KEY SHIFT");
+            }
+        }
+        "funcut.table.comparison" => {
+            if let Some((left, right)) = split_contrast_clauses(text) {
+                push_slot(&mut slots, "Product A", &left);
+                push_slot(&mut slots, "Product B", &right);
+                push_slot(&mut slots, "Feature 1", words);
+            }
+        }
+        "funcut.explainer.steps" => {
+            push_slot(&mut slots, "Title", words);
+            if let Some(s1) = clauses.first() {
+                push_slot(&mut slots, "Step 1", s1);
+            }
+            if let Some(s2) = clauses.get(1) {
+                push_slot(&mut slots, "Step 2", s2);
+            }
+            if let Some(s3) = clauses.get(2) {
+                push_slot(&mut slots, "Step 3", s3);
+            }
+        }
+        "funcut.chapter.agenda" => {
+            push_slot(&mut slots, "Heading", words);
+            for (idx, &label) in ["Row 1", "Row 2", "Row 3", "Row 4"].iter().enumerate() {
+                if let Some(item) = clauses.get(idx) {
+                    push_slot(&mut slots, label, item);
+                }
+            }
+        }
+        "funcut.diagram.flowchart" => {
+            push_slot(&mut slots, "Outcome", words);
+            if let Some(s1) = clauses.first() {
+                push_slot(&mut slots, "Step one", s1);
+            }
+            if let Some(s2) = clauses.get(1) {
+                push_slot(&mut slots, "Step two", s2);
+            }
+        }
+        "funcut.chart.bars" | "funcut.chart.line" | "funcut.chart.area" | "funcut.chart.donut" => {
+            push_slot(&mut slots, "Chart title", words);
+            if subline != words {
+                push_slot(&mut slots, "Chart subline", subline);
+            }
+            if preset == "funcut.chart.donut"
+                && let Some(share) = nums.first()
+            {
+                push_slot(&mut slots, "Leading share", share);
+            }
+        }
+        "funcut.leaderboard.bar-race" => {
+            push_slot(&mut slots, "Chart title", words);
+            if let Some(val) = nums.first() {
+                push_slot(&mut slots, "Leader value", val);
+            }
+            if let Some(name) = clauses.first() {
+                push_slot(&mut slots, "Leader name", name);
+            }
+            if let Some(second) = clauses.get(1) {
+                push_slot(&mut slots, "Second name", second);
+            }
+        }
+        "funcut.quote.pull" | "funcut.social.quote" => {
+            push_slot(&mut slots, "Quote", words);
+            if subline != words {
+                let target = if preset == "funcut.social.quote" {
+                    "Name"
+                } else {
+                    "Attribution"
+                };
+                push_slot(&mut slots, target, subline);
+            }
+        }
+        "funcut.news.headline-flash" => {
+            push_slot(&mut slots, "Headline", words);
+            if subline != words {
+                push_slot(&mut slots, "Kicker", subline);
+            }
+        }
+        "funcut.lower-third.glass" | "funcut.lower-third.minimal" => {
+            push_slot(&mut slots, "Name", words);
+            if subline != words {
+                push_slot(&mut slots, "Role", subline);
+            }
+        }
+        "funcut.sting.wordmark" => {
+            push_slot(&mut slots, "Wordmark", words);
+            if subline != words {
+                push_slot(&mut slots, "Subline", subline);
+            }
+        }
+        "funcut.map.pin-route" => {
+            let lower = text.to_ascii_lowercase();
+            if let Some(from_pos) = lower.find("from ")
+                && let Some(to_rel) = lower[from_pos + 5..].find(" to ")
+            {
+                let origin = card_words(&text[from_pos + 5..from_pos + 5 + to_rel]);
+                let dest = card_words(&text[from_pos + 5 + to_rel + 4..]);
+                push_slot(&mut slots, "Origin label", &origin);
+                push_slot(&mut slots, "Destination label", &dest);
+            } else {
+                push_slot(&mut slots, "Origin label", subline);
+            }
+        }
+        "funcut.timeline.horizontal" => {
+            if clauses.len() >= 2 {
+                push_slot(&mut slots, "First milestone", &clauses[0]);
+                push_slot(&mut slots, "Last milestone", &clauses[clauses.len() - 1]);
+            } else {
+                push_slot(&mut slots, "First milestone", words);
+            }
+        }
+        _ => {}
+    }
+    slots
 }
 
 /// The stock query the intelligence layer suggested for a span, where it
@@ -13539,12 +13865,14 @@ fn sticker_commands(at: f64, shelf: usize, glyph: Option<&str>) -> Vec<Value> {
     let glyph = glyph
         .filter(|glyph| !glyph.trim().is_empty())
         .unwrap_or(STICKER_SHELF[shelf % STICKER_SHELF.len()]);
-    let corner = if shelf.is_multiple_of(2) { 0.24 } else { -0.2 };
+    let corner_y = if shelf.is_multiple_of(2) { 0.34 } else { -0.34 };
+    let corner_x = if shelf.is_multiple_of(2) { 0.34 } else { -0.34 };
     vec![json!({
         "op": "addTextClip", "trackId": null, "above": true,
         "start": round3(at), "duration": 1.5,
-        "style": { "fontSize": 0.14, "fontWeight": 700, "content": glyph },
-        "offsetY": corner,
+        "style": { "fontSize": 0.07, "fontWeight": 700, "content": glyph },
+        "offsetX": corner_x,
+        "offsetY": corner_y,
     })]
 }
 
@@ -22603,6 +22931,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // plan's own monetized brief rules that bed out; the pad
                 // is Stable Audio's, which the community licence allows.
                 let mut pad_bed = false;
+                let mut shelf_exhausted = false;
                 // How many replies the run had drawn before this stage's
                 // first call: everything before that index belongs to the
                 // earlier stages, and the stage reads only what it drew
@@ -23329,6 +23658,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 }),
                             ));
                         }
+                        if shelf_exhausted {
+                            return None;
+                        }
                         return Some(call("bgm_status", json!({})));
                     }
                     if last.get("freepd").is_some() {
@@ -23511,6 +23843,23 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             let chain = bed_query_chain(log, &music_source);
                             query_cursor += 1;
                             if query_cursor >= chain.len() {
+                                shelf_exhausted = true;
+                                if !pad_bed && runtime > 0.5 {
+                                    pad_bed = true;
+                                    return Some(call(
+                                        "sense_sound_model",
+                                        json!({
+                                            "action": "generate",
+                                            "kind": "sfx-large",
+                                            "prompt": format!(
+                                                "warm ambient pad, {}, no drums, no melody",
+                                                bed_prompt(log, &music_source)
+                                            ),
+                                            "seconds": round3(runtime.min(11.5)),
+                                            "project": music_project,
+                                        }),
+                                    ));
+                                }
                                 return None;
                             }
                             let query = chain.get(query_cursor).cloned().flatten();
@@ -45699,6 +46048,155 @@ mod tests {
         assert!(
             !companion.join("export").exists(),
             "the master's export is not copied"
+        );
+    }
+
+    #[test]
+    fn llm_treatments_map_extended_presets_and_populate_multi_slot_cards() {
+        assert_eq!(llm_treatment_preset("stat"), Some("funcut.stats.triptych"));
+        assert_eq!(
+            llm_treatment_preset("headline"),
+            Some("funcut.news.headline-flash")
+        );
+        assert_eq!(
+            llm_treatment_preset("timeline"),
+            Some("funcut.timeline.horizontal")
+        );
+        assert_eq!(
+            llm_treatment_preset("scene3d"),
+            Some("funcut.scene3d.showcase")
+        );
+        assert_eq!(llm_treatment_preset("broll"), None);
+
+        let line = EmotionLine {
+            take: "/edits/Reel/voiceover/take-000-a.wav".to_owned(),
+            start: 0.0,
+            end: 4.0,
+            emotion: "curiosity".to_owned(),
+            intensity: 0.85,
+            act: "proof".to_owned(),
+            temperature: "balanced".to_owned(),
+            duck_db: -20.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: Vec::new(),
+            easing: Vec::new(),
+            text: "Builds got 3.4x faster versus old caching".to_owned(),
+            pace: "punchy".to_owned(),
+            confidence: Some(0.95),
+        };
+        let words = card_words(&line.text);
+        let explicit = json!({ "Label": "Build speed", "Delta": "+240%" });
+        let slots = populate_preset_slots(
+            "funcut.social.stat",
+            &line.text,
+            &words,
+            Some("3.4x faster builds"),
+            Some(&explicit),
+        );
+        let spec = MotionSpec {
+            take: line.take.clone(),
+            at: 0.0,
+            end: 4.0,
+            preset: "funcut.social.stat",
+            words: words.clone(),
+            act: line.act.clone(),
+            pace: line.pace.clone(),
+            pitch_range: None,
+            pitch_lift: None,
+            earned_by: "llm",
+            intensity: 0.85,
+            pulse: None,
+            motion_speed: None,
+            chapter: false,
+            slot: None,
+            slots,
+        };
+        let shapes = vec![(
+            "funcut.social.stat".to_owned(),
+            "Number".to_owned(),
+            vec!["Number".to_owned(), "Label".to_owned(), "Delta".to_owned()],
+            2.0,
+        )];
+        let baked = motion_bake_arguments("/edits/Reel", &spec, Some(&shapes));
+        let ops = baked["ops"].as_array().expect("baked ops");
+        let get_val = |slot_name: &str| {
+            ops.iter()
+                .find(|op| op["slot"] == slot_name)
+                .and_then(|op| op["value"].as_str())
+                .unwrap_or("")
+        };
+        assert_eq!(get_val("Number"), "3.4x");
+        assert_eq!(get_val("Label"), "Build speed");
+        assert_eq!(get_val("Delta"), "+240%");
+
+        let sticker = sticker_commands(12.0, 0, None);
+        assert!(sticker[0]["style"]["fontSize"].as_f64().unwrap() <= 0.08);
+        assert!(sticker[0]["offsetX"].as_f64().is_some());
+    }
+
+    #[test]
+    fn empty_bgm_shelf_falls_back_to_sfx_large_ambient_pad() {
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: "/edits/Reel/voiceover/enhanced-000-a.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+            voice: None,
+            no_export: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(music) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "music")
+            .expect("the program has a music stage")
+        else {
+            panic!("the music stage is derived");
+        };
+        let mut log = vec![json!({
+            "project": { "name": "Reel" },
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 14.0 }
+            ]},
+            "media": [{ "id": "m1", "path": take }],
+        })];
+        let status = (music.next)(&log).unwrap().unwrap();
+        assert_eq!(status.tool, "bgm_status");
+        log.push(json!({ "freepd": "ready" }));
+
+        let mut pad_call = None;
+        for _ in 0..10 {
+            let Some(ask) = (music.next)(&log).unwrap() else {
+                break;
+            };
+            if ask.tool == "sense_sound_model" {
+                pad_call = Some(ask);
+                break;
+            }
+            assert_eq!(ask.tool, "bgm_search");
+            log.push(json!({ "tracks": [] }));
+        }
+        let pad = pad_call.expect("empty shelf falls back to sfx-large ambient pad");
+        assert_eq!(pad.arguments["kind"], json!("sfx-large"));
+        assert_eq!(pad.arguments["seconds"], json!(11.5));
+
+        // If sfx-large model is absent, stage terminates cleanly without looping to bgm_status.
+        log.push(json!({ "tool": "generate", "ok": true, "model": "absent", "generated": false }));
+        assert!(
+            (music.next)(&log).unwrap().is_none(),
+            "exhausted fallback does not loop back to bgm_status"
         );
     }
 }

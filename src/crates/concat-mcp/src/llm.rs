@@ -126,16 +126,30 @@ impl LlmConfig {
 /// The treatments the reply may name: the engine's own vocabulary, so a
 /// model that invents a word is clamped rather than obeyed. The words map
 /// onto the motion presets the spine can bake.
-const TREATMENTS: [&str; 12] = [
+const TREATMENTS: [&str; 26] = [
     "broll",
     "chart",
+    "line-chart",
+    "donut",
+    "progress",
     "counter",
+    "stat",
+    "social-stat",
     "map",
     "quote",
+    "social-quote",
     "kinetic",
     "steps",
     "agenda",
     "compare",
+    "table",
+    "leaderboard",
+    "timeline",
+    "diagram",
+    "headline",
+    "device",
+    "terminal",
+    "scene3d",
     "sting",
     "chapter",
     "lower-third",
@@ -195,9 +209,14 @@ fn system_prompt() -> String {
         "- Name the curiosity gap: the open loop that keeps a viewer watching.",
         "- Name the payoff: what the ending actually delivers.",
         "- For each line worth a GRAPHIC (not every line), pick the treatment its own",
-        "  structure asks for: numbers->counter or chart, places->map, quotes->quote,",
-        "  contrasts->compare, processes->steps, lists->agenda, superlatives->sting,",
-        "  questions->kinetic, chapters->chapter. Restraint is craft: pick at most the",
+        "  structure asks for: single metrics->counter/stat/social-stat/progress,",
+        "  trends/rankings->chart/line-chart/donut/leaderboard, places->map,",
+        "  dates/eras->timeline, processes->steps/diagram, lists->agenda,",
+        "  quotes->quote/social-quote, contrasts->compare/table, news->headline,",
+        "  apps/code->device/terminal, 3D showcase->scene3d, superlatives->sting,",
+        "  questions->kinetic, chapters->chapter, speakers->lower-third.",
+        "  Include optional \"slots\":{\"Number\":\"...\",\"Label\":\"...\"} for multi-slot",
+        "  cards when the transcript supplies the values. Restraint is craft: pick at most the",
         "  lines where the graphic carries the argument, and suggest one sharp",
         "  stock-footage query (2-6 words, concrete nouns, a shot scale when it helps:",
         "  'close up', 'aerial', 'macro', 'slow motion') for lines that stay footage.",
@@ -503,8 +522,36 @@ fn clamp_judgment(judgment: &mut Value) {
                         .take(240)
                         .collect::<String>()
                 );
+                let clamped_slots = treatment.get("slots").and_then(Value::as_object).map(|slots| {
+                    let mut map = serde_json::Map::new();
+                    for (k, v) in slots.iter().take(8) {
+                        let key: String = k.trim().chars().take(40).collect();
+                        if key.is_empty() {
+                            continue;
+                        }
+                        let val_raw = match v {
+                            Value::String(s) => s.clone(),
+                            Value::Number(n) => n.to_string(),
+                            Value::Bool(b) => b.to_string(),
+                            _ => continue,
+                        };
+                        let val: String = val_raw.trim().chars().take(80).collect();
+                        if !val.is_empty() {
+                            map.insert(key, json!(val));
+                        }
+                    }
+                    map
+                });
                 if let Some(entry) = treatment.as_object_mut() {
                     entry.insert("why".to_owned(), why);
+                    match clamped_slots {
+                        Some(slots) if !slots.is_empty() => {
+                            entry.insert("slots".to_owned(), Value::Object(slots));
+                        }
+                        _ => {
+                            entry.remove("slots");
+                        }
+                    }
                 }
             }
             treatments.truncate(24);
@@ -632,6 +679,35 @@ mod tests {
             "a pattern break with no time is dropped"
         );
         assert!(judgment["thesis"].as_str().unwrap().len() <= 240);
+    }
+
+    #[test]
+    fn expanded_treatments_and_clamped_slots_survive_clamp() {
+        let mut judgment = json!({
+            "treatments": [
+                {
+                    "index": 0,
+                    "treatment": "stat",
+                    "query": "server rack",
+                    "slots": { "Number": "3.4x", "Label": "z".repeat(120) },
+                    "why": "proof metric"
+                },
+                { "index": 1, "treatment": "timeline", "query": "archive clock", "why": "dates" },
+                { "index": 2, "treatment": "headline", "query": "breaking desk", "why": "news" },
+                { "index": 3, "treatment": "scene3d", "query": "abstract glass", "why": "hero" },
+                { "index": 4, "treatment": "line-chart", "query": "growth curve", "why": "trend" },
+                { "index": 5, "treatment": "hologram", "query": "ignored", "why": "invalid" }
+            ]
+        });
+        clamp_judgment(&mut judgment);
+        let treatments = judgment["treatments"].as_array().unwrap();
+        assert_eq!(treatments.len(), 5);
+        assert_eq!(treatments[0]["treatment"], json!("stat"));
+        assert_eq!(treatments[0]["slots"]["Number"], json!("3.4x"));
+        assert_eq!(
+            treatments[0]["slots"]["Label"].as_str().unwrap().len(),
+            80
+        );
     }
 
     /// The config resolves from either variable shape and reports honestly

@@ -285,18 +285,26 @@ fn timeline_at_or_after(
 }
 
 /// The timeline spans the sibling's own picture already covers: every
-/// clip whose kind puts pixels on screen - carried A-roll, a placed
-/// still, a baked motion card, a title - in timeline seconds. The
-/// coverage floor does not shop for what the edit already shows.
+/// clip whose kind is picture - carried A-roll, a placed still, a baked
+/// motion card, a shape - in timeline seconds. The coverage floor does not
+/// shop for what the edit already shows. Text is deliberately absent: a
+/// caption is read over picture, it is not the picture, and the coverage
+/// gate (`coverage_pictures`) draws the same line.
 fn visual_spans(view: &Value) -> Vec<(f64, f64)> {
     view["timeline"]["clips"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|clip| {
+            // The same picture kinds the coverage gate counts
+            // (`coverage_pictures`): video, image, motion and shape. A
+            // caption is text over picture, not picture itself - counting
+            // it here made the coverage floor believe a caption-only
+            // timeline was fully covered, so the gather shopped no B-roll
+            // at all and the first draft shipped as text on a backdrop.
             matches!(
                 clip["kind"].as_str(),
-                Some("video" | "image" | "motion" | "text" | "shape")
+                Some("video" | "image" | "motion" | "shape")
             )
         })
         .filter_map(|clip| {

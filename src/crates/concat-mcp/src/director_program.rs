@@ -284,28 +284,31 @@ fn timeline_at_or_after(
     best.map(|(_, start)| start)
 }
 
-/// The timeline spans the sibling's own picture already covers: every
-/// clip whose kind is picture - carried A-roll, a placed still, a baked
-/// motion card, a shape - in timeline seconds. The coverage floor does not
-/// shop for what the edit already shows. Text is deliberately absent: a
-/// caption is read over picture, it is not the picture, and the coverage
-/// gate (`coverage_pictures`) draws the same line.
+/// The timeline spans the sibling's own FOOTAGE already covers: a carried
+/// A-roll video or a placed still, in timeline seconds. The coverage floor
+/// does not shop for what the edit already shows. Overlays are deliberately
+/// absent: a caption reel, a motion card, a shape or a backdrop decorates a
+/// span, it does not fill it - B-roll belongs under them, and counting
+/// them as coverage left a caption-only timeline with no shopping at all.
 fn visual_spans(view: &Value) -> Vec<(f64, f64)> {
+    let media = media_paths(view);
     view["timeline"]["clips"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|clip| {
-            // The same picture kinds the coverage gate counts
-            // (`coverage_pictures`): video, image, motion and shape. A
-            // caption is text over picture, not picture itself - counting
-            // it here made the coverage floor believe a caption-only
-            // timeline was fully covered, so the gather shopped no B-roll
-            // at all and the first draft shipped as text on a backdrop.
-            matches!(
-                clip["kind"].as_str(),
-                Some("video" | "image" | "motion" | "shape")
-            )
+            if !matches!(clip["kind"].as_str(), Some("video" | "image")) {
+                return false;
+            }
+            // A baked caption reel is a video clip the run itself rendered
+            // from its captions; it is text over picture, not footage.
+            if let Some(id) = clip["media"].as_str()
+                && let Some((_, path)) = media.iter().find(|(media_id, _)| media_id == id)
+                && (path.contains("/motion/") || path.contains("captions-"))
+            {
+                return false;
+            }
+            true
         })
         .filter_map(|clip| {
             let start = clip["start"].as_f64()?;

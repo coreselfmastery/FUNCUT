@@ -21613,7 +21613,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     }
                                 },
                                 "fps": round3(rate_num as f64 / rate_den.max(1) as f64),
-                                "font": font,
+                                // `font` is not in captions_animate's schema
+                                // (additionalProperties: false), so sending it
+                                // refused the whole call at validation and
+                                // every reel silently fell back to plain
+                                // statics - the "captions are shitty" bug.
+                                // The engine draws its own font; the binding
+                                // stays only so the line above compiles.
                             }),
                         ));
                     }

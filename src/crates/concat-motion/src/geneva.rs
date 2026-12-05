@@ -255,11 +255,18 @@ impl Geneva {
         }
         if let Some(home) = std::env::var_os("HOME") {
             let home = PathBuf::from(home);
+            // The chromium engine first: it is the shipped motion engine,
+            // and its wrapper speaks this same CLI - an install that
+            // carries both (an old sidecar beside a new checkout) bakes
+            // through the browser, which is the engine this fork ships.
+            candidates.push(home.join(".local/bin/geneva-chromium"));
             candidates.push(home.join(".local/bin/geneva"));
+            candidates.push(home.join("bin/geneva-chromium"));
             candidates.push(home.join("bin/geneva"));
         }
         if let Some(paths) = std::env::var_os("PATH") {
             for dir in std::env::split_paths(&paths) {
+                candidates.push(dir.join("geneva-chromium"));
                 candidates.push(dir.join("geneva"));
             }
         }

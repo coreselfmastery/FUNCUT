@@ -14399,6 +14399,7 @@ fn craft_facts(log: &[Value]) -> Option<&Value> {
 ///   never the same interrupt twice running. The accents the rotation
 ///   earns come back beside the commands, because they are placed after
 ///   the batch and leveled from the ids the placement mints.
+///
 /// The disk-plan walk the tests use: production carries the plan it
 /// already loaded (the stage's own shared slot), so this wrapper is a
 /// test door onto the same commands.
@@ -39293,6 +39294,7 @@ mod tests {
             chosen: 0,
             held: false,
             force_push: false,
+            hint: None,
         };
         let manifest = continuity_manifest(&[local], &[]);
         assert_eq!(manifest.len(), 1, "the one shopped slot is manifested");
@@ -46887,7 +46889,8 @@ mod tests {
         );
 
         let plan = load_saved_plan(None, Some(&project_path)).expect("persisted edit-plan.json");
-        let planned_choice = timeline_grade_choice(&[view.clone()], &[], None, Some(&plan));
+        let planned_choice =
+            timeline_grade_choice(std::slice::from_ref(&view), &[], None, Some(&plan));
         if let Some(planned_filter) = plan.pointer("/grade/filter").and_then(Value::as_str)
             && planned_filter != "concat.teal-orange"
         {

@@ -2666,7 +2666,7 @@ mod tests {
         // A short fan never serialises: two groups, two lanes.
         assert_eq!(lane_budget_pure(2, Some(4 * GIB), 2), 2);
         // One group is one lane, on anything.
-        assert_eq!(lane_budget_pure(1, Some(1 * GIB), 2), 1);
+        assert_eq!(lane_budget_pure(1, Some(GIB), 2), 1);
         // No answer from the kernel: the middle shelf, half the threads
         // capped at four - never the whole take count unsized.
         assert_eq!(lane_budget_pure(20, None, 4), 2);
@@ -2679,11 +2679,8 @@ mod tests {
     fn the_lane_budget_reads_the_kernel_not_a_guess() {
         // A Linux answers, and the answer is bytes the budget can spend.
         let read = available_memory();
-        if read.is_some() {
-            assert!(
-                read.expect("checked above") >= 256 * 1024 * 1024,
-                "{read:?}"
-            );
+        if let Some(bytes) = read {
+            assert!(bytes >= 256 * 1024 * 1024, "{read:?}");
             // The budget on this machine is at most the machine's own
             // lanes, whatever the group count.
             assert!(lane_budget(1_000) >= 1);

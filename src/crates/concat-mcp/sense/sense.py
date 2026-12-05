@@ -1417,6 +1417,7 @@ def heuristic(brief, sheet):
     if mean_sat is not None and mean_sat < 0.05:
         design -= 0.4
     sound = 6.6
+    sound_measured = bool(audio)
     loud = (audio or {}).get("loudness") or {}
     if audio:
         sound -= 2.5 * max(0.0, _num(audio.get("silenceFraction")) - 0.12)
@@ -1436,7 +1437,18 @@ def heuristic(brief, sheet):
         "hook": _clamp(hook), "story": _clamp(story), "rhythm": _clamp(rhythm),
         "shotChoice": _clamp(shot), "design": _clamp(design), "sound": _clamp(sound),
     }
-    overall = sum(scores.values()) / len(scores)
+    if sound_measured:
+        overall = sum(scores.values()) / len(scores)
+    else:
+        # A sheet the renderer drew frames for carries no audio reading -
+        # the open-project preview the Watch stage critiques before the
+        # export exists. The unmeasured axis is still reported (5.5, and
+        # a revision that names watch_render audio:true), but counting it
+        # in the average held every clean preview under the 7.0 craft bar
+        # by arithmetic rather than by craft: five measured axes that
+        # averaged 7.0 scored 6.75 overall. The gate reads the axes that
+        # were measured.
+        overall = sum(value for axis, value in scores.items() if axis != "sound") / (len(scores) - 1)
     notes = list((sheet or {}).get("notes") or [])
     if brief:
         for key in ("audience", "platform", "emotionalArc", "thesis", "curiosityGap", "payoff"):

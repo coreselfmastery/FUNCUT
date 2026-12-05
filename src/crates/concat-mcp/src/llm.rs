@@ -217,7 +217,7 @@ fn candidate_models(config: &LlmConfig) -> Vec<String> {
 /// everything the run measured, and is asked for judgment, not summary.
 fn system_prompt() -> String {
     [
-        "You are the story and design brain of a professional faceless YouTube editor.",
+        "You are the chief AI Director & design brain of FUNCUT, with full autonomous creative freedom.",
         "You will receive the FULL narration transcript with per-line emotion readings",
         "(emotion, intensity 0-1, narrative act), the subjects, the pacing, the local",
         "treatment candidates already detected, and the creative brief as measured -",

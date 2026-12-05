@@ -105,9 +105,11 @@ def find_chromium():
     # two layouts: the older <ver>/chrome-linux64/chrome-headless-shell and
     # the newer <ver>/chrome-headless-shell-linux64/chrome-headless-shell.
     # Playwright keeps its own cache beside it (chromium_headless_shell-<ver>
-    # and chromium-<ver>). All four are looked for, newest directory last.
+    # and chromium-<ver>), and container images stage it at /ms-playwright.
+    # All are looked for, newest directory last.
     cache = home / ".cache/puppeteer"
     playwright = home / ".cache/ms-playwright"
+    system_playwright = Path("/ms-playwright")
     layouts = [
         (cache, "chrome-headless-shell/*/chrome-linux64/chrome-headless-shell"),
         (cache, "chrome-headless-shell/*/chrome-headless-shell-linux64/chrome-headless-shell"),
@@ -116,6 +118,10 @@ def find_chromium():
         (playwright, "chromium_headless_shell-*/chrome-headless-shell-linux-arm64/chrome-headless-shell"),
         (playwright, "chromium-*/chrome-linux64/chrome"),
         (playwright, "chromium-*/chrome-linux-arm64/chrome"),
+        (system_playwright, "chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell"),
+        (system_playwright, "chromium_headless_shell-*/chrome-headless-shell-linux-arm64/chrome-headless-shell"),
+        (system_playwright, "chromium-*/chrome-linux64/chrome"),
+        (system_playwright, "chromium-*/chrome-linux-arm64/chrome"),
     ]
     shells = []
     for base, pattern in layouts:

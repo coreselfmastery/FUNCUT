@@ -371,8 +371,7 @@ impl CompEngine for Native {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::comp::{
-        Asset, AssetKind, Blend, Effect, Fit, Length, Mask, MaskShape, MotionBlur, Node, NodeKind,
+    use crate::comp::{Asset, AssetKind, Blend, Effect, Fit, HtmlExtra, Length, Mask, MaskShape, MotionBlur, Node, NodeKind,
         Paint, Point, Rgba, Stroke, TextNode, Transform,
     };
     use crate::track::{Key, Track, Value};
@@ -1199,6 +1198,7 @@ mod tests {
                 node(
                     "html",
                     NodeKind::Html {
+                        extra: HtmlExtra::default(),
                         markup: "<div>x</div>".into(),
                         css: String::new(),
                         width: Length::Auto,

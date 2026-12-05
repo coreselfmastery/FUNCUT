@@ -89,8 +89,12 @@ def handle(name, args):
         # a speech job: one wav per text, duration by word count
         text = JOBS.get(job, "")
         path = f"/tmp/mock-speech-{job}.wav"
+        # The real wire: SpeakResult rides JobStatus.output as JSON TEXT,
+        # not as a nested object - the shape the driver must decode.
         return {"state": "done",
-                "output": {"path": path, "duration": max(1.0, len(text.split()) / 2.5)}}
+                "output": json.dumps({"path": path,
+                                      "duration": max(1.0, len(text.split()) / 2.5),
+                                      "model": "mock-voice", "cpuFallback": False})}
     if name == "tts_generate":
         job = f"tts-{len(JOBS) + 1}"
         JOBS[job] = args.get("text", "")

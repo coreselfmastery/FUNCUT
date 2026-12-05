@@ -185,7 +185,16 @@ class FuncutSession:
         job = self._call("tts_generate", args)
         return self._wait_job_output(job)
 
-    def _wait_job_output(self, job: Any, max_minutes: int = 20) -> dict[str, Any]:
+    def _wait_job_output(self, job: Any, max_minutes: int = 20) -> Any:
+        """A job's own output, whatever shape the wire carries it in.
+
+        The real server keeps a speech job's SpeakResult as JSON **text**
+        inside `JobStatus.output`; the first version of this helper read the
+        text, saw it was not a dict, and handed back the whole status -
+        whose `path` is the project folder, so the placement walk probed a
+        directory and died. The text is returned now, and the caller's own
+        decoder reads the wav out of it.
+        """
         job_id = _job_id(job)
         if not job_id:
             return job if isinstance(job, dict) else {}
@@ -194,7 +203,7 @@ class FuncutSession:
             status = self._call("analysis_wait", {"job": job_id, "timeoutSeconds": 590})
             if _job_state(status) in ("done", "failed", "cancelled"):
                 out = _job_output(status)
-                if isinstance(out, dict):
+                if isinstance(out, (dict, str)) and out:
                     return out
                 return status if isinstance(status, dict) else {}
             time.sleep(1.0)

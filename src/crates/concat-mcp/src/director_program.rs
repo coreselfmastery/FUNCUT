@@ -33382,6 +33382,7 @@ mod tests {
             "discourseMarkers", // a lexicon match, rated as the fillers are
             "craftHistory",     // the craft memory's journal, read at plan time
             "authorStyle",      // the author's own style word, read at plan time
+            "plan",             // the approved plan's own grade look, read at grade time
             "llmJudgment", // the intelligence layer's own read; the entry carries its confidence
         ];
         // The families the log can actually carry, taken from the program's

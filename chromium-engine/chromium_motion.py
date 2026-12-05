@@ -798,7 +798,25 @@ class Page:
 # --------------------------------------------------------------------------
 
 def ffmpeg_binary():
-    return os.environ.get("FUNCUT_FFMPEG") or shutil.which("ffmpeg") or "ffmpeg"
+    """The encoder this engine shells out to.
+
+    ``FUNCUT_FFMPEG`` wins (the same override the sense sidecar honours),
+    then anything on PATH. With neither, the render cannot encode: the
+    honest answer is the refusal that names the fix - the exact shape
+    the closed-source sidecar's own encoder hid, because it never left
+    the process - rather than a FileNotFoundError at the encode step
+    after every frame was already drawn.
+    """
+    explicit = os.environ.get("FUNCUT_FFMPEG")
+    if explicit:
+        return explicit
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    die("no ffmpeg on this machine: the chromium engine shells out to one to encode - "
+        "set FUNCUT_FFMPEG to an ffmpeg binary (or install one on PATH)",
+        code="E504")
+    return "ffmpeg"
 
 
 def gpu_count():

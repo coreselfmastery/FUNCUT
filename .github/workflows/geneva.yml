@@ -117,6 +117,18 @@ jobs:
           sh chromium-engine/install.sh
           chromium-engine/geneva-chromium --version
           echo "CONCAT_GENEVA_BIN=$PWD/chromium-engine/geneva-chromium" >> "$GITHUB_ENV"
+      # FFmpeg for the chromium engine's encoder: the closed-source
+      # sidecar encoded inside its own process, the chromium engine
+      # shells out to an ffmpeg binary, so the machine that renders
+      # through it must carry one (FUNCUT_FFMPEG overrides the path).
+      - name: FFmpeg for the chromium engine
+        run: |
+          if command -v ffmpeg >/dev/null; then
+            ffmpeg -version | head -n 1
+            exit 0
+          fi
+          bash scripts/ci/apt-retry.sh update
+          bash scripts/ci/apt-retry.sh install -y --no-install-recommends ffmpeg
       # The example's pictures, written deterministically from the
       # standard library: two gridded plates, a radial leak, an LCG grain
       # tile and the three faces the comps name.
@@ -399,6 +411,16 @@ jobs:
         timeout-minutes: 45
         run: cargo test -p concat-motion -p concat-core -p concat-mcp -j 1
       # And the example, under the full environment, asserted to exist.
+      # FFmpeg here too: this job's own example render goes through the
+      # same engine, and its encoder is the same shell-out.
+      - name: FFmpeg for the chromium engine
+        run: |
+          if command -v ffmpeg >/dev/null; then
+            ffmpeg -version | head -n 1
+            exit 0
+          fi
+          bash scripts/ci/apt-retry.sh update
+          bash scripts/ci/apt-retry.sh install -y --no-install-recommends ffmpeg
       - name: The example, rendered under the full environment
         timeout-minutes: 10
         run: |

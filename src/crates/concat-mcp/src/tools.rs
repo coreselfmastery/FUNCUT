@@ -659,6 +659,12 @@ pub fn catalogue() -> Vec<Tool> {
             Summary,
         ),
         command(
+            "edit_batch",
+            "Apply a batch of edits",
+            "Apply several edit commands as ONE atomic, undoable batch - the whole editing vocabulary in one call, all-or-nothing, one undo step.",
+            "batch",
+        ),
+        command(
             "clip_add",
             "Place a clip",
             "Place media from the bin on a lane as one undoable edit; a clip landing on another moves to the nearest free start.",
@@ -6044,6 +6050,14 @@ mod tests {
             (
                 "edit_apply",
                 json!({ "path": "/tmp/Cut", "command": { "op": "addTrack" } }),
+            ),
+            (
+                "edit_batch",
+                json!({ "path": "/tmp/Cut", "commands": [
+                    { "op": "addTrack" },
+                    { "op": "setClipKey", "clipId": "c1", "property": "scale",
+                      "at": 0.0, "value": 1.0, "ease": [0.42, 0.0, 0.58, 1.0] },
+                ]}),
             ),
             ("edit_undo", json!({ "path": "/tmp/Cut" })),
             ("edit_redo", json!({ "path": "/tmp/Cut" })),

@@ -4758,7 +4758,7 @@ fn argument_pivots(log: &[Value], takes: &[TakePaths]) -> Vec<ArgumentPivot> {
             // each shortened to the length an agenda row reads in, kept
             // only when the turn enumerates - the connective spine
             // (temporal, expansion) a list is made of.
-            let following = &lines[index + 1..index + 5.min(lines.len())];
+            let following = &lines[index + 1..(index + 5).min(lines.len())];
             let enumerates = following.iter().any(|next| {
                 next["markers"].as_array().is_some_and(|markers| {
                     markers.iter().any(|marker| {
@@ -34944,6 +34944,18 @@ mod tests {
             ]},
             "media": [{ "id": "m1", "path": take }],
         })];
+        // The preflight probe: absent weights that fit, so the set is
+        // fetched as it always was.
+        let probe = (music.next)(&log)
+            .expect("the generator is probed before its set is fetched")
+            .expect("the derive owed a call");
+        assert_eq!(probe.tool, "sense_sound_model");
+        assert_eq!(probe.arguments["action"], json!("probe"));
+        log.push(json!({
+            "tool": "probe", "ok": true, "kind": "bgm", "ready": false,
+            "weightsOk": false, "memoryOk": true, "licenceOk": true, "depsOk": true,
+            "reason": "the bgm model is not downloaded: missing model.onnx",
+        }));
         // The generator's own set is fetched for the run the licence
         // lets spend it, and the wait settles the ask either way.
         let download = (music.next)(&log)
@@ -41376,7 +41388,14 @@ mod tests {
     #[test]
     fn the_confident_cards_pick_their_slots_first() {
         let take = "/t/a.wav";
+        let transcript = json!({
+            "segments": [
+                { "start": 2.0, "end": 4.0, "text": "the guess that ranked higher" },
+                { "start": 2.5, "end": 4.5, "text": "the reading the run believed in" },
+            ],
+        });
         let log = vec![
+            json!({ "path": take, "output": transcript.to_string() }),
             json!({
                 "lines": [
                     emotion_row_rated(2.0, 4.0, 1.0, 0.6, "the guess that ranked higher"),

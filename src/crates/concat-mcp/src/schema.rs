@@ -377,12 +377,15 @@ pub(crate) fn check(schema: &Value, value: &Value, root: &Value, at: &str) -> Re
             return fail(format!("{number} is over {maximum}"));
         }
         // A multiple the number must land on. The tolerance is the
-        // float's own: 0.3 is a multiple of 0.1 in decimal and three
-        // millionths off in binary, and a validator that refused it
-        // would refuse the platform's own frame rates.
+        // float's own: 0.3 is a multiple of 0.1 in decimal and a hair
+        // under three in binary, so the test is the distance to the
+        // nearest whole multiple, not the quotient's own fraction.
         if let Some(factor) = object.get("multipleOf").and_then(Value::as_f64)
             && factor > 0.0
-            && (number / factor).fract().abs() > 1.0e-9
+            && {
+                let ratio = number / factor;
+                (ratio - ratio.round()).abs() > 1.0e-9
+            }
         {
             return fail(format!("{number} is not a multiple of {factor}"));
         }
@@ -701,7 +704,13 @@ mod tests {
         // 295,589 on the merged tree, before three descriptions that
         // had grown past their one line were trimmed back to it.
         // Function, not prose.
-        assert!(total < 296_000, "{total}: {sizes:?}");
+        // 296,000 -> 297,000: three doors the run's own honesty asked
+        // for - the bed's spectral duck (notch_bed, the EQ pocket the
+        // voice reads through), the generation preflight (probe, the
+        // gates read before a 426 MiB fetch), and the atomic edit batch
+        // (edit_batch) - measured 296,5xx with the two family fields'
+        // descriptions held to one line; function, not prose.
+        assert!(total < 297_000, "{total}: {sizes:?}");
 
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
@@ -819,7 +828,7 @@ mod tests {
         // serves it (auto_edit_status, job_cancel) - both lines'
         // words on one surface; function, not prose.
         assert!(
-            director < 285_000,
+            director < 286_000,
             // 275,000 -> 277,000: the semantic pool the openvid shelf
             // serves (A8-4) rides the surface beside the sibling growths -
             // the words a query vector spells to join the first page by
@@ -828,6 +837,12 @@ mod tests {
             // surface that serves the run - 283,892 measured on the merged
             // tree, before three over-long descriptions were trimmed back
             // to one line. Function, not prose.
+            // 285,000 -> 286,000: the run's own honesty again - the bed's
+            // spectral duck and the generation preflight ride the sense
+            // family doors the director already holds, and the atomic
+            // edit batch joins the editing vocabulary the surface serves;
+            // the two family fields' descriptions held to one line.
+            // Function, not prose.
             "the director's default surface is {director} characters - too much for an agent to hold"
         );
     }

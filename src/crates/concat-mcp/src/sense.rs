@@ -1522,16 +1522,7 @@ pub fn local_vlm(arguments: Value) -> Result<Outcome, ApiError> {
         .get("action")
         .and_then(Value::as_str)
         .unwrap_or("status");
-    if ![
-        "status",
-        "setup",
-        "configure",
-        "providers",
-        "clear",
-        "park",
-    ]
-    .contains(&action)
-    {
+    if !["status", "setup", "configure", "providers", "clear", "park"].contains(&action) {
         return Err(invalid(
             "action is `status`, `setup`, `configure`, `providers`, `clear` or `park`",
         ));

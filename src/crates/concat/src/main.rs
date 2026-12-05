@@ -123,10 +123,8 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
         // Answered above, before the log was opened.
-        Launch::Version
-        | Launch::WhisperCpu
-        | Launch::Help
-        | Launch::Prefetch
-        | Launch::Mcp(_) => Ok(()),
+        Launch::Version | Launch::WhisperCpu | Launch::Help | Launch::Prefetch | Launch::Mcp(_) => {
+            Ok(())
+        }
     }
 }

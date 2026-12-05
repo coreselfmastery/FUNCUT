@@ -91,13 +91,14 @@ pub fn everything(dirs: &AppDirs, cancel: &AtomicBool, say: &dyn Fn(&str)) -> Re
             Err(error) => refused.push(format!("models cutout {}: {error}", id.name())),
         }
     }
-    if !cancel.load(Ordering::Relaxed)
-        && concat_host::visualmodel::missing_bytes(&dirs.data) > 0
-    {
+    if !cancel.load(Ordering::Relaxed) && concat_host::visualmodel::missing_bytes(&dirs.data) > 0 {
         match concat_host::visualmodel::download(&dirs.data, cancel, &mut |_, _| {}) {
             Ok(()) => {
                 landed += 1;
-                say(&format!("models: {} installed", concat_host::visualmodel::SET_ID));
+                say(&format!(
+                    "models: {} installed",
+                    concat_host::visualmodel::SET_ID
+                ));
             }
             Err(error) => refused.push(format!(
                 "models {}: {error}",
@@ -106,24 +107,36 @@ pub fn everything(dirs: &AppDirs, cancel: &AtomicBool, say: &dyn Fn(&str)) -> Re
         }
     } else if !cancel.load(Ordering::Relaxed) {
         landed += 1;
-        say(&format!("models: {} already there", concat_host::visualmodel::SET_ID));
+        say(&format!(
+            "models: {} already there",
+            concat_host::visualmodel::SET_ID
+        ));
     }
     // The vision critic's default profile - the one the whole-registry
     // job carries - so a cold machine's craft critique scores with the
     // full critic and not the measured-pixel fallback.
     let critic = concat_host::vlmmodel::default_profile();
-    if !cancel.load(Ordering::Relaxed) && concat_host::vlmmodel::missing_bytes(&dirs.data, critic) > 0
+    if !cancel.load(Ordering::Relaxed)
+        && concat_host::vlmmodel::missing_bytes(&dirs.data, critic) > 0
     {
         match concat_host::vlmmodel::download(&dirs.data, critic, cancel, &mut |_, _| {}) {
             Ok(()) => {
                 landed += 1;
-                say(&format!("models: {} installed", concat_host::vlmmodel::SET_ID));
+                say(&format!(
+                    "models: {} installed",
+                    concat_host::vlmmodel::SET_ID
+                ));
             }
-            Err(error) => refused.push(format!("models {}: {error}", concat_host::vlmmodel::SET_ID)),
+            Err(error) => {
+                refused.push(format!("models {}: {error}", concat_host::vlmmodel::SET_ID))
+            }
         }
     } else if !cancel.load(Ordering::Relaxed) {
         landed += 1;
-        say(&format!("models: {} already there", concat_host::vlmmodel::SET_ID));
+        say(&format!(
+            "models: {} already there",
+            concat_host::vlmmodel::SET_ID
+        ));
     }
     // Every transcriber and every voice: the same downloads the Settings
     // rows run, all of them, so no first transcription or first voice is
@@ -133,10 +146,10 @@ pub fn everything(dirs: &AppDirs, cancel: &AtomicBool, say: &dyn Fn(&str)) -> Re
     // One family of models, one walk: the transcribers' status and the
     // voices' are different types, so each family names its own walk.
     let walk = |transcriber: bool,
-                    standing: Result<Vec<String>, String>,
-                    kind: &str,
-                    landed: &mut usize,
-                    refused: &mut Vec<String>| {
+                standing: Result<Vec<String>, String>,
+                kind: &str,
+                landed: &mut usize,
+                refused: &mut Vec<String>| {
         let Ok(ids) = standing else {
             refused.push(format!("models {kind}: the status could not be read"));
             return;
@@ -199,7 +212,9 @@ pub fn everything(dirs: &AppDirs, cancel: &AtomicBool, say: &dyn Fn(&str)) -> Re
                 }
                 if shelf_refused == 0 {
                     landed += 1;
-                    say(&format!("sounds: all {total} files there ({done} fetched this walk)"));
+                    say(&format!(
+                        "sounds: all {total} files there ({done} fetched this walk)"
+                    ));
                 } else {
                     refused.push(format!(
                         "sounds: {shelf_refused} of {total} files refused ({done} fetched)"
@@ -224,15 +239,21 @@ pub fn everything(dirs: &AppDirs, cancel: &AtomicBool, say: &dyn Fn(&str)) -> Re
                     if cancel.load(Ordering::Relaxed) {
                         break;
                     }
-                    match shelf.fetch(concat_host::magick::Source::Fluent, &id, cancel, &mut |_, _| {})
-                    {
+                    match shelf.fetch(
+                        concat_host::magick::Source::Fluent,
+                        &id,
+                        cancel,
+                        &mut |_, _| {},
+                    ) {
                         Ok(_) => done += 1,
                         Err(_) => shelf_refused += 1,
                     }
                 }
                 if shelf_refused == 0 {
                     landed += 1;
-                    say(&format!("stickers: all {total} pictures there ({done} fetched this walk)"));
+                    say(&format!(
+                        "stickers: all {total} pictures there ({done} fetched this walk)"
+                    ));
                 } else {
                     refused.push(format!(
                         "stickers: {shelf_refused} of {total} pictures refused ({done} fetched)"
@@ -245,7 +266,10 @@ pub fn everything(dirs: &AppDirs, cancel: &AtomicBool, say: &dyn Fn(&str)) -> Re
 
     // ── the music library: both shelves' catalogs, census included,
     // so the Music page opens measured rather than measuring.
-    for source in [concat_host::bgm::Source::FreePd, concat_host::bgm::Source::Lofi] {
+    for source in [
+        concat_host::bgm::Source::FreePd,
+        concat_host::bgm::Source::Lofi,
+    ] {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
@@ -253,7 +277,10 @@ pub fn everything(dirs: &AppDirs, cancel: &AtomicBool, say: &dyn Fn(&str)) -> Re
         match library.prepare(source, cancel) {
             Ok(()) => {
                 landed += 1;
-                say(&format!("music: the {} catalog is measured and cached", source.name()));
+                say(&format!(
+                    "music: the {} catalog is measured and cached",
+                    source.name()
+                ));
             }
             Err(error) => refused.push(format!("music {}: {error}", source.name())),
         }

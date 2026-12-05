@@ -2680,7 +2680,10 @@ mod tests {
         // A Linux answers, and the answer is bytes the budget can spend.
         let read = available_memory();
         if read.is_some() {
-            assert!(read.expect("checked above") >= 256 * 1024 * 1024, "{read:?}");
+            assert!(
+                read.expect("checked above") >= 256 * 1024 * 1024,
+                "{read:?}"
+            );
             // The budget on this machine is at most the machine's own
             // lanes, whatever the group count.
             assert!(lane_budget(1_000) >= 1);

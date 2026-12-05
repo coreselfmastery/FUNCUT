@@ -379,6 +379,28 @@ impl Cutouts {
     }
 }
 
+/// The five models the whole-shelf setup preflight fetches: the person
+/// and object segmenters, the brush pair, and Enhance. They are not in
+/// the sound or picture sets, so `models_download` kind "all" names them
+/// itself or a cold machine reaches its first cutout without them.
+pub const PREFLIGHT: [ModelId; 5] = [
+    ModelId::Person,
+    ModelId::Object,
+    ModelId::BrushEncoder,
+    ModelId::BrushDecoder,
+    ModelId::Enhance,
+];
+
+/// Fetch one preflight model if it is not on disk. The caller owns the
+/// cancel flag; the job's own events carry the progress.
+pub fn fetch_preflight(id: ModelId, data: &Path, cancel: &AtomicBool) -> Result<(), String> {
+    if models::installed(data, id) {
+        return Ok(());
+    }
+    let file = models::model_file(data, id);
+    fetch(id, &file, cancel, &mut |_| {})
+}
+
 /// Streams a model into `file`, by way of a `.part` beside it, reporting
 /// every couple of megabytes and stopping when `cancel` is set.
 ///

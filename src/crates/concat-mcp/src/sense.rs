@@ -522,9 +522,19 @@ pub fn semantic_rerank(arguments: &Value, mut found: Value, backend: &mut dyn Ba
                 .and_then(Value::as_array)
                 .map(|list| list.iter().filter_map(Value::as_i64).collect())
                 .unwrap_or_default();
+            // The score travels with the clip: the page order is the
+            // rerank's, but a caller that sorts by `semantic` (the
+            // contact sheet's own ranking, a manifest's numbers) must
+            // see the number that order came from, not a zero.
+            let scores = reply.get("scores").and_then(Value::as_object);
             let mut ordered: Vec<Value> = Vec::with_capacity(order.len() + rest.len());
             for id in &order {
-                if let Some(clip) = by_id.remove(id) {
+                if let Some(mut clip) = by_id.remove(id) {
+                    if let Some(score) = scores.and_then(|scores| scores.get(&id.to_string()))
+                        && let Some(map) = clip.as_object_mut()
+                    {
+                        map.insert("semantic".into(), score.clone());
+                    }
                     ordered.push(clip);
                 }
             }
@@ -1512,9 +1522,18 @@ pub fn local_vlm(arguments: Value) -> Result<Outcome, ApiError> {
         .get("action")
         .and_then(Value::as_str)
         .unwrap_or("status");
-    if !["status", "setup", "configure", "providers", "clear"].contains(&action) {
+    if ![
+        "status",
+        "setup",
+        "configure",
+        "providers",
+        "clear",
+        "park",
+    ]
+    .contains(&action)
+    {
         return Err(invalid(
-            "action is `status`, `setup`, `configure`, `providers` or `clear`",
+            "action is `status`, `setup`, `configure`, `providers`, `clear` or `park`",
         ));
     }
     let profile = fields

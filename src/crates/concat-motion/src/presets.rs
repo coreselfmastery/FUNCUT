@@ -109,7 +109,7 @@ impl Category {
 }
 
 /// Every preset, in library order.
-pub const ALL: [Preset; 35] = [
+pub const ALL: [Preset; 36] = [
     Preset {
         id: "funcut.lower-third.glass",
         name: "Glass lower third",
@@ -125,6 +125,12 @@ pub const ALL: [Preset; 35] = [
     Preset {
         id: "funcut.caption.kinetic",
         name: "Kinetic caption",
+        category: Category::Captions,
+        engine: crate::engine::EngineKind::Geneva,
+    },
+    Preset {
+        id: "funcut.caption.kinetic.center",
+        name: "Kinetic caption (centre)",
         category: Category::Captions,
         engine: crate::engine::EngineKind::Geneva,
     },
@@ -328,6 +334,7 @@ pub fn build(id: &str) -> Option<Comp> {
         "funcut.lower-third.glass" => Some(lower_third()),
         "funcut.lower-third.minimal" => Some(minimal_lower_third()),
         "funcut.caption.kinetic" => Some(kinetic_caption()),
+        "funcut.caption.kinetic.center" => Some(kinetic_caption_center()),
         "funcut.stats.triptych" => Some(stat_cards()),
         "funcut.sting.wordmark" => Some(wordmark_sting()),
         "funcut.quote.pull" => Some(pull_quote()),
@@ -654,6 +661,127 @@ pub fn kinetic_caption() -> Comp {
         duration: 0.0,
         transform: Transform {
             position: Some(crate::comp::Point::new(960.0, 900.0)),
+            ..Transform::default()
+        },
+        opacity: 1.0,
+        blend: crate::comp::Blend::Normal,
+        mask: None,
+        matte: None,
+        motion_blur: None,
+        effects: Vec::new(),
+        tracks: BTreeMap::new(),
+        kind: NodeKind::Text(Box::new(text)),
+    };
+    node.tracks.insert(
+        "opacity".into(),
+        Track::new(vec![
+            Key::eased(0.0, Value::number(0.0), Curve::EASE_OUT),
+            Key::new(0.12, Value::number(1.0)),
+        ]),
+    );
+    built.nodes.push(node);
+    built.slots.push(Slot {
+        node: "caption".into(),
+        field: SlotField::Text,
+        sample: "Make it move. Make it yours.".into(),
+        label: "Transcript line".into(),
+    });
+    built
+}
+
+/// The centre-band twin of the kinetic caption: the same word-reveal
+/// machinery at the same size, riding the centre of the frame instead of
+/// the bottom caption band. A captions-on run sends its question cards
+/// here - the question earns its kinetic moment while the caption strip
+/// keeps the band it owns, so two text systems share one screen by
+/// owning different bands instead of the question losing its card
+/// entirely (audit 1, FC-005).
+pub fn kinetic_caption_center() -> Comp {
+    let words = vec![
+        Word {
+            text: "Make".into(),
+            start: 0.0,
+            end: Some(0.45),
+            confidence: None,
+        },
+        Word {
+            text: "it".into(),
+            start: 0.45,
+            end: Some(0.85),
+            confidence: None,
+        },
+        Word {
+            text: "move.".into(),
+            start: 0.85,
+            end: Some(1.6),
+            confidence: None,
+        },
+        Word {
+            text: "Make".into(),
+            start: 1.6,
+            end: Some(2.0),
+            confidence: None,
+        },
+        Word {
+            text: "it".into(),
+            start: 2.0,
+            end: Some(2.4),
+            confidence: None,
+        },
+        Word {
+            text: "yours.".into(),
+            start: 2.4,
+            end: None,
+            confidence: None,
+        },
+    ];
+    let mut built = comp(
+        "funcut.caption.kinetic.center",
+        "Kinetic caption (centre)",
+        1920,
+        1080,
+        4.0,
+    );
+    let text = TextNode {
+        text: String::new(),
+        words,
+        highlight: Some(TextStyle {
+            color: Some(Rgba::hex(ACCENT)),
+            fill: None,
+            weight: Some(800),
+            scale: None,
+        }),
+        font: DISPLAY.into(),
+        size: 88.0,
+        weight: 800,
+        italic: false,
+        letter_spacing: -2.0,
+        line_height: 1.15,
+        align: TextAlign::Center,
+        max_width: Some(1500.0),
+        fit: None,
+        min_size: None,
+        on_path: None,
+        padding: 16.0,
+        background: Rgba::hex("#05060a00"),
+        radius: 0.0,
+        color: Rgba::hex(INK),
+        fill: None,
+        outline: None,
+        shadow: Some(crate::comp::Shadow {
+            x: 0.0,
+            y: 6.0,
+            blur: 24.0,
+            color: Rgba::hex("#00000099"),
+        }),
+    };
+    let mut node = Node {
+        id: "caption".into(),
+        parent: None,
+        start: 0.0,
+        duration: 0.0,
+        transform: Transform {
+            position: Some(crate::comp::Point::new(960.0, 540.0)),
             ..Transform::default()
         },
         opacity: 1.0,

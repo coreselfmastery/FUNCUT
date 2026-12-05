@@ -42,6 +42,7 @@ import os
 import platform
 import re
 import stat
+import signal
 import subprocess
 import sys
 import tarfile
@@ -885,7 +886,17 @@ def start(profile: str = "mini", port: int = DEFAULT_PORT, progress=None):
         env = _server_env(binary)
         if env:
             kwargs["env"] = env
-        subprocess.Popen(cmd, **kwargs)
+        proc = subprocess.Popen(cmd, **kwargs)
+    # The pid beside the log, so `park` below can stop the server we
+    # started: the model is half a gigabyte resident while it lives, and
+    # a machine that has finished a run has better uses for that RAM
+    # than a warm cache nobody is asking. Written best-effort - a pid
+    # file that cannot be written parks nothing, which is the
+    # stay-warm behaviour there was before.
+    try:
+        (data_dir() / "llama-server.pid").write_text(f"{proc.pid}\n")
+    except Exception:
+        pass
     base = f"http://127.0.0.1:{port}"
     for _ in range(90):
         if _server_alive(base):
@@ -902,6 +913,67 @@ def start(profile: str = "mini", port: int = DEFAULT_PORT, progress=None):
     except Exception:
         pass
     raise RuntimeError("llama-server did not become healthy in 90s. " + tail)
+
+
+def park():
+    """Stop the local llama-server this app started, best-effort.
+
+    The server is a warm cache between the calls inside a run; between
+    runs it is half a gigabyte of RAM a small machine cannot spare, and
+    nothing ever stopped it - `start` Popen'd it, every later call
+    reused it, and it outlived every process that could have named it.
+    This reads the pid `start` recorded, checks it is still a
+    llama-server (a recycled pid must not be shot on the strength of a
+    stale file), and SIGTERMs it. It never touches an endpoint someone
+    configured by hand: FUNCUT_VLM_ENDPOINT, the saved config and every
+    other host stay exactly as they are - only the loopback server this
+    module itself started goes.
+    """
+    pid_path = data_dir() / "llama-server.pid"
+    try:
+        pid = int(pid_path.read_text().strip())
+    except Exception:
+        return {"stopped": False, "note": "no pid file - no server this app started"}
+    # Identity before the kill: on Linux the kernel names the process in
+    # /proc/<pid>/comm; elsewhere `ps` answers the same question. A pid
+    # that is not a llama-server is a recycled id, and the file is stale
+    # - the kill is refused, the file is dropped, nobody else's process
+    # dies on the strength of our leftovers.
+    comm = ""
+    try:
+        with open(f"/proc/{pid}/comm") as f:
+            comm = f.read().strip()
+    except Exception:
+        try:
+            done = subprocess.run(
+                ["ps", "-p", str(pid), "-o", "comm="],
+                capture_output=True, timeout=10,
+            )
+            if done.returncode == 0:
+                comm = done.stdout.decode("utf-8", "replace").strip()
+        except Exception:
+            comm = ""
+    if comm and "llama" not in comm.lower():
+        try:
+            pid_path.unlink()
+        except Exception:
+            pass
+        return {"stopped": False, "note": f"pid {pid} is {comm}, not the server"}
+    try:
+        os.kill(pid, getattr(signal, "SIGTERM", 15))
+    except ProcessLookupError:
+        try:
+            pid_path.unlink()
+        except Exception:
+            pass
+        return {"stopped": False, "note": "already gone"}
+    except Exception as exc:
+        return {"stopped": False, "note": f"{type(exc).__name__}: {exc}"}
+    try:
+        pid_path.unlink()
+    except Exception:
+        pass
+    return {"stopped": True, "pid": pid}
 
 
 def health(base: str = None):
@@ -1327,7 +1399,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument(
         "cmd",
-        choices=["status", "setup", "ask", "health", "providers", "configure", "clear", "selftest"],
+        choices=["status", "setup", "ask", "health", "park", "providers", "configure", "clear", "selftest"],
     )
     ap.add_argument("--profile", default="mini", choices=list(PROFILES))
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
@@ -1340,6 +1412,8 @@ def main():
             out = {"ok": True, "setup": True, **start(args.profile, args.port, _progress)}
         elif args.cmd == "health":
             out = {"ok": True, "healthy": health()}
+        elif args.cmd == "park":
+            out = {"ok": True, "parked": park()}
         elif args.cmd == "providers":
             out = {
                 "ok": True,

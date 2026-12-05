@@ -14,27 +14,28 @@
 #                                       failing when the fork has none; OWNER/NAME
 #                                       after it, for a fork of a fork
 #
-# What comes down beside the app. The default is everything a first run
-# needs: the core models a one-click AUTO EDIT spends (whisper base for
-# the words, the CLAP and YAMNet sound readers, the four picture models,
-# the two SFX generators and the BGM bed - 29 rows, ~1.8 GB), the sound
-# library's manifest and the sticker shelf's index - all digest-checked,
-# all into the app's own data folder, exactly where the editor's
-# Settings page would put them, so the first run asks for nothing. The
-# critic's own local VLM is not among them: it lives on no mirror this
-# script knows, so the first run fetches it itself. Two flags tune it:
+# What comes down beside the app. The default is everything AUTO EDIT
+# can spend, so no run stops at a preflight download: every model in
+# models/manifest.toml (51 rows, ~5 GB: the six whisper sizes, the three
+# TTS banks (Kokoro int8 and fp, Pocket), the nine-file Chatterbox
+# bundle, and the cutout, vision and sound generators - the cutout and
+# enhance networks, the SAM brushes, the CLAP/YAMNet readers, the
+# picture doors, the sfx and bgm generators), the sound library's
+# manifest, the sticker shelf's index and the ~435 MB OpenVid stock
+# index - all digest-checked, all into the app's own data folder,
+# exactly where the editor's Settings page would put them, so the first
+# run asks for nothing. The critic's own local VLM is not among them:
+# it lives on no mirror this script knows, so the first run fetches it
+# itself. Three flags tune it:
 #
 #   --no-models      install the app alone; the downloads stay where they
 #                    always were, in Settings on first use
-#   --all-models     every model in models/manifest.toml (51 models,
-#                    ~5 GB: the six whisper sizes, the three TTS banks
-#                    (Kokoro int8 and fp, Pocket), the nine-file
-#                    Chatterbox bundle, and the cutout, vision and sound
-#                    generators - the cutout and enhance networks, the
-#                    SAM brushes, the CLAP/YAMNet readers, the picture
-#                    doors, the sfx and bgm generators)
-#   --with-openvid   also the ~435 MB OpenVid stock index, so the stock
-#                    shelf is ready the first time it is opened
+#   --core-models    only the core set a first one-click AUTO EDIT spends
+#                    (29 rows, ~1.8 GB: whisper base, the CLAP and
+#                    YAMNet readers, the four picture models, the two SFX
+#                    generators and the BGM bed)
+#   --no-openvid     skip the ~435 MB OpenVid stock index (the
+#                    non-monetized B-roll shelf) for a smaller install
 #
 # It looks for a published release on this repository first. A fork with
 # no release of its own fails loudly rather than silently installing
@@ -84,12 +85,13 @@ LIST_ONLY="no"
 # it keeps instead (see docs/SANDBOX.md's Kaggle section).
 BIN_DIR_OPT=""
 # Which of the app's own downloads come down now, at install time,
-# rather than on the first run that needs them: "core" (the default),
-# "all" or "none".
-MODELS="core"
-# The OpenVid stock index (~435 MB) is the one piece big enough to
-# stay opt-in: --with-openvid brings it too.
-WITH_OPENVID="no"
+# rather than on the first run that needs them: "all" (the default),
+# "core" or "none".
+MODELS="all"
+# The OpenVid stock index (~435 MB) is what a non-monetized AUTO EDIT
+# shops for B-roll, so it comes with the default install; --no-openvid
+# leaves it for a smaller one.
+WITH_OPENVID="yes"
 # The release tag the model mirror lives on. Named here only as the
 # fallback: the manifest's own `release` line overrides it once the
 # manifest is fetched, so a tag bump there cannot leave this script
@@ -114,6 +116,7 @@ while [ $# -gt 0 ]; do
             ;;
         --no-models) MODELS="none" ;;
         --all-models) MODELS="all" ;;
+        --core-models) MODELS="core" ;;
         --models)
             [ $# -ge 2 ] || die "--models needs core, all or none after it"
             case "$2" in
@@ -123,6 +126,7 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --with-openvid) WITH_OPENVID="yes" ;;
+        --no-openvid) WITH_OPENVID="no" ;;
         --repo)
             [ $# -ge 2 ] || die "--repo needs OWNER/NAME after it"
             REPO="$2"
@@ -144,8 +148,8 @@ while [ $# -gt 0 ]; do
         -h|--help)
             # The whole header, not a slice of it: the usage block grew
             # past line 20 long ago, and a --help that stops
-            # mid-paragraph hides --no-models, --all-models and
-            # --with-openvid. Line 2 down to the first line that is
+            # mid-paragraph hides --no-models, --core-models and
+            # --no-openvid. Line 2 down to the first line that is
             # neither a comment nor blank - the blank line before
             # `set -euo pipefail` - is the whole usage.
             awk 'NR==1 {next}
@@ -904,9 +908,77 @@ install_model() {
     say "  $MID: installed ($MB_HUMAN)"
 }
 
+# The openvid shelf's vision rerank pair. It is not a ModelId row - the
+# Rust table is the engine's own set, and this pair belongs to the Python
+# side - so it is fetched here, pinned to one HF commit, file by file.
+MCLIP_COMMIT="99ca0cde6c76c0c56fcfeace07eb3a340ba17fc0"
+MCLIP_BASE="https://huggingface.co/felixhrdyn/mobileclip2-s0-onnx/resolve/$MCLIP_COMMIT"
+
+install_mobileclip_file() {
+    # remote local sha256
+    if [ -e "$DATA_DIR/models/mobileclip2-s0/$2" ]; then
+        say "  $2: already there"
+        return 0
+    fi
+    if ! fetch "$MCLIP_BASE/$1" "$TMP/mobileclip-file"; then
+        say "  $2: could not download it - the editor will offer it again"
+        return 0
+    fi
+    if ! digest_ok "$TMP/mobileclip-file" "$3"; then
+        MGOT=$(digest_of "$TMP/mobileclip-file") \
+            || MGOT="(no sha256 tool to compute it with)"
+        rm -f "$TMP/mobileclip-file"
+        say "  $2: checksum FAILED - not installed"
+        say "    expected: $3"
+        say "    actual:   $MGOT"
+        return 0
+    fi
+    mkdir -p "$DATA_DIR/models/mobileclip2-s0"
+    mv -f "$TMP/mobileclip-file" "$DATA_DIR/models/mobileclip2-s0/$2"
+    say "  $2: installed"
+}
+
+install_mobileclip() {
+    install_mobileclip_file vision_model.onnx mobileclip2_s0_vision.onnx \
+        13d20ebfa8a8f63890eb2727fe4dc63009ff970f43e0f7d9d2ed999659f70c8a
+    install_mobileclip_file text_model_quantized.onnx mobileclip2_s0_text.onnx \
+        4eac03c0dde9e1ed782b91ce9e50f2819e1f062eed0f19b9d4ca72154026cfee
+    install_mobileclip_file tokenizer.json tokenizer.json \
+        b556ac8c99757ffb677208af34bc8c6721572114111a6e0aaf5fa69ff0b8d842
+    # The pair's own image processor: 0/1 scaling, no mean shift, 256
+    # square. Written after the pair so a machine that skipped the
+    # weights never carries a config without them.
+    if [ -f "$DATA_DIR/models/mobileclip2-s0/mobileclip2_s0_vision.onnx" ] \
+        && [ -f "$DATA_DIR/models/mobileclip2-s0/mobileclip2_s0_text.onnx" ]; then
+        printf '%s\n' '{"mean":0.0,"std":1.0,"side":256}' \
+            > "$DATA_DIR/models/mobileclip2-s0/preprocess.json"
+    fi
+    # The rerank's and the beat reader's Python halves. Best effort: a
+    # machine whose Python refuses pip still gets the editor, and
+    # rerank.py names the line. The ladder has four rungs because three
+    # Pythons refuse differently: a virtualenv's pip refuses --user
+    # outright, a Debian 13's system Python refuses everything but
+    # --user --break-system-packages (PEP 668), and a PEP 668-marked
+    # managed venv - an agent sandbox's own python3 - refuses both the
+    # plain install and every --user form, taking only the plain
+    # --break-system-packages. Each rung is the next Python's first
+    # working answer; a refusal anywhere falls to the next.
+    if command -v python3 >/dev/null 2>&1; then
+        if ! python3 -c 'import onnxruntime, numpy, tokenizers, librosa, soundfile' >/dev/null 2>&1; then
+            say "  the vision rerank and beat reader's Python extras (onnxruntime, numpy, tokenizers, librosa, soundfile) ..."
+            python3 -m pip install --quiet onnxruntime numpy tokenizers librosa soundfile >/dev/null 2>&1 \
+                || python3 -m pip install --user --quiet onnxruntime numpy tokenizers librosa soundfile >/dev/null 2>&1 \
+                || python3 -m pip install --break-system-packages --quiet onnxruntime numpy tokenizers librosa soundfile >/dev/null 2>&1 \
+                || python3 -m pip install --user --break-system-packages --quiet onnxruntime numpy tokenizers librosa soundfile >/dev/null 2>&1 \
+                || say "  could not install them - the editor will name the pip line"
+        fi
+    fi
+}
+
 if [ "$MODELS" != none ] && [ "$LIST_ONLY" = no ]; then
     say ""
     say "the editor's own downloads, now (so the first run asks for nothing):"
+    install_mobileclip
     MANIFEST="$TMP/manifest.toml"
     if fetch "https://raw.githubusercontent.com/$FORK_REPO/main/models/manifest.toml" "$MANIFEST"; then
         # The manifest names the release its own files are mirrored on;
@@ -914,19 +986,19 @@ if [ "$MODELS" != none ] && [ "$LIST_ONLY" = no ]; then
         # fallback for a manifest it cannot be read from.
         MODELS_RELEASE=$(awk -F'"' '/^release = / { print $2; exit }' "$MANIFEST")
         [ -n "$MODELS_RELEASE" ] || MODELS_RELEASE="models-v1"
-        # The core set: the sets a first one-click AUTO EDIT's own
-        # preflight downloads - the base transcriber, the CLAP/YAMNet
-        # readers, the four picture models, the two SFX generators and
-        # the BGM bed, 29 rows and ~1.8 GB. The manifest rows are listed
-        # in the order the app itself fetches each set, smallest first,
-        # so an interrupted install leaves whole files behind. The
-        # sets the button never spends - base.en, the TTS banks, the
-        # cutout and enhance networks - stay in Settings, and --all-models
-        # takes every row instead.
+        # The default is every row, so a run never stops at a preflight
+        # download: the manifest rows are listed in the order the app
+        # itself fetches each set, smallest first, so an interrupted
+        # install leaves whole files behind. --core-models narrows it to
+        # the sets a first one-click AUTO EDIT's own preflight downloads
+        # - the base transcriber, the CLAP/YAMNet readers, the four
+        # picture models, the two SFX generators and the BGM bed, 29
+        # rows and ~1.8 GB.
         if [ "$MODELS" = all ]; then
             MODEL_IDS=$(awk '/^\[\[model\]\]/ { infound = 1; next } infound && /^id = / { gsub(/"/, ""); print $3; infound = 0 }' "$MANIFEST")
         else
             MODEL_IDS="whisper-base
+                kokoro-int8-multi-lang-v1_0 pocket-tts-int8-2026-01-26
                 yamnet-classes yamnet clap-tokenizer clap-audio clap-text
                 dinov2-small depth-anything-v2-small transnetv2 clip-vit-b32-visual
                 sfx-small-pipeline sfx-small-tokenizer sfx-small-vae sfx-small-text sfx-small-flow
@@ -984,6 +1056,38 @@ if [ "$MODELS" != none ] && [ "$LIST_ONLY" = no ]; then
             say "  the OpenVid stock index: could not fetch it - the stock page's own"
             say "  one-time download offers it again"
         fi
+    fi
+
+    # ── the app's own everything walk ─────────────────────────────
+    # The downloads only the app knows how to place: every sound file
+    # (the digest-named cache entries the Audio shelf would fetch one
+    # at a time), every sticker picture, both music catalogs' measured
+    # census, the vision critic's GGUFs and the rerank pair - fetched
+    # by the editor's own `--prefetch` walk, through the same code path
+    # a first use takes, so what lands is what the editor would have
+    # landed. Everything bash already fetched above it walks past.
+    PREFETCH_BIN=""
+    case "$KIND" in
+        appimage) [ -n "$DEST" ] && PREFETCH_BIN="$DEST" ;;
+        *) [ -x /opt/concat/concat ] && PREFETCH_BIN="/opt/concat/concat" ;;
+    esac
+    if [ -n "$PREFETCH_BIN" ] && [ -x "$PREFETCH_BIN" ]; then
+        say ""
+        say "the app's own everything walk (every sound, every sticker, both music"
+        say "catalogs, the vision critic, the rerank pair - the editor fetches each"
+        say "through the same path a first use takes):"
+        if "$PREFETCH_BIN" --prefetch; then
+            :
+        else
+            say "  the walk could not finish - a build of concat that predates --prefetch"
+            say "  (an older release) runs without it, and the editor fetches each of these"
+            say "  on first use; a build from this tree has it, and re-running the installer"
+            say "  once such a binary lands runs the walk then"
+        fi
+    else
+        say ""
+        say "the app's own everything walk: the binary is not in place to run it -"
+        say "run 'concat --prefetch' once it is, and every first-use download is paid now"
     fi
 fi
 
@@ -1060,6 +1164,21 @@ if ! command -v geneva >/dev/null 2>&1 \
 else
     say ""
     say "the motion sidecar: geneva is already installed - left as it is"
+fi
+
+# The Chromium motion engine is the other sidecar: full HTML/CSS comps,
+# drawn by headless Chromium. A checkout that ships it gets its runtime
+# staged here (chrome-headless-shell + the OFL fonts); the native geneva
+# above stays the default, and CONCAT_GENEVA_BIN points a run at this one.
+ENGINE_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/chromium-engine"
+if [ -x "$ENGINE_DIR/install.sh" ]; then
+    say ""
+    say "the chromium motion engine: staging its runtime (best effort)"
+    if sh "$ENGINE_DIR/install.sh" >/dev/null 2>&1; then
+        say "  installed; point CONCAT_GENEVA_BIN at $ENGINE_DIR/geneva-chromium to use it"
+    else
+        say "  could not stage it - the native geneva above still draws comps"
+    fi
 fi
 
 # ── the motion fonts ──────────────────────────────────────

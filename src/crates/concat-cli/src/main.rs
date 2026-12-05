@@ -227,6 +227,18 @@ enum Command {
         #[arg(long, default_value_t = 0.06)]
         drift: f64,
     },
+
+    /// The everything download: every model row, every sound file, every
+    /// sticker picture, both music catalogs, the stock index, the vision
+    /// critic and the rerank pair - each through the same code path a
+    /// first use takes, so what lands is what the editor would have
+    /// landed, only earlier. The window's own `--prefetch` walk as a CLI
+    /// verb for machines that never build a window (a server, a sandbox,
+    /// a notebook installing over ssh): one line per landing and one per
+    /// refusal on standard output, exit non-zero when nothing could run.
+    /// A file that is already there, whole, is walked past, so re-running
+    /// it never re-downloads what it already filled.
+    Prefetch,
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -303,7 +315,24 @@ fn main() -> Result<(), Box<dyn Error>> {
             creative.as_deref(),
             no_export,
         ),
+        Command::Prefetch => prefetch(),
     }
+}
+
+/// The everything download, the same walk the window's `--prefetch`
+/// makes: every model row, every sound file, every sticker picture, both
+/// music catalogs, the stock index, the vision critic and the rerank
+/// pair, each fetched through the same code path a first use takes.
+fn prefetch() -> Result<(), Box<dyn Error>> {
+    let dirs = concat_host::AppDirs::locate()?;
+    println!(
+        "prefetch: filling {} (the everything walk - every model, every sound, every sticker,",
+        dirs.data.display()
+    );
+    println!("prefetch: both music catalogs, the stock index, the vision rerank pair)");
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    concat_api::prefetch::everything(&dirs, &cancel, &|line| println!("prefetch: {line}"))?;
+    Ok(())
 }
 
 /// The stdin transport. Every line in is one call; every line out is one

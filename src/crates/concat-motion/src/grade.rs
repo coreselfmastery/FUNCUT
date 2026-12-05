@@ -427,7 +427,7 @@ pub fn apply(comp: &mut Comp, grade: &Grade) -> Result<(), String> {
         motion_blur: None,
         effects: Vec::new(),
         tracks: Default::default(),
-        kind: NodeKind::Html {
+        kind: NodeKind::Html { extra: Default::default(),
             markup: r#"<div class="funcut-grade"></div>"#.to_owned(),
             css: stylesheet,
             // A percentage box: the frame, whatever size the reel is,
@@ -656,7 +656,7 @@ mod tests {
             motion_blur: None,
             effects: Vec::new(),
             tracks: BTreeMap::new(),
-            kind: NodeKind::Html {
+            kind: NodeKind::Html { extra: Default::default(),
                 markup: "<div>wordmark</div>".into(),
                 css: String::new(),
                 width: Length::Px(1920.0),
@@ -670,7 +670,7 @@ mod tests {
         assert_eq!(grade.id, "funcut-grade");
         assert_eq!(grade.start, 0.0);
         assert_eq!(grade.duration, 0.0, "zero runs to the comp's end");
-        let NodeKind::Html {
+        let NodeKind::Html { extra: Default::default(),
             markup,
             css,
             width,
@@ -703,7 +703,7 @@ mod tests {
             motion_blur: None,
             effects: Vec::new(),
             tracks: BTreeMap::new(),
-            kind: NodeKind::Html {
+            kind: NodeKind::Html { extra: Default::default(),
                 markup: String::new(),
                 css: String::new(),
                 width: Length::Percent(100.0),

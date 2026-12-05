@@ -1,3 +1,4 @@
+
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
@@ -712,6 +713,9 @@ pub enum NodeKind {
         /// Box height.
         #[serde(default = "auto_length")]
         height: Length,
+        /// Extra module and framework bindings for chromium engine.
+        #[serde(default)]
+        extra: HtmlExtra,
     },
     /// A still.
     Image {
@@ -3652,4 +3656,17 @@ mod phase1_tests {
             "a 300-degree field of view is refused"
         );
     }
+}
+
+/// Extra module and framework bindings for HTML nodes rendered by chromium.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct HtmlExtra {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frameworks: Vec<String>,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub params: serde_json::Map<String, serde_json::Value>,
 }

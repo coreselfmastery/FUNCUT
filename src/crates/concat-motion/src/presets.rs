@@ -443,7 +443,7 @@ fn html_node(id: &str, markup: &str, css: &str, width: Length, height: Length) -
         motion_blur: None,
         effects: Vec::new(),
         tracks: BTreeMap::new(),
-        kind: NodeKind::Html {
+        kind: NodeKind::Html { extra: Default::default(),
             markup: markup.into(),
             css: css.into(),
             width,
@@ -3436,7 +3436,7 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{}: {:?}: {error}", preset.id, slot.label));
                 let node = filled.node(&slot.node).expect("the node");
                 match &node.kind {
-                    NodeKind::Html { markup, .. } => assert!(
+                    NodeKind::Html { extra: Default::default(), markup, .. } => assert!(
                         markup.contains(value),
                         "{}: the slot {:?} filled nothing: {markup}",
                         preset.id,

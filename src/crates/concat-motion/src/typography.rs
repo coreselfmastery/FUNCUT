@@ -51,7 +51,7 @@
 //!     .flexing_weight(100, 900);
 //! let style = TextNode { font: "Archivo, Inter".into(), size: 132.0, ..TextNode::default() };
 //! let node = concat_motion::typography::headline("Make it move", "headline", &style, &kinetic);
-//! assert!(matches!(node.kind, concat_motion::comp::NodeKind::Html { .. }));
+//! assert!(matches!(node.kind, concat_motion::comp::NodeKind::Html { extra: Default::default(), .. }));
 //!
 //! // A caption: the words a recogniser timed, each lit when it is spoken.
 //! let words = vec![
@@ -899,7 +899,7 @@ fn html_node(id: &str, markup: &str, css: &str) -> Node {
         motion_blur: None,
         effects: Vec::new(),
         tracks: std::collections::BTreeMap::new(),
-        kind: NodeKind::Html {
+        kind: NodeKind::Html { extra: Default::default(),
             markup: markup.into(),
             css: css.into(),
             width: Length::Auto,
@@ -964,14 +964,14 @@ mod tests {
 
     fn css_of(node: &Node) -> String {
         match &node.kind {
-            NodeKind::Html { css, .. } => css.clone(),
+            NodeKind::Html { extra: Default::default(), css, .. } => css.clone(),
             other => panic!("expected markup, got {other:?}"),
         }
     }
 
     fn markup_of(node: &Node) -> String {
         match &node.kind {
-            NodeKind::Html { markup, .. } => markup.clone(),
+            NodeKind::Html { extra: Default::default(), markup, .. } => markup.clone(),
             other => panic!("expected markup, got {other:?}"),
         }
     }

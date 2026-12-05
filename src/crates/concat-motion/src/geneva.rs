@@ -246,6 +246,8 @@ impl Geneva {
             && let Some(dir) = exe.parent()
         {
             candidates.push(dir.join("geneva"));
+            candidates.push(dir.join("geneva-chromium"));
+            candidates.push(dir.parent().map(|p| p.join("chromium-engine/geneva-chromium")).unwrap_or_default());
         }
         if let Some(home) = std::env::var_os("HOME") {
             let home = PathBuf::from(home);
@@ -2018,13 +2020,29 @@ fn source_of(comp: &Comp, node: &Node, scope: &str, warnings: &mut Vec<String>) 
             css,
             width,
             height,
-        } => Some(json!({
-            "kind": "html",
-            "html": markup,
-            "css": css,
-            "width": length(*width),
-            "height": length(*height),
-        })),
+            extra,
+        } => {
+            let mut obj = json!({
+                "kind": "html",
+                "html": markup,
+                "css": css,
+                "width": length(*width),
+                "height": length(*height),
+            });
+            if let Some(m) = &extra.module {
+                obj["module"] = json!(m);
+            }
+            if let Some(l) = &extra.lang {
+                obj["lang"] = json!(l);
+            }
+            if !extra.frameworks.is_empty() {
+                obj["frameworks"] = json!(extra.frameworks);
+            }
+            if !extra.params.is_empty() {
+                obj["params"] = json!(extra.params);
+            }
+            Some(obj)
+        },
         NodeKind::Image { asset, .. } => Some(json!({
             "kind": "image",
             "asset": format!("{scope}{asset}"),

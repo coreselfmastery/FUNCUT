@@ -126,16 +126,30 @@ impl LlmConfig {
 /// The treatments the reply may name: the engine's own vocabulary, so a
 /// model that invents a word is clamped rather than obeyed. The words map
 /// onto the motion presets the spine can bake.
-const TREATMENTS: [&str; 12] = [
+const TREATMENTS: [&str; 26] = [
     "broll",
     "chart",
+    "line-chart",
+    "donut",
+    "progress",
     "counter",
+    "stat",
+    "social-stat",
     "map",
     "quote",
+    "social-quote",
     "kinetic",
     "steps",
     "agenda",
     "compare",
+    "table",
+    "leaderboard",
+    "timeline",
+    "diagram",
+    "headline",
+    "device",
+    "terminal",
+    "scene3d",
     "sting",
     "chapter",
     "lower-third",
@@ -151,6 +165,26 @@ const GEMINI_OPENAI_ROOT: &str = "https://generativelanguage.googleapis.com/v1be
 /// asks for and honest about a free tier's rate limits. `FUNCUT_LLM_MODEL`
 /// overrides it wherever the provider's own catalog prefers another name.
 const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash";
+const GEMINI_FALLBACK_MODELS: [&str; 4] = [
+    DEFAULT_GEMINI_MODEL,
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
+];
+
+fn candidate_models(config: &LlmConfig) -> Vec<String> {
+    let mut models = vec![config.model.clone()];
+    if config.base_url.trim_end_matches('/') == GEMINI_OPENAI_ROOT
+        && config.model == DEFAULT_GEMINI_MODEL
+    {
+        for fallback in GEMINI_FALLBACK_MODELS {
+            if !models.iter().any(|existing| existing == fallback) {
+                models.push(fallback.to_owned());
+            }
+        }
+    }
+    models
+}
 
 /// The system prompt every enrich call carries: the craft brief a pro
 /// faceless editor works from, stated as rules the reply must follow. This
@@ -175,9 +209,14 @@ fn system_prompt() -> String {
         "- Name the curiosity gap: the open loop that keeps a viewer watching.",
         "- Name the payoff: what the ending actually delivers.",
         "- For each line worth a GRAPHIC (not every line), pick the treatment its own",
-        "  structure asks for: numbers->counter or chart, places->map, quotes->quote,",
-        "  contrasts->compare, processes->steps, lists->agenda, superlatives->sting,",
-        "  questions->kinetic, chapters->chapter. Restraint is craft: pick at most the",
+        "  structure asks for: single metrics->counter/stat/social-stat/progress,",
+        "  trends/rankings->chart/line-chart/donut/leaderboard, places->map,",
+        "  dates/eras->timeline, processes->steps/diagram, lists->agenda,",
+        "  quotes->quote/social-quote, contrasts->compare/table, news->headline,",
+        "  apps/code->device/terminal, 3D showcase->scene3d, superlatives->sting,",
+        "  questions->kinetic, chapters->chapter, speakers->lower-third.",
+        "  Include optional \"slots\":{\"Number\":\"...\",\"Label\":\"...\"} for multi-slot",
+        "  cards when the transcript supplies the values. Restraint is craft: pick at most the",
         "  lines where the graphic carries the argument, and suggest one sharp",
         "  stock-footage query (2-6 words, concrete nouns, a shot scale when it helps:",
         "  'close up', 'aerial', 'macro', 'slow motion') for lines that stay footage.",
@@ -262,7 +301,7 @@ pub fn llm_enrich(arguments: Value, _backend: &dyn Backend) -> Result<Outcome, A
         "signalEvidence": arguments.get("signalEvidence").cloned().unwrap_or(Value::Null),
         "measured": arguments.get("measured").cloned().unwrap_or(Value::Null),
     });
-    let body = json!({
+    let mut body = json!({
         "model": config.model,
         "messages": [
             { "role": "system", "content": system_prompt() },
@@ -278,43 +317,56 @@ pub fn llm_enrich(arguments: Value, _backend: &dyn Backend) -> Result<Outcome, A
         "temperature": 0.7,
     });
     let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
-    // One call, one retry on the transient codes an endpoint actually
-    // answers with. The timeout is the whole call's budget, generous on
-    // purpose: a strong model with a long context is worth waiting for,
-    // and the per-tool bound the server holds this call to is larger
-    // still.
+    let models = candidate_models(&config);
+    // One call per candidate model, with a short retry on transport/server errors.
+    // On HTTP 404/400 (model unavailable or retired on this key tier), walk to
+    // the next fallback model immediately instead of silently dropping LLM enrich.
     let mut last_error = String::new();
-    for attempt in 0..2 {
-        match call_endpoint(&url, &config.api_key, &body) {
-            Ok(content) => match extract_json(&content) {
-                Some(mut judgment) => {
-                    clamp_judgment(&mut judgment);
-                    return Ok(Outcome::json(json!({
-                        "ok": true,
-                        "model": config.model,
-                        "judgment": judgment,
-                    })));
-                }
-                None => {
-                    return Ok(Outcome::json(json!({
-                        "ok": false,
-                        "reason": "the endpoint answered, but not with the strict JSON asked for; the local measured plan stands",
-                        "model": config.model,
-                    })));
-                }
-            },
-            Err(error) => {
-                last_error = error;
-                if attempt == 0 {
-                    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let mut active_model = config.model.clone();
+    for model_name in &models {
+        active_model = model_name.clone();
+        body["model"] = json!(model_name);
+        let mut try_next_model = false;
+        for attempt in 0..2 {
+            match call_endpoint(&url, &config.api_key, &body) {
+                Ok(content) => match extract_json(&content) {
+                    Some(mut judgment) => {
+                        clamp_judgment(&mut judgment);
+                        return Ok(Outcome::json(json!({
+                            "ok": true,
+                            "model": active_model,
+                            "judgment": judgment,
+                        })));
+                    }
+                    None => {
+                        return Ok(Outcome::json(json!({
+                            "ok": false,
+                            "reason": "the endpoint answered, but not with the strict JSON asked for; the local measured plan stands",
+                            "model": active_model,
+                        })));
+                    }
+                },
+                Err(error) => {
+                    let missing_model = error.starts_with("HTTP 404") || error.starts_with("HTTP 400");
+                    last_error = error;
+                    if missing_model {
+                        try_next_model = true;
+                        break;
+                    }
+                    if attempt == 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(1500));
+                    }
                 }
             }
+        }
+        if !try_next_model {
+            break;
         }
     }
     Ok(Outcome::json(json!({
         "ok": false,
         "reason": format!("the endpoint did not answer: {last_error}"),
-        "model": config.model,
+        "model": active_model,
     })))
 }
 
@@ -470,8 +522,36 @@ fn clamp_judgment(judgment: &mut Value) {
                         .take(240)
                         .collect::<String>()
                 );
+                let clamped_slots = treatment.get("slots").and_then(Value::as_object).map(|slots| {
+                    let mut map = serde_json::Map::new();
+                    for (k, v) in slots.iter().take(8) {
+                        let key: String = k.trim().chars().take(40).collect();
+                        if key.is_empty() {
+                            continue;
+                        }
+                        let val_raw = match v {
+                            Value::String(s) => s.clone(),
+                            Value::Number(n) => n.to_string(),
+                            Value::Bool(b) => b.to_string(),
+                            _ => continue,
+                        };
+                        let val: String = val_raw.trim().chars().take(80).collect();
+                        if !val.is_empty() {
+                            map.insert(key, json!(val));
+                        }
+                    }
+                    map
+                });
                 if let Some(entry) = treatment.as_object_mut() {
                     entry.insert("why".to_owned(), why);
+                    match clamped_slots {
+                        Some(slots) if !slots.is_empty() => {
+                            entry.insert("slots".to_owned(), Value::Object(slots));
+                        }
+                        _ => {
+                            entry.remove("slots");
+                        }
+                    }
                 }
             }
             treatments.truncate(24);
@@ -601,6 +681,35 @@ mod tests {
         assert!(judgment["thesis"].as_str().unwrap().len() <= 240);
     }
 
+    #[test]
+    fn expanded_treatments_and_clamped_slots_survive_clamp() {
+        let mut judgment = json!({
+            "treatments": [
+                {
+                    "index": 0,
+                    "treatment": "stat",
+                    "query": "server rack",
+                    "slots": { "Number": "3.4x", "Label": "z".repeat(120) },
+                    "why": "proof metric"
+                },
+                { "index": 1, "treatment": "timeline", "query": "archive clock", "why": "dates" },
+                { "index": 2, "treatment": "headline", "query": "breaking desk", "why": "news" },
+                { "index": 3, "treatment": "scene3d", "query": "abstract glass", "why": "hero" },
+                { "index": 4, "treatment": "line-chart", "query": "growth curve", "why": "trend" },
+                { "index": 5, "treatment": "hologram", "query": "ignored", "why": "invalid" }
+            ]
+        });
+        clamp_judgment(&mut judgment);
+        let treatments = judgment["treatments"].as_array().unwrap();
+        assert_eq!(treatments.len(), 5);
+        assert_eq!(treatments[0]["treatment"], json!("stat"));
+        assert_eq!(treatments[0]["slots"]["Number"], json!("3.4x"));
+        assert_eq!(
+            treatments[0]["slots"]["Label"].as_str().unwrap().len(),
+            80
+        );
+    }
+
     /// The config resolves from either variable shape and reports honestly
     /// when a field is missing.
     #[test]
@@ -657,6 +766,26 @@ mod tests {
         ] {
             remove_env(name);
         }
+    }
+
+    #[test]
+    fn gemini_fallback_builds_model_chain() {
+        let cfg = LlmConfig {
+            base_url: GEMINI_OPENAI_ROOT.to_owned(),
+            api_key: "k".to_owned(),
+            model: DEFAULT_GEMINI_MODEL.to_owned(),
+        };
+        let chain = candidate_models(&cfg);
+        assert_eq!(chain[0], "gemini-3.5-flash");
+        assert!(chain.iter().any(|model| model == "gemini-2.5-flash"));
+        assert!(chain.iter().any(|model| model == "gemini-2.5-flash-lite"));
+
+        let custom = LlmConfig {
+            base_url: "https://api.example.com/v1".to_owned(),
+            api_key: "k".to_owned(),
+            model: "custom-model".to_owned(),
+        };
+        assert_eq!(candidate_models(&custom), vec!["custom-model".to_owned()]);
     }
 
     fn restore_env(saved: Vec<(&'static str, Option<String>)>) {

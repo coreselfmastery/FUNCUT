@@ -13843,7 +13843,7 @@ fn revise_commands(log: &[Value], project: Option<&str>) -> (Vec<Value>, Vec<Acc
     let mut commands: Vec<Value> = Vec::new();
 
     let bars = craft["letterboxedFrames"].as_f64().unwrap_or(0.0);
-    let bars_fired = bars / samples > 0.1;
+    let bars_fired = bars >= 1.0 && bars / samples > 0.04;
     if bars_fired {
         commands.extend(fill_law_commands(&pictures));
     }
@@ -13891,7 +13891,7 @@ fn revise_commands(log: &[Value], project: Option<&str>) -> (Vec<Value>, Vec<Acc
     }
 
     let static_cuts = craft["staticTransitions"].as_f64().unwrap_or(0.0);
-    if static_cuts >= 3.0 && static_cuts / (samples - 1.0).max(1.0) > 0.4 {
+    if static_cuts >= 2.0 && static_cuts / (samples - 1.0).max(1.0) > 0.25 {
         let ease = json!([0.42, 0.0, 0.58, 1.0]);
         for (n, (id, _, duration, keyed)) in pictures.iter().enumerate() {
             if n % 2 == 1 || *keyed || *duration < 1.2 {
@@ -20869,10 +20869,28 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // at the seam instead of being silently
                             // dropped - the shot survives the cut that
                             // took its span.
-                            let at = latest_view(log).and_then(|view| {
+                            let mut at = latest_view(log).and_then(|view| {
                                 let media = media_paths(view);
                                 timeline_at_or_after(view, &media, &slot.take, slot.from)
                             });
+                            if let (Some(lane_id), Some(start_at), Some(view)) =
+                                (broll_lane.as_deref(), at, latest_view(log))
+                                && let Some(prev_end) = view["timeline"]["clips"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .filter(|clip| clip["track"].as_str() == Some(lane_id))
+                                    .filter_map(|clip| {
+                                        let s = clip["start"].as_f64()?;
+                                        let d = clip["duration"].as_f64()?;
+                                        Some(s + d)
+                                    })
+                                    .filter(|end| *end <= start_at && start_at - *end <= 0.18)
+                                    .max_by(|a, b| a.total_cmp(b))
+                                && start_at - prev_end > 0.001
+                            {
+                                at = Some(prev_end);
+                            }
                             let to = latest_view(log).and_then(|view| {
                                 let media = media_paths(view);
                                 timeline_at_or_before(view, &media, &slot.take, slot.to)
@@ -21100,17 +21118,37 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             let aspect = latest_view(log)
                                 .map(|view| aspect_of(view).to_owned())
                                 .unwrap_or_else(|| "16:9".to_owned());
+                            let created_id = log
+                                .last()
+                                .and_then(|reply| reply["createdId"].as_str())
+                                .map(str::to_owned);
                             let found = latest_view(log).and_then(|view| {
-                                view["timeline"]["clips"]
-                                    .as_array()?
-                                    .iter()
-                                    .find(|clip| clip["media"].as_str() == media_id.as_deref())
-                                    .map(|clip| {
-                                        (
-                                            clip["id"].as_str().unwrap_or_default().to_owned(),
-                                            clip["duration"].as_f64().unwrap_or(0.0),
-                                        )
+                                let clips = view["timeline"]["clips"].as_array()?;
+                                let picked = created_id
+                                    .as_deref()
+                                    .and_then(|id| {
+                                        clips.iter().find(|clip| clip["id"].as_str() == Some(id))
                                     })
+                                    .or_else(|| {
+                                        clips
+                                            .iter()
+                                            .filter(|clip| {
+                                                clip["media"].as_str() == media_id.as_deref()
+                                            })
+                                            .min_by(|a, b| {
+                                                let da = (a["start"].as_f64().unwrap_or(0.0)
+                                                    - pending_at)
+                                                    .abs();
+                                                let db = (b["start"].as_f64().unwrap_or(0.0)
+                                                    - pending_at)
+                                                    .abs();
+                                                da.total_cmp(&db)
+                                            })
+                                    })?;
+                                Some((
+                                    picked["id"].as_str().unwrap_or_default().to_owned(),
+                                    picked["duration"].as_f64().unwrap_or(0.0),
+                                ))
                             });
                             placing += 1;
                             phase = GatherPhase::Import;
@@ -21189,8 +21227,23 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // probed media may still land, and a
                             // 1.0-rooted key would undo it (the .18
                             // pillarbox).
+                            let (media_w, media_h) = if candidate.width > 0.0
+                                && candidate.height > 0.0
+                            {
+                                (candidate.width, candidate.height)
+                            } else {
+                                latest_view(log)
+                                    .and_then(|view| {
+                                        let item = view["media"].as_array()?.iter().find(
+                                            |item| item["id"].as_str() == media_id.as_deref(),
+                                        )?;
+                                        Some((item["width"].as_f64()?, item["height"].as_f64()?))
+                                    })
+                                    .unwrap_or((0.0, 0.0))
+                            };
                             let base = latest_view(log).and_then(|view| {
-                                cover_scale(view, candidate.width, candidate.height, 0.0)
+                                cover_scale(view, media_w, media_h, 0.0)
+                                    .or_else(|| fill_base(view, &clip_id))
                             });
                             let drift_enabled = !moving && !hold_scale && base.is_some();
                             if drift_enabled
@@ -21234,12 +21287,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 .and_then(|view| {
                                     view["timeline"]["clips"].as_array().map(|clips| {
                                         clips.iter().any(|clip| {
-                                            clip["media"].as_str() == media_id.as_deref()
+                                            clip["id"].as_str() == Some(clip_id.as_str())
                                                 && clip["start"].as_f64().is_some_and(|at| at < 3.0)
                                         })
                                     })
                                 })
-                                .unwrap_or(false);
+                                .unwrap_or(pending_at < 3.0);
                             if hook_shot {
                                 drift += 0.04;
                             }
@@ -21434,12 +21487,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // the axis the fill actually crops: the
                             // subject stands where the frame found it,
                             // not where a centre crop guessed it.
-                            if let Some((offset_x, offset_y)) = reframe_offsets(
-                                &candidate.tile,
-                                &aspect,
-                                candidate.width,
-                                candidate.height,
-                            ) {
+                            if let Some((offset_x, offset_y)) =
+                                reframe_offsets(&candidate.tile, &aspect, media_w, media_h)
+                            {
                                 commands.push(json!({
                                     "op": "setClipTransform",
                                     "clipId": clip_id,
@@ -39075,6 +39125,166 @@ mod tests {
             (gather.next)(&log).is_ok_and(|call| call.is_none()),
             "one span is placed only once"
         );
+    }
+
+    #[test]
+    fn reused_media_targets_created_id_and_uses_media_dimensions_for_drift() {
+        use concat_director::ProgramStep;
+        let _shelf = ShelfKey::set("PEXELS_API_KEY");
+        let take = "/takes/a.wav";
+        let local_clip = "/data/video/cut/desk-laptop.mp4";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: "/takes/a-enhanced.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+            voice: None,
+            no_export: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(gather) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "gather")
+            .expect("gather stage")
+        else {
+            panic!("derived gather");
+        };
+        let mut log = vec![
+            json!({
+                "project": { "name": "Reel", "width": 1080, "height": 1920 },
+                "timeline": { "clips": [{
+                    "id": "voice", "media": "voice-media",
+                    "start": 0.0, "duration": 10.0,
+                    "sourceStart": 0.0, "speed": 1.0,
+                }]},
+                "media": [
+                    { "id": "voice-media", "path": take },
+                    { "id": "local-media", "path": local_clip, "width": 1920.0, "height": 1080.0 }
+                ],
+            }),
+            json!({
+                "path": take,
+                "output": json!({
+                    "segments": [
+                        { "start": 0.0, "end": 4.0, "text": "desk laptop work here today" },
+                        { "start": 4.05, "end": 8.0, "text": "desk laptop setup on table" },
+                    ],
+                }).to_string(),
+            }),
+        ];
+        // Walk local shopping for as many slots as the transcript spans.
+        let mut placed_idx = 0usize;
+        for _ in 0..32 {
+            let Some(call) = (gather.next)(&log).expect("gather step") else {
+                break;
+            };
+            match call.tool.as_str() {
+                "media_probe" => {
+                    log.push(json!({ "probe": { "duration": 10.0 } }));
+                }
+                "stock_contact_sheet" => {
+                    log.push(json!({
+                        "pngPath": "/cache/sense/sheet.png",
+                        "tiles": [{
+                            "index": 0, "localPath": local_clip,
+                            "luma": 128.0, "contrast": 42.0, "detail": 4.0,
+                            "blackFraction": 0.0, "blownFraction": 0.0, "barRatio": 0.0,
+                            "saturation": 0.4, "warmth": 0.2,
+                            "hash": "ab12cd34ef56ab12",
+                            "cropHint": { "x": 0.0, "y": 0.0 },
+                            "reframeHint": { "clipTransform": { "offsetX": 0.0, "offsetY": 0.0 } },
+                        }],
+                    }));
+                }
+                "sense_visual" => {
+                    log.push(json!({
+                        "clips": [{
+                            "path": local_clip, "ok": true,
+                            "motion": { "mean": 0.005, "peak": 0.01, "still": true }
+                        }]
+                    }));
+                }
+                "rank_frames" => {
+                    log.push(json!({ "ok": false }));
+                }
+                "emotion" => {
+                    log.push(json!({ "ok": true, "order": [0] }));
+                }
+                "media_import" => {
+                    log.push(json!({ "createdId": "local-media" }));
+                }
+                "edit_apply" => {
+                    let op = call.arguments["command"]["op"].as_str().unwrap_or("");
+                    if op == "addTrack" {
+                        log.push(json!({ "createdId": "t-broll" }));
+                    } else if op == "addClip" {
+                        placed_idx += 1;
+                        let start_at = call.arguments["command"]["start"].as_f64().unwrap();
+                        if placed_idx == 2 {
+                            assert!(
+                                (start_at - 4.0).abs() < 0.01,
+                                "micro-gap on broll_lane must snap flush so transitionIn renders: got {start_at}"
+                            );
+                        }
+                        let cid = format!("broll-{placed_idx}");
+                        let mut clips = vec![
+                            json!({ "id": "voice", "media": "voice-media", "start": 0.0, "duration": 10.0, "sourceStart": 0.0, "speed": 1.0 }),
+                            json!({ "id": "broll-1", "track": "t-broll", "media": "local-media", "start": 0.0, "duration": 10.0 }),
+                        ];
+                        if placed_idx == 2 {
+                            clips[1]["duration"] = json!(4.0);
+                            clips.push(json!({ "id": "broll-2", "track": "t-broll", "media": "local-media", "start": start_at, "duration": 10.0 }));
+                        }
+                        log.push(json!({
+                            "createdId": cid,
+                            "timeline": { "clips": clips },
+                            "media": [
+                                { "id": "voice-media", "path": take },
+                                { "id": "local-media", "path": local_clip, "width": 1920.0, "height": 1080.0 }
+                            ],
+                        }));
+                    } else if op == "batch" {
+                        let cmds = call.arguments["command"]["commands"].as_array().unwrap();
+                        let expected_cid = format!("broll-{placed_idx}");
+                        assert!(
+                            cmds.iter()
+                                .any(|c| c["op"] == "trimClip" && c["clipId"] == expected_cid),
+                            "reused placement {placed_idx} must trim {expected_cid}: {cmds:?}"
+                        );
+                        assert!(
+                            cmds.iter().any(|c| c["op"] == "setClipKey"
+                                && c["clipId"] == expected_cid
+                                && c["property"] == "scale"),
+                            "local media without StockCandidate width/height must still get Ken Burns drift via view[media]: {cmds:?}"
+                        );
+                        assert!(
+                            cmds.iter().any(|c| c["op"] == "updateClip"
+                                && c["clipId"] == expected_cid
+                                && c["patch"]["transitionIn"].is_object()),
+                            "placement {placed_idx} must apply transitionIn to {expected_cid}: {cmds:?}"
+                        );
+                        log.push(json!({ "ok": true }));
+                    } else {
+                        log.push(json!({ "ok": true }));
+                    }
+                }
+                other => {
+                    log.push(json!({ "ok": true, "tool": other }));
+                }
+            }
+        }
+        assert!(placed_idx >= 1, "local reused flow must place clips");
     }
 
     /// The gate's empty order and its silence both fall back to the

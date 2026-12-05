@@ -205,6 +205,30 @@ def _normalise(vector):
     return vector / size if size > 0.0 else vector
 
 
+def _frame_quality_penalty(frame, side):
+    """Score penalty for black, uniform flat, or blown-out frames.
+
+    Prevents MobileCLIP2-S0 from promoting dark fade-ins or solid frames
+    whose text cosine happens to beat clean footage.
+    """
+    import numpy as np
+
+    arr = np.frombuffer(frame, dtype=np.uint8).reshape(side, side, 3)
+    luma = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
+    mean_luma = float(luma.mean())
+    std_luma = float(luma.std())
+    black_frac = float((luma < 12.0).mean())
+    blown_frac = float((luma > 246.0).mean())
+    if black_frac > 0.45 or mean_luma < 14.0 or std_luma < 8.0 or blown_frac > 0.55:
+        return 0.55
+    penalty = 0.0
+    if black_frac > 0.20:
+        penalty += (black_frac - 0.20) * 0.4
+    if std_luma < 16.0:
+        penalty += (16.0 - std_luma) * 0.01
+    return penalty
+
+
 def _cid(candidate):
     """A candidate's id as an int, or None: one malformed entry must cost
     that candidate its ranking, not the whole reply (a bare `int()` raised
@@ -288,7 +312,7 @@ def rerank(spec):
                         "the ONNX pair is not one MobileCLIP2-S0 export"
                     ),
                 }
-            score = float(np.dot(query_vector, vector))
+            score = float(np.dot(query_vector, vector)) - _frame_quality_penalty(pixels, side)
             # The caller sends two looks per clip (early and middle): a clip
             # whose subject only appears mid-clip must be ranked on what it
             # shows there, not discarded because the early frame was scored

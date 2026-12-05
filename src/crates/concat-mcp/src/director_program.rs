@@ -21659,13 +21659,18 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     }
                                 },
                                 "fps": round3(rate_num as f64 / rate_den.max(1) as f64),
-                                // `font` is not in captions_animate's schema
-                                // (additionalProperties: false), so sending it
-                                // refused the whole call at validation and
-                                // every reel silently fell back to plain
-                                // statics - the "captions are shitty" bug.
-                                // The engine draws its own font; the binding
-                                // stays only so the line above compiles.
+                                // The take's own face, in the tree's schema:
+                                // a font family name. The refusal this once
+                                // worked around ("nothing is allowed here")
+                                // was the frozen 0.2.8 AppImage's older
+                                // schema, not this call's - against the tree
+                                // that call refused nothing and every reel
+                                // silently fell back to plain statics over a
+                                // dropped field. Sending it back keeps the
+                                // language mapping: a kinetic caption in the
+                                // preset's Latin face over a Devanagari or
+                                // Arabic take renders as boxes without it.
+                                "font": font,
                             }),
                         ));
                     }

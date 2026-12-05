@@ -14392,12 +14392,26 @@ fn words_calls(take: &TakePaths) -> Vec<ToolCall> {
     ]
 }
 
-/// The takes a helper reads: the ones the source carried, or - when the
-/// source carried none because the run speaks its script - the ones the
-/// run's own replies placed. A run that carried takes never reads the
-/// log's, so a pre-narrated project keeps today's exact behaviour.
+/// The takes a helper reads: the ones the timeline actually plays, or -
+/// before the run has placed any - the ones the source carried. A carried
+/// voice is spoken into the source project and copied into the sibling the
+/// register edits under new file names, so the view's narration lane is
+/// the truth the gather, the readings and the plan all key against.
 fn run_takes<'a>(takes: &'a [TakePaths], log: &[Value]) -> std::borrow::Cow<'a, [TakePaths]> {
     if !takes.is_empty() {
+        // The files the timeline actually plays win over the static source.
+        // A carried-voice run (the Kaggle Studio's voice-first walk, an
+        // imported narration) speaks its takes into the SOURCE project;
+        // the register then edits a sibling copy, and the copy carries its
+        // own audio files under new names. A path match against the
+        // source's names finds no pieces in the sibling's view, so the
+        // coverage floor tiled nothing and the gather shopped no B-roll -
+        // the first draft shipped as captions on a backdrop. The view's
+        // narration lane is the truth about what the timeline plays.
+        let view_takes = takes_from_log(log);
+        if !view_takes.is_empty() {
+            return std::borrow::Cow::Owned(view_takes);
+        }
         return std::borrow::Cow::Borrowed(takes);
     }
     std::borrow::Cow::Owned(takes_from_log(log))

@@ -16624,14 +16624,32 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
             .into(),
         );
     } else {
+        // The server's transcription slot is one-at-a-time (concat-host's
+        // SingleFlight), so a fan of lanes races itself: the second lane's
+        // job is refused with "a transcription is already running" and the
+        // whole stage fails. A run that carries its own takes - the Kaggle
+        // Studio's voice-first walk, an imported narration - therefore walks
+        // its transcriptions one after another, the way the script-spoken
+        // branch above already does. The gate is unchanged: every reply that
+        // carries a state must say done, and a wait that runs out still
+        // names itself instead of completing over a missing transcript.
+        let mut queue: Vec<ToolCall> = words.into_iter().flatten().collect();
         steps.push(
-            FanStep::fan(Stage::Transcribe, words)
-                .gate(ReplyGate::Word {
-                    field: "state",
-                    equals: "done",
-                    what: "a take's transcription was still running when its waits ran out",
-                })
-                .into(),
+            DerivedStep::react(
+                Stage::Transcribe,
+                Box::new(move |_log| {
+                    if queue.is_empty() {
+                        return None;
+                    }
+                    Some(queue.remove(0))
+                }),
+            )
+            .gate(ReplyGate::Word {
+                field: "state",
+                equals: "done",
+                what: "a take's transcription was still running when its waits ran out",
+            })
+            .into(),
         );
     }
     // 4b. The words, heard again where the first read heard a language
@@ -29542,7 +29560,7 @@ mod tests {
     /// baked motion comps remain the Director agent's.
     #[test]
     fn the_auto_edit_program_is_the_watchers_spine_over_fixed_paths() {
-        use concat_director::{ErrorPolicy, FanStep, ProgramStep};
+        use concat_director::{ErrorPolicy, FanStep, ProgramStep, ReplyGate};
 
         let source = AutoEditProgramSource {
             project: "/edits/Reel edit".to_owned(),
@@ -29790,21 +29808,30 @@ mod tests {
             source.takes[0].take.as_str()
         );
 
-        // The transcription is fanned too: both takes transcribe at the
-        // same time, each lane waiting on its own file.
+        // The transcription is derived and serialized: the server's
+        // transcription slot is one-at-a-time, so a fan of lanes would
+        // race itself and the second lane's job would be refused. The
+        // gate is unchanged - every reply that carries a state must say
+        // done, so a wait that runs out still names itself.
         let words_at = program
             .steps
             .iter()
             .position(|step| step.stage() == Stage::Transcribe)
             .expect("the program has a transcribe stage");
-        let ProgramStep::Fanned(words) = &program.steps[words_at] else {
-            panic!("the transcription is fanned");
+        let ProgramStep::Derived(words) = &program.steps[words_at] else {
+            panic!("the transcription is derived and serialized");
         };
-        assert_eq!(words.groups.len(), 2);
-        assert_eq!(words.groups[0].len(), 3, "transcribe and two waits");
-        assert_eq!(
-            words.groups[1][0].arguments["path"],
-            source.takes[1].take.as_str()
+        assert_eq!(words.gates.len(), 1, "the waits still gate the stage");
+        assert!(
+            matches!(
+                &words.gates[0],
+                ReplyGate::Word {
+                    field: "state",
+                    equals: "done",
+                    ..
+                }
+            ),
+            "the gate is the same one-word done check"
         );
 
         // The tighten-and-grade, the B-roll, the captions, the title

@@ -4703,6 +4703,109 @@ fn discourse_pivots(log: &[Value], takes: &[TakePaths]) -> Vec<(String, f64)> {
     pivots
 }
 
+/// One argumentative turn the discourse read measured: a comparison, a
+/// contrast, a contingency or an abrupt transition - the moment the
+/// narration stops describing and starts arguing. `items` carries the
+/// lines that follow an enumerating turn, shortened to the rows an
+/// agenda card reads in; a turn with no list behind it carries none,
+/// and the chapter card it earns stays the numbered signpost.
+struct ArgumentPivot {
+    /// The take the turn was read from.
+    take: String,
+    /// Where the turn lands, in the take's file seconds.
+    at: f64,
+    /// The turn's own words, as the card's title reads them.
+    text: String,
+    /// The enumerating lines that follow, as agenda rows.
+    items: Vec<String>,
+}
+
+/// The argumentative turns, with the lists an enumerating turn carries:
+/// the pivots `discourse_pivots` reads, upgraded with the material an
+/// agenda card fills from. A turn enumerates when the lines that follow
+/// it carry the discourse's own temporal or expansion markers - first,
+/// next, also, more - the connective spine a list is made of.
+fn argument_pivots(log: &[Value], takes: &[TakePaths]) -> Vec<ArgumentPivot> {
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
+    let asked: Vec<&TakePaths> = takes
+        .iter()
+        .filter(|take| !spoken_lines(log, &take.take).is_empty())
+        .collect();
+    let mut turns: Vec<ArgumentPivot> = Vec::new();
+    for (take, reply) in asked
+        .iter()
+        .zip(discourse_replies(log, "analyze_discourse"))
+    {
+        let lines: Vec<&Value> = reply["perLine"].as_array().into_iter().flatten().collect();
+        for (index, line) in lines.iter().enumerate() {
+            let Some(at) = line["start"].as_f64() else {
+                continue;
+            };
+            let turns_here = line["markers"].as_array().is_some_and(|markers| {
+                markers.iter().any(|marker| {
+                    matches!(
+                        marker["relation"].as_str(),
+                        Some("comparison" | "contrast" | "contingency")
+                    )
+                })
+            });
+            if !turns_here && line["abruptTransition"] != json!(true) {
+                continue;
+            }
+            // The lines that follow, as an agenda's own rows: up to four,
+            // each shortened to the length an agenda row reads in, kept
+            // only when the turn enumerates - the connective spine
+            // (temporal, expansion) a list is made of.
+            let following = &lines[index + 1..index + 5.min(lines.len())];
+            let enumerates = following.iter().any(|next| {
+                next["markers"].as_array().is_some_and(|markers| {
+                    markers.iter().any(|marker| {
+                        matches!(
+                            marker["relation"].as_str(),
+                            Some("temporal" | "expansion")
+                        )
+                    })
+                })
+            });
+            let items = if enumerates {
+                following
+                    .iter()
+                    .filter_map(|next| next["text"].as_str())
+                    .map(agenda_row)
+                    .filter(|row| !row.is_empty())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            turns.push(ArgumentPivot {
+                take: take.take.clone(),
+                at,
+                text: line["text"].as_str().unwrap_or_default().to_owned(),
+                items,
+            });
+        }
+    }
+    turns.sort_by(|left, right| left.at.total_cmp(&right.at));
+    turns
+}
+
+/// One agenda row: the line's own words, cut at a word boundary to the
+/// length a row reads in - the same trim `card_words` gives a card's
+/// title, at the shorter measure a list's rows carry.
+fn agenda_row(text: &str) -> String {
+    const MOST: usize = 28;
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= MOST {
+        return trimmed.to_owned();
+    }
+    let cut: String = trimmed.chars().take(MOST).collect();
+    match cut.rfind(' ') {
+        Some(at) if at > MOST / 2 => cut[..at].to_owned(),
+        _ => cut,
+    }
+}
+
 /// One line of the script read as an act rather than a mood: the take it
 /// was said in, its span in file seconds, and its words. The readers that
 /// spend the discourse signals (a question, a claim with no proof) all
@@ -5570,6 +5673,11 @@ fn motion_specs(
     voice: &[VoiceRead],
     entities: &[Entity],
     chapters: &[TopicBoundary],
+    // The argument graph's own turns, with the lists an enumerating
+    // turn carries: a boundary the discourse read measured as a turn
+    // outranks the tiling's own drift, and an enumerating turn becomes
+    // the agenda card the enumeration asked for.
+    argument: &[ArgumentPivot],
     motifs: &[Motif],
     questions: &[ScriptLine],
     claims: &[ScriptLine],
@@ -5666,9 +5774,6 @@ fn motion_specs(
                     act: line.act.clone(),
                     pace: line.pace.clone(),
                     pitch_range: line_read.and_then(|line| line.pitch_range),
-            tension: line_read.and_then(line_tension),
-                tension: line_read.and_then(line_tension),
-                    tension: line_read.and_then(line_tension),
                     pitch_lift: pitch_lift_at(voice, &line.take, at),
                     earned_by: "emotion",
                     intensity: line.intensity,
@@ -5753,8 +5858,6 @@ fn motion_specs(
                 act: line.map(|line| line.act.clone()).unwrap_or_default(),
                 pace: line.map(|line| line.pace.clone()).unwrap_or_default(),
                 pitch_range: line_read.and_then(|line| line.pitch_range),
-            tension: line_read.and_then(line_tension),
-                tension: line_read.and_then(line_tension),
                 pitch_lift,
                 earned_by: "director",
                 intensity: line.map(|line| line.intensity).unwrap_or(0.7),
@@ -5829,17 +5932,91 @@ fn motion_specs(
     // tiling's own headline. They rank above a line's beat - a chapter is
     // the strongest thing the script said - but still obey the spacing
     // floor, because a chapter card landing on a stat card is a pile.
+    // A boundary the argument graph measured as a TURN - a comparison, a
+    // contrast, a contingency, an abrupt transition - ranks higher still:
+    // an argumentative turn is a chapter the script itself drew, not one
+    // the tiling inferred from vocabulary drift, and when the turn
+    // enumerates (first, next, also) the card becomes the agenda list
+    // the enumeration asked for, its rows the lines that follow.
     for (index, chapter) in chapters.iter().enumerate() {
         let words = card_words(&chapter.headline);
         if words.is_empty() || !card_confident(chapter.confidence) {
             continue;
         }
+        let turn = argument
+            .iter()
+            .find(|turn| turn.take == chapter.take && (turn.at - chapter.at).abs() <= 0.5);
+        let (preset, slot, slots) = match turn {
+            Some(turn) if !turn.items.is_empty() => {
+                const ROWS: [&str; 4] = ["Row 1", "Row 2", "Row 3", "Row 4"];
+                (
+                    "funcut.chapter.agenda",
+                    Some("Heading"),
+                    turn.items
+                        .iter()
+                        .enumerate()
+                        .map(|(row, item)| (ROWS[row.min(3)], item.clone()))
+                        .collect::<Vec<(&'static str, String)>>(),
+                )
+            }
+            _ => (
+                "funcut.chapter.numbered",
+                Some("Title"),
+                vec![
+                    ("Number", format!("{:02}", index + 1)),
+                    ("Kicker", "CHAPTER".to_owned()),
+                ],
+            ),
+        };
         ranked.push((
-            chapter.confidence.unwrap_or(0.75),
+            (chapter.confidence.unwrap_or(0.75)
+                + if turn.is_some() { 0.1 } else { 0.0 })
+                .min(1.0),
             MotionSpec {
                 take: chapter.take.clone(),
                 at: chapter.at,
                 end: chapter.at + 2.0,
+                preset,
+                words,
+                act: "turn".to_owned(),
+                pace: String::new(),
+                pitch_range: None,
+                pitch_lift: None,
+                tension: None,
+                earned_by: if turn.is_some() { "argument" } else { "topics" },
+                intensity: 1.0,
+                pulse: None,
+                motion_speed: motion_speed_at(log, &chapter.take, chapter.at),
+                chapter: true,
+                slot,
+                slots,
+            },
+        ));
+    }
+    // The turns the tiling missed: an argumentative pivot with no topic
+    // boundary near it is still a chapter the script drew - the objection
+    // that changes the video's mind mid-topic. It earns the numbered
+    // signpost at its own moment, ranked under the tiling's own chapters
+    // (a boundary with a headline is a stronger claim than a bare turn)
+    // and inside the same spacing floor, so a pivot beside a chapter
+    // never double-cards the same turn.
+    for turn in argument {
+        let beside_a_chapter = chapters.iter().any(|chapter| {
+            chapter.take == turn.take && (chapter.at - turn.at).abs() <= 0.5
+        });
+        if beside_a_chapter {
+            continue;
+        }
+        let words = card_words(&turn.text);
+        if words.is_empty() {
+            continue;
+        }
+        ranked.push((
+            0.7,
+            MotionSpec {
+                take: turn.take.clone(),
+                at: turn.at,
+                end: turn.at + 2.0,
                 preset: "funcut.chapter.numbered",
                 words,
                 act: "turn".to_owned(),
@@ -5847,16 +6024,13 @@ fn motion_specs(
                 pitch_range: None,
                 pitch_lift: None,
                 tension: None,
-                earned_by: "topics",
+                earned_by: "argument",
                 intensity: 1.0,
                 pulse: None,
-                motion_speed: motion_speed_at(log, &chapter.take, chapter.at),
+                motion_speed: motion_speed_at(log, &turn.take, turn.at),
                 chapter: true,
                 slot: Some("Title"),
-                slots: vec![
-                    ("Number", format!("{:02}", index + 1)),
-                    ("Kicker", "CHAPTER".to_owned()),
-                ],
+                slots: Vec::new(),
             },
         ));
     }
@@ -5898,8 +6072,6 @@ fn motion_specs(
                     pace: line.pace.clone(),
                     pitch_range: voice_line_at(voice, &line.take, at)
                         .and_then(|line| line.pitch_range),
-                    tension: voice_line_at(voice, &line.take, at).and_then(line_tension),
-                tension: voice_line_at(voice, &line.take, at).and_then(line_tension),
                     pitch_lift: pitch_lift_at(voice, &line.take, at),
                     earned_by: "motifs",
                     intensity: line.intensity,
@@ -6024,8 +6196,6 @@ fn motion_specs(
                 act: line.act.clone(),
                 pace: line.pace.clone(),
                 pitch_range: line_read.and_then(|line| line.pitch_range),
-            tension: line_read.and_then(line_tension),
-                tension: line_read.and_then(line_tension),
                 pitch_lift: pitch_lift_at(voice, &line.take, at),
                 earned_by: "treatments",
                 intensity: line.intensity,
@@ -6086,8 +6256,6 @@ fn motion_specs(
                     pace: line.pace.clone(),
                     pitch_range: voice_line_at(voice, &line.take, at)
                         .and_then(|line| line.pitch_range),
-                    tension: voice_line_at(voice, &line.take, at).and_then(line_tension),
-                tension: voice_line_at(voice, &line.take, at).and_then(line_tension),
                     pitch_lift: pitch_lift_at(voice, &line.take, at),
                     earned_by: "llm",
                     intensity: line.intensity,
@@ -6277,8 +6445,6 @@ fn motion_specs(
                 act: line.act.clone(),
                 pace: line.pace.clone(),
                 pitch_range: line_read.and_then(|line| line.pitch_range),
-            tension: line_read.and_then(line_tension),
-                tension: line_read.and_then(line_tension),
                 pitch_lift: pitch_lift_at(voice, &line.take, at),
                 earned_by: "coverage",
                 intensity: line.intensity,
@@ -22095,6 +22261,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             &reads,
                             &entity_graphics(log, &motion_source),
                             &topic_boundaries(log, &motion_source),
+                            &argument_pivots(log, &motion_source),
                             &motifs,
                             &question_acts(log, &motion_source),
                             &uncovered_claims(log, &motion_source),
@@ -31045,12 +31212,12 @@ mod tests {
             &[],
             &[],
             &[],
+            &[],
             &claims,
             false,
             &crate::creative::DirectorNotes::default(),
             1.0,
-            "/edits/Reel",
-        );
+            "/edits/Reel",);
         let card = specs
             .iter()
             .find(|spec| spec.earned_by == "claims")
@@ -31108,13 +31275,13 @@ mod tests {
             &[],
             &[],
             &[],
+            &[],
             &questions,
             &[],
             false,
             &crate::creative::DirectorNotes::default(),
             1.0,
-            "/edits/Reel",
-        );
+            "/edits/Reel",);
         assert!(
             specs
                 .iter()
@@ -40885,6 +41052,127 @@ mod tests {
         );
     }
 
+    /// The argument graph earns the chapter cards the script itself drew:
+    /// a topic boundary the discourse read measured as a turn (a
+    /// comparison, a contrast, a contingency) becomes the agenda card the
+    /// turn asked for when the lines that follow enumerate - its rows the
+    /// lines themselves - and outranks the tiling's own drift; a turn with
+    /// no boundary near it earns the numbered signpost at its own moment;
+    /// a boundary no turn measured keeps the numbered chapter it always
+    /// was.
+    #[test]
+    fn the_argument_graph_earns_the_chapter_cards_the_script_drew() {
+        let take = "/t/a.wav";
+        let transcript = json!({
+            "segments": [
+                { "start": 0.0, "end": 2.0, "text": "the city looked away" },
+                { "start": 4.0, "end": 5.5, "text": "but the harbour kept its own ledger" },
+                { "start": 6.0, "end": 7.0, "text": "first the ferries came back" },
+                { "start": 8.0, "end": 9.0, "text": "then the cranes woke" },
+                { "start": 16.0, "end": 17.5, "text": "everything changed when the storm hit" },
+            ],
+        });
+        let log = vec![
+            json!({ "path": take, "output": transcript.to_string() }),
+            json!({
+                "tool": "analyze_discourse",
+                "perLine": [
+                    { "start": 0.0, "text": "the city looked away", "markers": [] },
+                    { "start": 4.0, "text": "but the harbour kept its own ledger",
+                      "markers": [{ "phrase": "but", "relation": "comparison",
+                                    "position": "opening" }] },
+                    { "start": 6.0, "text": "first the ferries came back",
+                      "markers": [{ "phrase": "first", "relation": "temporal",
+                                    "position": "opening" }] },
+                    { "start": 8.0, "text": "then the cranes woke",
+                      "markers": [{ "phrase": "then", "relation": "temporal",
+                                    "position": "opening" }] },
+                    { "start": 16.0, "text": "everything changed when the storm hit",
+                      "markers": [], "abruptTransition": true },
+                ],
+            }),
+            json!({
+                "timeline": { "clips": [
+                    { "id": "c1", "start": 0.0, "duration": 40.0 }
+                ]},
+            }),
+        ];
+        let takes = vec![TakePaths {
+            take: take.to_owned(),
+            enhanced: String::new(),
+            aroll: None,
+        }];
+        // The reader: two turns, the first enumerating (its rows the lines
+        // that follow), the second a bare abrupt transition.
+        let turns = argument_pivots(&log, &takes);
+        assert_eq!(turns.len(), 2, "two argumentative turns: {turns:?}");
+        assert!((turns[0].at - 4.0).abs() < 1e-9, "the comparison opens the first turn");
+        assert_eq!(
+            turns[0].items,
+            vec!["first the ferries came back".to_owned(), "then the cranes woke".to_owned()],
+            "the enumerating turn carries its rows"
+        );
+        assert!(turns[1].items.is_empty(), "the abrupt turn carries no list");
+
+        // The cards: a boundary on the enumerating turn becomes the agenda;
+        // the turn with no boundary earns its own signpost; a boundary no
+        // turn measured keeps the numbered chapter it always was.
+        let chapters = vec![
+            TopicBoundary {
+                take: take.to_owned(),
+                at: 4.2,
+                headline: "the harbour's own ledger".to_owned(),
+                confidence: Some(0.8),
+            },
+            TopicBoundary {
+                take: take.to_owned(),
+                at: 30.0,
+                headline: "the morning after".to_owned(),
+                confidence: Some(0.8),
+            },
+        ];
+        let specs = motion_specs(
+            &log,
+            &[],
+            &[],
+            &[],
+            &chapters,
+            &turns,
+            &[],
+            &[],
+            &[],
+            false,
+            &crate::creative::DirectorNotes::default(),
+            1.0,
+            "/edits/Reel",
+        );
+        let agenda = specs
+            .iter()
+            .find(|spec| spec.preset == "funcut.chapter.agenda")
+            .expect("the enumerating turn's boundary becomes the agenda card");
+        assert_eq!(agenda.slot, Some("Heading"));
+        assert_eq!(
+            agenda.slots,
+            vec![
+                ("Row 1", "first the ferries came back".to_owned()),
+                ("Row 2", "then the cranes woke".to_owned()),
+            ],
+            "the agenda's rows are the lines the enumeration spoke"
+        );
+        assert_eq!(agenda.earned_by, "argument");
+        let mid_turn = specs
+            .iter()
+            .find(|spec| spec.earned_by == "argument" && spec.preset == "funcut.chapter.numbered")
+            .expect("the turn the tiling missed earns its own signpost");
+        assert!((mid_turn.at - 16.0).abs() < 1e-9, "the abrupt turn's own moment");
+        let plain = specs
+            .iter()
+            .find(|spec| spec.earned_by == "topics")
+            .expect("a boundary no turn measured keeps its chapter");
+        assert_eq!(plain.preset, "funcut.chapter.numbered");
+        assert_eq!(plain.slots[0].0, "Number", "the plain chapter keeps its number");
+    }
+
     /// A term is never spent twice: two entities that name the same
     /// subject spend it once, and a chapter headline that repeats an
     /// entity's own term does not spend it again - the query ranks
@@ -41308,11 +41596,11 @@ mod tests {
             &[],
             &[],
             &[],
+            &[],
             false,
             &crate::creative::DirectorNotes::default(),
             1.0,
-            "/edits/Reel",
-        );
+            "/edits/Reel",);
         assert_eq!(specs.len(), 1);
         assert_eq!(specs[0].at, 2.5, "the card opens on the stressed word");
         assert_eq!(specs[0].pitch_range, Some(8.0));
@@ -41452,11 +41740,11 @@ mod tests {
                 &[],
                 &[],
                 &[],
+                &[],
                 false,
                 &crate::creative::DirectorNotes::default(),
                 1.0,
-                project,
-            )
+                project,)
             .into_iter()
             .map(|spec| spec.preset)
             .collect::<Vec<&'static str>>()
@@ -41614,11 +41902,11 @@ mod tests {
             &[],
             &[],
             &[],
+            &[],
             false,
             &crate::creative::DirectorNotes::default(),
             1.0,
-            "/edits/Reel",
-        );
+            "/edits/Reel",);
         assert_eq!(
             specs.len(),
             1,
@@ -41639,11 +41927,11 @@ mod tests {
             &[],
             &[],
             &[],
+            &[],
             true,
             &crate::creative::DirectorNotes::default(),
             1.0,
-            "/edits/Reel",
-        );
+            "/edits/Reel",);
         assert!(
             with_captions.is_empty(),
             "a captions-on run keeps the centre band for its captions"
@@ -45302,11 +45590,11 @@ mod tests {
             &[],
             &[],
             &[],
+            &[],
             false,
             &director,
             1.0,
-            "/edits/Reel",
-        );
+            "/edits/Reel",);
         assert_eq!(specs.len(), 2, "the named line and the bare span both ship");
         let named = specs
             .iter()
@@ -45333,11 +45621,11 @@ mod tests {
             &[],
             &[],
             &[],
+            &[],
             false,
             &crate::creative::DirectorNotes::default(),
             1.0,
-            "/edits/Reel",
-        );
+            "/edits/Reel",);
         assert!(without.iter().all(|spec| spec.earned_by != "director"));
     }
 

@@ -35,6 +35,10 @@ ureq = "2"
 # The reel contact sheet decodes and encodes PNG frames: the same crate
 # the API's frame method hands back through.
 png.workspace = true
+# The tool-schema validator's `pattern` keyword (the plan's own colours
+# carry "^#[0-9a-fA-F]{6}$"): the same regex the tree already links, so
+# no second engine joins the build.
+regex = "1.13"
 
 [dev-dependencies]
 tempfile = "3"

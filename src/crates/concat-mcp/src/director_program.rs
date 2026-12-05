@@ -4709,6 +4709,7 @@ fn discourse_pivots(log: &[Value], takes: &[TakePaths]) -> Vec<(String, f64)> {
 /// lines that follow an enumerating turn, shortened to the rows an
 /// agenda card reads in; a turn with no list behind it carries none,
 /// and the chapter card it earns stays the numbered signpost.
+#[derive(Debug)]
 struct ArgumentPivot {
     /// The take the turn was read from.
     take: String,
@@ -5775,6 +5776,7 @@ fn motion_specs(
                     pace: line.pace.clone(),
                     pitch_range: line_read.and_then(|line| line.pitch_range),
                     pitch_lift: pitch_lift_at(voice, &line.take, at),
+                    tension: line_read.and_then(line_tension),
                     earned_by: "emotion",
                     intensity: line.intensity,
                     pulse: voice_read_of(voice, &line.take).and_then(|read| read.pulse_period()),
@@ -5859,6 +5861,7 @@ fn motion_specs(
                 pace: line.map(|line| line.pace.clone()).unwrap_or_default(),
                 pitch_range: line_read.and_then(|line| line.pitch_range),
                 pitch_lift,
+                tension: line_read.and_then(line_tension),
                 earned_by: "director",
                 intensity: line.map(|line| line.intensity).unwrap_or(0.7),
                 pulse,
@@ -6073,6 +6076,7 @@ fn motion_specs(
                     pitch_range: voice_line_at(voice, &line.take, at)
                         .and_then(|line| line.pitch_range),
                     pitch_lift: pitch_lift_at(voice, &line.take, at),
+                    tension: voice_line_at(voice, &line.take, at).and_then(line_tension),
                     earned_by: "motifs",
                     intensity: line.intensity,
                     pulse: voice_read_of(voice, &line.take).and_then(|read| read.pulse_period()),
@@ -6197,6 +6201,7 @@ fn motion_specs(
                 pace: line.pace.clone(),
                 pitch_range: line_read.and_then(|line| line.pitch_range),
                 pitch_lift: pitch_lift_at(voice, &line.take, at),
+                tension: line_read.and_then(line_tension),
                 earned_by: "treatments",
                 intensity: line.intensity,
                 pulse: voice_read_of(voice, &line.take).and_then(|read| read.pulse_period()),
@@ -6257,6 +6262,7 @@ fn motion_specs(
                     pitch_range: voice_line_at(voice, &line.take, at)
                         .and_then(|line| line.pitch_range),
                     pitch_lift: pitch_lift_at(voice, &line.take, at),
+                    tension: voice_line_at(voice, &line.take, at).and_then(line_tension),
                     earned_by: "llm",
                     intensity: line.intensity,
                     pulse: voice_read_of(voice, &line.take).and_then(|read| read.pulse_period()),
@@ -6446,6 +6452,7 @@ fn motion_specs(
                 pace: line.pace.clone(),
                 pitch_range: line_read.and_then(|line| line.pitch_range),
                 pitch_lift: pitch_lift_at(voice, &line.take, at),
+                tension: line_read.and_then(line_tension),
                 earned_by: "coverage",
                 intensity: line.intensity,
                 pulse: voice_read_of(voice, &line.take).and_then(|read| read.pulse_period()),

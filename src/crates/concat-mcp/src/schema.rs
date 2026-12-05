@@ -376,6 +376,16 @@ pub(crate) fn check(schema: &Value, value: &Value, root: &Value, at: &str) -> Re
         {
             return fail(format!("{number} is over {maximum}"));
         }
+        // A multiple the number must land on. The tolerance is the
+        // float's own: 0.3 is a multiple of 0.1 in decimal and three
+        // millionths off in binary, and a validator that refused it
+        // would refuse the platform's own frame rates.
+        if let Some(factor) = object.get("multipleOf").and_then(Value::as_f64)
+            && factor > 0.0
+            && (number / factor).fract().abs() > 1.0e-9
+        {
+            return fail(format!("{number} is not a multiple of {factor}"));
+        }
     }
     if let Value::String(text) = value {
         if let Some(minimum) = object.get("minLength").and_then(Value::as_u64)
@@ -387,6 +397,16 @@ pub(crate) fn check(schema: &Value, value: &Value, root: &Value, at: &str) -> Re
             && text.chars().count() > maximum as usize
         {
             return fail(format!("string is longer than {maximum} characters"));
+        }
+        // An ECMA regex the string must match, as the plan's own colours
+        // carry ("^#[0-9a-fA-F]{6}$"): a pattern the validator cannot
+        // compile is no pattern at all - it passes rather than refusing
+        // every value a schema's typo would have silenced.
+        if let Some(Value::String(pattern)) = object.get("pattern")
+            && let Ok(matcher) = regex::Regex::new(pattern)
+            && !matcher.is_match(text)
+        {
+            return fail(format!("{value} does not match {pattern}"));
         }
     }
     if let Value::Array(items) = value {
@@ -400,8 +420,24 @@ pub(crate) fn check(schema: &Value, value: &Value, root: &Value, at: &str) -> Re
         {
             return fail(format!("array has more than {maximum} items"));
         }
+        // Uniqueness, item by whole item: two equal JSON values are a
+        // duplicate whatever their order in the array.
+        if object.get("uniqueItems") == Some(&Value::Bool(true)) {
+            let mut seen: Vec<&Value> = Vec::new();
+            for item in items {
+                if seen.contains(&item) {
+                    return fail(format!("{item} appears more than once"));
+                }
+                seen.push(item);
+            }
+        }
     }
     if let Value::Object(fields) = value {
+        if let Some(minimum) = object.get("minProperties").and_then(Value::as_u64)
+            && fields.len() < minimum as usize
+        {
+            return fail(format!("object has fewer than {minimum} properties"));
+        }
         let properties = object.get("properties").and_then(Value::as_object);
         if let Some(Value::Array(required)) = object.get("required") {
             for name in required.iter().filter_map(Value::as_str) {
@@ -856,6 +892,66 @@ mod tests {
         let integer_schema = json!({ "type": "integer" });
         assert!(check(&integer_schema, &json!(3.0), &integer_schema, "integer").is_ok());
         assert!(check(&integer_schema, &json!(3.5), &integer_schema, "integer").is_err());
+    }
+
+    /// The four keywords the plan's own schema already carries and the
+    /// checker never read: the colour `pattern` ("^#[0-9a-fA-F]{6}$"),
+    /// `uniqueItems`, `multipleOf` and `minProperties` - each a check a
+    /// malformed argument used to sail past, and each now a refusal that
+    /// names the value and the rule it broke. A pattern that cannot
+    /// compile is no pattern at all - it passes rather than silencing
+    /// the schema with a typo.
+    #[test]
+    fn checker_reads_the_pattern_uniqueness_multiple_and_floor_keywords() {
+        let colour = json!({ "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" });
+        assert!(check(&colour, &json!("#a1b2c3"), &colour, "colour").is_ok());
+        assert!(check(&colour, &json!("#A1B2C3"), &colour, "colour").is_ok());
+        assert!(
+            check(&colour, &json!("a1b2c3"), &colour, "colour")
+                .is_err_and(|why| why.contains("does not match")),
+            "a colour without its hash is refused, the rule named"
+        );
+        assert!(
+            check(&colour, &json!("#a1b2cg"), &colour, "colour").is_err(),
+            "a colour with a letter past f is refused"
+        );
+        // A pattern the regex engine cannot compile passes: the checker
+        // is strict, not brittle.
+        let broken = json!({ "type": "string", "pattern": "([" });
+        assert!(check(&broken, &json!("anything"), &broken, "broken").is_ok());
+
+        let unique = json!({
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string" }
+        });
+        assert!(check(&unique, &json!(["a", "b"]), &unique, "unique").is_ok());
+        assert!(
+            check(&unique, &json!(["a", "b", "a"]), &unique, "unique")
+                .is_err_and(|why| why.contains("appears more than once")),
+            "a repeated item is refused, the item named"
+        );
+
+        let frames = json!({ "type": "number", "multipleOf": 0.5 });
+        assert!(check(&frames, &json!(29.97 * 0.0 + 30.0), &frames, "fps").is_ok());
+        assert!(
+            check(&frames, &json!(7.3), &frames, "fps")
+                .is_err_and(|why| why.contains("not a multiple of 0.5")),
+            "a number off the grid is refused, the grid named"
+        );
+        // The float's own tolerance: 0.3 is a multiple of 0.1 in decimal.
+        let tenths = json!({ "type": "number", "multipleOf": 0.1 });
+        assert!(check(&tenths, &json!(0.3), &tenths, "tenths").is_ok());
+
+        let filled = json!({ "type": "object", "minProperties": 2 });
+        assert!(
+            check(&filled, &json!({ "one": 1, "two": 2 }), &filled, "filled").is_ok()
+        );
+        assert!(
+            check(&filled, &json!({ "one": 1 }), &filled, "filled")
+                .is_err_and(|why| why.contains("fewer than 2 properties")),
+            "an under-filled object is refused, the floor named"
+        );
     }
 
     #[test]

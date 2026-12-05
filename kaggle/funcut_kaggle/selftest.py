@@ -294,6 +294,24 @@ def _run_in(tmp: str, verbose: bool) -> list[str]:
            isinstance(result.get("report"), str) and result["report"].endswith("auto-edit-report.json"),
            str(result.get("report")))
 
+    # The licence word and the craft dials are the caller's, and the
+    # driver must put them on the wire: a Studio run that asked for a
+    # personal edit used to arrive as monetized (the server's default),
+    # so the OpenVid shelf it had just been allowed to shop stayed shut.
+    session.auto_edit(project_path, script=script, monetized=False,
+                      no_export=True, caption_style="pop", creative="max",
+                      resume_from=project_path)
+    personal_args = [args for tool, args in _calls_of(session)
+                     if tool == "auto_edit"][-1]
+    _check("the licence word rides the call",
+           personal_args.get("monetized") is False, str(personal_args))
+    _check("the craft dials ride the call",
+           personal_args.get("noExport") is True
+           and personal_args.get("captionStyle") == "pop"
+           and personal_args.get("creative") == "max"
+           and personal_args.get("resumeFrom") == project_path,
+           str(personal_args))
+
     # -- the delivery: the project as a file, master inside --
     master = deliver.find_master(project_path)
     _check("the master is where the register fixes it", master is not None)

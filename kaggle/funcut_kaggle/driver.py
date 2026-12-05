@@ -399,7 +399,10 @@ class FuncutSession:
                   monetized: bool = True, brief: dict[str, Any] | None = None,
                   orientation: str | None = None,
                   voice: int | None = None, delivery: str = "auto",
-                  speed: float = 1.0, on_each=None, on_stage=None) -> dict[str, Any]:
+                  speed: float = 1.0, on_each=None, on_stage=None,
+                  no_export: bool = False, caption_style: str | None = None,
+                  creative: str | None = None,
+                  resume_from: str | None = None) -> dict[str, Any]:
         """One call, the whole 22-stage register — started, then watched home.
 
         The brief is merged field-by-field into creative-brief.json before the
@@ -424,10 +427,22 @@ class FuncutSession:
         if script:
             arguments["script"] = script
         arguments["stockProvider"] = stock_provider
+        # The licence word is the run's, not a default the server has to
+        # guess: without it every Studio run was read as monetized and the
+        # OpenVid shelf it had just been handed stayed shut.
+        arguments["monetized"] = bool(monetized)
         if orientation:
             arguments["orientation"] = ORIENTATIONS[orientation]
         if brief:
             arguments["brief"] = _clean_brief(brief)
+        if no_export:
+            arguments["noExport"] = True
+        if caption_style:
+            arguments["captionStyle"] = caption_style
+        if creative:
+            arguments["creative"] = creative
+        if resume_from:
+            arguments["resumeFrom"] = resume_from
         reply = self._call("auto_edit", arguments)
         if not isinstance(reply, dict):
             return {}

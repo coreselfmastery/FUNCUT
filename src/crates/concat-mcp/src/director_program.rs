@@ -2488,6 +2488,73 @@ fn tail_words(text: &str, n: usize) -> String {
     words[from..].join(" ")
 }
 
+/// The words a stock shelf can answer with a picture: a sentence's
+/// content words, in the order it said them, with the grammar words
+/// dropped. A query built from the first six words of "Most people think
+/// editing is about the cuts" shops "most people think", and the shelf
+/// answers a talking head; the same sentence's content words shop
+/// "people editing cuts", which is the picture the beat asks for. The
+/// caller keeps the whole sentence as the visual description - the CLIP
+/// rank reads that - and only the lexical shelf sees this phrase.
+fn visual_query_words(text: &str, most: usize) -> String {
+    const STOP: [&str; 186] = [
+        "a", "about", "above", "after", "again", "all", "also", "am", "an", "and", "any",
+        "are", "as", "at", "be", "because", "been", "before", "being", "below", "between",
+        "both", "but", "by", "can", "could", "did", "do", "does", "doing", "done", "down",
+        "during", "each", "even", "ever", "every", "few", "for", "from", "further", "get",
+        "gets", "give", "gives", "go", "goes", "got", "had", "has", "have", "having", "he",
+        "her", "here", "hers", "him", "his", "how", "i", "if", "in", "into", "is", "it",
+        "its", "just", "keep", "keeps", "knew", "know", "knows", "let", "like", "literally",
+        "made", "make", "makes", "may", "me", "might", "mine", "more", "most", "much",
+        "must", "my", "need", "needed", "needs", "never", "no", "nor", "not", "now", "of",
+        "off", "often", "on", "once", "one", "only", "or", "other", "others", "our", "ours",
+        "out", "over", "own", "put", "puts", "really", "said", "same", "saw", "say", "says",
+        "see", "seem", "seemed", "seems", "shall", "she", "should", "so", "some", "such",
+        "take", "takes", "tell", "tells", "than", "that", "the", "their", "theirs", "them",
+        "then", "there", "these", "they", "think", "this", "those", "thought", "through",
+        "to", "told", "too", "took", "try", "tried", "tries", "under", "until", "up", "us",
+        "use", "used", "uses", "very", "want", "wanted", "wants", "was", "we", "well",
+        "were", "what", "when", "where", "whether", "which", "while", "who", "whom",
+        "whose", "why", "will", "with", "would", "yet", "you", "your", "yours",
+    ];
+    let mut kept: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        let clean: String = word
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == '\'' || *c == '-')
+            .collect();
+        let lower = clean.to_ascii_lowercase();
+        if lower.is_empty() || STOP.contains(&lower.as_str()) {
+            continue;
+        }
+        kept.push(clean);
+        if kept.len() >= most {
+            break;
+        }
+    }
+    kept.join(" ")
+}
+
+#[test]
+fn a_visual_query_drops_the_words_a_shelf_cannot_show() {
+    assert_eq!(
+        visual_query_words("Most people think editing is about the cuts. It is not.", 6),
+        "people editing cuts"
+    );
+    assert_eq!(
+        visual_query_words("It is about the one second a viewer decides to stay.", 6),
+        "second viewer decides stay"
+    );
+    assert_eq!(
+        visual_query_words(
+            "So cut late, cut on the breath, and let the silence do the work.",
+            6
+        ),
+        "cut late cut breath silence work"
+    );
+    assert_eq!(visual_query_words("is it a the", 6), "");
+}
+
 /// The shot-scale ladder the coverage floor rotates through: the words a
 /// stock shelf answers with a different FRAMING, not a different subject.
 /// "close up" and "aerial view" shop different pictures than a bare noun
@@ -3163,15 +3230,24 @@ fn coverage_slots_at_cadence(log: &[Value], takes: &[TakePaths], cadence: f64) -
                             // that shopped them. Entity, motif and
                             // uncertain tiles keep their queries pure: their
                             // subject is the stronger fact than the scale.
-                            let mut words: Vec<&str> = spoken
+                            // The tile's whole spoken text, not its first
+                            // six words: the grammar words are dropped
+                            // before the six-word cut, so a sentence that
+                            // opens "Most people think..." shops the
+                            // picture words ("people editing cuts") and
+                            // not the sentence's scaffolding.
+                            let text: String = spoken
                                 .iter()
                                 .filter(|(_, end, _)| *end > from)
                                 .take_while(|(start, _, _)| *start < next)
-                                .flat_map(|(_, _, text)| text.split_whitespace())
-                                .collect();
-                            words.truncate(QUERY_WORDS);
-                            let joined = words.join(" ");
-                            if !joined.is_empty() {
+                                .map(|(_, _, text)| text.as_str())
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                            let mut joined = visual_query_words(&text, QUERY_WORDS);
+                            if joined.is_empty() {
+                                joined = tail_words(&text, QUERY_WORDS);
+                            }
+                            if !joined.trim().is_empty() {
                                 scale_variety(&joined, slots.len())
                             } else {
                                 // A silent tile with no words behind it: the
@@ -3217,6 +3293,7 @@ fn slots_from_plan(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
     const CADENCE: f64 = 3.0;
     const SHORTEST: f64 = 1.2;
     const LONGEST: f64 = 8.0;
+    const QUERY_WORDS: usize = 6;
     // The budget scales with the runtime the view carries, by the same
     // law the coverage floor tiles at: a six-shot cap on a two-minute
     // reel starves the picture, and an unbounded one is a shelf crawl.
@@ -3324,7 +3401,14 @@ fn slots_from_plan(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
                 .iter()
                 .filter(|(_, segment_end, _)| *segment_end <= start)
                 .max_by(|left, right| left.1.total_cmp(&right.1))
-                .map(|(_, _, text)| tail_words(text, 5))
+                .map(|(_, _, text)| {
+                    let visual = visual_query_words(text, 5);
+                    if visual.is_empty() {
+                        tail_words(text, 5)
+                    } else {
+                        visual
+                    }
+                })
                 .unwrap_or_default();
             let query = if !tags.is_empty() {
                 tags.join(" ")
@@ -3332,6 +3416,14 @@ fn slots_from_plan(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
                 register
             } else {
                 before
+            };
+            // A planner tag can still be a spoken phrase, and a shelf
+            // asked for "most people think editing..." ranks the
+            // scaffolding. The same picture-word filter the coverage
+            // tiles use keeps the subject.
+            let query = {
+                let visual = visual_query_words(&query, QUERY_WORDS);
+                if visual.is_empty() { query } else { visual }
             };
             if query.trim().is_empty() {
                 continue;
@@ -3428,7 +3520,14 @@ fn broll_slots_from_gaps(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
                         .iter()
                         .rev()
                         .find(|(_, segment_end, _)| *segment_end <= *start)
-                        .map(|(_, _, text)| tail_words(text, QUERY_WORDS))
+                        .map(|(_, _, text)| {
+                            let visual = visual_query_words(text, QUERY_WORDS);
+                            if visual.is_empty() {
+                                tail_words(text, QUERY_WORDS)
+                            } else {
+                                visual
+                            }
+                        })
                         .unwrap_or_default();
                     if !before.is_empty() {
                         slots.push(BrollSlot {
@@ -7742,6 +7841,34 @@ fn texture_for_look(look: &str) -> Option<&'static str> {
     }
 }
 
+/// The layer commands the grade lands, in the order it must land them:
+/// the texture first so it rides under the grade, the look last so the
+/// batch's `createdId` names the layer the keying pass animates. A
+/// batch reports its LAST created id, so the reverse order keyed the
+/// texture and the grade's arc never moved.
+fn grade_layer_commands(runtime: f64, look: &str, texture: Option<&str>) -> Vec<Value> {
+    let mut commands = Vec::new();
+    if let Some(texture) = texture {
+        commands.push(json!({
+            "op": "addLayerClip",
+            "trackId": null,
+            "start": 0.0,
+            "duration": round3(runtime),
+            "effectId": texture,
+            "name": "The texture",
+        }));
+    }
+    commands.push(json!({
+        "op": "addLayerClip",
+        "trackId": null,
+        "start": 0.0,
+        "duration": round3(runtime),
+        "effectId": look,
+        "name": "The look",
+    }));
+    commands
+}
+
 /// The texture package's own intensity parameter, at the whisper the
 /// craft asks for rather than the shout the package ships: the spine
 /// adds the texture layer for its FEEL, and at the package's default
@@ -7780,6 +7907,21 @@ fn grade_textures_are_only_added_for_their_supported_looks() {
         Some("concat.bloom-haze")
     );
     assert_eq!(texture_for_look("unknown-look"), None);
+}
+
+/// The batch reports its LAST created layer, and the keying pass keys
+/// the reply's `createdId`: the look must be the last command or the
+/// grade's arc lands on the texture and never moves.
+#[test]
+fn the_grade_layers_put_the_look_last() {
+    let both = grade_layer_commands(10.0, "concat.warm", Some("concat.film-grain"));
+    assert_eq!(both.len(), 2);
+    assert_eq!(both[0]["name"], "The texture");
+    assert_eq!(both[1]["name"], "The look");
+    let solo = grade_layer_commands(10.0, "concat.cool", None);
+    assert_eq!(solo.len(), 1);
+    assert_eq!(solo[0]["name"], "The look");
+    assert_eq!(solo[0]["effectId"], "concat.cool");
 }
 
 /// The grain the texture layer wears is keyed at the dial's own floor:
@@ -9581,8 +9723,15 @@ fn vary_segments(segments: &mut [Value], direction: VisualDirection) {
             .map(str::to_owned)
         {
             let decorated = format!("{query}, {}", direction.query_suffix(index));
+            let visual = visual_query_words(&query, 6);
+            let mut queries: Vec<Value> = Vec::new();
+            if !visual.is_empty() && visual != query {
+                queries.push(json!(visual));
+            }
+            queries.push(json!(query));
+            queries.push(json!(decorated.clone()));
             segment["visual"]["category"] = json!(direction.category(index));
-            segment["visual"]["queries"] = json!([query, decorated.clone()]);
+            segment["visual"]["queries"] = json!(queries);
             segment["visual"]["query"] = json!(decorated);
         }
         let mut anim = if segment.get("beat").is_some() {
@@ -9603,8 +9752,11 @@ fn vary_segments(segments: &mut [Value], direction: VisualDirection) {
 }
 
 /// The authored brief the intelligence layer must see beside the measured
-/// transcript. A monetized run's explicit choice is authoritative over a
-/// persisted personal-use value, matching the plan builder's own merge.
+/// transcript. The run's own licence word is authoritative in BOTH
+/// directions over a persisted value: a stale `monetized: true` in the
+/// project file cannot re-open the gates on a personal run, and a stale
+/// `false` cannot close them on a monetized one. Matching the plan
+/// builder's own merge keeps the judgment layer and the plan agreeing.
 fn authored_brief(project: &str, monetized: bool) -> Value {
     let mut brief =
         std::fs::read_to_string(std::path::Path::new(project).join("creative-brief.json"))
@@ -9612,10 +9764,45 @@ fn authored_brief(project: &str, monetized: bool) -> Value {
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .and_then(|value| value.as_object().cloned())
             .unwrap_or_default();
-    if monetized {
-        brief.insert("monetized".to_owned(), json!(true));
-    }
+    brief.insert("monetized".to_owned(), json!(monetized));
     Value::Object(brief)
+}
+
+/// Fold the project's persisted brief into the plan's, field by field,
+/// with two exceptions: a null is the author saying nothing, and
+/// `monetized` is the run's own licence word and is never rewritten by a
+/// file left on disk. Everything else the author wrote outranks the
+/// derived reading.
+fn merge_persisted_brief(
+    brief: &mut serde_json::Map<String, Value>,
+    persisted: Option<serde_json::Map<String, Value>>,
+) {
+    let Some(persisted) = persisted else {
+        return;
+    };
+    for (key, value) in persisted {
+        if value.is_null() || key == "monetized" {
+            continue;
+        }
+        brief.insert(key, value);
+    }
+}
+
+/// Add the author's own fields to a brief the measurements built. The
+/// measured value is the more specific fact and keeps its key; the
+/// author's word fills the fields the signals never measured - audience,
+/// platform, thesis - so a critic reads the brief the run was cut to
+/// instead of calling every unmeasured field missing.
+fn merge_authored_brief(brief: &mut Value, authored: &Value) {
+    let (Value::Object(brief), Value::Object(authored)) = (brief, authored) else {
+        return;
+    };
+    for (key, value) in authored {
+        if value.is_null() || brief.contains_key(key) {
+            continue;
+        }
+        brief.insert(key.clone(), value.clone());
+    }
 }
 /// The arguments the intelligence layer is asked with: the WHOLE measured
 /// context, never a summary. The transcript, every emotion line with its
@@ -10000,7 +10187,15 @@ fn auto_plan(
                     } else {
                         spoken.clone()
                     };
-                    let description = if spoken.chars().count() >= 40 {
+                    // The search's first twelve terms are the page it
+                    // builds, so the picture words lead the description:
+                    // "people editing cuts. Most people think editing is
+                    // about the cuts." shops the subject before the
+                    // sentence's scaffolding can spend the page. CLIP still
+                    // reads the whole description, so the meaning is not
+                    // lost to the short prefix.
+                    let visual = visual_query_words(&query, 6);
+                    let described = if spoken.chars().count() >= 40 {
                         spoken.clone()
                     } else {
                         // The measured facts the run can stand behind: the
@@ -10015,6 +10210,11 @@ fn auto_plan(
                             query,
                             (end - start).max(1.0)
                         )
+                    };
+                    let description = if visual.is_empty() {
+                        described
+                    } else {
+                        format!("{visual}. {described}")
                     };
                     json!({
                         "start": round3(start),
@@ -10254,22 +10454,17 @@ fn auto_plan(
     // `creative_brief`: the file is the same intent every later turn
     // reads, so it outranks the reading field by field - the derived
     // value is the fallback for what the author did not say, never a
-    // correction of what they did. An explicit `monetized: true` on
-    // the run itself stays the caller's word; the file cannot switch
-    // an opted-in run back off.
+    // correction of what they did. The licence word is the one field the
+    // file may never rewrite: a `monetized: true` left by an earlier run
+    // used to turn a later personal run back on, so the OpenVid shelf it
+    // was allowed to shop stayed shut and the plan was refused for
+    // naming it. The caller's word wins in both directions.
     let persisted =
         std::fs::read_to_string(std::path::Path::new(&source.project).join("creative-brief.json"))
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .and_then(|value| value.as_object().cloned());
-    if let Some(persisted) = persisted {
-        for (key, value) in persisted {
-            if value.is_null() || (key == "monetized" && source.monetized) {
-                continue;
-            }
-            brief.insert(key, value);
-        }
-    }
+    merge_persisted_brief(&mut brief, persisted);
     // The evidence: one entry per decision, naming the signals from the
     // voice_signals vocabulary that actually drove it. The names are the
     // ones this run read - a plan that cites `pause` for a boundary no
@@ -18305,25 +18500,16 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     // second, at its own default intensity - no keys, so
                     // a package whose parameter names differ from the
                     // grade's still lands whole.
+                    //
+                    // The texture is added FIRST and the look LAST, and
+                    // that order is load-bearing twice: the texture sits
+                    // under the grade it rides beneath, and a batch's
+                    // `createdId` is its LAST created layer - the keying
+                    // pass below keys the look, and when the texture was
+                    // added second it keyed the texture instead, so the
+                    // grade's arc never moved.
                     let texture = texture_for_look(&look);
-                    let mut commands: Vec<Value> = vec![json!({
-                        "op": "addLayerClip",
-                        "trackId": null,
-                        "start": 0.0,
-                        "duration": round3(runtime),
-                        "effectId": look,
-                        "name": "The look",
-                    })];
-                    if let Some(texture) = texture {
-                        commands.push(json!({
-                            "op": "addLayerClip",
-                            "trackId": null,
-                            "start": 0.0,
-                            "duration": round3(runtime),
-                            "effectId": texture,
-                            "name": "The texture",
-                        }));
-                    }
+                    let commands = grade_layer_commands(runtime, &look, texture);
                     Some(call(
                         "edit_apply",
                         json!({
@@ -25958,12 +26144,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //     still exports, with the flaw recorded.
     let preview_project = project.clone();
     let preview_sheet = sheet_variant(&source.sheet, "preview");
+    let preview_brief = authored_brief(&source.project, source.monetized);
     steps.push(
         DerivedStep::react(
             Stage::Preview,
             Box::new({
                 let preview_project = preview_project.clone();
                 let preview_sheet = preview_sheet.clone();
+                let preview_brief = preview_brief.clone();
                 let mut phase = 0u8;
                 move |log| {
                     if phase == 0 {
@@ -25998,12 +26186,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // The brief carries the arc the voice measured, so
                         // the critic judges the cut against the story it
                         // was cut to and not the pictures alone.
-                        let measured = signal_brief(log);
-                        let brief = if measured.as_object().is_some_and(|o| !o.is_empty()) {
-                            measured
-                        } else {
-                            json!({})
-                        };
+                        let mut brief = signal_brief(log);
+                        merge_authored_brief(&mut brief, &preview_brief);
                         // `autoSetup` is the difference between a review
                         // and a pixel count: without it a machine with no
                         // vision model yet answers from measurements alone
@@ -26067,6 +26251,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
             Box::new({
                 let revise_project = revise_project.clone();
                 let revise_sheet = revise_sheet.clone();
+                let preview_brief = preview_brief.clone();
                 let mut phase = 0u8;
                 // The accents the retention editor's rotation earned:
                 // placed after the batch and leveled from the ids the
@@ -26195,12 +26380,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             })
                             .cloned()
                             .unwrap_or_else(|| json!({}));
-                        let measured = signal_brief(log);
-                        let brief = if measured.as_object().is_some_and(|o| !o.is_empty()) {
-                            measured
-                        } else {
-                            json!({})
-                        };
+                        let mut brief = signal_brief(log);
+                        merge_authored_brief(&mut brief, &preview_brief);
                         return Some(call(
                             "craft_critique",
                             json!({
@@ -27277,6 +27458,32 @@ mod tests {
 
         let personal = enrich_arguments(&[], &[], path, false);
         assert_eq!(personal["brief"]["monetized"].as_bool(), Some(false));
+
+        // A stale `monetized: true` left in the project file by an earlier
+        // commercial run must not re-arm the gates on a personal run: the
+        // caller's word wins in both directions, for the judgment layer
+        // and for the plan alike.
+        std::fs::write(
+            project.path().join("creative-brief.json"),
+            r#"{"audience": "first-time founders", "monetized": true}"#,
+        )
+        .expect("rewrite creative brief");
+        let personal = enrich_arguments(&[], &[], path, false);
+        assert_eq!(personal["brief"]["monetized"].as_bool(), Some(false));
+        let mut plan_brief = serde_json::Map::new();
+        plan_brief.insert("monetized".to_owned(), json!(false));
+        merge_persisted_brief(
+            &mut plan_brief,
+            serde_json::from_value::<Value>(json!({
+                "audience": "first-time founders",
+                "monetized": true,
+            }))
+            .expect("a brief object")
+            .as_object()
+            .cloned(),
+        );
+        assert_eq!(plan_brief["monetized"].as_bool(), Some(false));
+        assert_eq!(plan_brief["audience"], "first-time founders");
     }
 
     /// The brand guide is spent only where it can be painted: a real hex

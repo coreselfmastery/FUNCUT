@@ -88,16 +88,15 @@ Read the full note: [`docs/RELEASE-LETTER-0.2.8-funcut.18.md`](docs/RELEASE-LETT
 
 ## Install
 
-### Web — the GitHub Pages edition
+### Web — the desktop editor window itself, on GitHub Pages
 
-The editor also runs **in the browser**, hosted on GitHub Pages with GitHub itself as the backend — no server, no account, no database:
+The site is **not a web edition**: the [`Pages`](.github/workflows/pages.yml) workflow compiles the same `.slint` GUI tree the `concat` binary shows on a desk — the same window, the same fonts, the same 26 locales, the same project model (`concat-project`) — to WebAssembly and serves it:
 
-- **<https://coreselfmastery.github.io/FUNCUT/>** — deployed by the [`Pages`](.github/workflows/pages.yml) workflow from the [`web/`](web/) folder.
-- Multi-track timeline, text and motion presets, and a **local render** in the browser (canvas + MediaRecorder) that works fully offline.
-- **Hybrid export — you pick, per export**: render locally in this browser, or in the cloud on GitHub Actions. The cloud path saves the project to `web-projects/`, uploads media to the `media-pool` release, and the [`Cloud Render`](.github/workflows/render.yml) workflow renders it with FFmpeg and publishes the file to a `render-N` release.
-- A token you paste into the GitHub panel is stored only in that browser's `localStorage` and is sent only to `api.github.com` / `uploads.github.com` — never committed, never embedded in this public site.
+- **<https://coreselfmastery.github.io/FUNCUT/>** — the desktop app's own GUI, built from [`webapp/`](webapp/).
+- Every commit to `main` that touches the GUI, and every published release, goes live on the site — the browser build always matches the installed app.
+- A project made in the browser is a real FUNCUT project document, kept in that browser's own storage; the parts a browser cannot honor — media import, the FFmpeg render, the AI voices — answer with a notice instead of pretending.
 
-The full map is [`docs/FUNCUT-WEB.md`](docs/FUNCUT-WEB.md); the app's own folder doc is [`web/README.md`](web/README.md).
+The folder doc is [`webapp/README.md`](webapp/README.md).
 
 ### One command
 
@@ -343,7 +342,7 @@ Read-only flags, a per-tool allowlist, per-tool timeouts, project locks between 
 | Read this | When |
 |---|---|
 | [`docs/FEATURES.md`](docs/FEATURES.md) | The canonical inventory: every tool, page, engine and model, with exact counts |
-| [`docs/FUNCUT-WEB.md`](docs/FUNCUT-WEB.md) | The web edition on GitHub Pages: the hybrid browser/Actions render, the GitHub backend |
+| [`webapp/README.md`](webapp/README.md) | The browser build of the desktop editor window: same GUI, same source tree, WebAssembly on GitHub Pages |
 | [`docs/FUNCUT-CHANGES.md`](docs/FUNCUT-CHANGES.md) | The fork’s change ledger, newest first |
 | [`docs/RELEASE-LETTER-0.2.8-funcut.18.md`](docs/RELEASE-LETTER-0.2.8-funcut.18.md) | The `.18` release note |
 | [`docs/RELEASE-LETTER-0.2.8-funcut.17.md`](docs/RELEASE-LETTER-0.2.8-funcut.17.md) | The `.17` release note |

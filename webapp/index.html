@@ -1,0 +1,79 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors -->
+
+<!-- The page the desktop editor window runs on: the same Slint GUI the
+     `concat` binary shows on a desk, compiled to WebAssembly by the
+     Pages workflow. What loads here is the window itself - no web
+     editor, no web GUI, the desktop's own. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>FUNCUT</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="FUNCUT - the free, open-source, local-first video editor, running in the browser: the desktop app's own GUI.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2314161a'/%3E%3Crect x='7' y='6' width='7' height='20' rx='1.5' fill='%236bda6f'/%3E%3Crect x='18' y='6' width='7' height='9' rx='1.5' fill='%236bda6f'/%3E%3Crect x='18' y='17' width='7' height='9' rx='1.5' fill='%233d4148'/%3E%3C/svg%3E">
+  <style>
+    /* The dark palette the window itself opens in (ui/theme/dark.slint),
+       so the page under the canvas is never a white flash. */
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: #14161a;
+      overflow: hidden;
+    }
+    /* The boot line, until the window's first frame covers it. */
+    #boot {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 14px;
+      color: #8a8f98;
+      font-family: system-ui, sans-serif;
+      font-size: 13px;
+      letter-spacing: 0.04em;
+    }
+    #boot .mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      background: #14161a;
+      border: 1px solid #2a2e35;
+      position: relative;
+    }
+    #boot .mark::before, #boot .mark::after {
+      content: "";
+      position: absolute;
+      top: 6px;
+      bottom: 6px;
+      width: 8px;
+      border-radius: 2px;
+      background: #6bda6f;
+    }
+    #boot .mark::before { left: 6px; }
+    #boot .mark::after { right: 6px; height: 11px; background: #3d4148; }
+    #boot.failed { color: #e26969; white-space: pre-line; text-align: center; padding: 0 24px; }
+  </style>
+</head>
+<body>
+  <div id="boot"><div class="mark"></div>FUNCUT is starting…</div>
+  <script type="module">
+    const boot = document.getElementById('boot');
+    try {
+      const init = await import('./funcut_web.js');
+      await init.default();
+      boot.remove();
+    } catch (error) {
+      console.error(error);
+      boot.classList.add('failed');
+      boot.textContent =
+        'FUNCUT could not start: ' + (error && error.message ? error.message : error) +
+        '\n\nThe window needs WebGL — try a current browser with hardware acceleration on.';
+    }
+  </script>
+</body>
+</html>

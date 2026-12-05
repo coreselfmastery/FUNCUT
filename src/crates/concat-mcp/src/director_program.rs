@@ -1811,6 +1811,13 @@ enum GatherPhase {
     /// highest among the ones the gate passed takes the slot, or the
     /// rescue ladder takes over - never a dropped beat over black.
     ReadGate,
+    /// The shared re-query rung (A8-3): the one state both empty
+    /// answers reach - a page with no eligible hit and a queue whose
+    /// every fetch refused - so the line's own alternates are asked
+    /// once and only a line whose every alternate was spent reaches the
+    /// ladder's own rungs. The block this state replaces ran verbatim
+    /// twice (audit 1, FC-010).
+    Requery,
     /// The slot stands uncovered - every gate refused it, or the
     /// shelves came back with nothing that fits - and the rescue
     /// ladder walks its rungs until something covers the span: the
@@ -6283,7 +6290,7 @@ fn motion_specs(
     // profile's graphic policy names exactly this signal.
     for question in questions {
         let words = card_words(&question.text);
-        if words.is_empty() || captions_placed || !card_confident(question.confidence) {
+        if words.is_empty() || !card_confident(question.confidence) {
             continue;
         }
         let at = emphasis_moment(voice, &question.take, question.start, question.end)
@@ -6298,7 +6305,17 @@ fn motion_specs(
                 take: question.take.clone(),
                 at,
                 end: question.end,
-                preset: "funcut.caption.kinetic",
+                preset: if captions_placed {
+                    // The question keeps its kinetic card on a captions-on
+                    // run by owning the centre band instead of the bottom
+                    // band the caption strip owns - the band twin of the
+                    // kinetic caption preset, so the question earns its
+                    // moment and the captions keep their pixels (audit 1,
+                    // FC-005).
+                    "funcut.caption.kinetic.center"
+                } else {
+                    "funcut.caption.kinetic"
+                },
                 words,
                 act: String::new(),
                 pace: String::new(),
@@ -6469,13 +6486,12 @@ fn motion_specs(
     // card already sits (the spacing pass enforces that too).
     if let Some(view) = latest_view(log) {
         for (from, to) in pictureless_spans(view, runtime) {
-            // A captions-on run keeps the centre band for its captions:
-            // the word backdrop is a centre-band card, the caption strip
-            // owns the same pixels, and a rescue that piles onto the
-            // captions is no rescue at all.
-            if captions_placed {
-                continue;
-            }
+            // The word backdrop and the caption strip own different
+            // bands: the backdrop's word rides centre-screen on the
+            // gradients, the caption strip owns the bottom band - the
+            // same zone the wordless mesh rung already shares with
+            // captions, so a captions-on run still gets its designed
+            // colour moments instead of a plain hole (audit 1, FC-005).
             if to - from < 2.5 {
                 continue;
             }
@@ -7284,6 +7300,21 @@ fn requery_for(lines: &[EmotionLine], slot: &BrollSlot, tried: &[String]) -> Opt
         .find(|query| !query.trim().is_empty() && !tried.iter().any(|spent| spent == *query))
         .map(String::as_str)
         .map(str::to_owned)
+}
+
+/// Whether the licensed shelf's own key is in the environment: the one
+/// fact the gather's shelf rung and the rescue ladder's register rung both
+/// branch on, so a machine with no stock key walks its uncovered slots to
+/// the designed-card rung instead of a rung that cannot answer (audit 1,
+/// FC-001).
+fn shelf_key_is_set(provider: &str) -> bool {
+    let key_env = match provider {
+        "pixabay" => "PIXABAY_API_KEY",
+        _ => "PEXELS_API_KEY",
+    };
+    std::env::var(key_env)
+        .map(|key| !key.trim().is_empty())
+        .unwrap_or(false)
 }
 
 /// The project file that remembers which shelf clips this channel's runs
@@ -12659,9 +12690,22 @@ fn visual_events(view: &Value) -> (f64, Vec<f64>) {
         .into_iter()
         .flatten()
         .filter(|clip| {
+            // The caption lane is not a visual change: a word-group caption
+            // lands every 1.5-3.5 s across the whole runtime, so counting
+            // the static titles as events meant the six-second law never
+            // found a gap to interrupt - the retention editor read a
+            // picture that never stood still and spent nothing (audit 1,
+            // FC-004). A cut that changed only its subtitles has not
+            // changed its picture: the law counts the picture itself -
+            // footage, stills, motion comps and shapes. The kinetic
+            // caption reel arrives as its own motion/video media, so a
+            // span it covers still counts; the sticker rung keeps its own
+            // interrupt budget, and the opener and end cards bake as
+            // motion cards, so the designed moments still mark their own
+            // events.
             matches!(
                 clip["kind"].as_str(),
-                Some("video" | "image" | "motion" | "text" | "shape")
+                Some("video" | "image" | "motion" | "shape")
             )
         })
         .filter_map(|clip| clip["start"].as_f64())
@@ -19569,9 +19613,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // the environment's own. A machine without
                             // one is not a failed edit: the slot falls
                             // back to what the bin and the open shelf
-                            // already offered, and the NEXT slot keeps
-                            // shopping instead of the whole stage ending
-                            // at the first refusal. (The window's own
+                            // already offered, and the ladder walks the
+                            // rungs that remain - the planner's own
+                            // words, then a designed card - so the span
+                            // never ships picture-less over a missing
+                            // key (audit 1, FC-001: the old path jumped
+                            // straight to the NEXT slot and the whole
+                            // rescue ladder never ran). (The window's own
                             // stock page is unaffected: it passes its
                             // Settings key explicitly.)
                             let key_env = match gather_provider.as_str() {
@@ -19583,8 +19631,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 .filter(|key| !key.trim().is_empty())
                                 .is_none()
                             {
-                                shopping += 1;
-                                phase = GatherPhase::Search;
+                                phase = GatherPhase::Rescue;
                                 continue;
                             }
                             phase = GatherPhase::ReadSearch;
@@ -19646,34 +19693,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     }
                                     return Some(call("stock_search", arguments));
                                 }
-                                // The re-query rung (A8-3): before the
-                                // ladder walks, the line's own alternates
-                                // are asked once - a page that came back
-                                // empty for one query has a second chance
-                                // at a different one, and only a line whose
-                                // every alternate was spent reaches the
-                                // ladder's own rungs.
-                                if !requeried
-                                    && let Some(fresh) = requery_for(
-                                        &emotion_lines(log, &gather_source),
-                                        &slots[shopping],
-                                        &queries_tried,
-                                    )
-                                {
-                                    requeried = true;
-                                    photo_tried = false;
-                                    queries_tried.push(fresh.clone());
-                                    slots[shopping].query = fresh;
-                                    phase = GatherPhase::Local;
-                                    continue;
-                                }
-                                // A page with no eligible hit is not a
-                                // slot left black: the rescue ladder
-                                // walks its rungs - the planner's words,
-                                // the register's, then a designed card -
-                                // so the honest answer is the ladder's
-                                // bottom, not the first empty page's.
-                                phase = GatherPhase::Rescue;
+                                // The re-query rung (A8-3) is one
+                                // shared rung now: the line's own
+                                // alternates are asked once - a page that
+                                // came back empty for one query has a
+                                // second chance at a different one - and
+                                // only a line whose every alternate was
+                                // spent reaches the ladder's own rungs.
+                                phase = GatherPhase::Requery;
                                 continue;
                             }
                             photo_tried = false;
@@ -19685,30 +19712,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         GatherPhase::Fetch => {
                             let Some(hit) = fetch_queue.first().cloned() else {
                                 if fetched.is_empty() {
-                                    // The re-query rung (A8-3): before the
-                                    // ladder walks, the line's own alternates
-                                    // are asked once - a page that came back
-                                    // empty for one query has a second chance
-                                    // at a different one, and only a line whose
-                                    // every alternate was spent reaches the
-                                    // ladder's own rungs.
-                                    if !requeried
-                                        && let Some(fresh) = requery_for(
-                                            &emotion_lines(log, &gather_source),
-                                            &slots[shopping],
-                                            &queries_tried,
-                                        )
-                                    {
-                                        requeried = true;
-                                        photo_tried = false;
-                                        queries_tried.push(fresh.clone());
-                                        slots[shopping].query = fresh;
-                                        phase = GatherPhase::Local;
-                                        continue;
-                                    }
-                                    // Every fetch refused: the slot goes
-                                    // to the ladder, like an empty page.
-                                    phase = GatherPhase::Rescue;
+                                    // The same shared re-query rung an
+                                    // empty page reaches: every fetch
+                                    // refused gets the line's own
+                                    // alternates once, then the ladder.
+                                    phase = GatherPhase::Requery;
                                     continue;
                                 }
                                 phase = GatherPhase::Sheet;
@@ -20448,6 +20456,32 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             phase = GatherPhase::Rescue;
                             continue;
                         }
+                        GatherPhase::Requery => {
+                            // The shared re-query rung (A8-3), the one walk
+                            // both empty answers reach - an empty page and
+                            // a queue whose every fetch refused: before the
+                            // ladder walks, the line's own alternates are
+                            // asked once, and only a line whose every
+                            // alternate was spent reaches the ladder's own
+                            // rungs. The walk this arm replaces ran
+                            // verbatim twice (audit 1, FC-010).
+                            if !requeried
+                                && let Some(fresh) = requery_for(
+                                    &emotion_lines(log, &gather_source),
+                                    &slots[shopping],
+                                    &queries_tried,
+                                )
+                            {
+                                requeried = true;
+                                photo_tried = false;
+                                queries_tried.push(fresh.clone());
+                                slots[shopping].query = fresh;
+                                phase = GatherPhase::Local;
+                            } else {
+                                phase = GatherPhase::Rescue;
+                            }
+                            continue;
+                        }
                         GatherPhase::Rescue => {
                             // The slot stands uncovered: every gate refused
                             // it, or the shelves came back with nothing that
@@ -20492,8 +20526,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // against, the extract's own `queries` for the
                             // line the gap plays under - spent on the
                             // licensed shelf, so the candidates arrive
-                            // pre-matched by construction.
-                            if rescued < 2 {
+                            // pre-matched by construction. A machine with
+                            // no shelf key cannot spend this rung: it
+                            // would route straight back to the shelf rung
+                            // that just declined, so the walk skips to
+                            // the designed card (audit 1, FC-001).
+                            if rescued < 2 && shelf_key_is_set(&gather_provider) {
                                 let lines = emotion_lines(log, &gather_emotion);
                                 let register = emotion_at(
                                     &lines,
@@ -23134,6 +23172,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // at unity would discard the base the levels call just
                 // set and blast the bed at full source level.
                 let mut bed_level: Option<f64> = None;
+                // The profile's `duck_only` verdict rides here: the voice
+                // needs cleaning under anything it sits beneath, so the
+                // bed is spent at half its measured level - a lowered bed
+                // a mix engineer would ride under a noisy take, not the
+                // silence a cancelled one ships (audit 1, FC-011).
+                let mut lowered_bed = false;
                 // The duck's own depth, as the recording-quality door's
                 // verdict set it when the base landed: a clean floor
                 // ducks deeper under the speech, an audible one keeps
@@ -23236,16 +23280,25 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     // BGM decision weighs the floor, the SNR and the
                     // spectral flatness together, which is a judgement no
                     // single field here can repeat. `skip` means the take
-                    // already carries music-like content; `duck_only` means
-                    // the voice needs cleaning before anything sits under
-                    // it, so bedding now would stack a bed on a noisy take.
-                    if reads.iter().any(|read| {
-                        matches!(
-                            read.take_wide.bgm_decision.as_deref(),
-                            Some("skip") | Some("duck_only")
-                        )
-                    }) {
+                    // already carries music-like content, so a bed would
+                    // double the music - the run stops here. `duck_only`
+                    // means the voice needs cleaning under anything that
+                    // sits beneath it: the bed rides on at half its
+                    // measured level rather than the take shipping with no
+                    // music at all - a lowered bed under a noisy voice, the
+                    // mix a rider would ride, not a silence the verdict
+                    // never asked for (audit 1, FC-011).
+                    if reads
+                        .iter()
+                        .any(|read| read.take_wide.bgm_decision.as_deref() == Some("skip"))
+                    {
                         return None;
+                    }
+                    if reads
+                        .iter()
+                        .any(|read| read.take_wide.bgm_decision.as_deref() == Some("duck_only"))
+                    {
+                        lowered_bed = true;
                     }
                     // The forensic ear's own second opinion: dense, regular
                     // onsets that survive the pure-tone veto are a beat,
@@ -24490,8 +24543,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // the linear gain the volume keys carry. The
                         // duck's own share rides with it - the verdict
                         // that set the base sets the depth the keys duck
-                        // to.
-                        bed_level = Some(f64::powf(10.0, base_db / 20.0));
+                        // to - and a `duck_only` verdict halves the base
+                        // itself, the one level a lowered bed is
+                        // (audit 1, FC-011).
+                        let level = f64::powf(10.0, base_db / 20.0);
+                        bed_level = Some(if lowered_bed { level * 0.5 } else { level });
                         bed_duck = Some(duck_share);
                         return Some(call(
                             "clip_audio_levels_db",
@@ -26784,16 +26840,27 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // A sheet that named none is a preview that could
                         // not be looked at: end the stage rather than hand
                         // the critic an empty path.
-                        let sheet = log
-                            .iter()
-                            .rev()
-                            .find(|reply| {
-                                reply
-                                    .get("pngPath")
-                                    .and_then(Value::as_str)
-                                    .is_some_and(|png| !png.trim().is_empty())
-                            })
-                            .cloned()?;
+                        // The sheet this stage asked for, by its own
+                        // file's name, not the whole route - the same
+                        // equality the Watch stage holds: a stale sheet
+                        // from an earlier stage (the gather's stock
+                        // contact sheet, the preview's own last pass) is
+                        // not the preview this render drew, and a critic
+                        // scored on it judges a cut this stage never
+                        // made (audit 1, FC-008).
+                        let sheet =
+                            log.iter()
+                                .rev()
+                                .find(|reply| {
+                                    reply.get("pngPath").and_then(Value::as_str).is_some_and(
+                                        |png| {
+                                            std::path::Path::new(png).file_name()
+                                                == std::path::Path::new(preview_sheet.as_str())
+                                                    .file_name()
+                                        },
+                                    )
+                                })
+                                .cloned()?;
                         let png = sheet["pngPath"].as_str().unwrap_or_default();
                         // The brief carries the arc the voice measured, so
                         // the critic judges the cut against the story it
@@ -26976,22 +27043,43 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // As in the preview: a sheet that named no pixels
                         // ends the re-critique rather than sending the
                         // critic an empty path.
-                        let png = log
-                            .iter()
-                            .rev()
-                            .find_map(|reply| reply.get("pngPath").and_then(Value::as_str))
-                            .filter(|png| !png.trim().is_empty())?;
-                        let sheet = log
-                            .iter()
-                            .rev()
-                            .find(|reply| {
-                                reply
-                                    .get("pngPath")
-                                    .and_then(Value::as_str)
-                                    .is_some_and(|png| !png.trim().is_empty())
-                            })
-                            .cloned()
-                            .unwrap_or_else(|| json!({}));
+                        // The sheet this stage asked for, by its own
+                        // file's name - the same equality the Watch
+                        // stage holds: a reply missing this render's
+                        // sheet (a failed watch_render, a watch_render
+                        // that named no pngPath) must not hand the critic
+                        // a stale earlier sheet - the gather's contact
+                        // sheet or the preview's own last pass - to
+                        // score a revision it never saw (audit 1,
+                        // FC-008).
+                        let png =
+                            log.iter()
+                                .rev()
+                                .find(|reply| {
+                                    reply.get("pngPath").and_then(Value::as_str).is_some_and(
+                                        |png| {
+                                            std::path::Path::new(png).file_name()
+                                                == std::path::Path::new(revise_sheet.as_str())
+                                                    .file_name()
+                                        },
+                                    )
+                                })
+                                .and_then(|reply| reply.get("pngPath").and_then(Value::as_str))
+                                .filter(|png| !png.trim().is_empty())?;
+                        let sheet =
+                            log.iter()
+                                .rev()
+                                .find(|reply| {
+                                    reply.get("pngPath").and_then(Value::as_str).is_some_and(
+                                        |png| {
+                                            std::path::Path::new(png).file_name()
+                                                == std::path::Path::new(revise_sheet.as_str())
+                                                    .file_name()
+                                        },
+                                    )
+                                })
+                                .cloned()
+                                .unwrap_or_else(|| json!({}));
                         let mut brief = signal_brief(log);
                         merge_authored_brief(&mut brief, &preview_brief);
                         return Some(call(

@@ -530,10 +530,10 @@ pub fn semantic_rerank(arguments: &Value, mut found: Value, backend: &mut dyn Ba
             let mut ordered: Vec<Value> = Vec::with_capacity(order.len() + rest.len());
             for id in &order {
                 if let Some(mut clip) = by_id.remove(id) {
-                    if let Some(score) = scores.and_then(|scores| scores.get(&id.to_string())) {
-                        if let Some(map) = clip.as_object_mut() {
-                            map.insert("semantic".into(), score.clone());
-                        }
+                    if let Some(score) = scores.and_then(|scores| scores.get(&id.to_string()))
+                        && let Some(map) = clip.as_object_mut()
+                    {
+                        map.insert("semantic".into(), score.clone());
                     }
                     ordered.push(clip);
                 }

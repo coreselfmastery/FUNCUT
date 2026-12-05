@@ -2498,24 +2498,192 @@ fn tail_words(text: &str, n: usize) -> String {
 /// rank reads that - and only the lexical shelf sees this phrase.
 fn visual_query_words(text: &str, most: usize) -> String {
     const STOP: [&str; 186] = [
-        "a", "about", "above", "after", "again", "all", "also", "am", "an", "and", "any",
-        "are", "as", "at", "be", "because", "been", "before", "being", "below", "between",
-        "both", "but", "by", "can", "could", "did", "do", "does", "doing", "done", "down",
-        "during", "each", "even", "ever", "every", "few", "for", "from", "further", "get",
-        "gets", "give", "gives", "go", "goes", "got", "had", "has", "have", "having", "he",
-        "her", "here", "hers", "him", "his", "how", "i", "if", "in", "into", "is", "it",
-        "its", "just", "keep", "keeps", "knew", "know", "knows", "let", "like", "literally",
-        "made", "make", "makes", "may", "me", "might", "mine", "more", "most", "much",
-        "must", "my", "need", "needed", "needs", "never", "no", "nor", "not", "now", "of",
-        "off", "often", "on", "once", "one", "only", "or", "other", "others", "our", "ours",
-        "out", "over", "own", "put", "puts", "really", "said", "same", "saw", "say", "says",
-        "see", "seem", "seemed", "seems", "shall", "she", "should", "so", "some", "such",
-        "take", "takes", "tell", "tells", "than", "that", "the", "their", "theirs", "them",
-        "then", "there", "these", "they", "think", "this", "those", "thought", "through",
-        "to", "told", "too", "took", "try", "tried", "tries", "under", "until", "up", "us",
-        "use", "used", "uses", "very", "want", "wanted", "wants", "was", "we", "well",
-        "were", "what", "when", "where", "whether", "which", "while", "who", "whom",
-        "whose", "why", "will", "with", "would", "yet", "you", "your", "yours",
+        "a",
+        "about",
+        "above",
+        "after",
+        "again",
+        "all",
+        "also",
+        "am",
+        "an",
+        "and",
+        "any",
+        "are",
+        "as",
+        "at",
+        "be",
+        "because",
+        "been",
+        "before",
+        "being",
+        "below",
+        "between",
+        "both",
+        "but",
+        "by",
+        "can",
+        "could",
+        "did",
+        "do",
+        "does",
+        "doing",
+        "done",
+        "down",
+        "during",
+        "each",
+        "even",
+        "ever",
+        "every",
+        "few",
+        "for",
+        "from",
+        "further",
+        "get",
+        "gets",
+        "give",
+        "gives",
+        "go",
+        "goes",
+        "got",
+        "had",
+        "has",
+        "have",
+        "having",
+        "he",
+        "her",
+        "here",
+        "hers",
+        "him",
+        "his",
+        "how",
+        "i",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "just",
+        "keep",
+        "keeps",
+        "knew",
+        "know",
+        "knows",
+        "let",
+        "like",
+        "literally",
+        "made",
+        "make",
+        "makes",
+        "may",
+        "me",
+        "might",
+        "mine",
+        "more",
+        "most",
+        "much",
+        "must",
+        "my",
+        "need",
+        "needed",
+        "needs",
+        "never",
+        "no",
+        "nor",
+        "not",
+        "now",
+        "of",
+        "off",
+        "often",
+        "on",
+        "once",
+        "one",
+        "only",
+        "or",
+        "other",
+        "others",
+        "our",
+        "ours",
+        "out",
+        "over",
+        "own",
+        "put",
+        "puts",
+        "really",
+        "said",
+        "same",
+        "saw",
+        "say",
+        "says",
+        "see",
+        "seem",
+        "seemed",
+        "seems",
+        "shall",
+        "she",
+        "should",
+        "so",
+        "some",
+        "such",
+        "take",
+        "takes",
+        "tell",
+        "tells",
+        "than",
+        "that",
+        "the",
+        "their",
+        "theirs",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "think",
+        "this",
+        "those",
+        "thought",
+        "through",
+        "to",
+        "told",
+        "too",
+        "took",
+        "try",
+        "tried",
+        "tries",
+        "under",
+        "until",
+        "up",
+        "us",
+        "use",
+        "used",
+        "uses",
+        "very",
+        "want",
+        "wanted",
+        "wants",
+        "was",
+        "we",
+        "well",
+        "were",
+        "what",
+        "when",
+        "where",
+        "whether",
+        "which",
+        "while",
+        "who",
+        "whom",
+        "whose",
+        "why",
+        "will",
+        "with",
+        "would",
+        "yet",
+        "you",
+        "your",
+        "yours",
     ];
     let mut kept: Vec<String> = Vec::new();
     for word in text.split_whitespace() {
@@ -5292,8 +5460,13 @@ fn comp_for_line(line: &EmotionLine) -> Option<&'static [&'static str]> {
 /// diagram; a line that enumerates becomes the agenda; a line that
 /// quotes becomes the pull quote; a line that contrasts two things
 /// becomes the split; a line that drops a superlative becomes the
-/// wordmark sting. These are the graphics a pro faceless editor reaches
-/// for first, because they make the narration's own structure visible.
+/// wordmark sting. The vocabulary is the whole library now: a ranked
+/// enumeration becomes the bar race, a forked process becomes the
+/// flowchart, a head-to-head becomes the comparison table, a share of
+/// a whole becomes the donut, a change over time becomes the area
+/// chart, a technical line becomes the terminal, a device moment
+/// becomes its own frame - every preset the measured read can earn is
+/// reachable, not only the ones an author's brief can name.
 ///
 /// The detectors are deliberately conservative: a treatment card needs
 /// the intensity to carry it (a mumbled "but" is a conjunction, not a
@@ -6635,9 +6808,7 @@ fn motion_bake_arguments(
             || lower.contains("number")
             || lower.contains("title")
             || lower.contains("stat")
-            || (lower.contains("label")
-                && !lower.contains("before")
-                && !lower.contains("after"))
+            || (lower.contains("label") && !lower.contains("before") && !lower.contains("after"))
     };
     let chosen = spec.slot.map(str::to_owned).or_else(|| {
         shape.and_then(|(_, slot, all, _)| {
@@ -16209,11 +16380,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     // every later turn reads: the per-sentence treatments an author -
     // or any AI agent acting for one - wrote into the brief's
     // `director` object, and the companion aspects the brief asked the
-    // run to ship beside its own. A brief that carries neither runs
-    // the edit it always ran; the notes are spent only where the
-    // measured stages already read (see [`director_notes_of`] and
-    // [`companion_aspects`]).
-    let director = director_notes_of(&project);
+    // run to ship beside its own. The aspects are spent once here;
+    // the treatments themselves are read by the measured stages where
+    // they rank (see [`director_notes_of`]). A brief that carries
+    // neither runs the edit it always ran; the notes are spent only
+    // where the measured stages already read.
     let aspects = companion_aspects(&project);
     // The author's own counsel and the project's own memory, both read
     // once here - the same single read the brand gets - so every stage

@@ -9988,6 +9988,102 @@ fn apply_llm_retention(
     }
 }
 
+/// Where one measured line sits on the timeline: the take's placement
+/// maps the file seconds the line was read in to the seconds the plan
+/// and the motion stage speak. A line with no placement (a single take
+/// the timeline opens at zero) keeps its own times.
+fn timeline_span(line: &EmotionLine, placements: &[TakePlacement]) -> (f64, f64) {
+    for placement in placements {
+        if placement.take == line.take
+            && line.start >= placement.source_in - 0.01
+            && line.start <= placement.source_out + 0.01
+        {
+            let speed = if placement.speed.abs() > 0.01 {
+                placement.speed
+            } else {
+                1.0
+            };
+            return (
+                placement.start + (line.start - placement.source_in) / speed,
+                placement.start + (line.end - placement.source_in) / speed,
+            );
+        }
+    }
+    (line.start, line.end)
+}
+
+/// The intelligence layer's per-line graphic choices, as the brief's
+/// `director.treatments` the motion and gather stages spend. The layer
+/// answers `{index, treatment, query, why}` against the LINES it was
+/// sent; the brief wants `{start, end, kind, query, note}` in timeline
+/// seconds. Without this write the layer's treatments were read into
+/// `enriched` and then dropped - the run shipped one measured card while
+/// the model had asked for a counter, a comparison and steps.
+fn llm_treatments_call(
+    log: &[Value],
+    source: &AutoEditProgramSource,
+    project: &str,
+    enriched: Option<&Value>,
+) -> Option<ToolCall> {
+    // The author's own treatments are the word of record: a brief that
+    // already carries them is not overwritten by a model's suggestions.
+    if !director_notes_of(project).is_empty() {
+        return None;
+    }
+    let treatments = enriched?.get("treatments")?.as_array()?;
+    let lines = emotion_lines(log, &source.takes);
+    let mut rows = Vec::new();
+    for treatment in treatments {
+        let Some(index) = treatment
+            .get("index")
+            .and_then(Value::as_u64)
+            .map(|index| index as usize)
+        else {
+            continue;
+        };
+        let Some(line) = lines.get(index) else {
+            continue;
+        };
+        let Some(kind) = treatment.get("treatment").and_then(Value::as_str) else {
+            continue;
+        };
+        let (start, end) = timeline_span(line, &source.placements);
+        let mut row = json!({
+            "start": round3(start),
+            "end": round3(end),
+            "kind": kind,
+        });
+        if let Some(query) = treatment
+            .get("query")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|query| !query.is_empty())
+        {
+            row["query"] = json!(query);
+        }
+        if let Some(why) = treatment
+            .get("why")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|why| !why.is_empty())
+        {
+            row["note"] = json!(format!("LLM: {why}"));
+        }
+        rows.push(row);
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    Some(ToolCall {
+        tool: "creative_brief".to_owned(),
+        arguments: json!({
+            "path": project,
+            "action": "set",
+            "brief": { "director": { "treatments": rows } },
+        }),
+    })
+}
+
 fn auto_plan(
     log: &[Value],
     takes: &[TakePaths],
@@ -18161,7 +18257,26 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             .filter(|judgment| !judgment.is_null())
                         {
                             enriched = Some(judgment);
+                            // The layer's per-line graphic choices become
+                            // the brief's director.treatments BEFORE the
+                            // motion stage reads the project's brief, or
+                            // the model's charts and comparisons never bake.
+                            if let Some(treatments) = llm_treatments_call(
+                                log,
+                                &plan_settings,
+                                &plan_project,
+                                enriched.as_ref(),
+                            ) {
+                                phase = 6;
+                                return Some(treatments);
+                            }
                         }
+                        let plan = auto_plan(log, &plan_source, &plan_settings, enriched.as_ref())?;
+                        return Some(call("plan_validate", json!({ "plan": plan })));
+                    }
+                    if phase == 6 {
+                        // The treatments are written; the plan follows.
+                        phase = 4;
                         let plan = auto_plan(log, &plan_source, &plan_settings, enriched.as_ref())?;
                         return Some(call("plan_validate", json!({ "plan": plan })));
                     }
@@ -18541,7 +18656,6 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //     the same mood takes the mood's alternate. That is the director's
     //     no-repeat rule enforced, not merely asked for.
     let gather_source = takes.clone();
-    let gather_director = director.clone();
     let gather_project = project.clone();
     let gather_emotion = takes.clone();
     // The craft memory's own words for this stage: the cadence the
@@ -18799,8 +18913,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         planner_queries =
                             Some(shopped.iter().map(|slot| slot.query.clone()).collect());
                         for slot in &mut shopped {
-                            if let Some(query) =
-                                gather_director.query_for(slot.from, slot.to)
+                            // Re-read the brief at execution: the plan
+                            // stage writes the layer's treatments into it
+                            // after this program was built.
+                            if let Some(query) = director_notes_of(&gather_project)
+                                .query_for(slot.from, slot.to)
                             {
                                 slot.query = query.to_owned();
                             }
@@ -22078,7 +22195,6 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //    live, editable card for a worse copy of the same picture, so the
     //    spine does not.
     let motion_project = project.clone();
-    let motion_director = director.clone();
     let motion_source = takes.clone();
     // The density the card layer rides at: the author's creativity dial
     // over the memory's own design verdict, clamped so no word doubles
@@ -22146,6 +22262,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             .iter()
                             .flat_map(|read| read.motifs.iter().cloned())
                             .collect();
+                        // Read the brief NOW, not when the program was
+                        // built: the plan stage writes the intelligence
+                        // layer's treatments into it just before this
+                        // stage runs, and a snapshot taken earlier would
+                        // never see the model's charts and comparisons.
+                        let motion_director = director_notes_of(&motion_project);
                         motion_specs(
                             log,
                             &emotion_lines(log, &motion_source),

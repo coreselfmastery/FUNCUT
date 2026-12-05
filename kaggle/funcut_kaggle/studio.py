@@ -105,7 +105,7 @@ class Studio:
     def run_auto_edit(self, name, orientation, aspects, voice, delivery, speed,
                       stock_provider, monetized, script, audience, platform, goal,
                       thesis, curiosity_gap, payoff, arc, tone, reference_style,
-                      constraints, avoid, treatments):
+                      constraints, avoid, treatments, forge_stills=True):
         if self._spine_running.is_set():
             return ("A run is already walking the register — one spine at a time.", None, "", None, "")
         if not (script or "").strip():
@@ -150,6 +150,14 @@ class Studio:
                 brief["director"] = rows
                 self.say(f"{len(rows)} treatment row(s) take their seats on their spans")
             self.say(f"the voice is spoken first — Kokoro {int(voice)}, delivery {delivery}, speed {speed}")
+            if forge_stills:
+                # The forge is the gather's first shelf on a GPU machine: one
+                # still per beat, named for its own words, in the bin before
+                # the register walks. A CPU machine answers its honest skip.
+                forged = session.forge_stills(project_path, script.strip(),
+                                              orientation=orientation, forge=self.forge,
+                                              on_each=lambda line: self.say(f"forge: {line}"))
+                self.say(forged["note"])
             self.say("the register walks — preflight first, the models before the words")
             result = session.auto_edit(project_path, script=script.strip(),
                                        stock_provider=provider, monetized=bool(monetized),
@@ -537,6 +545,8 @@ class Studio:
                         stock_provider = gr.Radio(["pexels", "pixabay", "none"], value="pexels",
                                                   label="Live stock shelf")
                         monetized = gr.Checkbox(value=True, label="Monetized run (licence-safe shelves only)")
+                        forge_stills = gr.Checkbox(value=True,
+                                                   label="Forge the script's stills first (GPU; a CPU machine skips)")
                     with gr.Accordion("The brief — the fields the director reads", open=False):
                         with gr.Row():
                             audience = gr.Textbox(label="Audience", placeholder="who this is for")
@@ -660,7 +670,8 @@ class Studio:
                                     inputs=[name, orientation, aspects, voice, delivery, speed,
                                             stock_provider, monetized, script, audience, platform,
                                             goal, thesis, curiosity_gap, payoff, emotional_arc,
-                                            tone, reference_style, constraints, avoid, treatments],
+                                            tone, reference_style, constraints, avoid, treatments,
+                                            forge_stills],
                                     outputs=[outcome, master_video, receipts, project_zip,
                                              deliveries_table_auto])
                     stop_btn.click(self.stop_auto_edit, inputs=[], outputs=[outcome])

@@ -23,11 +23,12 @@ concat --version
 ```
 
 No root is needed. `--no-models` skips the model download, but
-transcription, captions and AUTO EDIT need the core models, so leave it
-out unless you already have them. `--with-openvid` adds the 435 MB
-research index; its clips carry no per-clip licence, so AUTO EDIT shops
-it only on a non-monetized run (`monetized: false`) and never on a
-monetized one.
+transcription, captions and AUTO EDIT need the models, so leave it out
+unless you already have them; `--core-models` takes the ~1.8 GB core
+set instead of the whole shelf. The 435 MB OpenVid research index comes
+by default (`--no-openvid` skips it); its clips carry no per-clip
+licence, so AUTO EDIT shops it only on a non-monetized run
+(`monetized: false`) and never on a monetized one.
 
 Check the binary before pointing an agent at it:
 
@@ -128,7 +129,9 @@ by default; HEVC and AV1 are options on the same call.
 ## 5. What a sandbox needs
 
 - Linux x86_64 or aarch64.
-- About 2 GB for the app plus the core models; more if `--all-models`.
+- About 2 GB for the app plus the core models; the default install takes
+  the whole shelf and the OpenVid index (~5.5 GB) — use `--core-models`
+  or `--no-openvid` for a smaller one.
 - No GPU. The editor uses a software renderer when no Vulkan device is
   present; install Mesa's `lavapipe` (`mesa-vulkan-drivers` on Debian) if
   preview renders need a Vulkan device.
@@ -168,8 +171,9 @@ libraries load before an agent is pointed at it.
 - **No display.** Run `concat --mcp headless` as in section 2. The window
   cannot open here, and nothing in the MCP path asks it to.
 - **Disk.** The app plus the core models is roughly 2 GB of the 20 GB in
-  `/kaggle/working`; `--no-models` gives a quick run with the downloads
-  left to Settings, and `--with-openvid` is not worth the 435 MB here.
+  `/kaggle/working`; the default install (whole shelf plus OpenVid) is
+  ~5.5 GB. `--no-models` gives a quick run with the downloads left to
+  Settings; `--core-models` keeps the footprint near 2 GB.
 - **A GPU runtime is a T4.** `nvidia-smi` names it. FUNCUT decodes HEVC,
   AV1 and 10-bit on NVDEC and offers NVENC on the export sheet's GPU row;
   the exceptions and what still needs real-hardware acceptance are in

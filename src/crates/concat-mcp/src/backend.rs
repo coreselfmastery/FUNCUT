@@ -71,6 +71,17 @@ pub trait Backend: Send {
         Mode::Headless
     }
 
+    /// The run that held this backend has ended: release what it loaded
+    /// and an idle process need not hold. The headless backend parks the
+    /// models the run left loaded - a whisper and a voice a finished run
+    /// has no further claim on, a gigabyte back to a small machine before
+    /// its next call - and names nothing when there was nothing to park.
+    /// The window's own models are the window's business and its answer is
+    /// the default: nothing done.
+    fn idle(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// The session is over: stop what is running, and wait for it.
     fn finish(&mut self) {}
 }
@@ -469,6 +480,17 @@ impl SharedHeadless {
 }
 
 impl Backend for SharedHeadless {
+    fn idle(&mut self) -> Vec<String> {
+        // The one API, locked for the park: the models a run left loaded
+        // are held by the process's own transcriber and speech, shared by
+        // every handle and every lane, so one park frees them all.
+        self.inner
+            .api
+            .lock()
+            .map(|api| api.park_models())
+            .unwrap_or_default()
+    }
+
     fn call(&mut self, request: Request) -> Result<Value, ApiError> {
         let mut api = self
             .inner

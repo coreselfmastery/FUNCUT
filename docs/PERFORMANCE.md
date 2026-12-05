@@ -65,6 +65,40 @@ measuring the wrong machine. CI runs a short version of this under a
 4 GiB cap on every change; the long run is still the target machine's
 to do. It prints a markdown block; paste it under Results below.
 
+## The run's own memory discipline: what a run holds, and when it lets go
+
+An AUTO EDIT run is the heaviest thing the program does — many models,
+many sidecar processes, a render at the end — on exactly the small
+machines this fork is for. Three rules keep its peak inside the machine
+that runs it:
+
+- **A fan spends the machine, not the take count.** The director's fan
+  stages (the repair, the voice signals, the survey) used to open one
+  lane per take: a twenty-take script answered with twenty concurrent
+  PySceneDetect and repair processes, and an eight-gigabyte machine
+  answered with the OOM killer. The runner now spends the kernel's own
+  `MemAvailable` line one lane per 1.5 GiB and one per thread
+  (`lane_budget` in the runner), so every group still runs, only as
+  many at a time as the machine can pay for.
+- **The vision critic's server parks after the run.** The watch gate's
+  critique starts a llama.cpp server nothing ever stopped — half a
+  gigabyte resident forever, outliving every process that could name
+  it. Every auto-edit ending (answer, refusal, cancel) now parks the
+  loopback server (`local_vlm` action `park`), stopping only the server
+  this app started and never an endpoint someone configured. The park's
+  line rides the run's own reply.
+- **The headless process parks its models between runs.** A finished
+  headless run has no further claim on the whisper and the voice it
+  loaded — on a machine with eight gigabytes or less the backend parks
+  them (`Backend::idle`, `Api::park_models`), a gigabyte back before
+  the next call; a bigger machine keeps its models warm, which is what
+  the warmth is for. A model in use — a run still going — is never
+  parked.
+
+Those are facts about the program, provable in code and by the lane
+budget's unit tests; the machine-by-machine numbers still belong to
+[`scripts/benchmark.py`](../scripts/benchmark.py) below.
+
 ## Results
 
 First measurement, 2026-11-01, on a 2 vCPU cloud VM (Intel Xeon) with

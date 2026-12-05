@@ -169,13 +169,17 @@ impl TreatmentKind {
     fn of(word: &str) -> Option<Self> {
         Some(match word.trim().to_ascii_lowercase().as_str() {
             "stat" | "stats" | "triptych" => Self::Stat,
-            "count" | "ticker" => Self::Count,
+            // The intelligence layer writes "counter" for the ticker; a
+            // word it was told to use must reach the preset it means.
+            "count" | "ticker" | "counter" => Self::Count,
             "chart" | "bars" | "graph" => Self::Chart,
             "map" | "pin-route" => Self::Map,
             "timeline" | "date" => Self::Timeline,
             "scene3d" | "3d" | "showcase" => Self::Scene3D,
             "quote" | "pull-quote" => Self::Quote,
-            "chapter" | "numbered" => Self::Chapter,
+            // "steps" and "agenda" are the layer's words for the same
+            // numbered card: the argument as an ordered list.
+            "chapter" | "numbered" | "steps" | "agenda" | "explainer" | "list" => Self::Chapter,
             "chip" | "label" => Self::Chip,
             "sting" | "wordmark" => Self::Sting,
             "cta" | "subscribe" => Self::Cta,

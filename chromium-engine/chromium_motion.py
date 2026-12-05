@@ -101,12 +101,32 @@ def find_chromium():
                 return str(candidate)
         except OSError:
             continue
-    # puppeteer-style caches are versioned directories
+    # puppeteer-style caches are versioned directories. Puppeteer has shipped
+    # two layouts: the older <ver>/chrome-linux64/chrome-headless-shell and
+    # the newer <ver>/chrome-headless-shell-linux64/chrome-headless-shell.
+    # Playwright keeps its own cache beside it (chromium_headless_shell-<ver>
+    # and chromium-<ver>). All four are looked for, newest directory last.
     cache = home / ".cache/puppeteer"
-    if cache.is_dir():
-        shells = sorted(cache.glob("chrome-headless-shell/*/chrome-linux64/chrome-headless-shell"))
-        if shells:
-            return str(shells[-1])
+    playwright = home / ".cache/ms-playwright"
+    layouts = [
+        (cache, "chrome-headless-shell/*/chrome-linux64/chrome-headless-shell"),
+        (cache, "chrome-headless-shell/*/chrome-headless-shell-linux64/chrome-headless-shell"),
+        (cache, "chrome/*/chrome-linux64/chrome"),
+        (playwright, "chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell"),
+        (playwright, "chromium_headless_shell-*/chrome-headless-shell-linux-arm64/chrome-headless-shell"),
+        (playwright, "chromium-*/chrome-linux64/chrome"),
+        (playwright, "chromium-*/chrome-linux-arm64/chrome"),
+    ]
+    shells = []
+    for base, pattern in layouts:
+        if not base.is_dir():
+            continue
+        try:
+            shells.extend(sorted(base.glob(pattern)))
+        except OSError:
+            continue
+    if shells:
+        return str(sorted(shells)[-1])
     return None
 
 

@@ -147,7 +147,8 @@ class ImageForge:
     def generate(self, prompt: str, aspect: str = "9:16 (Shorts / Reels)", count: int = 1,
                  style: str = "cinematic b-roll", negative: str = "", steps: int | None = None,
                  seed: int | None = None, upscale: bool = False,
-                 on_each: Callable[[str], None] | None = None) -> ForgeResult:
+                 on_each: Callable[[str], None] | None = None,
+                 label: str = "") -> ForgeResult:
         """One prompt to finished stills, spent across both cards."""
         if not self.available:
             return ForgeResult([], self.model, "none", 0.0,
@@ -162,10 +163,10 @@ class ImageForge:
         files: list[str] = []
         if self.model == "zimage":
             files = self._run_zimage(subject_prompt, auto_negative, width, height,
-                                     steps, count, seed, out_dir, on_each)
+                                     steps, count, seed, out_dir, on_each, label)
         else:
             files = self._run_sdxl_dual(subject_prompt, auto_negative, width, height,
-                                        steps, count, seed, out_dir, on_each)
+                                        steps, count, seed, out_dir, on_each, label)
         if upscale and files:
             files = self._upscale(files)
         return ForgeResult(files, self.model, self._cards_note(), time.time() - t0)
@@ -189,7 +190,8 @@ class ImageForge:
             if on_each:
                 on_each(f"beat {index}/{len(beats)}: {beat[:70]}")
             result = self.generate(beat_as_prompt(beat, style), aspect=aspect,
-                                   count=per_beat, style=style, upscale=upscale)
+                                   count=per_beat, style=style, upscale=upscale,
+                                   label=f"{index:02d} {beat}")
             files.extend(result.files)
         return ForgeResult(files, self.model, self._cards_note(), time.time() - t0,
                            f"{len(beats)} beats, {len(files)} stills")
@@ -221,7 +223,8 @@ class ImageForge:
 
     def _run_zimage(self, prompt: str, negative: str, width: int, height: int,
                     steps: int, count: int, seed: int | None, out_dir: str,
-                    on_each: Callable[[str], None] | None) -> list[str]:
+                    on_each: Callable[[str], None] | None,
+                    label: str = "") -> list[str]:
         import torch
 
         with self._lock:
@@ -241,7 +244,7 @@ class ImageForge:
                                                    num_inference_steps=steps,
                                                    guidance_scale=1.0,
                                                    generator=generator).images[0])
-            path = os.path.join(out_dir, f"zimage-{index + 1:03d}.png")
+            path = os.path.join(out_dir, _still_name("zimage", label, index))
             image.save(path)
             files.append(path)
         return files
@@ -264,7 +267,8 @@ class ImageForge:
 
     def _run_sdxl_dual(self, prompt: str, negative: str, width: int, height: int,
                        steps: int, count: int, seed: int | None, out_dir: str,
-                       on_each: Callable[[str], None] | None) -> list[str]:
+                       on_each: Callable[[str], None] | None,
+                       label: str = "") -> list[str]:
         import torch
 
         with self._lock:
@@ -301,7 +305,7 @@ class ImageForge:
             thread.join(timeout=1800)
         files: list[str] = []
         for index in sorted(results):
-            path = os.path.join(out_dir, f"sdxl-{index + 1:03d}.png")
+            path = os.path.join(out_dir, _still_name("sdxl", label, index))
             results[index].save(path)
             files.append(path)
         if errors and not files:
@@ -374,6 +378,26 @@ class ImageForge:
         if self.model == "sdxl" and gpu_mod.cuda_count() >= 2:
             return "both T4s (one pipeline each, in parallel)"
         return f"cuda:{self._plan.forge_primary}" if gpu_mod.cuda_count() else "none"
+
+
+def _slug(text: str, limit: int = 48) -> str:
+    """A filename-safe handful of the words a beat actually says.
+
+    The gather's local-bin shelf answers a slot by the significant words in
+    a file's own name, so a forged still named `zimage-001.png` is invisible
+    to the very run that made it. The beat's words are the name.
+    """
+    words = re.findall(r"[a-z0-9]+", (text or "").lower())
+    kept = [word for word in words if len(word) >= 3][:6]
+    slug = "-".join(kept)
+    if len(slug) > limit:
+        slug = slug[:limit].rsplit("-", 1)[0]
+    return slug or "still"
+
+
+def _still_name(model: str, label: str, index: int) -> str:
+    """One still's filename: the beat's words first, the model's tag last."""
+    return f"{_slug(label)}-{model}-{index + 1:03d}.png"
 
 
 def beat_as_prompt(beat: str, style: str) -> str:

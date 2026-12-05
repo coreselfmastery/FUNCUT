@@ -31,6 +31,8 @@
 mod analysis;
 mod job;
 pub mod message;
+#[cfg(feature = "speech")]
+pub mod prefetch;
 pub mod rpc;
 #[cfg(feature = "speech")]
 mod speech;
@@ -494,6 +496,38 @@ impl Api {
     /// The directories this API works under.
     pub fn dirs(&self) -> &AppDirs {
         &self.dirs
+    }
+
+    /// Park the models a finished run left loaded, and name what it
+    /// dropped: a headless server that has answered its call is idle,
+    /// and the whisper and voice it loaded for the run are a gigabyte of
+    /// RAM an idle process does not need - on a machine with eight
+    /// gigabytes or less, which is the machine this park is for. A
+    /// bigger machine keeps its models warm between calls, which is what
+    /// the warmth is for. The files stay where they are; the next
+    /// transcription or read loads them again, exactly as a cold one
+    /// would. A model in use - a run still going - is not parked; the
+    /// call names only what it actually dropped.
+    pub fn park_models(&self) -> Vec<String> {
+        /// The machine size this park exists for: eight gigabytes, the
+        /// class of the InstaBox agent machine and the fork's own target
+        /// laptop, where an idle process holding a gigabyte of models
+        /// is the difference the next export's memory budget asks for.
+        const PARK_UNDER: u64 = 8 * 1024 * 1024 * 1024;
+        if concat_host::memory::total().is_none_or(|total| total > PARK_UNDER) {
+            return Vec::new();
+        }
+        let mut parked = Vec::new();
+        #[cfg(feature = "speech")]
+        {
+            if let Some(id) = self.transcriber.unload() {
+                parked.push(id);
+            }
+            if let Some(id) = self.speech.unload() {
+                parked.push(id);
+            }
+        }
+        parked
     }
 
     /// Adds a name to [`VersionInfo::capabilities`]: what the transport
@@ -1469,16 +1503,18 @@ impl Api {
         ) {
             return;
         }
-        std::thread::spawn(move || {
-            // This flag is never set: the download runs to its end. A
-            // cancel is the process going away, which takes the thread
-            // with it; the partial file is resumed by the next start.
-            let cancel = std::sync::atomic::AtomicBool::new(false);
-            // The outcome lands in the status the next caller reads:
-            // `Failed`, with these words, rather than a log line this
-            // crate has no facade for.
-            let _ = library.prepare(&cancel);
-        });
+        // The download used to run on a detached thread, so the caller was
+        // answered `missing` and the thread died with the process that
+        // started it. Under MCP every call is its own process: prepare
+        // returned, the process exited, the 435 MB index was never
+        // written, and no run could ever shop the shelf. Run it here, on
+        // the caller's thread, so the index is on disk when the reply
+        // lands. The tool call's own timeout is the bound.
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        // The outcome lands in the status the next caller reads:
+        // `Failed`, with these words, rather than a log line this crate
+        // has no facade for.
+        let _ = library.prepare(&cancel);
     }
 
     /// The cold-load's own cure, on a background thread: open the OpenVid

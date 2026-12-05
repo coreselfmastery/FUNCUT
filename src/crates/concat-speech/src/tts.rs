@@ -739,6 +739,16 @@ impl Speech {
         engine.as_ref().map(|cached| cached.model_id.clone())
     }
 
+    /// Drops the model loaded from the last read, freeing the memory it
+    /// held, and names the id it dropped. The files on disk stay; a read
+    /// after it loads the model again, exactly as a cold one would.
+    /// `None` when nothing was loaded - or when a read is running, which
+    /// is a model in use, not a model parked.
+    pub fn unload(&self) -> Option<String> {
+        let mut engine = self.engine.try_lock().ok()?;
+        engine.take().map(|cached| cached.model_id)
+    }
+
     /// Synthesizes one narration clip into `<project>/audio/`. Blocks for
     /// the whole synthesis: run it on its own thread. `progress` is told
     /// each stage as it begins, and in the reading itself how far it is:

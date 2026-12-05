@@ -84,21 +84,15 @@ impl LlmConfig {
         let api_key = std::env::var("GEMINI_API_KEY")
             .ok()
             .filter(|value| !value.trim().is_empty())?;
-        let hand_configured = [
-            "FUNCUT_LLM_BASE_URL",
-            "FUNCUT_LLM_API_KEY",
-            "FUNCUT_LLM_MODEL",
-            "OPENAI_BASE_URL",
-            "OPENAI_API_KEY",
-            "OPENAI_MODEL",
-        ]
-        .iter()
-        .any(|name| {
-            std::env::var(name)
-                .map(|value| !value.trim().is_empty())
-                .unwrap_or(false)
-        });
-        if hand_configured {
+        // The fallback is suppressed only by a COMPLETE hand-set shape: a
+        // partial `FUNCUT_LLM_*` / `OPENAI_*` configuration (a lone
+        // `OPENAI_API_KEY` beside a working Gemini key, a base URL with no
+        // model) is not a layer - `from_env` answered `None` for it - so
+        // suppressing the fallback over it would leave a machine that
+        // carried TWO keys with NO judgment layer, silently. The partial
+        // shape is named in `status` instead, so the one missing export is
+        // a sentence the user reads, not a layer that quietly never ran.
+        if LlmConfig::from_env().is_some() {
             return None;
         }
         Some(LlmConfig {
@@ -120,6 +114,30 @@ impl LlmConfig {
         !self.base_url.trim().is_empty()
             && !self.api_key.trim().is_empty()
             && !self.model.trim().is_empty()
+    }
+
+    /// The hand-set variables that are exported but do not add up to a
+    /// layer: a partial `FUNCUT_LLM_*` / `OPENAI_*` shape the `status`
+    /// call names so the one missing export is a sentence the user reads,
+    /// not a silently dead judgment layer. A shape that IS complete owns
+    /// the layer and strands nothing, so it names nothing.
+    pub fn partial_config() -> Vec<&'static str> {
+        if LlmConfig::from_env().is_some() {
+            return Vec::new();
+        }
+        [
+            "FUNCUT_LLM_BASE_URL",
+            "FUNCUT_LLM_API_KEY",
+            "FUNCUT_LLM_MODEL",
+        ]
+        .into_iter()
+        .chain(["OPENAI_BASE_URL", "OPENAI_API_KEY", "OPENAI_MODEL"])
+        .filter(|name| {
+            std::env::var(name)
+                .map(|value| !value.trim().is_empty())
+                .unwrap_or(false)
+        })
+        .collect()
     }
 }
 
@@ -146,11 +164,13 @@ const TREATMENTS: [&str; 12] = [
 /// Forge page's vision-critic key serve the judgment layer unchanged.
 const GEMINI_OPENAI_ROOT: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
 
-/// The house's Gemini default for the judgment layer: the mid-tier flash,
-/// strong enough for the hook / curiosity-gap judgment the system prompt
-/// asks for and honest about a free tier's rate limits. `FUNCUT_LLM_MODEL`
-/// overrides it wherever the provider's own catalog prefers another name.
-const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash";
+/// The house's Gemini default for the judgment layer: the flash the
+/// provider's own catalogue names as the mid tier's successor (the model
+/// the retired `gemini-2.5-flash` string routes to today), strong enough
+/// for the hook / curiosity-gap judgment the system prompt asks for and
+/// honest about a free tier's rate limits. `FUNCUT_LLM_MODEL` overrides
+/// it wherever the provider's own catalog prefers another name.
+const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
 
 /// The system prompt every enrich call carries: the craft brief a pro
 /// faceless editor works from, stated as rules the reply must follow. This
@@ -189,11 +209,13 @@ fn system_prompt() -> String {
         " \"thesis\":\"one sentence the video argues\",",
         " \"curiosityGap\":\"the open loop\",",
         " \"payoff\":\"what the ending delivers\",",
-        " \"treatments\":[{\"index\":0,\"treatment\":\"counter\",\"query\":\"...\",\"why\":\"...\"}],",
+        " \"treatments\":[{\"index\":0,\"treatment\":\"counter\",\"words\":\"90%|editors quit in year one\",\"query\":\"...\",\"why\":\"...\"}],",
         " \"patternBreaks\":[{\"at\":12.5,\"why\":\"...\"}],",
         " \"retentionNotes\":\"two sentences of real risk analysis\"}",
         "",
-        "Rules: treatments index into the LINES array you were given; only use the",
+        "Rules: a treatment's words are the exact short text the card shows - a",
+        "number, a label, or two sides split by | (under 40 characters a side);",
+        "treatments index into the LINES array you were given; only use the",
         "treatment words listed; never invent facts, numbers or quotes that are not in",
         "the transcript; keep every string under 240 characters; a quiet informational",
         "video earns few graphics and that is correct - restraint is craft.",
@@ -219,13 +241,15 @@ pub fn llm_enrich(arguments: Value, _backend: &dyn Backend) -> Result<Outcome, A
         .unwrap_or("enrich");
     let config = LlmConfig::any();
     if action == "status" {
+        let partial = LlmConfig::partial_config();
         return Ok(Outcome::json(json!({
             "ok": config.as_ref().is_some_and(LlmConfig::ready),
             "configured": config.is_some(),
             "baseUrl": config.as_ref().map(|config| config.base_url.clone()),
             "model": config.as_ref().map(|config| config.model.clone()),
-            "howTo": "export FUNCUT_LLM_BASE_URL (an OpenAI-compatible root, e.g. https://api.z.ai/api/paas/v4), FUNCUT_LLM_API_KEY and FUNCUT_LLM_MODEL (e.g. glm-4.5); with none of the three set, the Forge page's own GEMINI_API_KEY arms the layer on Gemini's OpenAI-compatible root (model gemini-3.5-flash)",
-            "note": "an unconfigured layer never blocks a run; the local measured plan stands",
+            "partialConfig": partial,
+            "howTo": "export FUNCUT_LLM_BASE_URL (an OpenAI-compatible root, e.g. https://api.z.ai/api/paas/v4), FUNCUT_LLM_API_KEY and FUNCUT_LLM_MODEL (e.g. glm-4.5); with none of the three set, the Forge page's own GEMINI_API_KEY arms the layer on Gemini's OpenAI-compatible root (model gemini-3.5-flash-lite)",
+            "note": "an unconfigured layer never blocks a run; the local measured plan stands. A partial FUNCUT_LLM_*/OPENAI_* shape (see partialConfig) does not arm the layer on its own - complete the three exports, or unset them and let GEMINI_API_KEY answer",
         })));
     }
     let Some(config) = config.filter(LlmConfig::ready) else {
@@ -626,6 +650,69 @@ mod tests {
         restore_env(saved);
     }
 
+    /// A partial hand-set shape does not kill the fallback: a lone
+    /// `OPENAI_API_KEY` beside a working Gemini key is not a layer, so the
+    /// Gemini fallback answers for the judgment instead of leaving a
+    /// machine with two keys and no layer - and the `status` call names
+    /// the stranded variables so the missing export is a sentence, not a
+    /// silence.
+    #[test]
+    fn a_partial_openai_shape_does_not_kill_the_gemini_fallback() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let saved = capture_env();
+        clear_env();
+        // The poison the audit named: one exported OpenAI variable, a
+        // complete Gemini key, and a layer that answered `None` for both.
+        set_env("OPENAI_API_KEY", "sk-orphaned");
+        set_env("GEMINI_API_KEY", "gemini-key");
+        assert_eq!(LlmConfig::partial_config(), vec!["OPENAI_API_KEY"]);
+        let armed = LlmConfig::any().expect("the Gemini key arms the layer over the partial shape");
+        assert!(armed.ready());
+        assert_eq!(armed.model, DEFAULT_GEMINI_MODEL);
+        assert_eq!(armed.base_url, GEMINI_OPENAI_ROOT);
+        // A COMPLETE hand-set shape still owns the layer alone: the
+        // fallback never mixes another provider's key into it.
+        set_env("FUNCUT_LLM_BASE_URL", "https://api.example/v4");
+        set_env("FUNCUT_LLM_API_KEY", "k");
+        set_env("FUNCUT_LLM_MODEL", "m");
+        let owned = LlmConfig::any().expect("the complete shape owns the layer");
+        assert_eq!(owned.model, "m");
+        remove_env("OPENAI_API_KEY");
+        assert_eq!(
+            LlmConfig::partial_config(),
+            Vec::<&str>::new(),
+            "nothing is stranded once the shape is complete"
+        );
+        restore_env(saved);
+    }
+
+    /// The `status` call names the hand-set variables that do not add up
+    /// to a layer, so the one missing export is a sentence the user reads.
+    #[test]
+    fn the_status_names_a_partial_shape() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let saved = capture_env();
+        clear_env();
+        set_env("OPENAI_API_KEY", "sk-orphaned");
+        set_env("OPENAI_MODEL", "orphan-model");
+        let reply = llm_enrich(json!({ "action": "status" }), &NoBackend)
+            .expect("the status call answers, it does not error");
+        let structured = reply.structured.expect("the answer is structured JSON");
+        let partial = structured["partialConfig"]
+            .as_array()
+            .expect("the stranded variables are named");
+        assert_eq!(
+            partial,
+            &[json!("OPENAI_API_KEY"), json!("OPENAI_MODEL")],
+            "the status names every exported-but-incomplete variable"
+        );
+        restore_env(saved);
+    }
+
     /// The environment a test touches, saved and restored: the config
     /// reads process-wide state, and one test must not leak its variables
     /// into another's answer.
@@ -643,6 +730,7 @@ mod tests {
             ("OPENAI_BASE_URL", std::env::var("OPENAI_BASE_URL").ok()),
             ("OPENAI_API_KEY", std::env::var("OPENAI_API_KEY").ok()),
             ("OPENAI_MODEL", std::env::var("OPENAI_MODEL").ok()),
+            ("GEMINI_API_KEY", std::env::var("GEMINI_API_KEY").ok()),
         ]
     }
 
@@ -654,6 +742,7 @@ mod tests {
             "OPENAI_BASE_URL",
             "OPENAI_API_KEY",
             "OPENAI_MODEL",
+            "GEMINI_API_KEY",
         ] {
             remove_env(name);
         }

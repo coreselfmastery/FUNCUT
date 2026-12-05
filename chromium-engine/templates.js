@@ -2088,7 +2088,7 @@
       var scene;
       try { scene = JSON.parse(sceneText); }
       catch (e) {
-        return { ok: false, diagnostics: [{ code: 'E101', message: 'the scene is not valid JSON: ' + e.message }] };
+        return { ok: false, diagnostics: [{ severity: 'error', code: 'E101', message: 'the scene is not valid JSON: ' + e.message }] };
       }
       var W = scene.width || 1920, H = scene.height || 1080;
       GC.reseedRandom();
@@ -2229,7 +2229,7 @@
         }, function (err) {
           return {
             ok: false,
-            diagnostics: [{ code: 'E504', message: 'a scene module failed: ' + (err && err.message || String(err)) }],
+            diagnostics: [{ severity: 'error', code: 'E504', message: 'a scene module failed: ' + (err && err.message || String(err)) }],
             tracks: records.length,
           };
         });

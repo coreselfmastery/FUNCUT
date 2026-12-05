@@ -7672,7 +7672,17 @@ fn card_entrance(log: &[Value], spec: &MotionSpec, clip_id: &str, hold: f64) -> 
     if let Some((hit_at, _strength, hit_scale)) =
         motion_emphasis_hit(log, &spec.take, spec.at, spec.end)
     {
-        let fraction = ((hit_at - spec.at) / hold.max(0.001)).clamp(scale_at + 0.1, 0.75);
+        // The pop's earliest moment is after the entrance settles - but
+        // the settle itself is capped at 0.7 (the scale_at cap above),
+        // and 0.7 + 0.1 inverts the window against the 0.75 ceiling: a
+        // clamp whose min exceeds its max is a panic, and a slow line
+        // with a deep stagger (span 0.55 + stagger 0.25) walked exactly
+        // into it - the whole auto edit died on one caption's pop. The
+        // floor now yields to the ceiling: on the deepest settles the
+        // pop lands at 0.72, still after the settle, never past the
+        // window the hold allows.
+        let floor = (scale_at + 0.1).min(0.72);
+        let fraction = ((hit_at - spec.at) / hold.max(0.001)).clamp(floor, 0.75);
         let settle = (fraction + 0.25).min(0.95);
         let pop = hit_scale.clamp(1.0, 1.16);
         keys.push(json!({
@@ -9620,18 +9630,27 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
         .iter()
         .filter_map(|line| line["text"].as_str().map(str::to_owned))
         .collect();
-    let subjects: Vec<String> = voice_reads(log, source)
-        .iter()
-        .flat_map(|read| read.entities.iter())
-        .filter(|entity| {
-            matches!(
+    let subjects: Vec<String> = {
+        let mut kept: Vec<String> = Vec::new();
+        for entity in voice_reads(log, source)
+            .iter()
+            .flat_map(|read| read.entities.iter())
+        {
+            if !matches!(
                 entity.kind.as_str(),
                 "ORG" | "PERSON" | "GPE" | "LOC" | "FAC" | "WORK_OF_ART" | "PRODUCT"
-            )
-        })
-        .map(|entity| entity.text.clone())
-        .take(6)
-        .collect();
+            ) {
+                continue;
+            }
+            if !kept.iter().any(|known| known == &entity.text) {
+                kept.push(entity.text.clone());
+            }
+            if kept.len() >= 24 {
+                break;
+            }
+        }
+        kept
+    };
     let treatments_detected: Vec<Value> = emotion_lines(log, source)
         .iter()
         .enumerate()
@@ -9650,12 +9669,28 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
                 .fold(0.0_f64, f64::max)
         })
         .unwrap_or(0.0);
-    let pacing = emotion_lines(log, source)
-        .iter()
-        .map(|line| line.pace.clone())
-        .find(|pace| !pace.is_empty())
-        .unwrap_or_default();
+    // Every distinct pace the take walked through, not just the first one
+    // that was non-empty - an arc that opens urgent and settles measured
+    // is a different edit from one that is urgent throughout.
+    let pacing: Vec<String> = {
+        let mut seen: Vec<String> = Vec::new();
+        for line in emotion_lines(log, source) {
+            if !line.pace.is_empty() && !seen.contains(&line.pace) {
+                seen.push(line.pace.clone());
+            }
+        }
+        seen
+    };
     let brief = authored_brief(project, monetized);
+    // The measured world the critic's own brief already carries: the
+    // signal digest (arc, peak, delivery, voice), the per-family
+    // confidence evidence with what each family decides, and the numeric
+    // measurements (noise floor, SNR, loudness, speech rate). The
+    // judgment layer used to see a fraction of this - a model that sees
+    // half the story plans half an edit.
+    let signal_brief_value = signal_brief(log);
+    let signal_evidence_value = signal_evidence(log);
+    let measured_value = measured_values(log);
     json!({
         "transcript": transcript.join("\n"),
         "lines": lines,
@@ -9664,6 +9699,9 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
         "pacing": pacing,
         "brief": brief,
         "runtime": round3(runtime),
+        "signalBrief": signal_brief_value,
+        "signalEvidence": signal_evidence_value,
+        "measured": measured_value,
     })
 }
 
@@ -9738,7 +9776,13 @@ fn apply_llm_retention(
             .collect::<String>();
         signal_log.push(json!({
             "at": 0.0,
-            "decision": "plan",
+            // "pacing", the same decision word its pattern-break sibling
+            // spends: a retention read is a pacing judgment. This entry
+            // used to say "plan", a word the plan schema's own signalLog
+            // vocabulary does not carry - a judgment layer that was never
+            // armed could never reach the line that writes it, so the
+            // refusal slept until the Gemini fallback lit the layer up.
+            "decision": "pacing",
             "signals": ["llmJudgment"],
             "confidence": 0.7,
             "note": note,
@@ -17850,9 +17894,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // the plan stands on its measured local feet.
                         if !enrich_tried {
                             enrich_tried = true;
-                            if crate::llm::LlmConfig::from_env()
-                                .is_some_and(|config| config.ready())
-                            {
+                            if crate::llm::LlmConfig::any().is_some_and(|config| config.ready()) {
                                 phase = 5;
                                 return Some(call(
                                     "llm_enrich",
@@ -39827,6 +39869,81 @@ mod tests {
         assert!(
             (pulsed / 0.5).fract().abs() < 1.0e-6,
             "a pulsed hold lands on the beat, got {pulsed}"
+        );
+    }
+
+    /// A slow line with a deep stagger settles its entrance at the
+    /// scale_at cap (0.7), and the emphasis pop's window is [settle+0.1,
+    /// 0.75] - a window whose floor exceeds its ceiling is a panic in
+    /// std's clamp, and the 4 December acceptance run died whole on one
+    /// caption's pop ("min = 0.7999999999999999, max = 0.75"). The floor
+    /// yields to the ceiling now: the pop lands at 0.72, after the
+    /// settle, inside the window - and a fast line's pop still lands at
+    /// its own measured moment, after its own earlier settle.
+    #[test]
+    fn a_deep_settles_pop_never_inverts_its_window() {
+        let card = |speed: Option<f64>| MotionSpec {
+            take: "/t/a.wav".to_owned(),
+            at: 0.0,
+            end: 4.0,
+            preset: "kinetic.title",
+            words: "the wreck".to_owned(),
+            act: "reveal".to_owned(),
+            pace: "slow".to_owned(),
+            pitch_range: None,
+            pitch_lift: None,
+            earned_by: "emotion",
+            intensity: 0.5,
+            pulse: None,
+            motion_speed: speed,
+            chapter: false,
+            slot: None,
+            slots: Vec::new(),
+        };
+        let read = |stagger: f64| {
+            vec![json!({
+                "audio": { "path": "/t/a.wav" },
+                "motion": {
+                    "sentenceEntry": [{ "start": 0.0, "end": 4.0, "line": 0 }],
+                    "rhythmStagger": [{ "line": 0, "staggerSec": stagger }],
+                    "emphasisHits": [{ "at": 0.5, "strength": 0.8, "scale": 1.2 }],
+                },
+            })]
+        };
+        // The deep-settle shape: span 0.55 (speed 0.6) + stagger 0.25
+        // caps the settle at 0.7, and the pop answers at 0.72 - after
+        // the settle, inside the window, never a panic.
+        let keys = card_entrance(&read(0.25), &card(Some(0.6)), "clip-1", 4.3);
+        let scale_at: Vec<f64> = keys
+            .iter()
+            .filter(|key| key["property"] == json!("scale"))
+            .filter_map(|key| key["at"].as_f64())
+            .collect();
+        assert!(
+            scale_at.contains(&0.72),
+            "the pop lands at the yielded floor, got {scale_at:?}"
+        );
+        assert!(
+            scale_at.iter().filter(|at| **at > 0.0).all(|at| *at >= 0.7),
+            "no scale key lands between the settle cap and the pop"
+        );
+        // The fast line: an early settle (span 0.25, no stagger) puts the
+        // pop's floor at 0.35, and the hit's own moment (0.116 of the
+        // hold) waits for the settle the way the design reads - the pop
+        // lands at the floor, after the settle, never before it.
+        let quick = card_entrance(&read(0.0), &card(Some(1.4)), "clip-2", 4.3);
+        let quick_at: Vec<f64> = quick
+            .iter()
+            .filter(|key| key["property"] == json!("scale") && key["value"] != json!(1.0))
+            .filter_map(|key| key["at"].as_f64())
+            .collect();
+        assert!(
+            quick_at.iter().any(|at| (*at - 0.35).abs() < 0.01),
+            "a fast line's pop waits for its own settle's floor, got {quick_at:?}"
+        );
+        assert!(
+            quick_at.iter().all(|at| *at >= 0.25),
+            "no pop lands before the settle, got {quick_at:?}"
         );
     }
 

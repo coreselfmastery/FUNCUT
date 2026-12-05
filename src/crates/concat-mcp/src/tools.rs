@@ -2172,9 +2172,12 @@ fn sense_schema(name: &str) -> Option<Value> {
             "lines": { "type": "array", "description": "The emotion lines as the spine reads them: [{at, text, emotion, intensity, act}] - the treatment indexes answer into this array." },
             "subjects": { "type": "array", "items": { "type": "string" }, "description": "The entities the NER timed: what the piece is about." },
             "treatmentsDetected": { "type": "array", "description": "The local detectors' own candidates, so the model confirms or overrides rather than starting blind." },
-            "pacing": { "type": "string", "description": "The delivery's measured pacing: punchy, conversational, editorial or slow." },
+            "pacing": { "type": "array", "items": { "type": "string" }, "description": "Every distinct pace the take walked through, in order - an arc that opens urgent and settles measured is a different edit from urgent throughout." },
             "brief": { "type": "object", "description": "The creative brief as measured, so the judgment does not contradict it." },
             "runtime": { "type": "number", "description": "The timeline's runtime in seconds." },
+            "signalBrief": { "type": "object", "description": "The signal digest the critic's own brief carries: the emotional arc, the peak, the delivery and voice the take carried." },
+            "signalEvidence": { "type": "object", "description": "Which signal families were measured with what confidence, and what each decides." },
+            "measured": { "type": "object", "description": "The numeric truth the cut is built on: noise floor, SNR, loudness, speech rate, pause structure." },
         }),
         _ => return None,
     };
@@ -2602,6 +2605,13 @@ fn motion_schema(name: &str) -> Option<Value> {
                             json!({
                                 "type": "boolean", "default": true,
                                 "description": "Keep the curtain dip between caption lines; false gives hard cuts, which read better when the reel sits over a voiceover."
+                            }),
+                        ),
+                        (
+                            "font",
+                            json!({
+                                "type": "string", "minLength": 1, "maxLength": 64,
+                                "description": "The face the caption is drawn in: a language's own font, or a design's own face - a font family name, no paths."
                             }),
                         ),
                         (

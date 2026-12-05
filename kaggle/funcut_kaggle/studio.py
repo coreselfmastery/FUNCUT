@@ -156,7 +156,8 @@ class Studio:
                                        brief=brief, orientation=orientation,
                                        voice=int(voice), delivery=delivery,
                                        speed=float(speed),
-                                       on_each=lambda line: self.say(f"voice: {line}"))
+                                       on_each=lambda line: self.say(f"voice: {line}"),
+                                       on_stage=lambda line: self.say(line))
             outcome = result.get("outcome", "unknown")
             self.say(f"the run answered: {outcome}")
             self._last_result = result
@@ -185,6 +186,26 @@ class Studio:
             return (f"The run stopped with its own words:\n\n```\n{error}\n```", None, "", None, "")
         finally:
             self._spine_running.clear()
+
+    def stop_auto_edit(self):
+        """The Stop button: `job_cancel`, at the next stage boundary.
+
+        The run's own rollback is the runner's (a cancelled run rolls its
+        stages back); the Studio only asks. A run that already ended is
+        answered honestly — there was nothing to stop.
+        """
+        if not self._spine_running.is_set():
+            return "No run is walking — there is nothing to stop."
+        try:
+            reply = self._require_server().cancel_spine()
+            stopped = bool(reply.get("stopping")) or "stopping" in reply
+            self.say("stop asked — the run rolls back at its next stage boundary"
+                     if stopped else f"the stop was refused: {reply}")
+            return ("Stop asked — the run rolls back at its next stage boundary. "
+                    "The log below tells the story as it lands.")
+        except (McpError, RuntimeError) as error:
+            self.say(f"the stop was refused: {error}")
+            return f"The stop was refused:\n\n```\n{error}\n```"
 
     # -- IMAGE FORGE ---------------------------------------------------------
 
@@ -541,6 +562,7 @@ class Studio:
                             datatype=["number", "number", "text", "text", "text", "text"],
                             label="director rows")
                     start_btn = gr.Button("Start the edit", variant="primary")
+                    stop_btn = gr.Button("Stop the run")
                     outcome = gr.Markdown("The agent's words appear here while it works.")
                     master_video = gr.Video(label="The master")
                     project_zip = gr.File(label="The project file — unzip, open in FUNCUT, tweak it",
@@ -641,6 +663,7 @@ class Studio:
                                             tone, reference_style, constraints, avoid, treatments],
                                     outputs=[outcome, master_video, receipts, project_zip,
                                              deliveries_table_auto])
+                    stop_btn.click(self.stop_auto_edit, inputs=[], outputs=[outcome])
 
                 # ---------------- DIRECTOR ----------------
                 with gr.Tab("DIRECTOR"):

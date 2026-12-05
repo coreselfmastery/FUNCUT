@@ -375,7 +375,7 @@
     GC.reseedRandom();
     var doc;
     try { doc = JSON.parse(timelineText); }
-    catch (e) { return { ok: false, diagnostics: [{ code: 'E101', message: 'the timeline is not valid JSON: ' + e.message }] }; }
+    catch (e) { return { ok: false, diagnostics: [{ severity: 'error', code: 'E101', message: 'the timeline is not valid JSON: ' + e.message }] }; }
 
     var out = (doc && doc.output) || {};
     GC.width = out.width || 1920;
@@ -466,7 +466,7 @@
       }, function (err) {
         return {
           ok: false,
-          diagnostics: [{ code: 'E504', message: 'a module failed: ' + (err && err.message || String(err)) }],
+          diagnostics: [{ severity: 'error', code: 'E504', message: 'a module failed: ' + (err && err.message || String(err)) }],
           layers: layers.length,
         };
       });
@@ -882,6 +882,14 @@
     return Promise.all(waits).then(function () {
       return new Promise(function (resolve) {
         var waited = 0;
+        // The retry rides the REAL timer, not the virtual one: the
+        // virtual clock only advances inside __GC.frame, so a virtual
+        // setTimeout here would schedule the next check at a "now" that
+        // never comes - an image still in flight at the first check
+        // would hang ready() until the CDP timeout, the page rebuilt,
+        // and the same hang again. (frameworks.js' settle pump learned
+        // this the same way.)
+        var later = GC.realSetTimeout || setTimeout;
         function check() {
           var ok = true;
           for (var i = 0; i < imgs.length; i++) {
@@ -890,7 +898,7 @@
           if (ok) return resolve(true);
           if (waited > 15000) return resolve(false);
           waited += 50;
-          setTimeout(check, 50);
+          later(check, 50);
         }
         check();
       });

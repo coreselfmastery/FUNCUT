@@ -121,6 +121,7 @@ def run(session: FuncutSession | None = None, script: str = DEMO_SCRIPT,
                    "tone": "confident, concrete, no hype",
                    "thesis": "the two T4s are not furniture",
                    "platform": cut["platform"]},
+            on_stage=(lambda line: print(f"  [{cut['key']}] {line}")) if verbose else None,
         )
         outcome = result.get("outcome", "unknown")
         run_project = result.get("project", project_path)

@@ -3,6 +3,68 @@
 Every entry names the commit and the command. CI results are read from the
 GitHub check-runs API for the exact SHA.
 
+## `efd4a27c` — the `.19` rerun pass: the same script, four runs (2026-12-04)
+
+The acceptance the `.19` runtime audit owed: release `.19`'s tree (PR
+#316's branch, `8ba93a4e`, plus this branch's two seam fixes), the same
+InstaBox (4 vCPU / 8 GiB), the same voice-over script, the same Gemini
+key arming both the judgment layer and the vision critic - four
+end-to-end `auto_edit` walks over MCP, one after the other, each read
+against the code that made it.
+
+- **Run one of the fixed tree (`e2e-run4`, the audit branch's own
+  binary)**: `completed-with-warnings`, 869 s, 12 gates - 10 pass
+  (story, signal-evidence with 11 families, audio -16.4 LUFS,
+  export-integrity, timeline-integrity 85 clips / 9 tracks,
+  content-completeness, collisions, captions, motion, **coverage: every
+  narration span plays over picture**) and 2 fail: words (verdict=revise
+  on ONE word in 164 at 540 ms - the single-whisper seam the rate
+  judgment closes) and visual (craft 5.1 under the 7 bar). The judgment
+  layer answered in the plan stage (`llm_enrich` among the calls, 13.8 s)
+  on the Gemini fallback, and the craft critic answered on the strong
+  hosted tier (engine `local-vlm`, tier `vlm`, blended 70/30 with the
+  measured pixels) - the Forge page's one key arming both, the way the
+  GUI always promised.
+- **Run two (`e2e-run5`, the words fix live in the sense sidecar)**:
+  **died whole at the motion stage** - "the auto edit panicked: min >
+  max, or either was NaN. min = 0.7999999999999999, max = 0.75" - the
+  emphasis pop's clamp window inverting on a slow, deep-staggered line
+  (span 0.55 + stagger 0.25 settles at the 0.7 cap; the pop's floor is
+  settle + 0.1). The third run of the same script was the first to draw
+  a line slow enough to hit it. The panic is the finding: a rerun
+  finding a run-killer the suite never watched is the rerun doing its
+  job.
+- **Run three (`e2e-run6`, both fixes live - the rebuilt binary and the
+  sidecar)**: `completed-with-warnings`, **11 of 12 gates pass**. The
+  words gate reads `verdict=pass` - matchRate 0.988, offset -19.5 ms,
+  one word 53 ms past its band, named in the receipt as the whisper it
+  is ("1 of 165 words, under the ten-percent seam bar: named for the
+  receipt, not failed for a whisper"). The only fail is the visual craft
+  bar (5.1 under 7) - the recorded `.19` work list, not a defect gate.
+  The master: `auto-edit.mp4`, **45,389,427 bytes, 52.5 s, 1080x1920
+  h264 + aac, 30 fps** - fetched off the box and verified with ffprobe.
+  The craft critic's own fixes landed across the run (retime on two
+  near-black samples, resize on one) and the contact sheet reads 2 of 24
+  sampled cells near-black against run one's worse baseline.
+- **The licensing record the receipt keeps** (the no-monetization path
+  the question asked about): 28 assets - 6 Kokoro TTS takes
+  (Apache-2.0, commercialOk), 16 OpenVid stock clips (licence honestly
+  unknown: the research index carries none, `monetized: false` is the
+  path that may spend them, and `plan_validate` refuses a monetised
+  plan over OpenVid stock outright), 6 motion cards (the engine's own).
+- The Python halves verified locally and on the box:
+  `python3 -m funcut_kaggle.selftest` **29 checks green** (the driver
+  watching the job home, the terminal answer recovered from the error's
+  own words, the steward, the chromium engine reaching the server);
+  `python3 src/crates/concat-mcp/sense/emotion.py selftest` green
+  including the new rate-judgment boundary cases (one word of twenty
+  past its band passes with the whisper note, four of twenty revise
+  with the seam note); the words-fix sidecar uploaded to the box and
+  its selftest green there before run three.
+- CI on the exact heads: read from the check-runs API at merge time -
+  the branch's own lane (engine + fixtures + format + changes) on
+  `efd4a27c` and the stacked audit branch's lane on `8ba93a4e`.
+
 ## `33a2722ae1` — the `.18` Creative Cut acceptance head (2026-12-01)
 
 - The local gates on the InstaBox box (4 vCPU / 8 GiB, the repo's own

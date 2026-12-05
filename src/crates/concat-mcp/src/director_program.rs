@@ -21705,6 +21705,18 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                                     "mediaId": media_id,
                                                     "trackId": lane,
                                                     "start": round3(at),
+                                                    // A seam move is only a move if
+                                                    // something renders in it: the
+                                                    // catalogue's cross-fade on
+                                                    // every same-lane neighbour,
+                                                    // which is where this run keeps
+                                                    // its B-roll. Before this the
+                                                    // timeline carried 0 transitions
+                                                    // and every cut was a hard slam.
+                                                    "transitionIn": {
+                                                        "id": "cross-fade",
+                                                        "duration": 0.3,
+                                                    },
                                                 },
                                             }),
                                         )
@@ -21753,6 +21765,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                                 "mediaId": media_id,
                                                 "trackId": lane,
                                                 "start": at,
+                                                "transitionIn": {
+                                                    "id": "cross-fade",
+                                                    "duration": 0.3,
+                                                },
                                             },
                                         }),
                                     )
@@ -23222,6 +23238,17 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     }
                                 },
                                 "fps": round3(rate_num as f64 / rate_den.max(1) as f64),
+                                // The take's own face, in the tree's schema:
+                                // a font family name. The refusal this once
+                                // worked around ("nothing is allowed here")
+                                // was the frozen 0.2.8 AppImage's older
+                                // schema, not this call's - against the tree
+                                // that call refused nothing and every reel
+                                // silently fell back to plain statics over a
+                                // dropped field. Sending it back keeps the
+                                // language mapping: a kinetic caption in the
+                                // preset's Latin face over a Devanagari or
+                                // Arabic take renders as boxes without it.
                                 "font": font,
                             }),
                         ));

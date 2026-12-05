@@ -76,8 +76,9 @@ def handle(name, args):
     if name == "concat_version":
         return {"concat": "0.2.8-funcut.18+mock", "mcp": {"mode": "headless"}}
     if name == "models_list":
-        return {"tts": [{"id": "kokoro", "label": "Kokoro voices", "bytes": 310_000_000,
-                         "missingBytes": 0}],
+        return {"tts": [{"id": "kokoro-int8-multi-lang-v1_0", "family": "kokoro",
+                         "label": "Kokoro (compact)", "downloaded": False,
+                         "sizeBytes": 132353410}],
                 "transcriber": [], "sound": [], "visual": [], "vlm": []}
     if name == "models_download":
         return {"job": f"dl-{args.get('kind')}-{args.get('id')}"}
@@ -215,6 +216,13 @@ def _run_in(tmp: str, verbose: bool) -> list[str]:
     wavs = session.speak_sections(project_path, script, voice=21, delivery="auto",
                                   speed=1.15, ensure_models=True)
     _check("three sections spoken", len(wavs) == 3, str(wavs))
+    # The shelf reports `downloaded` and `sizeBytes`, not `missingBytes`:
+    # the walk must read the shape the server actually answers, or a fresh
+    # install speaks nothing and the run dies three stages later.
+    downloads = [args for tool, args in _calls_of(session) if tool == "models_download"]
+    _check("the voice model is downloaded before the first word",
+           any(args.get("kind") == "tts" and "int8" in str(args.get("id"))
+               for args in downloads), str(downloads))
     dials = [args for tool, args in _calls_of(session) if tool == "tts_dial"]
     _check("the voice is the caller's", all(d["voice"] == 21 for d in dials), str(dials))
     _check("the speed is the caller's", all(d["speed"] == 1.15 for d in dials), str(dials))

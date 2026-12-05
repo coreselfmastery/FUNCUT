@@ -203,13 +203,42 @@ class FuncutSession:
     # -- the voice, spoken before the run (real voice control) ------------------
 
     def ensure_tts_models(self) -> list[str]:
-        """Every missing voice row downloaded; returns the ids spent."""
+        """The voice row a script-voiced run needs, downloaded; returns its id.
+
+        The shelf reports `downloaded` and `sizeBytes`, not the
+        `missingBytes` the first version of this walk filtered on - so a
+        fresh install answered an empty list, skipped the download, and
+        the run died at speech with a model-not-downloaded refusal. The
+        compact Kokoro row is the one the engine's default voice speaks
+        with; the other banks (Chatterbox, Pocket, the full-precision
+        Kokoro) stay on the shelf until a caller asks for them by name.
+        A download that does not finish is raised here, with the model
+        named, instead of being discovered three stages later.
+        """
         models = self.models_list()
-        missing = [row.get("id") for row in models.get("tts", [])
-                   if isinstance(row, dict) and row.get("missingBytes")]
-        for target in missing:
-            self.models_download("tts", target)
-        return [m for m in missing if m]
+        rows = [row for row in models.get("tts", []) if isinstance(row, dict)]
+        missing = [row for row in rows
+                   if row.get("id")
+                   and (row.get("missingBytes") or row.get("downloaded") is False)]
+        if not missing:
+            return []
+        # The engine's own default: the compact Kokoro build. A shelf that
+        # does not carry it falls back to any Kokoro row, then to the first
+        # missing row - never to silence.
+        preferred = ([row for row in missing if "int8" in str(row.get("id", ""))]
+                     or [row for row in missing if row.get("family") == "kokoro"]
+                     or missing[:1])
+        spent: list[str] = []
+        for row in preferred:
+            target = str(row.get("id"))
+            state = self.models_download("tts", target)
+            if state not in ("done", "already on disk"):
+                raise McpError(
+                    f"the TTS model {target} did not download ({state}) - "
+                    "the run cannot speak its script; download it with "
+                    "models_download {kind: 'tts'} or Settings > Speech")
+            spent.append(target)
+        return spent
 
     def speak_sections(self, project_path: str, script: str, voice: int = 8,
                        delivery: str = "auto", speed: float = 1.0,

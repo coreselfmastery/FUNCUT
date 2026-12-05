@@ -13059,7 +13059,7 @@ fn revise_commands(log: &[Value], project: Option<&str>) -> (Vec<Value>, Vec<Acc
     // by walking a menu, so no two neighbours interrupt alike. The
     // accents the rotation earns are placed after the batch, because a
     // batch cannot level a clip whose id it cannot know yet.
-    let (interrupts, accents) = retention_commands(view, log, &commands);
+    let (interrupts, accents) = retention_commands(view, log, &commands, bars_fired);
     commands.extend(interrupts);
 
     // The beat snap rides every revise the beats can steer: it is not
@@ -13212,7 +13212,13 @@ fn interrupt_clip<'a>(
 /// covering the moment, with the law's own guards: no clip already
 /// carrying a scale ride (its own move, the choreography's move, or an
 /// earlier interrupt's move) and nothing under the 1.2-second floor.
-fn punch_commands(view: &Value, at: f64, batch: &[Value], spent: &[String]) -> Option<Vec<Value>> {
+fn punch_commands(
+    view: &Value,
+    at: f64,
+    batch: &[Value],
+    spent: &[String],
+    reframed: bool,
+) -> Option<Vec<Value>> {
     let clip = interrupt_clip(view, at, &|clip| {
         if !matches!(clip["kind"].as_str(), Some("video") | Some("image")) {
             return false;
@@ -13239,15 +13245,19 @@ fn punch_commands(view: &Value, at: f64, batch: &[Value], spent: &[String]) -> O
         })
     })?;
     let id = clip["id"].as_str()?.to_owned();
+    // Root the punch at the clip's fill/cover scale rather than contain-fit 1.0,
+    // matching static_cuts and critic resize fixes so aspect-mismatched B-roll
+    // does not regain black letterbox/pillarbox bars on the first interrupt.
+    let base = scale_ride_base(view, &id, false, reframed);
     let ease = json!([0.42, 0.0, 0.58, 1.0]);
     Some(vec![
         json!({
             "op": "setClipKey", "clipId": id, "property": "scale",
-            "at": 0.0, "value": 1.0, "ease": ease,
+            "at": 0.0, "value": round3(base), "ease": ease,
         }),
         json!({
             "op": "setClipKey", "clipId": id, "property": "scale",
-            "at": 1.0, "value": 1.06, "ease": ease,
+            "at": 1.0, "value": round3(base * 1.06), "ease": ease,
         }),
     ])
 }
@@ -13449,6 +13459,7 @@ fn retention_commands(
     view: &Value,
     log: &[Value],
     batch: &[Value],
+    reframed: bool,
 ) -> (Vec<Value>, Vec<AccentReplay>) {
     let runtime = view["timeline"]["clips"]
         .as_array()
@@ -13495,7 +13506,7 @@ fn retention_commands(
             let mut replay: Option<AccentReplay> = None;
             match kind {
                 InterruptKind::Punch => {
-                    served = punch_commands(view, at, batch, &spent).unwrap_or_default()
+                    served = punch_commands(view, at, batch, &spent, reframed).unwrap_or_default()
                 }
                 InterruptKind::Ramp => served = ramp_commands(view, at, &spent).unwrap_or_default(),
                 InterruptKind::Sticker => served = sticker_commands(at, stickers, None),
@@ -44611,6 +44622,41 @@ mod tests {
         });
         let (clean, _) = revise_commands(&[craft, obeying], None);
         assert!(clean.is_empty(), "a cut that obeys the law is left alone");
+    }
+
+    #[test]
+    fn punch_roots_scale_keys_at_cover_fill_scale_not_one() {
+        let craft = json!({
+            "craft": {
+                "samples": 12, "letterboxedFrames": 0.0, "blackFrames": 0.0,
+                "staticTransitions": 0.0
+            }
+        });
+        let view = json!({
+            "project": { "width": 1080, "height": 1920 },
+            "media": [
+                { "id": "m1", "width": 1920, "height": 1080 }
+            ],
+            "timeline": { "clips": [
+                { "id": "c1", "kind": "video", "media": "m1", "start": 0.0, "duration": 12.0 }
+            ]}
+        });
+        let (commands, _) = revise_commands(&[craft, view], None);
+        let keys: Vec<&Value> = commands
+            .iter()
+            .filter(|command| command["op"] == json!("setClipKey") && command["property"] == json!("scale"))
+            .collect();
+        assert_eq!(keys.len(), 2);
+        let start_scale = keys[0]["value"].as_f64().unwrap();
+        let end_scale = keys[1]["value"].as_f64().unwrap();
+        assert!(
+            start_scale > 3.0,
+            "16:9 punch in 9:16 frame must root at cover scale (~3.16), got {start_scale}"
+        );
+        assert!(
+            end_scale > start_scale,
+            "punch end scale {end_scale} must exceed cover base {start_scale}"
+        );
     }
 
     /// The rotation walks its menu: the `.18` law's own punch-in is

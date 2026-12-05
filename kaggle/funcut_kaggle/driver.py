@@ -421,6 +421,9 @@ class FuncutSession:
         its own defaults, exactly the GUI's one-click behaviour).
         """
         if voice is not None and script and script.strip():
+            # A script-voiced run speaks before the register opens the
+            # project, so the TTS call needs it open here.
+            self._call("project_open", {"path": project_path})
             self.voice_project(project_path, script, voice=int(voice),
                                delivery=delivery, speed=speed, on_each=on_each)
         arguments: dict[str, Any] = {"path": project_path, "copy": copy}

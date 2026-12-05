@@ -22468,6 +22468,27 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // The next candidate a swap is importing, once the
                 // refused bed's clip is off the lane.
                 let mut pending_import: Option<String> = None;
+                // The spectral duck, spent once per kept bed: EQ notches
+                // carved into the bed's own file around the voice's
+                // formant band (1-3.5 kHz), so the speech reads through
+                // the bed at a depth the volume ride alone cannot give
+                // it. The volume duck lowers the whole bed; this carves
+                // the pocket the voice sits in - the mix engineer's own
+                // move on the music bus, spent on the bed file before
+                // the structure pass measures it.
+                let mut notched = false;
+                // The notch ask is in flight: the very next reply is its
+                // answer whatever shape it took, so a timeout or a
+                // refused write can never strand the stage between
+                // branches.
+                let mut notch_asked = false;
+                // The notched bed file a remove is clearing the lane
+                // for: imported the moment the kept bed's clip is off,
+                // the same walk a listen swap takes.
+                let mut pending_notch: Option<String> = None;
+                // The kept bed's own file, held from the listen so the
+                // notch asks for the file the timeline is playing.
+                let mut bed_file: Option<String> = None;
                 // The non-commercial shelf's own door, on the runs the
                 // licence lets spend it: whether the Lo-Fi shelf is
                 // loaded, the polls its one-time census has drawn, the
@@ -23446,6 +23467,55 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             }),
                         ));
                     }
+                    // The spectral duck's remove answered: the notched
+                    // bed imports now, on the lane the bed it replaced
+                    // rode - the same walk a listen swap takes, checked
+                    // before the timeline branch because the remove's
+                    // own reply is a view.
+                    if let Some(file) = pending_notch.take() {
+                        return Some(call(
+                            "bgm_import",
+                            json!({
+                                "path": music_project,
+                                "file": file,
+                                "start": 0.0,
+                                "track": bed_track.clone(),
+                            }),
+                        ));
+                    }
+                    // The notch's own reply - success, refusal, or the
+                    // walk's own soft-failure shape - is spent by the
+                    // ask that is in flight, not by the stamp it carries:
+                    // the very next reply after the notch ask is its
+                    // answer whatever shape it took, so a timeout can
+                    // never strand the stage between branches. A notched
+                    // bed re-imports in the kept bed's place - the old
+                    // clip comes off the lane first, the same order a
+                    // listen swap walks, so two beds never stack. Any
+                    // refusal (no ffmpeg, an unreadable file, a refused
+                    // write) keeps the bed as the shelf wrote it: the
+                    // volume duck still runs, and the run is still
+                    // honest.
+                    if notch_asked {
+                        notch_asked = false;
+                        notched = true;
+                        if last.get("ok") == Some(&json!(true))
+                            && let Some(file) = last.get("file").and_then(Value::as_str)
+                        {
+                            pending_notch = Some(file.to_owned());
+                            if let Some(clip) = bed_clip.clone() {
+                                return Some(call(
+                                    "clips_remove",
+                                    json!({
+                                        "path": music_project,
+                                        "clipIds": [clip],
+                                        "ripple": false,
+                                    }),
+                                ));
+                            }
+                        }
+                        return Some(call("timeline_read", json!({ "path": music_project })));
+                    }
                     // The structure pass's own reply: the cut-safe
                     // points land in the state the trim reads, and the
                     // timeline is read back so the branch that trims
@@ -23509,6 +23579,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 .and_then(|id| media.iter().find(|(mid, _)| mid == id))
                                 .map(|(_, path)| path.to_owned())
                                 .unwrap_or_default();
+                            if !file.is_empty() {
+                                // The kept bed's own file, held for the
+                                // spectral duck the listen's verdict
+                                // spends: the notch asks for the file
+                                // the timeline is actually playing.
+                                bed_file = Some(file.clone());
+                            }
                             listening = true;
                             bed_clip = bed["id"].as_str().map(str::to_owned);
                             bed_track = bed["track"]
@@ -23523,6 +23600,27 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "mood": mood,
                                 }),
                             ));
+                        }
+                        // The spectral duck, spent once, on the kept bed,
+                        // before the structure pass measures it: the
+                        // bed's own file is notched around the voice's
+                        // formant band and re-imported in the clip's
+                        // place, so every later ask - the structure, the
+                        // descriptor, the levels - measures the file the
+                        // mix will actually play. A run with no voice to
+                        // carve for spends no notch, and a notch already
+                        // spent never asks again.
+                        if !notched && !notch_asked && listened && !reads.is_empty() {
+                            if let Some(file) = bed_file.clone() {
+                                notch_asked = true;
+                                return Some(call(
+                                    "sense_audio_repair",
+                                    json!({
+                                        "action": "notch_bed",
+                                        "audio": file,
+                                    }),
+                                ));
+                            }
                         }
                         // The kept bed's own structure, asked once
                         // before the trim that can land on its bars: the
@@ -35474,12 +35572,12 @@ mod tests {
             .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
-                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
                   "sourceStart": 0.0, "speed": 1.0 }
             ]},
             "media": [
-                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
                 { "id": "m1", "path": take },
             ],
         }));
@@ -35499,12 +35597,68 @@ mod tests {
             .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
-                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+
+        // The spectral duck: the kept bed's own file is notched around
+        // the voice's formant band and re-imported in the clip's place -
+        // the old clip comes off the lane first, exactly the walk a
+        // listen swap takes.
+        let notch = (music.next)(&log)
+            .expect("the kept bed is notched")
+            .expect("the derive owed a call");
+        assert_eq!(notch.tool, "sense_audio_repair");
+        assert_eq!(notch.arguments["action"], "notch_bed");
+        assert_eq!(
+            notch.arguments["audio"],
+            json!("/edits/Reel/bgm/track-abc123.mp3")
+        );
+        log.push(json!({
+            "tool": "notch_bed", "ok": true,
+            "file": "/edits/Reel/bgm/track-abc123_ducknotch.mp3",
+        }));
+        let off = (music.next)(&log)
+            .expect("the original bed clip comes off the lane")
+            .expect("the derive owed a call");
+        assert_eq!(off.tool, "clips_remove");
+        assert_eq!(off.arguments["clipIds"], json!(["bed1"]));
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
                   "sourceStart": 0.0, "speed": 1.0 }
             ]},
             "media": [
                 { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+        let reimport = (music.next)(&log)
+            .expect("the notched bed re-imports on the bed's own lane")
+            .expect("the derive owed a call");
+        assert_eq!(reimport.tool, "bgm_import");
+        assert_eq!(
+            reimport.arguments["file"],
+            json!("/edits/Reel/bgm/track-abc123_ducknotch.mp3")
+        );
+        log.push(json!({ "mediaIds": ["m10"], "view": { "project": {} } }));
+        let _ = (music.next)(&log)
+            .expect("the timeline is read after the notch import")
+            .expect("the derive owed a call");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
                 { "id": "m1", "path": take },
             ],
         }));
@@ -35520,7 +35674,7 @@ mod tests {
         assert_eq!(structure.arguments["action"], "analyze_music_structure");
         assert_eq!(
             structure.arguments["audio"],
-            json!("/edits/Reel/bgm/track-abc123.mp3")
+            json!("/edits/Reel/bgm/track-abc123_ducknotch.mp3")
         );
         log.push(json!({
             "tool": "analyze_music_structure", "ok": true,
@@ -35532,12 +35686,12 @@ mod tests {
             .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
-                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
                   "sourceStart": 0.0, "speed": 1.0 }
             ]},
             "media": [
-                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
                 { "id": "m1", "path": take },
             ],
         }));
@@ -35548,7 +35702,7 @@ mod tests {
         assert_eq!(descriptor.arguments["action"], "identify_music");
         assert_eq!(
             descriptor.arguments["audio"],
-            json!("/edits/Reel/bgm/track-abc123.mp3")
+            json!("/edits/Reel/bgm/track-abc123_ducknotch.mp3")
         );
         log.push(json!({
             "tool": "identify_music", "ok": true,
@@ -35562,12 +35716,12 @@ mod tests {
             .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
-                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
                   "sourceStart": 0.0, "speed": 1.0 }
             ]},
             "media": [
-                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
                 { "id": "m1", "path": take },
             ],
         }));
@@ -35576,12 +35730,12 @@ mod tests {
             .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
-                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 2.0 },
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 2.0 },
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
                   "sourceStart": 0.0, "speed": 1.0 }
             ]},
             "media": [
-                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
                 { "id": "m1", "path": take },
             ],
         }));
@@ -35592,12 +35746,12 @@ mod tests {
         // voice: the ride that follows keys itself on the curve.
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
-                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 2.0 },
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 2.0 },
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
                   "sourceStart": 0.0, "speed": 1.0 }
             ]},
             "media": [
-                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
                 { "id": "m1", "path": take },
             ],
         }));
@@ -35691,6 +35845,284 @@ mod tests {
             .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+        // The bed is listened to before it is kept: the models are
+        // absent on this machine, so the duration-best bed stands.
+        let listen = (music.next)(&log)
+            .expect("the bed is listened to")
+            .expect("the derive owed a call");
+        assert_eq!(listen.tool, "sense_sound_model");
+        assert_eq!(listen.arguments["action"], json!("describe"));
+        log.push(json!({
+            "tool": "describe", "ok": true, "action": "describe",
+            "sound": { "model": { "state": "absent" }, "soundSense": {} },
+        }));
+        let _ = (music.next)(&log)
+            .expect("the bed is read back after the listen")
+            .expect("the derive owed a call");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+
+        // The spectral duck: the kept bed's own file is notched around
+        // the voice's formant band and re-imported in the clip's place -
+        // the old clip comes off the lane first, exactly the walk a
+        // listen swap takes.
+        let notch = (music.next)(&log)
+            .expect("the kept bed is notched")
+            .expect("the derive owed a call");
+        assert_eq!(notch.tool, "sense_audio_repair");
+        assert_eq!(notch.arguments["action"], "notch_bed");
+        assert_eq!(
+            notch.arguments["audio"],
+            json!("/edits/Reel/bgm/track-abc123.mp3")
+        );
+        log.push(json!({
+            "tool": "notch_bed", "ok": true,
+            "file": "/edits/Reel/bgm/track-abc123_ducknotch.mp3",
+        }));
+        let off = (music.next)(&log)
+            .expect("the original bed clip comes off the lane")
+            .expect("the derive owed a call");
+        assert_eq!(off.tool, "clips_remove");
+        assert_eq!(off.arguments["clipIds"], json!(["bed1"]));
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+        let reimport = (music.next)(&log)
+            .expect("the notched bed re-imports on the bed's own lane")
+            .expect("the derive owed a call");
+        assert_eq!(reimport.tool, "bgm_import");
+        assert_eq!(
+            reimport.arguments["file"],
+            json!("/edits/Reel/bgm/track-abc123_ducknotch.mp3")
+        );
+        log.push(json!({ "mediaIds": ["m10"], "view": { "project": {} } }));
+        let _ = (music.next)(&log)
+            .expect("the timeline is read after the notch import")
+            .expect("the derive owed a call");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+        // The kept bed's own structure, then its own descriptor: one ask
+        // each, the timeline read back between them, before the trim
+        // lands on the bar the structure measured. The energy the
+        // descriptor measures is quiet here (-20 dBFS) so the level
+        // gate's own verdicts stay the ones the assertions below read.
+        let structure = (music.next)(&log)
+            .expect("the bed's structure is read")
+            .expect("the derive owed a call");
+        assert_eq!(structure.tool, "sense_audio_repair");
+        assert_eq!(structure.arguments["action"], "analyze_music_structure");
+        assert_eq!(
+            structure.arguments["audio"],
+            json!("/edits/Reel/bgm/track-abc123_ducknotch.mp3")
+        );
+        log.push(json!({
+            "tool": "analyze_music_structure", "ok": true,
+            "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
+            "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
+        }));
+        let _ = (music.next)(&log)
+            .expect("the timeline is read after the structure")
+            .expect("the derive owed a call");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+        let descriptor = (music.next)(&log)
+            .expect("the bed is identified")
+            .expect("the derive owed a call");
+        assert_eq!(descriptor.tool, "sense_audio_repair");
+        assert_eq!(descriptor.arguments["action"], "identify_music");
+        assert_eq!(
+            descriptor.arguments["audio"],
+            json!("/edits/Reel/bgm/track-abc123_ducknotch.mp3")
+        );
+        log.push(json!({
+            "tool": "identify_music", "ok": true,
+            "tempo": { "bpm": 120, "strength": 0.8 },
+            "moodTags": ["cinematic"],
+            "energyDbfs": -20.0,
+            "libraryQuery": "120 bpm cinematic",
+        }));
+        let _ = (music.next)(&log)
+            .expect("the timeline is read after the descriptor")
+            .expect("the derive owed a call");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+        let _ = (music.next)(&log)
+            .expect("the bed is trimmed to the cut")
+            .expect("the derive owed a call");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 2.0 },
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+        let _ = (music.next)(&log)
+            .expect("the bed is ducked")
+            .expect("the derive owed a call");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 2.0 },
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+        let shape = (music.next)(&log)
+            .expect("the binary shape the spans carry")
+            .expect("the derive owed a call");
+        assert_eq!(shape.tool, "edit_apply");
+        let commands = shape.arguments["command"]["commands"]
+            .as_array()
+            .expect("one undoable shape batch");
+        assert!(
+            commands
+                .iter()
+                .any(|command| command["op"] == json!("setClipKey")
+                    && command["property"] == json!("volume")),
+            "the curve-less machine still rides the bed"
+        );
+    }
+
+    /// A notch that refuses costs the run nothing: the bed stays exactly
+    /// as the shelf wrote it, the clip never comes off the lane, and the
+    /// structure pass measures the original file - the volume duck still
+    /// runs, and the run is still honest. A refusal here is a machine
+    /// without ffmpeg or a write the door would not confine, never a
+    /// reason the cut should lose its bed.
+    #[test]
+    fn a_refused_notch_keeps_the_bed_the_shelf_wrote() {
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+            voice: None,
+            no_export: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(music) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "music")
+            .expect("the program has a music stage")
+        else {
+            panic!("the music stage is derived");
+        };
+        let mut log = vec![
+            json!({
+                "project": { "name": "Reel" },
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                      "sourceStart": 0.0, "speed": 1.0 }
+                ]},
+                "media": [{ "id": "m1", "path": take }],
+            }),
+            json!({
+                "audio": { "path": take },
+                "lines": [],
+                "wholeTake": { "loudness": { "integratedLufs": -20.0 } },
+            }),
+        ];
+        // The shelf walk: generate absent, one candidate, imported and
+        // read back - the same steps every bed takes.
+        let _ = (music.next)(&log)
+            .expect("the bed is asked for")
+            .expect("the derive owed a call");
+        log.push(
+            json!({ "tool": "generate", "ok": true, "model": "absent", "generated": false,
+                      "reason": "the model is not downloaded" }),
+        );
+        let _ = (music.next)(&log)
+            .expect("the shelf's state")
+            .expect("the derive owed a call");
+        log.push(json!({ "freepd": "missing", "lofi": "missing" }));
+        let _ = (music.next)(&log)
+            .expect("the shelf is prepared")
+            .expect("the derive owed a call");
+        log.push(json!({ "freepd": "ready", "lofi": "missing" }));
+        let _ = (music.next)(&log)
+            .expect("the shelf is searched")
+            .expect("the derive owed a call");
+        log.push(json!({ "tracks": [{ "id": "freepd-abc123" }] }));
+        let _ = (music.next)(&log)
+            .expect("the bed is imported")
+            .expect("the derive owed a call");
+        log.push(json!({ "mediaIds": ["m9"], "view": { "project": {} } }));
+        let _ = (music.next)(&log)
+            .expect("the timeline is read")
+            .expect("the derive owed a call");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
                 { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
                   "sourceStart": 0.0, "speed": 1.0 }
@@ -35700,8 +36132,8 @@ mod tests {
                 { "id": "m1", "path": take },
             ],
         }));
-        // The bed is listened to before it is kept: the models are
-        // absent on this machine, so the duration-best bed stands.
+        // The listen: the models are absent, so the duration-best bed
+        // stands - the notch still applies, it needs only ffmpeg.
         let listen = (music.next)(&log)
             .expect("the bed is listened to")
             .expect("the derive owed a call");
@@ -35725,110 +36157,41 @@ mod tests {
                 { "id": "m1", "path": take },
             ],
         }));
-        // The kept bed's own structure, then its own descriptor: one ask
-        // each, the timeline read back between them, before the trim
-        // lands on the bar the structure measured. The energy the
-        // descriptor measures is quiet here (-20 dBFS) so the level
-        // gate's own verdicts stay the ones the assertions below read.
+        // The notch ask, refused: no file came back, and the walk reads
+        // the timeline straight back onto the ORIGINAL bed.
+        let notch = (music.next)(&log)
+            .expect("the kept bed is notched")
+            .expect("the derive owed a call");
+        assert_eq!(notch.tool, "sense_audio_repair");
+        assert_eq!(notch.arguments["action"], "notch_bed");
+        log.push(json!({
+            "tool": "notch_bed", "ok": false,
+            "error": "no ffmpeg on this machine",
+        }));
+        let _ = (music.next)(&log)
+            .expect("the bed is read back after the refusal")
+            .expect("the derive owed a call");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+        // The structure pass measures the ORIGINAL file: the refusal cost
+        // the notch alone, never the bed.
         let structure = (music.next)(&log)
-            .expect("the bed's structure is read")
+            .expect("the bed's structure is read on the original file")
             .expect("the derive owed a call");
         assert_eq!(structure.tool, "sense_audio_repair");
         assert_eq!(structure.arguments["action"], "analyze_music_structure");
         assert_eq!(
             structure.arguments["audio"],
             json!("/edits/Reel/bgm/track-abc123.mp3")
-        );
-        log.push(json!({
-            "tool": "analyze_music_structure", "ok": true,
-            "barGrid": { "seconds": 2.0, "phase": 0.0, "bars": 4 },
-            "cutSafePoints": [2.0, 4.0, 6.0, 8.0],
-        }));
-        let _ = (music.next)(&log)
-            .expect("the timeline is read after the structure")
-            .expect("the derive owed a call");
-        log.push(json!({
-            "timeline": { "id": "t1", "clips": [
-                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
-                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
-                  "sourceStart": 0.0, "speed": 1.0 }
-            ]},
-            "media": [
-                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
-                { "id": "m1", "path": take },
-            ],
-        }));
-        let descriptor = (music.next)(&log)
-            .expect("the bed is identified")
-            .expect("the derive owed a call");
-        assert_eq!(descriptor.tool, "sense_audio_repair");
-        assert_eq!(descriptor.arguments["action"], "identify_music");
-        assert_eq!(
-            descriptor.arguments["audio"],
-            json!("/edits/Reel/bgm/track-abc123.mp3")
-        );
-        log.push(json!({
-            "tool": "identify_music", "ok": true,
-            "tempo": { "bpm": 120, "strength": 0.8 },
-            "moodTags": ["cinematic"],
-            "energyDbfs": -20.0,
-            "libraryQuery": "120 bpm cinematic",
-        }));
-        let _ = (music.next)(&log)
-            .expect("the timeline is read after the descriptor")
-            .expect("the derive owed a call");
-        log.push(json!({
-            "timeline": { "id": "t1", "clips": [
-                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
-                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
-                  "sourceStart": 0.0, "speed": 1.0 }
-            ]},
-            "media": [
-                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
-                { "id": "m1", "path": take },
-            ],
-        }));
-        let _ = (music.next)(&log)
-            .expect("the bed is trimmed to the cut")
-            .expect("the derive owed a call");
-        log.push(json!({
-            "timeline": { "id": "t1", "clips": [
-                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 2.0 },
-                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
-                  "sourceStart": 0.0, "speed": 1.0 }
-            ]},
-            "media": [
-                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
-                { "id": "m1", "path": take },
-            ],
-        }));
-        let _ = (music.next)(&log)
-            .expect("the bed is ducked")
-            .expect("the derive owed a call");
-        log.push(json!({
-            "timeline": { "id": "t1", "clips": [
-                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 2.0 },
-                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
-                  "sourceStart": 0.0, "speed": 1.0 }
-            ]},
-            "media": [
-                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
-                { "id": "m1", "path": take },
-            ],
-        }));
-        let shape = (music.next)(&log)
-            .expect("the binary shape the spans carry")
-            .expect("the derive owed a call");
-        assert_eq!(shape.tool, "edit_apply");
-        let commands = shape.arguments["command"]["commands"]
-            .as_array()
-            .expect("one undoable shape batch");
-        assert!(
-            commands
-                .iter()
-                .any(|command| command["op"] == json!("setClipKey")
-                    && command["property"] == json!("volume")),
-            "the curve-less machine still rides the bed"
         );
     }
 

@@ -2141,6 +2141,16 @@ const SENSE_FAMILY_TOOLS: &[SenseFamilyTool] = &[
         base: 180,
         fields: &["audio"],
     },
+    // The spectral duck: EQ notches carved into a bed around the voice's
+    // formant band, so the speech reads through the music at a depth the
+    // volume ride alone cannot give it. The writing fields (out,
+    // overwrite) follow the repair chain's own confinement rules.
+    SenseFamilyTool {
+        tool: "notch_bed",
+        cmd: "audiorepair",
+        base: 240,
+        fields: &["audio", "out", "overwrite", "formantsHz", "depthDb"],
+    },
     // captions.py - the words and the take, made to agree
     SenseFamilyTool {
         tool: "evaluate_tts_quality",
@@ -2837,6 +2847,7 @@ const SENSE_FAMILIES: &[(&str, &[&str])] = &[
             "detect_music_segments",
             "identify_music",
             "analyze_music_structure",
+            "notch_bed",
         ],
     ),
     (
@@ -3197,14 +3208,28 @@ pub(crate) fn sense_family_schema(name: &str) -> Value {
             json!({ "type": "number", "minimum": 30, "maximum": 300, "description": "measure_rhythm_meter: a BPM hint - which syllable nuclei land on the beat grid." }),
         );
     }
-    if member("enhance_speech") || member("normalize_loudness") || member("seal_voice") {
+    if member("enhance_speech")
+        || member("normalize_loudness")
+        || member("seal_voice")
+        || member("notch_bed")
+    {
         props.insert(
             "out".to_owned(),
-            string("enhance_speech / remove_hiss_hum_rumble / normalize_loudness / seal_voice: the output file; defaults beside the input."),
+            string("enhance_speech / remove_hiss_hum_rumble / normalize_loudness / seal_voice / notch_bed: the output file; defaults beside the input."),
         );
         props.insert(
             "overwrite".to_owned(),
             json!({ "type": "boolean", "default": false, "description": "Replace an existing output file." }),
+        );
+    }
+    if member("notch_bed") {
+        props.insert(
+            "formantsHz".to_owned(),
+            json!({ "type": "array", "items": { "type": "number" }, "maxItems": 8, "description": "notch_bed: the voice's own measured formants (F1-F4, Hz); the notches centre on the ones inside the 1-3.5 kHz masking band." }),
+        );
+        props.insert(
+            "depthDb".to_owned(),
+            json!({ "type": "number", "default": 3.5, "minimum": 1, "maximum": 6, "description": "notch_bed: each dip's depth in dB." }),
         );
     }
     if member("enhance_speech") {

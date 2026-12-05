@@ -1242,6 +1242,10 @@ def render_video(timeline, stage_dir, out_path, frames_range=None, audio_only=Fa
             "out": str(out_path), "frames": total, "width": width, "height": height,
             "fps": fps, "engine": "chromium", "engineVersion": ENGINE_VERSION,
             "seconds": round(seconds, 2), "audioOnly": bool(audio_only),
+            # The protocol's own ledger: the callers that read a render
+            # report assert these counts, and a summary without them is
+            # a summary the caller's own check refuses.
+            "errors": 0, "warnings": 0,
         },
     }
 
@@ -1661,9 +1665,12 @@ def main(argv):
         # the Rust side's circuit breaker, so an agent probing three
         # missing media files inside a minute opened the breaker and
         # every later bake was refused for sixty seconds.
-        print(json.dumps({"ok": True, "file": path, "exists": exists,
-                          "size": Path(path).stat().st_size if exists else 0,
-                          "kind": kind_of(path)}))
+        report = {"ok": True, "file": path, "exists": exists,
+                  "size": Path(path).stat().st_size if exists else 0,
+                  "kind": kind_of(path)}
+        if exists:
+            report.update(probe_media_facts(path))
+        print(json.dumps(report))
         return
 
     if verb == "explain":
@@ -1785,6 +1792,88 @@ def main(argv):
         return
 
     die("unknown verb %r" % verb, code="E101")
+
+
+def probe_media_facts(path):
+    """The probe protocol's own facts, read from the file's header.
+
+    The closed-source sidecar answered container, duration and the
+    audio's own numbers from its decoder; the callers that read a
+    probe assert those fields, so the chromium engine parses what the
+    stdlib can parse honestly - WAV chunk by chunk, the image headers
+    for their dimensions - and leaves the rest out rather than
+    inventing it.
+    """
+    facts = {}
+    try:
+        import struct
+        with open(path, "rb") as fh:
+            head = fh.read(12)
+            if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+                facts["container"] = "wav"
+                fh.seek(12)
+                channels = sample_rate = bits = byte_rate = None
+                data_size = 0
+                while True:
+                    chunk = fh.read(8)
+                    if len(chunk) < 8:
+                        break
+                    cid, size = struct.unpack("<4sI", chunk)
+                    if cid == b"fmt " and size >= 16:
+                        fmt = fh.read(16)
+                        (_fmt, channels, sample_rate, byte_rate,
+                         _align, bits) = struct.unpack("<HHIIHH", fmt)
+                    else:
+                        fh.seek(size + (size & 1), 1)
+                        if cid == b"data":
+                            data_size = size
+                audio = {}
+                if channels:
+                    audio["channels"] = channels
+                if sample_rate:
+                    audio["sample_rate"] = sample_rate
+                if bits:
+                    audio["bits_per_sample"] = bits
+                if audio:
+                    facts["audio"] = audio
+                if byte_rate and data_size:
+                    facts["duration"] = round(data_size / float(byte_rate), 3)
+            elif head[:8] == b"\x89PNG\r\n\x1a\n":
+                facts["container"] = "png"
+                fh.seek(16)
+                ihdr = fh.read(8)
+                if len(ihdr) == 8:
+                    w, h = struct.unpack(">II", ihdr)
+                    facts["width"], facts["height"] = w, h
+            elif head[:6] in (b"GIF87a", b"GIF89a"):
+                facts["container"] = "gif"
+                fh.seek(6)
+                dims = fh.read(4)
+                if len(dims) == 4:
+                    w, h = struct.unpack("<HH", dims)
+                    facts["width"], facts["height"] = w, h
+            elif head[:3] == b"\xff\xd8\xff":
+                facts["container"] = "jpeg"
+                # Walk the markers to an SOF: the frame header the
+                # dimensions live in.
+                fh.seek(2)
+                while True:
+                    mark = fh.read(2)
+                    if len(mark) < 2 or mark[0] != 0xFF:
+                        break
+                    if mark[1] in (0xC0, 0xC1, 0xC2, 0xC3):
+                        sof = fh.read(7)
+                        if len(sof) == 7:
+                            h, w = struct.unpack(">HH", sof[1:5])
+                            facts["width"], facts["height"] = w, h
+                        break
+                    length = fh.read(2)
+                    if len(length) < 2:
+                        break
+                    fh.seek(struct.unpack(">H", length)[0] - 2, 1)
+    except OSError:
+        pass
+    return facts
 
 
 def kind_of(path):

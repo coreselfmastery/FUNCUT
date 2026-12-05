@@ -445,7 +445,8 @@ pub fn apply(comp: &mut Comp, look: &Look) -> Result<(), String> {
         motion_blur: None,
         effects: Vec::new(),
         tracks,
-        kind: NodeKind::Html { extra: HtmlExtra::default(),
+        kind: NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup,
             css,
             // A percentage box: the frame, whatever size the reel is,
@@ -543,7 +544,10 @@ mod tests {
             .iter()
             .find(|node| node.id == "funcut-look-grain")
             .expect("the grain node");
-        let NodeKind::Html { extra: _, markup, .. } = &node.kind else {
+        let NodeKind::Html {
+            extra: _, markup, ..
+        } = &node.kind
+        else {
             panic!("the grain is markup");
         };
         let motes = markup.matches("<div").count() - 1;
@@ -643,7 +647,10 @@ mod tests {
             &look_from(r#"{"kind":"chromatic","amount":0.35}"#),
         )
         .expect("applies");
-        let NodeKind::Html { extra: _, ref css, .. } = comp.nodes.last().unwrap().kind else {
+        let NodeKind::Html {
+            extra: _, ref css, ..
+        } = comp.nodes.last().unwrap().kind
+        else {
             unreachable!();
         };
         assert!(css.contains("linear-gradient(90deg"), "{css}");
@@ -750,7 +757,13 @@ mod tests {
             Some("funcut-look-vignette"),
             "the vignette is last in paint order, over everything"
         );
-        let NodeKind::Html { extra: _, css, markup, .. } = &comp.nodes.last().unwrap().kind else {
+        let NodeKind::Html {
+            extra: _,
+            css,
+            markup,
+            ..
+        } = &comp.nodes.last().unwrap().kind
+        else {
             unreachable!();
         };
         for edge in ["180deg", "0deg", "90deg", "270deg"] {
@@ -772,7 +785,13 @@ mod tests {
             &look_from(r#"{"kind":"letterbox","ratio":2.39}"#),
         )
         .expect("applies");
-        let NodeKind::Html { extra: _, css, markup, .. } = &comp.nodes.last().unwrap().kind else {
+        let NodeKind::Html {
+            extra: _,
+            css,
+            markup,
+            ..
+        } = &comp.nodes.last().unwrap().kind
+        else {
             unreachable!();
         };
         // 1 - (16/9)/2.39 is ~0.2562 of the height, half a bar each way:

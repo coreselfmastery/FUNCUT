@@ -899,7 +899,8 @@ fn html_node(id: &str, markup: &str, css: &str) -> Node {
         motion_blur: None,
         effects: Vec::new(),
         tracks: std::collections::BTreeMap::new(),
-        kind: NodeKind::Html { extra: HtmlExtra::default(),
+        kind: NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup: markup.into(),
             css: css.into(),
             width: Length::Auto,
@@ -971,7 +972,9 @@ mod tests {
 
     fn markup_of(node: &Node) -> String {
         match &node.kind {
-            NodeKind::Html { extra: _, markup, .. } => markup.clone(),
+            NodeKind::Html {
+                extra: _, markup, ..
+            } => markup.clone(),
             other => panic!("expected markup, got {other:?}"),
         }
     }

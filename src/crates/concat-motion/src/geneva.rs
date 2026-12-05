@@ -31,7 +31,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value as Json, json};
 
-use crate::comp::{Asset, AssetKind, Blend, Comp, Effect, Fit, GradientKind, Length, Mask, MaskShape, Node,
+use crate::comp::{
+    Asset, AssetKind, Blend, Comp, Effect, Fit, GradientKind, Length, Mask, MaskShape, Node,
     NodeKind, Paint, PathCommand, Rgba, Shadow, Stroke, TextAlign, TextNode,
 };
 use crate::curve::{Curve, StepPosition};
@@ -246,7 +247,11 @@ impl Geneva {
         {
             candidates.push(dir.join("geneva"));
             candidates.push(dir.join("geneva-chromium"));
-            candidates.push(dir.parent().map(|p| p.join("chromium-engine/geneva-chromium")).unwrap_or_default());
+            candidates.push(
+                dir.parent()
+                    .map(|p| p.join("chromium-engine/geneva-chromium"))
+                    .unwrap_or_default(),
+            );
         }
         if let Some(home) = std::env::var_os("HOME") {
             let home = PathBuf::from(home);
@@ -2041,7 +2046,7 @@ fn source_of(comp: &Comp, node: &Node, scope: &str, warnings: &mut Vec<String>) 
                 obj["params"] = json!(extra.params);
             }
             Some(obj)
-        },
+        }
         NodeKind::Image { asset, .. } => Some(json!({
             "kind": "image",
             "asset": format!("{scope}{asset}"),

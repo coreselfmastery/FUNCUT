@@ -376,7 +376,8 @@ pub fn llm_enrich(arguments: Value, _backend: &dyn Backend) -> Result<Outcome, A
                     }
                 },
                 Err(error) => {
-                    let missing_model = error.starts_with("HTTP 404") || error.starts_with("HTTP 400");
+                    let missing_model =
+                        error.starts_with("HTTP 404") || error.starts_with("HTTP 400");
                     last_error = error;
                     if missing_model {
                         try_next_model = true;
@@ -551,26 +552,30 @@ fn clamp_judgment(judgment: &mut Value) {
                         .take(240)
                         .collect::<String>()
                 );
-                let clamped_slots = treatment.get("slots").and_then(Value::as_object).map(|slots| {
-                    let mut map = serde_json::Map::new();
-                    for (k, v) in slots.iter().take(8) {
-                        let key: String = k.trim().chars().take(40).collect();
-                        if key.is_empty() {
-                            continue;
-                        }
-                        let val_raw = match v {
-                            Value::String(s) => s.clone(),
-                            Value::Number(n) => n.to_string(),
-                            Value::Bool(b) => b.to_string(),
-                            _ => continue,
-                        };
-                        let val: String = val_raw.trim().chars().take(80).collect();
-                        if !val.is_empty() {
-                            map.insert(key, json!(val));
-                        }
-                    }
-                    map
-                });
+                let clamped_slots =
+                    treatment
+                        .get("slots")
+                        .and_then(Value::as_object)
+                        .map(|slots| {
+                            let mut map = serde_json::Map::new();
+                            for (k, v) in slots.iter().take(8) {
+                                let key: String = k.trim().chars().take(40).collect();
+                                if key.is_empty() {
+                                    continue;
+                                }
+                                let val_raw = match v {
+                                    Value::String(s) => s.clone(),
+                                    Value::Number(n) => n.to_string(),
+                                    Value::Bool(b) => b.to_string(),
+                                    _ => continue,
+                                };
+                                let val: String = val_raw.trim().chars().take(80).collect();
+                                if !val.is_empty() {
+                                    map.insert(key, json!(val));
+                                }
+                            }
+                            map
+                        });
                 if let Some(entry) = treatment.as_object_mut() {
                     entry.insert("why".to_owned(), why);
                     match clamped_slots {
@@ -733,10 +738,7 @@ mod tests {
         assert_eq!(treatments.len(), 5);
         assert_eq!(treatments[0]["treatment"], json!("stat"));
         assert_eq!(treatments[0]["slots"]["Number"], json!("3.4x"));
-        assert_eq!(
-            treatments[0]["slots"]["Label"].as_str().unwrap().len(),
-            80
-        );
+        assert_eq!(treatments[0]["slots"]["Label"].as_str().unwrap().len(), 80);
     }
 
     /// The config resolves from either variable shape and reports honestly

@@ -6191,7 +6191,8 @@ fn motion_specs(
         let motion_speed = motion_speed_at(log, &take, at);
         let slots = populate_preset_slots(
             preset,
-            line.map(|line| line.text.as_str()).unwrap_or(words.as_str()),
+            line.map(|line| line.text.as_str())
+                .unwrap_or(words.as_str()),
             &words,
             treatment.query.as_deref(),
             None,
@@ -7011,7 +7012,9 @@ fn push_slot(out: &mut Vec<(&'static str, String)>, label: &'static str, value: 
 fn extract_numbers(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     for raw in text.split_whitespace() {
-        let cleaned = raw.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '$' && c != '%' && c != '.' && c != '+' && c != '-');
+        let cleaned = raw.trim_matches(|c: char| {
+            !c.is_ascii_alphanumeric() && c != '$' && c != '%' && c != '.' && c != '+' && c != '-'
+        });
         if cleaned.chars().any(|c| c.is_ascii_digit()) && !cleaned.is_empty() {
             found.push(cleaned.to_owned());
         }
@@ -7021,7 +7024,15 @@ fn extract_numbers(text: &str) -> Vec<String> {
 
 fn split_contrast_clauses(text: &str) -> Option<(String, String)> {
     let lower = text.to_ascii_lowercase();
-    for sep in [" versus ", " vs. ", " vs ", " instead of ", " rather than ", " than ", ", but "] {
+    for sep in [
+        " versus ",
+        " vs. ",
+        " vs ",
+        " instead of ",
+        " rather than ",
+        " than ",
+        ", but ",
+    ] {
         if let Some(pos) = lower.find(sep) {
             let left = text[..pos].trim();
             let right = text[pos + sep.len()..].trim();
@@ -7768,7 +7779,9 @@ fn plan_hints_for_slots(
             };
             let best = segments
                 .iter()
-                .filter(|segment| segment.pointer("/visual/type").and_then(Value::as_str) == Some("broll"))
+                .filter(|segment| {
+                    segment.pointer("/visual/type").and_then(Value::as_str) == Some("broll")
+                })
                 .filter_map(|segment| {
                     let seg_start = segment.get("start").and_then(Value::as_f64)?;
                     let seg_end = segment.get("end").and_then(Value::as_f64)?;
@@ -14917,7 +14930,9 @@ fn retention_commands(
             if at.is_finite()
                 && at >= 0.5
                 && at < (runtime - 0.5).max(0.5)
-                && sequence.iter().all(|existing| (*existing - at).abs() >= 2.5)
+                && sequence
+                    .iter()
+                    .all(|existing| (*existing - at).abs() >= 2.5)
             {
                 sequence.push(round3(at));
             }
@@ -19575,7 +19590,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             if let (Some(layer), Some(runtime)) = (layer, runtime)
                                 && runtime > 1.0
                             {
-                                let saved_plan = load_saved_plan(Some(&grade_plan), Some(&grade_project));
+                                let saved_plan =
+                                    load_saved_plan(Some(&grade_plan), Some(&grade_project));
                                 let choice = timeline_grade_choice(
                                     log,
                                     &grade_source,
@@ -46742,8 +46758,18 @@ mod tests {
             "media": [{ "id": "m1", "path": "/t/a.wav" }]
         });
         let slots = vec![
-            BrollSlot { take: "/t/a.wav".to_owned(), from: 0.0, to: 4.0, query: "too many raw spoken transcript words here today".to_owned() },
-            BrollSlot { take: "/t/a.wav".to_owned(), from: 4.0, to: 8.0, query: "bridge steel".to_owned() },
+            BrollSlot {
+                take: "/t/a.wav".to_owned(),
+                from: 0.0,
+                to: 4.0,
+                query: "too many raw spoken transcript words here today".to_owned(),
+            },
+            BrollSlot {
+                take: "/t/a.wav".to_owned(),
+                from: 4.0,
+                to: 8.0,
+                query: "bridge steel".to_owned(),
+            },
         ];
         let plan = json!({
             "segments": [
@@ -46779,13 +46805,27 @@ mod tests {
         assert_eq!(h0.shot_scale.as_deref(), Some("wide"));
         assert!(h0.hero);
         assert_eq!(h0.query.as_deref(), Some("suspension bridge mist"));
-        let alt = slot_requery(&[], &slots[0], &["suspension bridge mist".to_owned()], Some(h0));
+        let alt = slot_requery(
+            &[],
+            &slots[0],
+            &["suspension bridge mist".to_owned()],
+            Some(h0),
+        );
         assert_eq!(alt.as_deref(), Some("golden mist steel tower"));
 
-        let seam = seam_transition_with_plan(&[], &[], &[], &[], &slots[0], None, h0.entrance.as_deref());
+        let seam =
+            seam_transition_with_plan(&[], &[], &[], &[], &slots[0], None, h0.entrance.as_deref());
         assert_eq!(seam, "concat.whip-pan");
         let h1 = hints[1].as_ref().expect("slot 1 hint");
-        let seam2 = seam_transition_with_plan(&[], &[], &[], &[], &slots[1], Some("concat.whip-pan"), h1.entrance.as_deref());
+        let seam2 = seam_transition_with_plan(
+            &[],
+            &[],
+            &[],
+            &[],
+            &slots[1],
+            Some("concat.whip-pan"),
+            h1.entrance.as_deref(),
+        );
         assert_eq!(seam2, "concat.slice-social");
     }
 
@@ -46841,7 +46881,10 @@ mod tests {
                 _ => log.push(json!({ "ok": true })),
             }
         }
-        assert!(saw_write, "Stage::Plan persists edit-plan.json after validation");
+        assert!(
+            saw_write,
+            "Stage::Plan persists edit-plan.json after validation"
+        );
 
         let plan = load_saved_plan(None, Some(&project_path)).expect("persisted edit-plan.json");
         let planned_choice = timeline_grade_choice(&[view.clone()], &[], None, Some(&plan));
@@ -46900,7 +46943,9 @@ mod tests {
         let (commands, _) = revise_commands(&[craft, view], None);
         let keys: Vec<&Value> = commands
             .iter()
-            .filter(|command| command["op"] == json!("setClipKey") && command["property"] == json!("scale"))
+            .filter(|command| {
+                command["op"] == json!("setClipKey") && command["property"] == json!("scale")
+            })
             .collect();
         assert_eq!(keys.len(), 2);
         let start_scale = keys[0]["value"].as_f64().unwrap();

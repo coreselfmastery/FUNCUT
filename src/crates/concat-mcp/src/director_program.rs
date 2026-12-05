@@ -1839,6 +1839,16 @@ enum GatherPhase {
 /// first, and which of them currently holds the slot. The continuity
 /// pass advances `chosen` (a colour jump) or holds the slot (a category
 /// run); the import pass spends whichever candidate holds it.
+#[derive(Clone, Default)]
+struct PlanSlotHint {
+    query: Option<String>,
+    queries: Vec<String>,
+    description: Option<String>,
+    shot_scale: Option<String>,
+    hero: bool,
+    entrance: Option<String>,
+}
+
 struct SlotChoice {
     /// The slot's stable id, the one the continuity gate's flags name.
     id: String,
@@ -1862,6 +1872,9 @@ struct SlotChoice {
     /// drift is the remedy, so the shot pushes even though the visual
     /// read would otherwise leave an already-moving frame alone.
     force_push: bool,
+    /// The creative plan segment aligned to this slot, carrying planned shot
+    /// scale, alternate visual queries, scene description and entrance.
+    hint: Option<PlanSlotHint>,
 }
 
 /// The project's own answer to a slot: a media file already in the bin -
@@ -2084,6 +2097,17 @@ struct SeamRead {
     phrase: bool,
 }
 
+fn map_plan_entrance_to_transition(entrance: &str) -> Option<&'static str> {
+    match entrance.trim() {
+        "punch" => Some("concat.zoom-blur-transition"),
+        "whip" => Some("concat.whip-pan"),
+        "pop" => Some("concat.cross-pop"),
+        "slide" => Some("concat.slice-social"),
+        "dissolve" => Some("concat.dissolve"),
+        _ => None,
+    }
+}
+
 fn seam_transition(
     voice: &[VoiceRead],
     chapters: &[TopicBoundary],
@@ -2091,6 +2115,18 @@ fn seam_transition(
     emotion: &[EmotionLine],
     slot: &BrollSlot,
     last: Option<&'static str>,
+) -> &'static str {
+    seam_transition_with_plan(voice, chapters, pivots, emotion, slot, last, None)
+}
+
+fn seam_transition_with_plan(
+    voice: &[VoiceRead],
+    chapters: &[TopicBoundary],
+    pivots: &[(String, f64)],
+    emotion: &[EmotionLine],
+    slot: &BrollSlot,
+    last: Option<&'static str>,
+    planned_entrance: Option<&str>,
 ) -> &'static str {
     let mood = emotion_at(emotion, &slot.take, slot.from)
         .map(|line| line.emotion.clone())
@@ -2211,6 +2247,10 @@ fn seam_transition(
         // move, but only when nothing stronger - a hold, a turn -
         // claims the gap.
         "concat.cross-pop"
+    } else if matches!(mood.as_str(), "" | "neutral")
+        && let Some(planned) = planned_entrance.and_then(map_plan_entrance_to_transition)
+    {
+        planned
     } else {
         transition_for_emotion(&mood)
     };
@@ -6693,6 +6733,122 @@ fn requery_for(lines: &[EmotionLine], slot: &BrollSlot, tried: &[String]) -> Opt
         .find(|query| !query.trim().is_empty() && !tried.iter().any(|spent| spent == *query))
         .map(String::as_str)
         .map(str::to_owned)
+}
+
+fn slot_requery(
+    lines: &[EmotionLine],
+    slot: &BrollSlot,
+    tried: &[String],
+    hint: Option<&PlanSlotHint>,
+) -> Option<String> {
+    if let Some(emotion_alt) = requery_for(lines, slot, tried) {
+        return Some(emotion_alt);
+    }
+    hint.and_then(|hint| {
+        hint.queries
+            .iter()
+            .find(|query| !query.trim().is_empty() && !tried.iter().any(|spent| spent == *query))
+            .cloned()
+    })
+}
+
+fn compact_stock_query(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let head = trimmed.split(',').next().unwrap_or(trimmed).trim();
+    let words: Vec<&str> = head.split_whitespace().take(6).collect();
+    if words.is_empty() {
+        trimmed.to_owned()
+    } else {
+        words.join(" ")
+    }
+}
+
+fn plan_hints_for_slots(
+    log: &[Value],
+    slots: &[BrollSlot],
+    plan: Option<&Value>,
+) -> Vec<Option<PlanSlotHint>> {
+    let Some(segments) = plan
+        .and_then(|plan| plan.get("segments"))
+        .and_then(Value::as_array)
+    else {
+        return vec![None; slots.len()];
+    };
+    let view = latest_view(log);
+    let media = view.map(media_paths).unwrap_or_default();
+    slots
+        .iter()
+        .map(|slot| {
+            let (tl_from, tl_to) = match view {
+                Some(view) => (
+                    timeline_at_or_after(view, &media, &slot.take, slot.from).unwrap_or(slot.from),
+                    timeline_at_or_before(view, &media, &slot.take, slot.to).unwrap_or(slot.to),
+                ),
+                None => (slot.from, slot.to),
+            };
+            let best = segments
+                .iter()
+                .filter(|segment| segment.pointer("/visual/type").and_then(Value::as_str) == Some("broll"))
+                .filter_map(|segment| {
+                    let seg_start = segment.get("start").and_then(Value::as_f64)?;
+                    let seg_end = segment.get("end").and_then(Value::as_f64)?;
+                    let overlap = tl_to.min(seg_end) - tl_from.max(seg_start);
+                    (overlap > 0.25).then_some((overlap, segment))
+                })
+                .max_by(|(left, _), (right, _)| left.total_cmp(right))
+                .map(|(_, segment)| segment)?;
+
+            let queries: Vec<String> = best
+                .pointer("/visual/queries")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|query| !query.is_empty())
+                .map(str::to_owned)
+                .collect();
+            let query = best
+                .pointer("/visual/query")
+                .and_then(Value::as_str)
+                .map(compact_stock_query)
+                .filter(|query| !query.is_empty())
+                .or_else(|| queries.first().map(|query| compact_stock_query(query)));
+            let description = best
+                .pointer("/visual/description")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned);
+            let shot_scale = best
+                .pointer("/visual/shotScale")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|scale| !scale.is_empty())
+                .map(str::to_owned);
+            let hero = best
+                .pointer("/visual/hero")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let entrance = best
+                .pointer("/in/anim")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|anim| !anim.is_empty())
+                .map(str::to_owned);
+            Some(PlanSlotHint {
+                query,
+                queries,
+                description,
+                shot_scale,
+                hero,
+                entrance,
+            })
+        })
+        .collect()
 }
 
 /// The project file that remembers which shelf clips this channel's runs
@@ -18443,6 +18599,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     let gather_director = director.clone();
     let gather_project = project.clone();
     let gather_emotion = takes.clone();
+    let gather_plan = shared_plan.clone();
     // The craft memory's own words for this stage: the cadence the
     // tiling cuts at, the shot-count cadence the pattern interrupts
     // ride at, and whether the hook owes its own burst whatever the
@@ -18487,6 +18644,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // without fetching a whole page.
                 const LOOK_AT: usize = 3;
                 let mut slots: Option<Vec<BrollSlot>> = None;
+                let mut slot_hints: Vec<Option<PlanSlotHint>> = Vec::new();
                 // Where the shopping stands: which slot, and which of its
                 // phases - search, fetch, sheet - is next.
                 let mut shopping = 0usize;
@@ -18697,11 +18855,21 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             broll_slots_at_cadence(log, &gather_source, gather_cadence);
                         planner_queries =
                             Some(shopped.iter().map(|slot| slot.query.clone()).collect());
-                        for slot in &mut shopped {
+                        let saved_plan = load_saved_plan(Some(&gather_plan), Some(&gather_project));
+                        slot_hints = plan_hints_for_slots(log, &shopped, saved_plan.as_ref());
+                        for (index, slot) in shopped.iter_mut().enumerate() {
                             if let Some(query) =
                                 gather_director.query_for(slot.from, slot.to)
                             {
                                 slot.query = query.to_owned();
+                            } else if let Some(planned_query) = slot_hints
+                                .get(index)
+                                .and_then(|hint| hint.as_ref())
+                                .and_then(|hint| hint.query.as_ref())
+                                && !planned_query.is_empty()
+                                && slot.query.split_whitespace().count() > 5
+                            {
+                                slot.query = planned_query.clone();
                             }
                         }
                         shopped
@@ -18807,11 +18975,23 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // likeness release to spend, so the page never
                             // offers one to begin with.
                             phase = GatherPhase::ReadOpenVid;
+                            let hint = slot_hints.get(shopping).and_then(|hint| hint.as_ref());
+                            let description = hint
+                                .and_then(|hint| hint.description.clone())
+                                .unwrap_or_else(|| slots[shopping].query.clone());
+                            let mut queries = vec![slots[shopping].query.clone()];
+                            if let Some(hint) = hint {
+                                for q in &hint.queries {
+                                    if !queries.iter().any(|existing| existing == q) {
+                                        queries.push(q.clone());
+                                    }
+                                }
+                            }
                             return Some(call(
                                 "openvid_rank_for_slot",
                                 json!({
-                                    "description": slots[shopping].query.clone(),
-                                    "queries": [slots[shopping].query.clone()],
+                                    "description": description,
+                                    "queries": queries,
                                     "exclude_sources": ["celebv"],
                                 }),
                             ));
@@ -18946,10 +19126,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 // every alternate was spent reaches the
                                 // ladder's own rungs.
                                 if !requeried
-                                    && let Some(fresh) = requery_for(
+                                    && let Some(fresh) = slot_requery(
                                         &emotion_lines(log, &gather_source),
                                         &slots[shopping],
                                         &queries_tried,
+                                        slot_hints.get(shopping).and_then(|hint| hint.as_ref()),
                                     )
                                 {
                                     requeried = true;
@@ -18985,10 +19166,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     // every alternate was spent reaches the
                                     // ladder's own rungs.
                                     if !requeried
-                                        && let Some(fresh) = requery_for(
+                                        && let Some(fresh) = slot_requery(
                                             &emotion_lines(log, &gather_source),
                                             &slots[shopping],
                                             &queries_tried,
+                                            slot_hints.get(shopping).and_then(|hint| hint.as_ref()),
                                         )
                                     {
                                         requeried = true;
@@ -19289,7 +19471,20 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             let slot = &slots[shopping];
                             let lines = emotion_lines(log, &gather_source);
                             let line = emotion_at(&lines, &slot.take, slot.from);
-                            let query = rerank_query(slot, voice, chapters, line);
+                            let mut query = rerank_query(slot, voice, chapters, line);
+                            if let Some(hint) = slot_hints.get(shopping).and_then(|hint| hint.as_ref()) {
+                                if let Some(desc) = &hint.description
+                                    && !query.contains(desc.as_str())
+                                {
+                                    query.push(' ');
+                                    query.push_str(desc);
+                                }
+                                if let Some(scale) = &hint.shot_scale {
+                                    query.push(' ');
+                                    query.push_str(scale);
+                                    query.push_str(" shot");
+                                }
+                            }
                             let paths: Vec<Value> = pending_gate
                                 .iter()
                                 .map(|candidate| json!(candidate.local_path))
@@ -19685,6 +19880,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     chosen,
                                     held: false,
                                     force_push: false,
+                                    hint: slot_hints.get(shopping).cloned().flatten(),
                                 });
                                 shopping += 1;
                                 phase = GatherPhase::Search;
@@ -19699,10 +19895,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // is a black span no coverage repair may
                             // honestly fill.
                             if !requeried
-                                && let Some(fresh) = requery_for(
+                                && let Some(fresh) = slot_requery(
                                     &emotion_lines(log, &gather_source),
                                     &slots[shopping],
                                     &queries_tried,
+                                    slot_hints.get(shopping).and_then(|hint| hint.as_ref()),
                                 )
                             {
                                 requeried = true;
@@ -19720,10 +19917,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 // every alternate was spent reaches the
                                 // ladder's own rungs.
                                 if !requeried
-                                    && let Some(fresh) = requery_for(
+                                    && let Some(fresh) = slot_requery(
                                         &emotion_lines(log, &gather_source),
                                         &slots[shopping],
                                         &queries_tried,
+                                        slot_hints.get(shopping).and_then(|hint| hint.as_ref()),
                                     )
                                 {
                                     requeried = true;
@@ -20200,13 +20398,17 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         });
                                     pending_energy = voice_read_of(voice, &slot.take)
                                         .and_then(|read| read.local_energy(slot.from));
-                                    pending_transition = Some(seam_transition(
+                                    pending_transition = Some(seam_transition_with_plan(
                                         voice,
                                         chapters,
                                         pivots,
                                         &emotion_lines(log, &gather_emotion),
                                         &slot,
                                         last_transition,
+                                        shopped[placing]
+                                            .hint
+                                            .as_ref()
+                                            .and_then(|hint| hint.entrance.as_deref()),
                                     ));
                                     phase = if broll_lane.is_some() {
                                         GatherPhase::Place
@@ -20463,11 +20665,24 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // reading, not the query's word - and when the
                             // shot-type door is installed, its labelled
                             // word is the finer reading the ladder walks.
-                            if drift_enabled
-                                && read.and_then(VisualRead::shot_scale)
-                                    == Some(concat_motion::continuity::ShotScale::Wide)
-                            {
-                                drift += 0.02;
+                            if drift_enabled {
+                                let planned_scale =
+                                    shop.hint.as_ref().and_then(|hint| hint.shot_scale.as_deref());
+                                match (read.and_then(VisualRead::shot_scale), planned_scale) {
+                                    (Some(concat_motion::continuity::ShotScale::Wide), _)
+                                    | (None, Some("wide")) => {
+                                        drift += 0.02;
+                                    }
+                                    (None, Some("close")) => {
+                                        drift = 1.0 + (drift - 1.0) * 0.45;
+                                    }
+                                    _ => {}
+                                }
+                                if !hook_shot
+                                    && shop.hint.as_ref().is_some_and(|hint| hint.hero)
+                                {
+                                    drift += 0.02;
+                                }
                             }
                             // The depth door's own reading: a deep shot
                             // establishes and has room to travel, a
@@ -44746,6 +44961,62 @@ mod tests {
         });
         let (clean, _) = revise_commands(&[craft, obeying], None);
         assert!(clean.is_empty(), "a cut that obeys the law is left alone");
+    }
+
+    #[test]
+    fn plan_segments_feed_gather_hints_requeries_and_neutral_seam_transitions() {
+        let view = json!({
+            "timeline": { "clips": [
+                { "id": "a1", "kind": "audio", "media": "m1", "start": 0.0, "duration": 10.0, "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [{ "id": "m1", "path": "/t/a.wav" }]
+        });
+        let slots = vec![
+            BrollSlot { take: "/t/a.wav".to_owned(), from: 0.0, to: 4.0, query: "too many raw spoken transcript words here today".to_owned() },
+            BrollSlot { take: "/t/a.wav".to_owned(), from: 4.0, to: 8.0, query: "bridge steel".to_owned() },
+        ];
+        let plan = json!({
+            "segments": [
+                {
+                    "start": 0.0,
+                    "end": 4.5,
+                    "visual": {
+                        "type": "broll",
+                        "query": "suspension bridge mist, wide horizon, natural light",
+                        "queries": ["suspension bridge mist", "golden mist steel tower"],
+                        "description": "wide shot of a steel bridge emerging from morning fog over river water",
+                        "shotScale": "wide",
+                        "hero": true
+                    },
+                    "in": { "anim": "whip" }
+                },
+                {
+                    "start": 4.5,
+                    "end": 8.5,
+                    "visual": {
+                        "type": "broll",
+                        "query": "riveted steel beam, tight macro",
+                        "queries": ["riveted steel beam", "weathered bridge bolts close up"],
+                        "shotScale": "close"
+                    },
+                    "in": { "anim": "slide" }
+                }
+            ]
+        });
+        let hints = plan_hints_for_slots(&[view], &slots, Some(&plan));
+        assert_eq!(hints.len(), 2);
+        let h0 = hints[0].as_ref().expect("slot 0 hint");
+        assert_eq!(h0.shot_scale.as_deref(), Some("wide"));
+        assert!(h0.hero);
+        assert_eq!(h0.query.as_deref(), Some("suspension bridge mist"));
+        let alt = slot_requery(&[], &slots[0], &["suspension bridge mist".to_owned()], Some(h0));
+        assert_eq!(alt.as_deref(), Some("golden mist steel tower"));
+
+        let seam = seam_transition_with_plan(&[], &[], &[], &[], &slots[0], None, h0.entrance.as_deref());
+        assert_eq!(seam, "concat.whip-pan");
+        let h1 = hints[1].as_ref().expect("slot 1 hint");
+        let seam2 = seam_transition_with_plan(&[], &[], &[], &[], &slots[1], Some("concat.whip-pan"), h1.entrance.as_deref());
+        assert_eq!(seam2, "concat.slice-social");
     }
 
     #[test]

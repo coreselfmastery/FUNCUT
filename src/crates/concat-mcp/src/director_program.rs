@@ -5582,6 +5582,18 @@ fn card_confident(confidence: Option<f64>) -> bool {
     confidence.is_none_or(|confidence| confidence >= CARD_FLOOR)
 }
 
+/// The confidence bar a card must clear to spend the budget's front
+/// row: a reading the producer rated at or above this is the card the
+/// run believed in, and it picks its slot before any card that merely
+/// cleared the floor. A card under the bar still ships - the floor is
+/// what it cleared - but it fills the budget the confident cards left,
+/// never the slot a confident card was waiting for.
+const CARD_STRONG: f64 = 0.8;
+
+fn card_strong(confidence: Option<f64>) -> bool {
+    confidence.is_none_or(|confidence| confidence >= CARD_STRONG)
+}
+
 /// How many alternate presets the proof may walk before the card is
 /// skipped: two is a genuine second and third opinion without turning a
 /// refused card into a tour of the library. The alternates are spent on
@@ -5777,6 +5789,7 @@ fn motion_specs(
                     pitch_range: line_read.and_then(|line| line.pitch_range),
                     pitch_lift: pitch_lift_at(voice, &line.take, at),
                     tension: line_read.and_then(line_tension),
+                    weak: !card_strong(line.confidence),
                     earned_by: "emotion",
                     intensity: line.intensity,
                     pulse: voice_read_of(voice, &line.take).and_then(|read| read.pulse_period()),
@@ -5862,6 +5875,7 @@ fn motion_specs(
                 pitch_range: line_read.and_then(|line| line.pitch_range),
                 pitch_lift,
                 tension: line_read.and_then(line_tension),
+                weak: false,
                 earned_by: "director",
                 intensity: line.map(|line| line.intensity).unwrap_or(0.7),
                 pulse,
@@ -5921,6 +5935,7 @@ fn motion_specs(
                     .and_then(|line| line.pitch_range),
                 tension: voice_line_at(voice, &entity.take, at).and_then(line_tension),
                 pitch_lift: pitch_lift_at(voice, &entity.take, at),
+                weak: !card_strong(line.and_then(|line| line.confidence)),
                 earned_by: "entities",
                 intensity: line.map(|line| line.intensity).unwrap_or(0.5),
                 pulse: voice_read_of(voice, &entity.take).and_then(|read| read.pulse_period()),
@@ -5986,6 +6001,7 @@ fn motion_specs(
                 pitch_range: None,
                 pitch_lift: None,
                 tension: None,
+                weak: !card_strong(chapter.confidence),
                 earned_by: if turn.is_some() { "argument" } else { "topics" },
                 intensity: 1.0,
                 pulse: None,
@@ -6027,6 +6043,7 @@ fn motion_specs(
                 pitch_range: None,
                 pitch_lift: None,
                 tension: None,
+                weak: false,
                 earned_by: "argument",
                 intensity: 1.0,
                 pulse: None,
@@ -6077,6 +6094,7 @@ fn motion_specs(
                         .and_then(|line| line.pitch_range),
                     pitch_lift: pitch_lift_at(voice, &line.take, at),
                     tension: voice_line_at(voice, &line.take, at).and_then(line_tension),
+                    weak: false,
                     earned_by: "motifs",
                     intensity: line.intensity,
                     pulse: voice_read_of(voice, &line.take).and_then(|read| read.pulse_period()),
@@ -6117,6 +6135,7 @@ fn motion_specs(
                     .and_then(|line| line.pitch_range),
                 tension: voice_line_at(voice, &question.take, at).and_then(line_tension),
                 pitch_lift: pitch_lift_at(voice, &question.take, at),
+                weak: false,
                 earned_by: "speechActs",
                 intensity: 0.85,
                 pulse: voice_read_of(voice, &question.take).and_then(|read| read.pulse_period()),
@@ -6157,6 +6176,7 @@ fn motion_specs(
                     .and_then(|line| line.pitch_range),
                 tension: voice_line_at(voice, &claim.take, at).and_then(line_tension),
                 pitch_lift: pitch_lift_at(voice, &claim.take, at),
+                weak: false,
                 earned_by: "claims",
                 intensity: 0.8,
                 pulse: voice_read_of(voice, &claim.take).and_then(|read| read.pulse_period()),
@@ -6202,6 +6222,7 @@ fn motion_specs(
                 pitch_range: line_read.and_then(|line| line.pitch_range),
                 pitch_lift: pitch_lift_at(voice, &line.take, at),
                 tension: line_read.and_then(line_tension),
+                weak: false,
                 earned_by: "treatments",
                 intensity: line.intensity,
                 pulse: voice_read_of(voice, &line.take).and_then(|read| read.pulse_period()),
@@ -6263,6 +6284,7 @@ fn motion_specs(
                         .and_then(|line| line.pitch_range),
                     pitch_lift: pitch_lift_at(voice, &line.take, at),
                     tension: voice_line_at(voice, &line.take, at).and_then(line_tension),
+                    weak: false,
                     earned_by: "llm",
                     intensity: line.intensity,
                     pulse: voice_read_of(voice, &line.take).and_then(|read| read.pulse_period()),
@@ -6328,6 +6350,7 @@ fn motion_specs(
                     pitch_range: None,
                     pitch_lift: None,
                     tension: None,
+                    weak: false,
                     earned_by: "backdrops",
                     intensity,
                     pulse: None,
@@ -6339,7 +6362,12 @@ fn motion_specs(
             ));
         }
     }
-    ranked.sort_by(|left, right| right.0.total_cmp(&left.0));
+    ranked.sort_by(|left, right| {
+        left.1
+            .weak
+            .cmp(&right.1.weak)
+            .then_with(|| right.0.total_cmp(&left.0))
+    });
     // Cards from different takes carry file seconds of different,
     // independent clocks - two cards at the same local second of two
     // takes are minutes apart on the timeline, and within one take the
@@ -6453,6 +6481,7 @@ fn motion_specs(
                 pitch_range: line_read.and_then(|line| line.pitch_range),
                 pitch_lift: pitch_lift_at(voice, &line.take, at),
                 tension: line_read.and_then(line_tension),
+                weak: false,
                 earned_by: "coverage",
                 intensity: line.intensity,
                 pulse: voice_read_of(voice, &line.take).and_then(|read| read.pulse_period()),
@@ -6684,6 +6713,14 @@ struct MotionSpec {
     /// How the card holds. A chapter card is a title over a topic change:
     /// it holds its own beat rather than the line's, and never longer.
     chapter: bool,
+    /// Whether the card's own confidence signal sits under the strong
+    /// bar (0.8): the card cleared the floor and may ship, but it picks
+    /// its slot after every card the reading believed in - the
+    /// guaranteed budget is the confident cards' own. Authored and
+    /// structural cards (the director's treatments, the argument's own
+    /// turns, the coverage floor) are never weak: their authority is
+    /// not a score.
+    weak: bool,
     /// The preset slot the words belong in, when the card's words are not
     /// for the preset's first text slot. A chapter card's headline is its
     /// title, not its kicker.
@@ -16057,6 +16094,7 @@ fn coverage_card_bake(
         pitch_range: None,
         pitch_lift: None,
         tension: None,
+        weak: false,
         earned_by: "coverage",
         intensity: line.map(|line| line.intensity).unwrap_or(0.5),
         pulse: None,
@@ -23241,6 +23279,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     // optimisation, never a gate.
                     if bgm_probed && !bgm_decided {
                         bgm_decided = true;
+                        // The reply the probe ask just landed, read the
+                        // way the branches below read theirs.
+                        let last = log.last()?;
                         let probed = last.get("tool") == Some(&json!("probe"));
                         let ready = probed && last.get("ready") == Some(&json!(true));
                         let reason = last.get("reason").and_then(Value::as_str).unwrap_or("");
@@ -40248,6 +40289,24 @@ mod tests {
         })
     }
 
+    /// An emotion row whose confidence the caller names, for the tests
+    /// that spend the card layer's own tiers.
+    fn emotion_row_rated(
+        start: f64,
+        end: f64,
+        intensity: f64,
+        confidence: f64,
+        text: &str,
+    ) -> Value {
+        json!({
+            "start": start, "end": end, "emotion": "surprise", "intensity": intensity,
+            "act": "reveal", "duckDb": -14.0, "sfxType": "",
+            "colourTemp": { "temperature": "hot" },
+            "bgmWords": ["warm cinematic strings", "cinematic"],
+            "confidence": confidence, "text": text,
+        })
+    }
+
     /// The delivery read is asked with the words the transcribe stage
     /// landed: `voice_signals` reads `lines`, `transcript` or `script` and
     /// nothing else, so a call that named only the audio was refused - and
@@ -40741,6 +40800,7 @@ mod tests {
             pitch_range: None,
             pitch_lift: None,
             tension: None,
+            weak: false,
             earned_by: "emotion",
             intensity: 0.5,
             pulse: None,
@@ -40769,6 +40829,7 @@ mod tests {
             pitch_range: None,
             pitch_lift: None,
             tension: None,
+            weak: false,
             earned_by: "emotion",
             intensity,
             pulse,
@@ -40807,6 +40868,7 @@ mod tests {
             pitch_range: None,
             pitch_lift: None,
             tension,
+            weak: false,
             earned_by: "emotion",
             intensity: 0.5,
             pulse: None,
@@ -40865,6 +40927,7 @@ mod tests {
             pitch_range: None,
             pitch_lift: None,
             tension: None,
+            weak: false,
             earned_by: "emotion",
             intensity: 0.5,
             pulse: None,
@@ -41178,6 +41241,59 @@ mod tests {
             .expect("a boundary no turn measured keeps its chapter");
         assert_eq!(plain.preset, "funcut.chapter.numbered");
         assert_eq!(plain.slots[0].0, "Number", "the plain chapter keeps its number");
+    }
+
+    /// The budget's front row belongs to the cards the reading believed
+    /// in: a card that merely cleared the floor does not take the slot a
+    /// confident card was waiting for - even when its intensity alone
+    /// would have ranked it first. Restraint is craft: the weaker card
+    /// still ships wherever the spacing has room for it.
+    #[test]
+    fn the_confident_cards_pick_their_slots_first() {
+        let take = "/t/a.wav";
+        let log = vec![
+            json!({
+                "lines": [
+                    emotion_row_rated(2.0, 4.0, 1.0, 0.6, "the guess that ranked higher"),
+                    emotion_row_rated(2.5, 4.5, 0.5, 0.9, "the reading the run believed in"),
+                ],
+            }),
+            json!({
+                "timeline": { "clips": [
+                    { "id": "c1", "start": 0.0, "duration": 10.0 }
+                ]},
+            }),
+        ];
+        let takes = vec![TakePaths {
+            take: take.to_owned(),
+            enhanced: String::new(),
+            aroll: None,
+        }];
+        let lines = emotion_lines(&log, &takes);
+        assert_eq!(lines.len(), 2, "both lines read");
+        let specs = motion_specs(
+            &log,
+            &lines,
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            false,
+            &crate::creative::DirectorNotes::default(),
+            1.0,
+            "/edits/Reel",
+        );
+        // The two cards land half a second apart: the spacing floor
+        // keeps only the first the sort walked - the confident one, even
+        // though the weaker card's intensity alone ranked it higher.
+        assert_eq!(specs.len(), 1, "one slot, one card: {specs:?}");
+        assert_eq!(
+            specs[0].words, "the reading the run believed in",
+            "the confident card picks its slot first, whatever the weaker card's intensity ranked"
+        );
     }
 
     /// A term is never spent twice: two entities that name the same

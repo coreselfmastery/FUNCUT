@@ -319,7 +319,11 @@ FFMPEG_SHA256 = {
 
 
 def _app_dir():
-    return Path(os.environ.get("FUNCUT_VLM_DIR", str(Path.home() / ".local" / "share" / "app.concat.editor")))
+    explicit = os.environ.get("FUNCUT_VLM_DIR")
+    if explicit:
+        return Path(explicit)
+    data = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(data) / "app.concat.editor"
 
 
 def _ensure_ffmpeg(spec):
@@ -470,12 +474,21 @@ def probe_dimensions(ffprobe, path):
     return None
 
 
-def extract_frame(ff, path, at, w, h):
-    """Decode one RGB frame, letterboxed into exactly w*h*3 bytes."""
-    vf = (
-        f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
-        f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
-    )
+def extract_frame(ff, path, at, w, h, cover=False):
+    """Decode one RGB frame into exactly w*h*3 bytes.
+
+    The default letterboxes, which keeps the whole frame for a contact
+    sheet. A model's own image processor usually wants the short edge
+    scaled and the centre cropped instead - `cover` is that crop, so a
+    letterbox's black bars never become the pixels CLIP judges.
+    """
+    if cover:
+        vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"
+    else:
+        vf = (
+            f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
+        )
     cmd = [ff, "-v", "error", "-ss", f"{max(0.0, float(at)):.3f}", "-i", path,
            "-frames:v", "1", "-vf", vf, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     rc, out, err = _run(cmd)
@@ -2154,7 +2167,7 @@ EMBEDDINGS_VERSION = 1
 
 # The wheels the pair needs, said the way rerank.py says it: the doors
 # refuse honestly rather than pretending a zero vector is an embedding.
-EMBED_PIP = "pip install onnxruntime numpy  # plus: pip install transformers (the tokenizer)"
+EMBED_PIP = "pip install onnxruntime numpy tokenizers  # transformers is a fallback"
 
 
 class _Missing(Exception):
@@ -2220,6 +2233,7 @@ class _Pair:
         self.text_in = rerank_mod._input_name(self.text, ["token", "text", "word", "input"])
         self.text_out = rerank_mod._output_of(self.text)
         self.vision_in = rerank_mod._input_name(self.vision, ["image", "pixel", "visual", "input"])
+        self.mean, self.std, self.side = rerank_mod._preprocess_config()
         self.dimension = None
         self.vision_out = None
 
@@ -2251,7 +2265,8 @@ class _Pair:
             raise _Missing("the vision tower was never given the text tower's width")
         vector = self.rerank._normalise(
             self.vision.run(
-                [self.vision_out], {self.vision_in: self.rerank._preprocess(pixels)}
+                [self.vision_out],
+                {self.vision_in: self.rerank._preprocess(pixels, self.mean, self.std, self.side)},
             )[0]
         )
         if int(vector.shape[0]) != self.dimension:
@@ -2416,8 +2431,8 @@ def embedbuild(spec):
                                 ff, ffprobe = _tools({**spec, "autoSetup": False})
                             duration = probe_duration(ffprobe, str(clip))
                             at = 0.35 * duration if duration and duration > 1.2 else 0.0
-                            side = pair.rerank.INPUT_SIDE
-                            pixels, _ = extract_frame(ff, str(clip), at, side, side)
+                            side = pair.side
+                            pixels, _ = extract_frame(ff, str(clip), at, side, side, cover=True)
                             if pixels is not None:
                                 vector = _merge_vectors(vector, pair.frame(pixels))
                                 keyframed += 1

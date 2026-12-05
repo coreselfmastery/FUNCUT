@@ -2365,6 +2365,52 @@ fn latest_downbeats(log: &[Value]) -> Option<Vec<f64>> {
     })
 }
 
+/// The musical grid the retention editor's interrupts lock onto: the
+/// beat reader's own downbeats when a grid was measured, else the bed's
+/// cut-safe points - the bar boundaries the structure pass found on the
+/// file the mix actually plays. An interrupt that lands between beats
+/// reads as the slideshow's own math whatever the cadence promised; the
+/// same grid the cut engine snaps its boundaries to is the one the
+/// interrupts land on, so a punch, a sticker, a card or an accent the
+/// rotation spends arrives ON the music rather than beside it. A run
+/// that measured no grid at all keeps its own midpoints: unmeasured is
+/// not a grid, and the interrupt is still honest.
+fn beat_grid(log: &[Value]) -> Option<Vec<f64>> {
+    if let Some(downbeats) = latest_downbeats(log) {
+        return Some(downbeats);
+    }
+    log.iter().rev().find_map(|reply| {
+        if reply.get("tool") != Some(&json!("analyze_music_structure")) {
+            return None;
+        }
+        let points: Vec<f64> = reply
+            .get("cutSafePoints")
+            .and_then(Value::as_array)?
+            .iter()
+            .filter_map(Value::as_f64)
+            .filter(|point| point.is_finite())
+            .collect();
+        (!points.is_empty()).then_some(points)
+    })
+}
+
+/// One interrupt's own moment, locked to the grid when a measured beat
+/// stands near enough to serve it: the nearest grid point inside a third
+/// of a second takes the midpoint's place, the same window the cut
+/// engine's own snap honours. A midpoint the grid cannot serve keeps
+/// itself - the law's own ruler stays the judge of where an interrupt
+/// belongs, and the music only moves it when it can honestly hold it.
+fn beat_lock(at: f64, grid: &[f64]) -> f64 {
+    let nearest = grid
+        .iter()
+        .copied()
+        .min_by(|a, b| (a - at).abs().total_cmp(&(b - at).abs()));
+    match nearest {
+        Some(beat) if (beat - at).abs() <= 0.35 => beat,
+        _ => at,
+    }
+}
+
 /// The take whose own audio already carries music, if any. The music
 /// read echoes the path it was asked about, so a reply that carries
 /// `musicPresent` names its take directly - a call that failed leaves
@@ -13447,7 +13493,10 @@ fn accent_replay(accents: &[AccentSource], at: f64, replayed: &[String]) -> Opti
 /// rotation, so a cut never interrupts the same way twice running.
 ///
 /// Every stretch between two visual events past the law's six seconds
-/// earns one interrupt at its own midpoint, and the interrupt itself is
+/// earns one interrupt at its own midpoint - locked to the music's own
+/// measured grid when one stands near enough to serve it, so the
+/// interrupt reads on the beat rather than beside it - and the
+/// interrupt itself is
 /// chosen by walking the menu - punch-in, speed ramp, sticker, motion
 /// card, sound accent - the `.18` law's own punch-in first, and never
 /// the same rung the previous interrupt just spent. A rung with no
@@ -13472,11 +13521,18 @@ fn retention_commands(
         .filter_map(|clip| Some(clip["start"].as_f64()? + clip["duration"].as_f64().unwrap_or(0.0)))
         .fold(0.0_f64, f64::max);
     let budget = interrupt_budget(runtime);
+    // The music's own grid, when the run measured one: every interrupt
+    // this pass spends lands on it, so the rotation the law walks reads
+    // cut to the music rather than against it - the same lock the cut
+    // engine's own snap already honours, spent on the interrupts too.
+    let grid = beat_grid(log);
     // The gaps the law names, in time order, each with the midpoint its
-    // interrupt lands at.
+    // interrupt lands at - locked to the nearest measured beat inside a
+    // third of a second, so the interrupt reads on the music.
     let mut sequence: Vec<f64> = visual_change_breaks(view, VISUAL_CHANGE_LAW)
         .into_iter()
         .map(|(_, midpoint)| midpoint)
+        .map(|at| grid.as_deref().map_or(at, |beats| beat_lock(at, beats)))
         .collect();
     sequence.sort_by(f64::total_cmp);
     // The budget keeps the earliest interrupts - they are the ones a
@@ -44923,6 +44979,116 @@ mod tests {
         // punch's keys are the clip's own, so the picture that just
         // played is the one that moves.
         assert_eq!(commands[0]["clipId"], "c0");
+    }
+
+    /// The interrupt lands on the music's own downbeat: a gap's midpoint
+    /// a measured beat stands near is moved onto it, so the rotation the
+    /// law walks reads cut to the music rather than beside it. The same
+    /// grid the cut engine's snap honours, spent on the interrupts too.
+    #[test]
+    fn the_interrupt_lands_on_the_music_s_own_downbeat() {
+        let craft = json!({
+            "craft": { "samples": 12, "letterboxedFrames": 0.0, "blackFrames": 0.0,
+                       "staticTransitions": 0.0 }
+        });
+        // Three stills too short for a punch or a ramp to serve, spaced
+        // past the law: the gaps' own midpoints are 5 s and 15 s, and the
+        // budget keeps the earliest alone.
+        let view = json!({
+            "timeline": { "clips": [
+                { "id": "c1", "kind": "video", "start": 0.0, "duration": 1.0 },
+                { "id": "c2", "kind": "video", "start": 10.0, "duration": 1.0 },
+                { "id": "c3", "kind": "video", "start": 20.0, "duration": 1.0 },
+            ]}
+        });
+        // The wait's reply for the bed's beat analysis: downbeats a fifth
+        // of a second either side of both midpoints.
+        let wait = json!({
+            "output": serde_json::to_string(&json!({
+                "bpm": 120.0,
+                "beatsMs": [4800, 9600, 14400],
+                "downbeatsMs": [4800, 14800],
+            }))
+            .expect("the analysis serialises"),
+        });
+        let (commands, _) = revise_commands(&[craft, wait, view], None);
+        let sticker = commands
+            .iter()
+            .find(|command| command["op"] == "addTextClip")
+            .expect("the sticker rung serves the gap");
+        assert_eq!(
+            sticker["start"],
+            json!(4.8),
+            "the interrupt lands on the downbeat, not the raw midpoint: {commands:?}"
+        );
+    }
+
+    /// No beat grid, and the bed's own structure pass answers instead:
+    /// its cut-safe points - the bar boundaries the analysis measured on
+    /// the file the mix plays - carry the lock the downbeats would have.
+    #[test]
+    fn the_interrupt_locks_to_the_bed_s_cut_safe_points_without_a_beat_grid() {
+        let craft = json!({
+            "craft": { "samples": 12, "letterboxedFrames": 0.0, "blackFrames": 0.0,
+                       "staticTransitions": 0.0 }
+        });
+        let view = json!({
+            "timeline": { "clips": [
+                { "id": "c1", "kind": "video", "start": 0.0, "duration": 1.0 },
+                { "id": "c2", "kind": "video", "start": 10.0, "duration": 1.0 },
+                { "id": "c3", "kind": "video", "start": 20.0, "duration": 1.0 },
+            ]}
+        });
+        let structure = json!({
+            "tool": "analyze_music_structure",
+            "cutSafePoints": [5.1, 15.1, 20.2],
+        });
+        let (commands, _) = revise_commands(&[craft, structure, view], None);
+        let sticker = commands
+            .iter()
+            .find(|command| command["op"] == "addTextClip")
+            .expect("the sticker rung serves the gap");
+        assert_eq!(
+            sticker["start"],
+            json!(5.1),
+            "the interrupt lands on the bar boundary the structure measured: {commands:?}"
+        );
+    }
+
+    /// A midpoint the grid cannot honestly serve keeps itself: a beat a
+    /// third of a second or more away is another bar's moment, and the
+    /// law's own ruler stays the judge of where the interrupt belongs.
+    #[test]
+    fn an_interrupt_the_grid_cannot_serve_keeps_its_own_midpoint() {
+        let craft = json!({
+            "craft": { "samples": 12, "letterboxedFrames": 0.0, "blackFrames": 0.0,
+                       "staticTransitions": 0.0 }
+        });
+        let view = json!({
+            "timeline": { "clips": [
+                { "id": "c1", "kind": "video", "start": 0.0, "duration": 1.0 },
+                { "id": "c2", "kind": "video", "start": 10.0, "duration": 1.0 },
+                { "id": "c3", "kind": "video", "start": 20.0, "duration": 1.0 },
+            ]}
+        });
+        let wait = json!({
+            "output": serde_json::to_string(&json!({
+                "bpm": 90.0,
+                "beatsMs": [2000, 4000, 6000],
+                "downbeatsMs": [2000, 12000],
+            }))
+            .expect("the analysis serialises"),
+        });
+        let (commands, _) = revise_commands(&[craft, wait, view], None);
+        let sticker = commands
+            .iter()
+            .find(|command| command["op"] == "addTextClip")
+            .expect("the sticker rung serves the gap");
+        assert_eq!(
+            sticker["start"],
+            json!(5.0),
+            "the raw midpoint stands when no beat stands near it: {commands:?}"
+        );
     }
 
     /// The rotation serves every rung the run already paid for: the

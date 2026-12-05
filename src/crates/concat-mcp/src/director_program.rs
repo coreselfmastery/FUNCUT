@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use concat_director::{
@@ -6769,6 +6770,75 @@ fn look_for_temperature(temperature: &str) -> &'static str {
     }
 }
 
+fn static_look_id(look: &str) -> Option<&'static str> {
+    match look.trim() {
+        "concat.warm" => Some("concat.warm"),
+        "concat.golden-hour" => Some("concat.golden-hour"),
+        "concat.cool" => Some("concat.cool"),
+        "concat.cool-blue" => Some("concat.cool-blue"),
+        "concat.vintage" => Some("concat.vintage"),
+        "concat.teal-orange" => Some("concat.teal-orange"),
+        _ => None,
+    }
+}
+
+fn load_saved_plan(
+    shared: Option<&Arc<Mutex<Option<Value>>>>,
+    project: Option<&str>,
+) -> Option<Value> {
+    if let Some(slot) = shared
+        && let Ok(guard) = slot.lock()
+        && let Some(plan) = guard.as_ref()
+    {
+        return Some(plan.clone());
+    }
+    let project = project?.trim();
+    if project.is_empty() {
+        return None;
+    }
+    let path = std::path::Path::new(project).join("edit-plan.json");
+    let bytes = std::fs::read(path).ok()?;
+    let plan: Value = serde_json::from_slice(&bytes).ok()?;
+    plan.is_object().then_some(plan)
+}
+
+fn timeline_grade_choice(
+    log: &[Value],
+    takes: &[TakePaths],
+    author_grade_lean: Option<&'static str>,
+    plan: Option<&Value>,
+) -> GradeChoice {
+    let mut choice = grade_decision(log, takes);
+    // Honour the author's style word or the approved creative plan's look whenever
+    // the emotional temperature stayed silent or balanced (`concat.teal-orange`).
+    let temperature_silent =
+        !choice.signals.contains(&"emotion") || choice.look == "concat.teal-orange";
+    if temperature_silent {
+        if let Some(lean) = author_grade_lean {
+            choice.look = lean;
+            if !choice.signals.contains(&"authorStyle") {
+                choice.signals.push("authorStyle");
+            }
+            choice.note = format!(
+                "{}; the author's style word leaned the look: {}",
+                choice.note, lean
+            );
+        } else if let Some(planned) = plan
+            .and_then(|p| p.pointer("/grade/filter"))
+            .and_then(Value::as_str)
+            .and_then(static_look_id)
+            && planned != "concat.teal-orange"
+        {
+            choice.look = planned;
+            if !choice.signals.contains(&"plan") {
+                choice.signals.push("plan");
+            }
+            choice.note = format!("{}; the creative plan selected look {planned}", choice.note);
+        }
+    }
+    choice
+}
+
 /// Whether the take's emotional arc rises: the mean intensity of the
 /// last third of its emotion lines at least 0.25 over the first third's,
 /// over at least four lines. The catalogue's `building` cut style -
@@ -12971,6 +13041,15 @@ fn craft_facts(log: &[Value]) -> Option<&Value> {
 ///   earns come back beside the commands, because they are placed after
 ///   the batch and leveled from the ids the placement mints.
 fn revise_commands(log: &[Value], project: Option<&str>) -> (Vec<Value>, Vec<AccentReplay>) {
+    let disk_plan = load_saved_plan(None, project);
+    revise_commands_with_plan(log, project, disk_plan.as_ref())
+}
+
+fn revise_commands_with_plan(
+    log: &[Value],
+    project: Option<&str>,
+    plan: Option<&Value>,
+) -> (Vec<Value>, Vec<AccentReplay>) {
     let (Some(craft), Some(view)) = (craft_facts(log), latest_view(log)) else {
         return (Vec::new(), Vec::new());
     };
@@ -13059,7 +13138,7 @@ fn revise_commands(log: &[Value], project: Option<&str>) -> (Vec<Value>, Vec<Acc
     // by walking a menu, so no two neighbours interrupt alike. The
     // accents the rotation earns are placed after the batch, because a
     // batch cannot level a clip whose id it cannot know yet.
-    let (interrupts, accents) = retention_commands(view, log, &commands, bars_fired);
+    let (interrupts, accents) = retention_commands(view, log, &commands, bars_fired, plan);
     commands.extend(interrupts);
 
     // The beat snap rides every revise the beats can steer: it is not
@@ -13460,6 +13539,7 @@ fn retention_commands(
     log: &[Value],
     batch: &[Value],
     reframed: bool,
+    plan: Option<&Value>,
 ) -> (Vec<Value>, Vec<AccentReplay>) {
     let runtime = view["timeline"]["clips"]
         .as_array()
@@ -13474,6 +13554,23 @@ fn retention_commands(
         .into_iter()
         .map(|(_, midpoint)| midpoint)
         .collect();
+    if let Some(breaks) = plan
+        .and_then(|p| p.pointer("/retention/patternBreaks"))
+        .and_then(Value::as_array)
+    {
+        for value in breaks {
+            let Some(at) = value.as_f64() else {
+                continue;
+            };
+            if at.is_finite()
+                && at >= 0.5
+                && at < (runtime - 0.5).max(0.5)
+                && sequence.iter().all(|existing| (*existing - at).abs() >= 2.5)
+            {
+                sequence.push(round3(at));
+            }
+        }
+    }
     sequence.sort_by(f64::total_cmp);
     // The budget keeps the earliest interrupts - they are the ones a
     // viewer is guaranteed to see.
@@ -15871,6 +15968,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     // that wants them captures the answer, not the file.
     let intent = CreativeIntent::read(&project);
     let memory = CraftMemory::read(&project);
+    let shared_plan: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
     let call = |tool: &str, arguments: Value| ToolCall {
         tool: tool.to_owned(),
         arguments,
@@ -17518,6 +17616,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // answer of a run on a machine with no layer configured.
                 let mut enriched: Option<Value> = None;
                 let mut enrich_tried = false;
+                let mut wrote_plan = false;
+                let plan_slot = shared_plan.clone();
                 move |log| {
                     if phase == 0 {
                         phase = 1;
@@ -17920,6 +18020,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         }
                         phase = 4;
                         let plan = auto_plan(log, &plan_source, &plan_settings, enriched.as_ref())?;
+                        *plan_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(plan.clone());
                         return Some(call("plan_validate", json!({ "plan": plan })));
                     }
                     if phase == 5 {
@@ -17936,7 +18037,25 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             enriched = Some(judgment);
                         }
                         let plan = auto_plan(log, &plan_source, &plan_settings, enriched.as_ref())?;
+                        *plan_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(plan.clone());
                         return Some(call("plan_validate", json!({ "plan": plan })));
+                    }
+                    if phase == 4 && !wrote_plan {
+                        wrote_plan = true;
+                        if log.last().and_then(|reply| reply.get("valid")) == Some(&json!(true))
+                            && std::path::Path::new(&plan_project).is_dir()
+                            && let Some(plan) = load_saved_plan(Some(&plan_slot), None)
+                            && let Ok(content) = serde_json::to_string_pretty(&plan)
+                        {
+                            return Some(call(
+                                "project_file_write",
+                                json!({
+                                    "path": plan_project.clone(),
+                                    "file": "edit-plan.json",
+                                    "content": content,
+                                }),
+                            ));
+                        }
                     }
                     None
                 }
@@ -17994,6 +18113,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     let author_grade_lean = CreativeIntent::read(&project).style.grade_lean();
     let grade_project = project.clone();
     let grade_brand = brand.clone();
+    let grade_plan = shared_plan.clone();
     let level_source = takes.clone();
     let level_project = project.clone();
     steps.push(
@@ -18051,22 +18171,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             if let (Some(layer), Some(runtime)) = (layer, runtime)
                                 && runtime > 1.0
                             {
-                                let mut choice = grade_decision(log, &grade_source);
-                                // The author's style word leans the grade
-                                // only where the measurements stayed
-                                // silent: a measured temperature still
-                                // wins, and the bias is named in the
-                                // choice's own note, not hidden in it.
-                                if !choice.signals.contains(&"emotion")
-                                    && let Some(lean) = author_grade_lean
-                                {
-                                    choice.look = lean;
-                                    choice.signals.push("authorStyle");
-                                    choice.note = format!(
-                                        "{}; the author's style word leaned the look: {}",
-                                        choice.note, lean
-                                    );
-                                }
+                                let saved_plan = load_saved_plan(Some(&grade_plan), Some(&grade_project));
+                                let choice = timeline_grade_choice(
+                                    log,
+                                    &grade_source,
+                                    author_grade_lean,
+                                    saved_plan.as_ref(),
+                                );
                                 let look = look_with_brand(&grade_brand, choice.look);
                                 let (key, base) = grade_param(&look);
                                 let body = base * 0.85;
@@ -18262,8 +18373,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     if runtime < 0.5 {
                         return None;
                     }
-                    let look =
-                        look_with_brand(&grade_brand, grade_decision(log, &grade_source).look);
+                    let saved_plan = load_saved_plan(Some(&grade_plan), Some(&grade_project));
+                    let grade_choice = timeline_grade_choice(
+                        log,
+                        &grade_source,
+                        author_grade_lean,
+                        saved_plan.as_ref(),
+                    );
+                    let look = look_with_brand(&grade_brand, grade_choice.look);
                     graded = true;
                     // The texture rides under the grade: a second layer
                     // the mood asks for - grain for a warm film look, a
@@ -26029,12 +26146,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //     file that actually ships.
     let revise_project = project.clone();
     let revise_sheet = sheet_variant(&source.sheet, "revised");
+    let revise_plan = shared_plan.clone();
     steps.push(
         DerivedStep::react(
             Stage::Revise,
             Box::new({
                 let revise_project = revise_project.clone();
                 let revise_sheet = revise_sheet.clone();
+                let revise_plan = revise_plan.clone();
                 let mut phase = 0u8;
                 // The accents the retention editor's rotation earned:
                 // placed after the batch and leveled from the ids the
@@ -26046,7 +26165,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // A `None` here ends the stage: the runner reads it
                         // as "nothing to do", so a clean cut is a revise
                         // that succeeded, not one that failed.
-                        let (commands, earned) = revise_commands(log, Some(&revise_project));
+                        let saved_plan = load_saved_plan(Some(&revise_plan), Some(&revise_project));
+                        let (commands, earned) = revise_commands_with_plan(
+                            log,
+                            Some(&revise_project),
+                            saved_plan.as_ref(),
+                        );
                         accents = earned;
                         if commands.is_empty() && accents.is_empty() {
                             return None;
@@ -44622,6 +44746,97 @@ mod tests {
         });
         let (clean, _) = revise_commands(&[craft, obeying], None);
         assert!(clean.is_empty(), "a cut that obeys the law is left alone");
+    }
+
+    #[test]
+    fn plan_persists_edit_plan_and_steers_timeline_grade_and_revise_breaks() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let project_path = dir.path().to_string_lossy().into_owned();
+        let source = AutoEditProgramSource {
+            project: project_path.clone(),
+            takes: Vec::new(),
+            placements: Vec::new(),
+            export: dir.path().join("out.mp4").to_string_lossy().into_owned(),
+            sheet: "sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some(
+                "This calm documentary examines how steel bridges endure extreme weather across decades."
+                    .to_owned(),
+            ),
+            orientation: Some("16:9".to_owned()),
+            frame_rate: None,
+            monetized: true,
+            voice: None,
+            no_export: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(plan_step) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "plan")
+            .expect("plan step")
+        else {
+            panic!("plan is derived");
+        };
+        let view = json!({
+            "project": { "width": 1920, "height": 1080, "fps": 30.0 },
+            "timeline": { "clips": [{ "id": "a1", "kind": "audio", "media": "m1", "start": 0.0, "duration": 18.0 }] },
+            "media": [{ "id": "m1", "path": "/tmp/a.wav" }]
+        });
+        let mut log = vec![view.clone()];
+        let mut saw_write = false;
+        while let Ok(Some(ask)) = (plan_step.next)(&log) {
+            match ask.tool.as_str() {
+                "bgm_status" => log.push(json!({ "freepd": "missing" })),
+                "footage_plan_suggest" => log.push(json!({ "segments": [] })),
+                "plan_validate" => log.push(json!({ "valid": true })),
+                "project_file_write" => {
+                    assert_eq!(ask.arguments["file"], json!("edit-plan.json"));
+                    let content = ask.arguments["content"].as_str().expect("plan json text");
+                    std::fs::write(dir.path().join("edit-plan.json"), content).expect("write");
+                    saw_write = true;
+                    log.push(json!({ "ok": true }));
+                }
+                _ => log.push(json!({ "ok": true })),
+            }
+        }
+        assert!(saw_write, "Stage::Plan persists edit-plan.json after validation");
+
+        let plan = load_saved_plan(None, Some(&project_path)).expect("persisted edit-plan.json");
+        let planned_choice = timeline_grade_choice(&[view.clone()], &[], None, Some(&plan));
+        if let Some(planned_filter) = plan.pointer("/grade/filter").and_then(Value::as_str)
+            && planned_filter != "concat.teal-orange"
+        {
+            assert_eq!(planned_choice.look, planned_filter);
+        }
+
+        let cut_view = json!({
+            "project": { "width": 1080, "height": 1920 },
+            "media": [{ "id": "m1", "path": "/tmp/broll.mp4", "width": 1920, "height": 1080 }],
+            "timeline": {
+                "clips": [
+                    { "id": "c1", "kind": "video", "media": "m1", "start": 0.0, "duration": 4.0 },
+                    { "id": "c2", "kind": "video", "media": "m1", "start": 4.0, "duration": 4.0 },
+                    { "id": "c3", "kind": "video", "media": "m1", "start": 8.0, "duration": 4.0 },
+                    { "id": "c4", "kind": "video", "media": "m1", "start": 12.0, "duration": 4.0 },
+                ],
+                "layers": []
+            }
+        });
+        let craft = json!({
+            "craft": {
+                "samples": 12,
+                "letterboxedFrames": 0.0,
+                "blackFrames": 0.0,
+                "staticTransitions": 0.0
+            }
+        });
+        let synthetic_plan = json!({ "retention": { "patternBreaks": [5.5, 11.2] } });
+        let (cmds, _) = revise_commands_with_plan(&[craft, cut_view], None, Some(&synthetic_plan));
+        assert!(
+            !cmds.is_empty(),
+            "planned patternBreaks produce pattern interrupts even when b-roll cuts are short"
+        );
     }
 
     #[test]

@@ -1238,6 +1238,7 @@ def render_video(timeline, stage_dir, out_path, frames_range=None, audio_only=Fa
     return {
         "ok": True,
         "diagnostics": [],
+        "output": str(out_path),
         "summary": {
             "out": str(out_path), "frames": total, "width": width, "height": height,
             "fps": fps, "engine": "chromium", "engineVersion": ENGINE_VERSION,
@@ -1665,6 +1666,13 @@ def main(argv):
         # the Rust side's circuit breaker, so an agent probing three
         # missing media files inside a minute opened the breaker and
         # every later bake was refused for sixty seconds.
+        if exists and kind_of(path) == "unknown":
+            # A file that is there but is not media is the engine's own
+            # refusal, in the protocol's own wording: the caller's look-
+            # before-you-build asked what this file is and the honest
+            # answer is that the engine cannot read it.
+            die("Invalid data found when processing input: %s is not a media file this engine reads" % path,
+                code="E102", path=path)
         report = {"ok": True, "file": path, "exists": exists,
                   "size": Path(path).stat().st_size if exists else 0,
                   "kind": kind_of(path)}

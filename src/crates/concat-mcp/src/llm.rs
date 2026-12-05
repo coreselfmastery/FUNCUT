@@ -150,7 +150,7 @@ const GEMINI_OPENAI_ROOT: &str = "https://generativelanguage.googleapis.com/v1be
 /// strong enough for the hook / curiosity-gap judgment the system prompt
 /// asks for and honest about a free tier's rate limits. `FUNCUT_LLM_MODEL`
 /// overrides it wherever the provider's own catalog prefers another name.
-const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash";
+const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-flash";
 
 /// The system prompt every enrich call carries: the craft brief a pro
 /// faceless editor works from, stated as rules the reply must follow. This
@@ -158,7 +158,7 @@ const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash";
 /// everything the run measured, and is asked for judgment, not summary.
 fn system_prompt() -> String {
     [
-        "You are the story and design brain of a professional faceless YouTube editor.",
+        "You are the chief AI Director & design brain of FUNCUT, with full autonomous creative freedom.",
         "You will receive the FULL narration transcript with per-line emotion readings",
         "(emotion, intensity 0-1, narrative act), the subjects, the pacing, the local",
         "treatment candidates already detected, and the creative brief as measured -",

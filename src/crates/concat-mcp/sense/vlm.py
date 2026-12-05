@@ -149,7 +149,7 @@ PROVIDERS = {
     },
     "gemini": {
         "base": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "model": "gemini-3.5-flash-lite",
+        "model": "gemini-2.5-flash",
         "key_env": "GEMINI_API_KEY",
         "free": "free tier covers the Flash models (the Pro models left the free tier in April 2026); aistudio.google.com shows the live quotas",
         "keys": "https://aistudio.google.com/apikey",

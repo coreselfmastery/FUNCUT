@@ -22489,6 +22489,17 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // The kept bed's own file, held from the listen so the
                 // notch asks for the file the timeline is playing.
                 let mut bed_file: Option<String> = None;
+                // The generation preflight, asked once before the
+                // generator's own set is fetched: whether the machine
+                // can spend the bed generator at all - weights on disk,
+                // memory fit, licence - read as one cheap answer, so a
+                // set the generate gate would refuse on memory is never
+                // 426 MiB of download a call this run makes would read.
+                let mut bgm_probed = false;
+                // The probe's answer is spent: the fetch-or-generate
+                // decision it owns is made once, and a probe that never
+                // answered falls back to the fetch the stage always made.
+                let mut bgm_decided = false;
                 // The non-commercial shelf's own door, on the runs the
                 // licence lets spend it: whether the Lo-Fi shelf is
                 // loaded, the polls its one-time census has drawn, the
@@ -22972,19 +22983,68 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     }),
                                 ));
                             }
-                            if !bgm_asked {
-                                bgm_asked = true;
+                            if !bgm_probed {
+                                bgm_probed = true;
                                 return Some(call(
-                                    "models_download",
-                                    json!({ "kind": "sound", "id": "bgm" }),
+                                    "sense_sound_model",
+                                    json!({
+                                        "action": "probe",
+                                        "kind": "bgm",
+                                        "project": music_project,
+                                        "monetized": music_settings.monetized,
+                                    }),
                                 ));
                             }
-                            // The set was asked for; the wait phase
-                            // outside this block settles it and issues
-                            // (or declines) the generate.
+                            // The probe answered; the phase outside this
+                            // block reads it and either issues the
+                            // generate or queues the set.
                         }
                         // The stage's own first call: the shelf's state.
                         return Some(call("bgm_status", json!({})));
+                    }
+                    // The probe's own reply: the fetch-or-generate
+                    // decision, made before the set is fetched. Weights
+                    // already on disk skip the download round trip; a
+                    // memory or deps refusal skips the 426 MiB fetch the
+                    // generate gate would refuse anyway (the generate ask
+                    // still runs - cheap - so the honest refusal the
+                    // fallback reads lands in the log); only an absent set
+                    // the machine can fit queues the download. A probe
+                    // that never answered, or answered nothing the branch
+                    // can read, keeps the fetch: the probe is an
+                    // optimisation, never a gate.
+                    if bgm_probed && !bgm_decided {
+                        bgm_decided = true;
+                        let probed = last.get("tool") == Some(&json!("probe"));
+                        let ready = probed && last.get("ready") == Some(&json!(true));
+                        let reason = last.get("reason").and_then(Value::as_str).unwrap_or("");
+                        let settled = ready
+                            || (probed
+                                && (reason == "licence"
+                                    || reason == "memory"
+                                    || reason.starts_with("the generators need")));
+                        if settled {
+                            ai_bed = true;
+                            let runtime = narration_runtime(log);
+                            return Some(call(
+                                "sense_sound_model",
+                                json!({
+                                    "action": "generate",
+                                    "kind": "bgm",
+                                    "prompt": bed_prompt(log, &music_source),
+                                    "seconds": round3(runtime.min(8.0)),
+                                    "project": music_project,
+                                    "monetized": music_settings.monetized,
+                                }),
+                            ));
+                        }
+                        if !bgm_asked {
+                            bgm_asked = true;
+                            return Some(call(
+                                "models_download",
+                                json!({ "kind": "sound", "id": "bgm" }),
+                            ));
+                        }
                     }
                     // The generator's own set, waited where it was
                     // asked: the download's Started reply names the job,
@@ -35397,7 +35457,21 @@ mod tests {
             ]},
             "media": [{ "id": "m1", "path": "/edits/Reel/voiceover/take-000-a.wav" }],
         })];
-        // First: the set itself, by name, before the generator is asked.
+        // First: the preflight probe - the set is absent on this
+        // machine and the memory fits, so the fetch is queued.
+        let probe = (music.next)(log.as_slice())
+            .expect("the generator is probed before its set is fetched")
+            .expect("the derive owed a call");
+        assert_eq!(probe.tool, "sense_sound_model");
+        assert_eq!(probe.arguments["action"], json!("probe"));
+        assert_eq!(probe.arguments["kind"], json!("bgm"));
+        log.push(json!({
+            "tool": "probe", "ok": true, "kind": "bgm", "ready": false,
+            "weightsOk": false, "memoryOk": true, "licenceOk": true, "depsOk": true,
+            "reason": "the bgm model is not downloaded: missing model.onnx",
+        }));
+        // The probe's answer queues the set itself, by name, before the
+        // generator is asked.
         let first = (music.next)(log.as_slice())
             .expect("the set is asked for")
             .expect("the derive owed a call");
@@ -35424,6 +35498,82 @@ mod tests {
             json!(false),
             "the run's own word rides the ask: {generate:?}"
         );
+    }
+
+    /// A machine the generate gate would refuse on memory never fetches
+    /// the set at all: the probe reads the refusal first, the 426 MiB
+    /// download is skipped, and the generate ask still runs - cheap, and
+    /// its honest answer is the one the shelf fallback reads from the
+    /// log. The probe is an optimisation, never a gate: a probe that
+    /// answers nothing keeps the fetch.
+    #[test]
+    fn a_machine_that_cannot_fit_the_generator_never_fetches_it() {
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: "/edits/Reel/voiceover/take-000-a.wav".to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+            voice: None,
+            no_export: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(music) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "music")
+            .expect("the program has a music stage")
+        else {
+            panic!("the music stage is derived");
+        };
+        let mut log = vec![json!({
+            "project": { "name": "Reel" },
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0 }
+            ]},
+            "media": [{ "id": "m1", "path": "/edits/Reel/voiceover/take-000-a.wav" }],
+        })];
+        // The probe: the memory gate would refuse this set.
+        let probe = (music.next)(log.as_slice())
+            .expect("the generator is probed before its set is fetched")
+            .expect("the derive owed a call");
+        assert_eq!(probe.tool, "sense_sound_model");
+        assert_eq!(probe.arguments["action"], json!("probe"));
+        log.push(json!({
+            "tool": "probe", "ok": true, "kind": "bgm", "ready": false,
+            "weightsOk": false, "memoryOk": false, "licenceOk": true, "depsOk": true,
+            "reason": "memory",
+        }));
+        // No download, no wait: the generate ask goes straight out, so
+        // the honest refusal the fallback reads lands in the log.
+        let generate = (music.next)(log.as_slice())
+            .expect("the generator is asked without the fetch")
+            .expect("the derive owed a call");
+        assert_eq!(generate.tool, "sense_sound_model");
+        assert_eq!(generate.arguments["action"], json!("generate"));
+        assert_eq!(generate.arguments["kind"], json!("bgm"));
+        assert!(
+            log.iter().all(|reply| reply.get("job").is_none()),
+            "no download job was ever queued: {log:?}"
+        );
+        // The generate's own refusal hands the bed to the shelf.
+        log.push(json!({
+            "tool": "generate", "ok": true, "generated": false,
+            "reason": "memory",
+        }));
+        let shelf = (music.next)(log.as_slice())
+            .expect("the shelf's state follows the refusal")
+            .expect("the derive owed a call");
+        assert_eq!(shelf.tool, "bgm_status");
     }
 
     /// The same short cut, the same fetch, a job that settled refused:
@@ -35465,6 +35615,18 @@ mod tests {
             ]},
             "media": [{ "id": "m1", "path": "/edits/Reel/voiceover/take-000-a.wav" }],
         })];
+        // The preflight probe: absent weights that fit, so the fetch is
+        // queued exactly as it always was.
+        let probe = (music.next)(log.as_slice())
+            .expect("the generator is probed before its set is fetched")
+            .expect("the derive owed a call");
+        assert_eq!(probe.tool, "sense_sound_model");
+        assert_eq!(probe.arguments["action"], json!("probe"));
+        log.push(json!({
+            "tool": "probe", "ok": true, "kind": "bgm", "ready": false,
+            "weightsOk": false, "memoryOk": true, "licenceOk": true, "depsOk": true,
+            "reason": "the bgm model is not downloaded: missing model.onnx",
+        }));
         let first = (music.next)(log.as_slice())
             .expect("the set is asked for")
             .expect("the derive owed a call");

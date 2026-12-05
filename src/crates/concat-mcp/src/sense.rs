@@ -2301,6 +2301,16 @@ const SENSE_FAMILY_TOOLS: &[SenseFamilyTool] = &[
             "monetized",
         ],
     },
+    // The generation preflight: the generate gates (licence, deps,
+    // weights, memory) read as one cheap answer before a download is
+    // queued - so a set the memory gate would refuse is never fetched,
+    // and weights already on disk skip the download round trip.
+    SenseFamilyTool {
+        tool: "probe",
+        cmd: "soundmodel",
+        base: 60,
+        fields: &["kind", "project", "monetized"],
+    },
     SenseFamilyTool {
         tool: "clean_subtitles",
         cmd: "captions",
@@ -2861,7 +2871,7 @@ const SENSE_FAMILIES: &[(&str, &[&str])] = &[
     ),
     (
         "soundmodel",
-        &["describe", "index", "rank", "plan", "generate"],
+        &["describe", "index", "rank", "plan", "generate", "probe"],
     ),
     (
         "captions",
@@ -3488,7 +3498,7 @@ pub(crate) fn sense_family_schema(name: &str) -> Value {
             json!({
                 "type": "string",
                 "enum": ["sfx-small", "sfx-large", "bgm"],
-                "description": "generate: sfx-small (TinyAudio-MF, 10 s, cheapest), sfx-large (Stable Audio Open Small, 11.9 s stereo), or bgm (TinyMusician, a music bed).",
+                "description": "generate / probe: sfx-small (TinyAudio-MF, 10 s, cheapest), sfx-large (Stable Audio Open Small, 11.9 s stereo), or bgm (TinyMusician, a music bed).",
             }),
         );
         props.insert(
@@ -3517,7 +3527,7 @@ pub(crate) fn sense_family_schema(name: &str) -> Value {
         );
         props.insert(
             "monetized".to_owned(),
-            json!({ "type": "boolean", "description": "generate: say so when the work is monetized. bgm is CC-BY-NC 4.0, so a monetized ask is refused with reason \"licence\" before anything is loaded; the flag can only tighten the project's brief, never loosen it." }),
+            json!({ "type": "boolean", "description": "generate / probe: say so when the work is monetized. bgm is CC-BY-NC 4.0, so a monetized ask is refused with reason \"licence\" before anything is loaded; the flag can only tighten the project's brief, never loosen it." }),
         );
     }
     json!({

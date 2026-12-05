@@ -1842,6 +1842,71 @@ def _set_bytes(spec, row):
     return total
 
 
+def probe_generator(spec):
+    """The generation preflight, as one cheap read: whether THIS machine
+    can spend the kind the caller names - the licence against the run's
+    own monetized word, the Python deps the generators need, the weights
+    on disk, and the memory the set needs against what the machine can
+    hand out. No model is loaded and nothing is generated; the answer is
+    the same four gates `generate` walks, read before a download is
+    queued or an accent is spent - so the Director's music stage never
+    fetches a 426 MiB set the memory gate would refuse, and a caller
+    whose weights are already on disk skips the download round trip
+    entirely.
+
+    Every refusal carries the `reason` `generate` itself would answer
+    with, so a caller that degrades on the generate reply degrades on
+    the probe's word the same way.
+    """
+    kind = str(spec.get("kind") or "sfx-small")
+    row = GEN_KINDS.get(kind)
+    if row is None:
+        # A spelling mistake is an error, not an answer: nothing
+        # downstream can usefully react to it.
+        return {"tool": "probe", "ok": False,
+                "error": f"unknown kind {kind!r}: one of {sorted(GEN_KINDS)}"}
+    monetized = spec.get("monetized") is True or _project_monetized(spec.get("project"))
+    licence_ok = row.get("commercial", True) or not monetized
+    missing = [name for name, module in
+               (("numpy", np), ("onnxruntime", ort), ("tokenizers", Tokenizer))
+               if module is None]
+    absent = [name for name in row["files"] if _model_file(spec, name) is None]
+    needed = _set_bytes(spec, row)
+    available = _available_bytes()
+    memory_ok = available is None or not needed or needed * 1.35 <= available
+    out = {
+        "tool": "probe",
+        "ok": True,
+        "kind": kind,
+        "model": row["model"],
+        "licenceOk": licence_ok,
+        "depsOk": not missing,
+        "weightsOk": not absent,
+        "memoryOk": memory_ok,
+        "ready": licence_ok and not missing and not absent and memory_ok,
+        "monetized": monetized,
+        "source": "the generate gates read as one answer (licence, deps, weights, memory)",
+    }
+    if not licence_ok:
+        out["reason"] = "licence"
+        out["licence"] = row["licence"]
+    elif missing:
+        out["reason"] = "the generators need " + ", ".join(missing) + \
+            " (pip install numpy onnxruntime tokenizers)"
+        out["missing"] = missing
+    elif absent:
+        out["reason"] = f"the {kind} model is not downloaded: missing {', '.join(absent)} " \
+            "(Settings > Models, or models_download)"
+        out["missing"] = absent
+    elif not memory_ok:
+        out["reason"] = "memory"
+    if available is not None:
+        out["availableBytes"] = available
+    if needed:
+        out["setBytes"] = needed
+    return out
+
+
 def _generator(spec):
     """The kind's table row, or the reason it cannot run.
 
@@ -2385,6 +2450,7 @@ TOOLS = {
     "rank": rank_sounds,
     "plan": plan_sound,
     "generate": generate_sound,
+    "probe": probe_generator,
     "selftest": selftest,
 }
 

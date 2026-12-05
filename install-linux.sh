@@ -1070,7 +1070,10 @@ if [ "$MODELS" != none ] && [ "$LIST_ONLY" = no ]; then
         if "$PREFETCH_BIN" --prefetch; then
             :
         else
-            say "  the walk named its refusals above - the editor offers each again on first use"
+            say "  the walk could not finish - a build of concat that predates --prefetch"
+            say "  (an older release) runs without it, and the editor fetches each of these"
+            say "  on first use; a build from this tree has it, and re-running the installer"
+            say "  once such a binary lands runs the walk then"
         fi
     else
         say ""

@@ -1877,7 +1877,14 @@ fn local_bin_match(view: Option<&Value>, query: &str) -> Option<(String, String)
     // the licensed shelf fetched is the shelf's answer wearing a local
     // path, and the bed is never B-roll. The watcher's own matcher keeps
     // the same rule, so the two sides of the seam never disagree.
-    const RUN_FOLDERS: [&str; 3] = ["/bgm/", "/stock/", "/openvid/"];
+    // A bed is never B-roll, so `/bgm/` stays out. `/stock/` and
+    // `/openvid/` used to be refused here as well, on the theory that a
+    // shelf's answer should never wear a local path - but on a machine
+    // with no API key that left the shelf's own fetched clips (the only
+    // picture that exists) invisible to every empty span, so the run laid
+    // cards over black while the footage sat in the bin. Fetched material
+    // is material.
+    const RUN_FOLDERS: [&str; 1] = ["/bgm/"];
     let view = view?;
     let query_words: Vec<String> = query
         .split_whitespace()

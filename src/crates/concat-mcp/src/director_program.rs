@@ -20109,6 +20109,18 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                                     "mediaId": media_id,
                                                     "trackId": lane,
                                                     "start": round3(at),
+                                                    // A seam move is only a move if
+                                                    // something renders in it: the
+                                                    // catalogue's cross-fade on
+                                                    // every same-lane neighbour,
+                                                    // which is where this run keeps
+                                                    // its B-roll. Before this the
+                                                    // timeline carried 0 transitions
+                                                    // and every cut was a hard slam.
+                                                    "transitionIn": {
+                                                        "id": "cross-fade",
+                                                        "duration": 0.3,
+                                                    },
                                                 },
                                             }),
                                         )
@@ -20157,6 +20169,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                                 "mediaId": media_id,
                                                 "trackId": lane,
                                                 "start": at,
+                                                "transitionIn": {
+                                                    "id": "cross-fade",
+                                                    "duration": 0.3,
+                                                },
                                             },
                                         }),
                                     )

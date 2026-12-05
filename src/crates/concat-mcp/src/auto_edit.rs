@@ -633,6 +633,14 @@ fn walk(
             None
         }
     };
+    // The craft journal the next run learns from belongs to the source:
+    // a copied run writes its passes into the copy, so carry them home.
+    if copy && project.as_path() != Path::new(&source) {
+        let from = project.join("craft-history.json");
+        if from.is_file() {
+            let _ = std::fs::copy(&from, Path::new(&source).join("craft-history.json"));
+        }
+    }
     // Leave the project closed: a headless server holds its locks until
     // it exits, and the next call may be the window opening this edit.
     // The close saves what the run left - though the run's own edits

@@ -3,6 +3,68 @@
 Every entry names the commit and the command. CI results are read from the
 GitHub check-runs API for the exact SHA.
 
+## `bd8daf9` — the acceptance box un-stuck: the invisible-fix session (2026-12-05)
+
+The funcut-reel box was found frozen mid-diagnosis: four copies of the
+extracted AppImage serving MCP (one at 1.7 GB RSS, swap 3.9 of 4.0 GiB
+full, an AppRun OOM-kill at 13:18 on record), two zombie drivers, and
+the acceptance runs driven against the frozen 0.2.8 AppImage while every
+fix sat compiled but unlaunched in the tree - the wrapper's AppImage
+line was the whole story, exactly the seam the spine's own driver
+comment warned about. The box's answer, in the order it was found:
+
+- **The machine**: one launcher now prefers the tree-built
+  `concat-mcp` (the AppImage stays the GUI fallback); `~/.profile`
+  sources the AI env; the driver injects the provider env into every
+  server it spawns (the 12:10 run had been launched through an
+  `env -u` that stripped the LLM vars - "the model gets no input" was
+  literal). The AI layer answered live after that: `llm_enrich`
+  status configured, a real enrich round trip in 2.6 s.
+- **Four commits ride PR #324** (pushed; the branch's own CI): the
+  captions_animate `font` refusal (the frozen AppImage's schema; the
+  tree's schema carries `font`, so the field is sent again rather than
+  dropped - clippy's unused-binding error answered by use, and the
+  take's language mapping with it), the footage_continuity empty
+  clipId (the local-bin candidate carried `String::new()`, the gate's
+  schema demands minLength 1, the repair pass never ran - the file's
+  name is the id now, a regression test pins the manifest), the
+  local-bin ranking (own material above `/stock/` and `/openvid/`
+  imports on both sides of the seam - the spine and the watcher's twin
+  matcher, which the shelf-reuse fix had left disagreeing), and the
+  cross-fade on every B-roll seam. `cargo test -p concat-mcp` 385 + 8
+  e2e green, fmt clean, clippy `-D warnings` clean on the crate.
+- **The voice-signals binary was never built on the box** ("prosody/
+  forensics/speakers/NER missing" in the first run's warnings);
+  building it moved the signal-evidence gate from fail to pass.
+- **Four end-to-end runs of the same finance reel, one after another**:
+  the frozen AppImage's run (12 gates: words fail at 459 ms drift,
+  visual 4.9, captions refused, continuity refused), the fixed tree
+  (words pass at -20 ms, captions and continuity silent and working,
+  10 of 12), the voice-signals + MobileCLIP rerank run (11 of 12 - but
+  the rerank's picks put black frames at 11.0 s and 25.7 s and the
+  craft critic answered 3.2), and the definitive run with the rerank
+  parked: **11 of 12 gates - words pass (matchRate 0.9829, offset
+  -20 ms), signal-evidence pass, one fail the visual craft bar at 4.4
+  under the 7** - the `.19` work list's own open item, never above 5.1
+  in this file's history. Master: `auto-edit.mp4`, 45,120,254 bytes,
+  88.3 s, 1080x1920 h264 + aac, 30 fps, ffprobe-verified off the box.
+- **The MobileCLIP2-S0 finding, parked with its evidence left on the
+  box**: the models (HF `RuteNL/MobileCLIP2-S0-OpenCLIP-ONNX`, 44 M +
+  242 M) installed under the data dir with `transformers` beside them
+  make the semantic rerank live - and the runs say the rerank's
+  shortlist ranks meaning over picture: two black-frame spans, craft
+  3.2 against 4.4 without. The models sit parked as
+  `mobileclip2-s0.disabled` with the machine's own restore script
+  (`/data/instabox_restore.py`) recording why; the finding belongs on
+  the `.19` list, not in the seam.
+
+The branch is CI-green on three of its four checks with the engine
+lane running; the box's launcher, profile, driver env, parked models,
+sidecar binary and build recipe (ORT dynamic link against the
+AppImage's own `libonnxruntime.so` - the static cache's `.a` collides
+with sherpa's at link time) are one `python3 /data/instabox_restore.py`
+away from a cold machine.
+
 ## `efd4a27c` — the `.19` rerun pass: the same script, four runs (2026-12-04)
 
 The acceptance the `.19` runtime audit owed: release `.19`'s tree (PR

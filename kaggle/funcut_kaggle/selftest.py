@@ -313,6 +313,68 @@ def _run_in(tmp: str, verbose: bool) -> list[str]:
     _check("the steward's honest nothing",
            quiet == "nothing was holding the cards", quiet)
 
+    # -- the forge: stills named for their words, in the bin before the walk --
+    from . import imagen
+
+    beat = "Two graphics cards sit inside this notebook"
+    name = imagen._still_name("zimage", f"01 {beat}", 0)
+    _check("a forged still is named for the words it says",
+           "two-graphics-cards" in name and name.endswith(".png"), name)
+
+    class _StubForge:
+        """A forge with one batch in it — the import and unload must reach it."""
+
+        available = True
+
+        def __init__(self) -> None:
+            self.unloaded = False
+            self.aspect = ""
+
+        def storyboard(self, script, style="cinematic b-roll",
+                       aspect="9:16 (Shorts / Reels)", per_beat=1,
+                       upscale=False, on_each=None):
+            self.aspect = aspect
+            beats = imagen._beats(script)
+            files = []
+            for index, text in enumerate(beats, start=1):
+                path = os.path.join(tmp, imagen._still_name("zimage", f"{index:02d} {text}", 0))
+                open(path, "wb").write(b"\x89PNG stub")
+                files.append(path)
+            return imagen.ForgeResult(files, "zimage", "stub", 0.1, "stub")
+
+        def unload(self) -> str:
+            self.unloaded = True
+            return "Z-Image-Turbo"
+
+    forge = _StubForge()
+    imports_before = len([1 for tool, _ in _calls_of(session) if tool == "media_import"])
+    forged = session.forge_stills(project_path, script, orientation="vertical", forge=forge)
+    imports_after = [args for tool, args in _calls_of(session) if tool == "media_import"]
+    _check("the forge's stills reach the project bin",
+           len(forged["imported"]) == len(imagen._beats(script))
+           and len(imports_after) == imports_before + len(forged["imported"]),
+           f"{forged} / {len(imports_after) - imports_before} imports")
+    _check("the forge's stills carry the beat's words",
+           all("hook" in os.path.basename(path) or "middle" in os.path.basename(path)
+               or "close" in os.path.basename(path) for path in forged["files"]),
+           str([os.path.basename(p) for p in forged["files"]]))
+    _check("the forge gives the cards back before the walk",
+           forge.unloaded and "gave the cards back" in forged["note"], forged["note"])
+    _check("the forge answers the orientation it was asked for",
+           forge.aspect == "9:16 (Shorts / Reels)", forge.aspect)
+
+    class _CpuForge:
+        available = False
+
+        def unload(self) -> str:
+            return ""
+
+    skipped = session.forge_stills(project_path, script, orientation="horizontal",
+                                   forge=_CpuForge())
+    _check("a CPU machine skips the forge honestly",
+           skipped["skipped"] and not skipped["imported"] and "no CUDA" in skipped["note"],
+           str(skipped))
+
     # -- the motion engine's env reaches the server, and only then ----------
     env_plain = lay.mcp_env()
     _check("no engine staged, no env pin", "CONCAT_GENEVA_BIN" not in env_plain,

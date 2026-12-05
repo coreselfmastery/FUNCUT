@@ -46,6 +46,15 @@ TREATMENT_KINDS = [
 
 ORIENTATIONS = {"vertical": "vertical", "horizontal": "horizontal", "square": "square"}
 
+# The forge's own aspect vocabulary, keyed by the orientation the register
+# edits in: a vertical run gets vertical stills, not crops of horizontal
+# ones.
+ASPECT_BY_ORIENTATION = {
+    "vertical": "9:16 (Shorts / Reels)",
+    "horizontal": "16:9 (long-form)",
+    "square": "1:1 (feed)",
+}
+
 DELIVERIES = ("neutral", "conversational", "urgent", "excited", "calm",
               "awed", "somber", "authoritative")
 
@@ -307,6 +316,43 @@ class FuncutSession:
         if not wavs:
             return []
         return self.place_takes(project_path, wavs, on_each=on_each)
+
+    # -- the forge, before the spine -------------------------------------------
+
+    def forge_stills(self, project_path: str, script: str, orientation: str = "vertical",
+                     style: str = "cinematic b-roll", per_beat: int = 1,
+                     forge: Any = None, on_each=None) -> dict[str, Any]:
+        """The image forge as the gather's first shelf — or its honest skip.
+
+        On a CUDA machine the script's beats become stills, named for the
+        words they say (the local-bin shelf answers a slot by the words in a
+        file's own name), and they are imported into the project before the
+        register walks. On a CPU machine the forge stays closed and the run
+        keeps the shelf-and-typography edit it always ran. The cards are
+        given back before the walk: NVENC and the chromium engine want them,
+        and the lazy pipelines reload on the next batch.
+        """
+        from . import imagen as imagen_mod
+
+        forge = forge if forge is not None else imagen_mod.ImageForge()
+        if not getattr(forge, "available", False):
+            return {"files": [], "imported": [], "skipped": True,
+                    "note": ("no CUDA device — the forge is a GPU room; "
+                             "the register keeps its shelf edit")}
+        aspect = ASPECT_BY_ORIENTATION.get(orientation, ASPECT_BY_ORIENTATION["vertical"])
+        result = forge.storyboard(script, style=style, aspect=aspect,
+                                  per_beat=per_beat, on_each=on_each)
+        imported = imagen_mod.send_to_project_bin(self, project_path, result.files)
+        # The register owns the machine while it walks; the forge's VRAM is
+        # furniture until the next batch, and the lazy holders reload then.
+        freed = forge.unload() if hasattr(forge, "unload") else ""
+        placed = [path for path in imported if path]
+        note = (f"{len(placed)} forged still(s) in the bin" if placed
+                else "the forge made no stills — the register keeps its shelf edit")
+        if freed:
+            note += f"; the forge gave the cards back ({freed})"
+        return {"files": result.files, "imported": placed, "skipped": False,
+                "seconds": result.seconds, "note": note}
 
     # -- the spine ----------------------------------------------------------------
 

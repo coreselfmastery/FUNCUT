@@ -922,6 +922,18 @@ impl SpeechJob {
                         Err(error) => refused.push(format!("{set_id}: {error}")),
                     }
                 }
+                // The cutout pair, the brush pair and Enhance are not in
+                // the sound or picture sets: the preflight names them so a
+                // cold machine's first cutout does not wait on a download.
+                for id in concat_host::cutout::PREFLIGHT {
+                    if self.cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    match concat_host::cutout::fetch_preflight(id, data, &self.cancel) {
+                        Ok(()) => fetched.push(format!("cutout {}", id.name())),
+                        Err(error) => refused.push(format!("cutout {}: {error}", id.name())),
+                    }
+                }
                 if !self.cancel.load(Ordering::Relaxed)
                     && concat_host::visualmodel::missing_bytes(data) > 0
                 {

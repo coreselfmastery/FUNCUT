@@ -27,13 +27,13 @@ or Terminal tab is a shell there):
 ```sh
 git clone https://github.com/coreselfmastery/FUNCUT.git
 cd FUNCUT
-./install-linux.sh          # AppImage into ~/.local/bin + the AUTO EDIT core models (~1.8 GB)
+./install-linux.sh          # AppImage + every model AUTO EDIT can spend (~5 GB) + the OpenVid stock index (~435 MB)
 concat --version && concat --smoke
 ```
 
 `--no-models` skips the model pre-fetch (the run then downloads what it
-needs at its own preflight); `--all-models` takes the whole 51-model shelf
-(~5 GB). A 20 GiB `/data` disk holds the install, the models and several
+needs at its own preflight); `--core-models` takes only the ~1.8 GB core
+set; `--no-openvid` skips the stock index. A 20 GiB `/data` disk holds the install, the models and several
 projects comfortably; keep projects under `/data` (the persistent disk),
 not `/tmp` (RAM tmpfs). One Python pair the plan's own analysis wants:
 

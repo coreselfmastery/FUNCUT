@@ -2143,7 +2143,11 @@ fn map_plan_entrance_to_transition(entrance: &str) -> Option<&'static str> {
 
 /// The plan-less seam call the tests use: production always carries the
 /// plan's own entrance, so this wrapper is a test door onto the same walk.
-#[cfg(test)]
+/// `allow(dead_code)` rather than `cfg(test)`: the source-scanning
+/// coverage tests split this file at its first `#[cfg(test)]`, and a
+/// gate here would cut every reader below it out of the program half
+/// they parse.
+#[allow(dead_code)]
 fn seam_transition(
     voice: &[VoiceRead],
     chapters: &[TopicBoundary],
@@ -14403,7 +14407,10 @@ fn craft_facts(log: &[Value]) -> Option<&Value> {
 /// The disk-plan walk the tests use: production carries the plan it
 /// already loaded (the stage's own shared slot), so this wrapper is a
 /// test door onto the same commands.
-#[cfg(test)]
+/// `allow(dead_code)` rather than `cfg(test)`, for the same reason the
+/// seam wrapper above carries it: the coverage tests split the source
+/// at its first `#[cfg(test)]`.
+#[allow(dead_code)]
 fn revise_commands(log: &[Value], project: Option<&str>) -> (Vec<Value>, Vec<AccentReplay>) {
     let disk_plan = load_saved_plan(None, project);
     revise_commands_with_plan(log, project, disk_plan.as_ref())

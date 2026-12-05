@@ -872,9 +872,11 @@ mod tests {
             model: DEFAULT_GEMINI_MODEL.to_owned(),
         };
         let chain = candidate_models(&cfg);
-        assert_eq!(chain[0], "gemini-3.5-flash");
-        assert!(chain.iter().any(|model| model == "gemini-2.5-flash"));
+        assert_eq!(chain[0], "gemini-2.5-flash");
         assert!(chain.iter().any(|model| model == "gemini-2.5-flash-lite"));
+        assert!(chain.iter().any(|model| model == "gemini-2.0-flash"));
+        assert!(chain.iter().any(|model| model == "gemini-3.5-flash"));
+        assert!(chain.iter().any(|model| model == "gemini-3.5-flash-lite"));
 
         let custom = LlmConfig {
             base_url: "https://api.example.com/v1".to_owned(),

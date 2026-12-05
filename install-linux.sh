@@ -955,11 +955,18 @@ install_mobileclip() {
     fi
     # The rerank's and the beat reader's Python halves. Best effort: a
     # machine whose Python refuses pip still gets the editor, and
-    # rerank.py names the line.
+    # rerank.py names the line. The ladder has three rungs because two
+    # Pythons refuse differently: a virtualenv's pip refuses --user
+    # outright (user site-packages are not visible in it), while the
+    # system Python of a Debian 13 refuses everything but
+    # --user --break-system-packages (PEP 668). The plain install is
+    # asked first - it is the only one that works inside a venv - and a
+    # system Python answers it with the refusal the next rung expects.
     if command -v python3 >/dev/null 2>&1; then
         if ! python3 -c 'import onnxruntime, numpy, tokenizers, librosa, soundfile' >/dev/null 2>&1; then
             say "  the vision rerank and beat reader's Python extras (onnxruntime, numpy, tokenizers, librosa, soundfile) ..."
-            python3 -m pip install --user --quiet onnxruntime numpy tokenizers librosa soundfile >/dev/null 2>&1 \
+            python3 -m pip install --quiet onnxruntime numpy tokenizers librosa soundfile >/dev/null 2>&1 \
+                || python3 -m pip install --user --quiet onnxruntime numpy tokenizers librosa soundfile >/dev/null 2>&1 \
                 || python3 -m pip install --user --break-system-packages --quiet onnxruntime numpy tokenizers librosa soundfile >/dev/null 2>&1 \
                 || say "  could not install them - the editor will name the pip line"
         fi

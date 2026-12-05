@@ -50,6 +50,15 @@ not `/tmp` (RAM tmpfs). One Python pair the plan's own analysis wants:
 pip install --break-system-packages librosa soundfile   # the beats/beats-grid analysis
 ```
 
+A checkout that builds from source can run the same everything walk
+through the lean CLI, with no window to build:
+
+```sh
+cd FUNCUT/src
+cargo build -p concat-cli
+./target/debug/concat-cli prefetch        # the same walk, machine-readable lines
+```
+
 ## 2. Optional: arm the intelligence layer
 
 The 18 release ships an optional LLM layer the auto-edit consults for the

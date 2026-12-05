@@ -102,6 +102,10 @@ def find_chromium():
         except OSError:
             continue
     # puppeteer-style caches are versioned directories
+    for pw in sorted(Path("/ms-playwright").glob("chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell")):
+        candidates.append(pw)
+    for pw in sorted(home.glob(".cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell")):
+        candidates.append(pw)
     cache = home / ".cache/puppeteer"
     if cache.is_dir():
         shells = sorted(cache.glob("chrome-headless-shell/*/chrome-linux64/chrome-headless-shell"))

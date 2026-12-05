@@ -445,7 +445,7 @@ pub fn apply(comp: &mut Comp, look: &Look) -> Result<(), String> {
         motion_blur: None,
         effects: Vec::new(),
         tracks,
-        kind: NodeKind::Html {
+        kind: NodeKind::Html { extra: Default::default(),
             markup,
             css,
             // A percentage box: the frame, whatever size the reel is,
@@ -543,7 +543,7 @@ mod tests {
             .iter()
             .find(|node| node.id == "funcut-look-grain")
             .expect("the grain node");
-        let NodeKind::Html { markup, .. } = &node.kind else {
+        let NodeKind::Html { extra: Default::default(), markup, .. } = &node.kind else {
             panic!("the grain is markup");
         };
         let motes = markup.matches("<div").count() - 1;
@@ -588,7 +588,7 @@ mod tests {
                 .all(|key| matches!(key.curve, Some(Curve::Steps { .. }))),
             "every segment jumps: the shimmer is a flicker, not a crawl"
         );
-        let NodeKind::Html { css, .. } = &node.kind else {
+        let NodeKind::Html { extra: Default::default(), css, .. } = &node.kind else {
             unreachable!();
         };
         assert!(
@@ -630,7 +630,7 @@ mod tests {
             &look_from(r#"{"kind":"glass","blur":8.0,"saturate":1.4}"#),
         )
         .expect("applies");
-        let NodeKind::Html { css, .. } = &comp.nodes[0].kind else {
+        let NodeKind::Html { extra: Default::default(), css, .. } = &comp.nodes[0].kind else {
             unreachable!();
         };
         assert!(
@@ -643,7 +643,7 @@ mod tests {
             &look_from(r#"{"kind":"chromatic","amount":0.35}"#),
         )
         .expect("applies");
-        let NodeKind::Html { ref css, .. } = comp.nodes.last().unwrap().kind else {
+        let NodeKind::Html { extra: Default::default(), ref css, .. } = comp.nodes.last().unwrap().kind else {
             unreachable!();
         };
         assert!(css.contains("linear-gradient(90deg"), "{css}");
@@ -750,7 +750,7 @@ mod tests {
             Some("funcut-look-vignette"),
             "the vignette is last in paint order, over everything"
         );
-        let NodeKind::Html { css, markup, .. } = &comp.nodes.last().unwrap().kind else {
+        let NodeKind::Html { extra: Default::default(), css, markup, .. } = &comp.nodes.last().unwrap().kind else {
             unreachable!();
         };
         for edge in ["180deg", "0deg", "90deg", "270deg"] {
@@ -772,7 +772,7 @@ mod tests {
             &look_from(r#"{"kind":"letterbox","ratio":2.39}"#),
         )
         .expect("applies");
-        let NodeKind::Html { css, markup, .. } = &comp.nodes.last().unwrap().kind else {
+        let NodeKind::Html { extra: Default::default(), css, markup, .. } = &comp.nodes.last().unwrap().kind else {
             unreachable!();
         };
         // 1 - (16/9)/2.39 is ~0.2562 of the height, half a bar each way:
@@ -785,7 +785,7 @@ mod tests {
         // the sides: 1 - 1/(16/9) is 43.75% of the width, half a bar each.
         let mut comp = empty_comp();
         apply(&mut comp, &look_from(r#"{"kind":"letterbox","ratio":1.0}"#)).expect("applies");
-        let NodeKind::Html { css, .. } = &comp.nodes.last().unwrap().kind else {
+        let NodeKind::Html { extra: Default::default(), css, .. } = &comp.nodes.last().unwrap().kind else {
             unreachable!();
         };
         assert!(css.contains("width:21.88%"), "the pillarbox: {css}");

@@ -5546,6 +5546,24 @@ fn alternate_card(preset: &str) -> Option<&'static str> {
 /// edit - but a lower third under a chapter chip is a layered look, not a
 /// pile, so the floor is measured per band: the full fifteen seconds
 /// inside one band, a third of it across two.
+/// The line's vocal tension, 0..1: how close its jitter and shimmer
+/// ride the clean-voice gates the card reliability floor holds (jitter
+/// 0.05, shimmer 0.06 - `VoiceRead::clean_voice`'s own numbers). Zero is
+/// a pristine line; one is a line sitting exactly on the gate - creak,
+/// push, the held breath before the reveal. A line the gates refused
+/// never carries a card, so the tension a surviving card reads is the
+/// emphasis at the edge, never a defect. Neither measured is no
+/// opinion, never a guess.
+fn line_tension(line: &LineRead) -> Option<f64> {
+    let jitter = line.jitter.map(|value| value / 0.05);
+    let shimmer = line.shimmer.map(|value| value / 0.06);
+    jitter
+        .into_iter()
+        .chain(shimmer)
+        .reduce(f64::max)
+        .map(|tension| tension.clamp(0.0, 1.0))
+}
+
 fn motion_specs(
     log: &[Value],
     lines: &[EmotionLine],
@@ -5648,6 +5666,9 @@ fn motion_specs(
                     act: line.act.clone(),
                     pace: line.pace.clone(),
                     pitch_range: line_read.and_then(|line| line.pitch_range),
+            tension: line_read.and_then(line_tension),
+                tension: line_read.and_then(line_tension),
+                    tension: line_read.and_then(line_tension),
                     pitch_lift: pitch_lift_at(voice, &line.take, at),
                     earned_by: "emotion",
                     intensity: line.intensity,
@@ -5732,6 +5753,8 @@ fn motion_specs(
                 act: line.map(|line| line.act.clone()).unwrap_or_default(),
                 pace: line.map(|line| line.pace.clone()).unwrap_or_default(),
                 pitch_range: line_read.and_then(|line| line.pitch_range),
+            tension: line_read.and_then(line_tension),
+                tension: line_read.and_then(line_tension),
                 pitch_lift,
                 earned_by: "director",
                 intensity: line.map(|line| line.intensity).unwrap_or(0.7),
@@ -5790,6 +5813,7 @@ fn motion_specs(
                 pace: line.map(|line| line.pace.clone()).unwrap_or_default(),
                 pitch_range: voice_line_at(voice, &entity.take, at)
                     .and_then(|line| line.pitch_range),
+                tension: voice_line_at(voice, &entity.take, at).and_then(line_tension),
                 pitch_lift: pitch_lift_at(voice, &entity.take, at),
                 earned_by: "entities",
                 intensity: line.map(|line| line.intensity).unwrap_or(0.5),
@@ -5822,6 +5846,7 @@ fn motion_specs(
                 pace: String::new(),
                 pitch_range: None,
                 pitch_lift: None,
+                tension: None,
                 earned_by: "topics",
                 intensity: 1.0,
                 pulse: None,
@@ -5873,6 +5898,8 @@ fn motion_specs(
                     pace: line.pace.clone(),
                     pitch_range: voice_line_at(voice, &line.take, at)
                         .and_then(|line| line.pitch_range),
+                    tension: voice_line_at(voice, &line.take, at).and_then(line_tension),
+                tension: voice_line_at(voice, &line.take, at).and_then(line_tension),
                     pitch_lift: pitch_lift_at(voice, &line.take, at),
                     earned_by: "motifs",
                     intensity: line.intensity,
@@ -5912,6 +5939,7 @@ fn motion_specs(
                 pace: String::new(),
                 pitch_range: voice_line_at(voice, &question.take, at)
                     .and_then(|line| line.pitch_range),
+                tension: voice_line_at(voice, &question.take, at).and_then(line_tension),
                 pitch_lift: pitch_lift_at(voice, &question.take, at),
                 earned_by: "speechActs",
                 intensity: 0.85,
@@ -5951,6 +5979,7 @@ fn motion_specs(
                 pace: String::new(),
                 pitch_range: voice_line_at(voice, &claim.take, at)
                     .and_then(|line| line.pitch_range),
+                tension: voice_line_at(voice, &claim.take, at).and_then(line_tension),
                 pitch_lift: pitch_lift_at(voice, &claim.take, at),
                 earned_by: "claims",
                 intensity: 0.8,
@@ -5995,6 +6024,8 @@ fn motion_specs(
                 act: line.act.clone(),
                 pace: line.pace.clone(),
                 pitch_range: line_read.and_then(|line| line.pitch_range),
+            tension: line_read.and_then(line_tension),
+                tension: line_read.and_then(line_tension),
                 pitch_lift: pitch_lift_at(voice, &line.take, at),
                 earned_by: "treatments",
                 intensity: line.intensity,
@@ -6055,6 +6086,8 @@ fn motion_specs(
                     pace: line.pace.clone(),
                     pitch_range: voice_line_at(voice, &line.take, at)
                         .and_then(|line| line.pitch_range),
+                    tension: voice_line_at(voice, &line.take, at).and_then(line_tension),
+                tension: voice_line_at(voice, &line.take, at).and_then(line_tension),
                     pitch_lift: pitch_lift_at(voice, &line.take, at),
                     earned_by: "llm",
                     intensity: line.intensity,
@@ -6120,6 +6153,7 @@ fn motion_specs(
                     pace: String::new(),
                     pitch_range: None,
                     pitch_lift: None,
+                    tension: None,
                     earned_by: "backdrops",
                     intensity,
                     pulse: None,
@@ -6243,6 +6277,8 @@ fn motion_specs(
                 act: line.act.clone(),
                 pace: line.pace.clone(),
                 pitch_range: line_read.and_then(|line| line.pitch_range),
+            tension: line_read.and_then(line_tension),
+                tension: line_read.and_then(line_tension),
                 pitch_lift: pitch_lift_at(voice, &line.take, at),
                 earned_by: "coverage",
                 intensity: line.intensity,
@@ -6451,6 +6487,13 @@ struct MotionSpec {
     /// The line's register lift over the take, in semitones: a lifted
     /// line's card holds longer still.
     pitch_lift: Option<f64>,
+    /// The line's vocal tension, 0..1, as its jitter and shimmer ride the
+    /// clean-voice gates (jitter 0.05, shimmer 0.06): a line the gates
+    /// refused never reaches a card - `motion_line_reliable` vetoed it -
+    /// so the tension a surviving card reads is the emphasis a voice
+    /// carries at its edge, and a card that lands on it holds a touch
+    /// longer. `None` when the forensic ear measured neither.
+    tension: Option<f64>,
     /// The signal that earned the card: the read's act, or the entity the
     /// narration named. The log cites this, so a stat card is never
     /// accounted for by an emotion that had nothing to do with it.
@@ -6525,6 +6568,14 @@ impl MotionSpec {
         // lets the narration move on. It never breaks the editorial cap.
         let arc = 0.9 + 0.2 * self.intensity.clamp(0.0, 1.0);
         let shaped = shaped * arc;
+        // A tense line holds its card a touch longer: the vocal edge the
+        // forensic ear measured - jitter and shimmer riding the
+        // clean-voice gates - is the emphasis a calm read cannot
+        // counterfeit, and a card that lands on it leaves with the
+        // tension resolved, never cut off mid-hold. At most a fifteenth
+        // longer, still inside the editorial cap below.
+        let tense = 1.0 + 0.15 * self.tension.unwrap_or(0.0);
+        let shaped = shaped * tense;
         // A strong pulse quantizes the hold to the delivery's own beat,
         // inside the editorial bounds. A period with no strength behind
         // it never reaches here: `pulse_period` already held it to 0.25.
@@ -15832,6 +15883,7 @@ fn coverage_card_bake(
         pace: line.map(|line| line.pace.clone()).unwrap_or_default(),
         pitch_range: None,
         pitch_lift: None,
+        tension: None,
         earned_by: "coverage",
         intensity: line.map(|line| line.intensity).unwrap_or(0.5),
         pulse: None,
@@ -35734,12 +35786,12 @@ mod tests {
             .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
-                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
                   "sourceStart": 0.0, "speed": 1.0 }
             ]},
             "media": [
-                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
+                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
                 { "id": "m1", "path": take },
             ],
         }));
@@ -35759,12 +35811,12 @@ mod tests {
             .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
-                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
                   "sourceStart": 0.0, "speed": 1.0 }
             ]},
             "media": [
-                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
+                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
                 { "id": "m1", "path": take },
             ],
         }));
@@ -36007,12 +36059,12 @@ mod tests {
             .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
-                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
                   "sourceStart": 0.0, "speed": 1.0 }
             ]},
             "media": [
-                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
+                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
                 { "id": "m1", "path": take },
             ],
         }));
@@ -36032,12 +36084,12 @@ mod tests {
             .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
-                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
                   "sourceStart": 0.0, "speed": 1.0 }
             ]},
             "media": [
-                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
+                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
                 { "id": "m1", "path": take },
             ],
         }));
@@ -40514,6 +40566,7 @@ mod tests {
             pace: pace.to_owned(),
             pitch_range: None,
             pitch_lift: None,
+            tension: None,
             earned_by: "emotion",
             intensity: 0.5,
             pulse: None,
@@ -40541,6 +40594,7 @@ mod tests {
             pace: String::new(),
             pitch_range: None,
             pitch_lift: None,
+            tension: None,
             earned_by: "emotion",
             intensity,
             pulse,
@@ -40557,6 +40611,62 @@ mod tests {
         assert!(
             (pulsed / 0.5).fract().abs() < 1.0e-6,
             "a pulsed hold lands on the beat, got {pulsed}"
+        );
+    }
+
+    /// A tense line holds its card longer: the vocal edge the forensic
+    /// ear measured - jitter and shimmer riding the clean-voice gates -
+    /// is the emphasis a calm read cannot counterfeit, and a card that
+    /// lands on it leaves with the tension resolved, never cut off
+    /// mid-hold. At most a fifteenth longer: the editorial cap still
+    /// owns the screen time.
+    #[test]
+    fn a_tense_line_holds_its_card_longer() {
+        let card = |tension: Option<f64>| MotionSpec {
+            take: "/t/a.wav".to_owned(),
+            at: 0.0,
+            end: 4.0,
+            preset: "kinetic.title",
+            words: "the wreck".to_owned(),
+            act: "reveal".to_owned(),
+            pace: String::new(),
+            pitch_range: None,
+            pitch_lift: None,
+            tension,
+            earned_by: "emotion",
+            intensity: 0.5,
+            pulse: None,
+            motion_speed: None,
+            chapter: false,
+            slot: None,
+            slots: Vec::new(),
+        };
+        let calm = card(None).hold();
+        let edged = card(Some(0.5)).hold();
+        let riding = card(Some(1.0)).hold();
+        assert!(
+            edged > calm && riding > edged,
+            "the hold scales with the tension: {calm} < {edged} < {riding}"
+        );
+        assert!(
+            riding - calm <= calm * 0.16,
+            "a fifteenth longer at the gate, never a cap breaker: {calm} -> {riding}"
+        );
+        // The tension itself: jitter and shimmer riding their gates,
+        // the worse of the two the word.
+        let mut line = LineRead::default();
+        assert_eq!(line_tension(&line), None, "no measurement is no opinion");
+        line.jitter = Some(0.025);
+        line.shimmer = Some(0.03);
+        assert!(
+            (line_tension(&line).unwrap() - 0.5).abs() < 1.0e-9,
+            "both gates at half: 0.5"
+        );
+        line.jitter = Some(0.09);
+        assert_eq!(
+            line_tension(&line),
+            Some(1.0),
+            "a refused line's tension clamps at the gate, and the gate refused it elsewhere"
         );
     }
 
@@ -40580,6 +40690,7 @@ mod tests {
             pace: "slow".to_owned(),
             pitch_range: None,
             pitch_lift: None,
+            tension: None,
             earned_by: "emotion",
             intensity: 0.5,
             pulse: None,

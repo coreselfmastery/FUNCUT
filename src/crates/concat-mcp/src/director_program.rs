@@ -6620,15 +6620,42 @@ fn motion_bake_arguments(
     // A card that names its own slot uses it; the rest take the preset's
     // first text slot, which is what the library's own labels say.
     let shape = labels.and_then(|labels| labels.iter().find(|(id, ..)| id == spec.preset));
-    let chosen = spec
-        .slot
-        .map(str::to_owned)
-        .or_else(|| shape.map(|(_, slot, ..)| slot.clone()));
+    // The MAIN text slot, not the first one: a compare card's first slot
+    // is its "After label" tag, and putting the sentence there drew it
+    // tiny and clipped. A label/tag slot is a tag; the sentence belongs
+    // in the text slot the preset's own labels name.
+    let is_main = |label: &str| {
+        let lower = label.to_ascii_lowercase();
+        lower.contains("text")
+            || lower.contains("quote")
+            || lower.contains("line")
+            || lower.contains("caption")
+            || lower.contains("headline")
+            || lower.contains("value")
+            || lower.contains("number")
+            || lower.contains("title")
+            || lower.contains("stat")
+            || (lower.contains("label")
+                && !lower.contains("before")
+                && !lower.contains("after"))
+    };
+    let chosen = spec.slot.map(str::to_owned).or_else(|| {
+        shape.and_then(|(_, slot, all, _)| {
+            all.iter()
+                .find(|label| is_main(label))
+                .cloned()
+                .or_else(|| Some(slot.clone()))
+        })
+    });
     if let Some((_, _, all, _)) = shape {
         // One op per slot the preset carries: the extra fills (a
         // chapter's Number), the words in their own slot, and a BLANK
         // everywhere else - the sample text never ships as a fact the
-        // video never said.
+        // video never said. A treatment that wrote two sides with `|`
+        // fills each main text slot in order: the compare's Before and
+        // After, the ticker's Number and Label.
+        let text_labels: Vec<&String> = all.iter().filter(|label| is_main(label)).collect();
+        let parts: Vec<&str> = spec.words.split('|').map(str::trim).collect();
         let ops: Vec<Value> = all
             .iter()
             .map(|label| {
@@ -6638,7 +6665,16 @@ fn motion_bake_arguments(
                     .find(|(fill, _)| fill == label)
                     .map(|(_, value)| value.clone())
                     .or_else(|| {
-                        (chosen.as_deref() == Some(label.as_str())).then(|| spec.words.clone())
+                        let text_index = text_labels.iter().position(|known| *known == label);
+                        match text_index {
+                            Some(index) if parts.len() > 1 => {
+                                Some(parts.get(index).copied().unwrap_or("").to_owned())
+                            }
+                            _ if chosen.as_deref() == Some(label.as_str()) => {
+                                Some(spec.words.clone())
+                            }
+                            _ => None,
+                        }
                     })
                     .unwrap_or_default();
                 json!({
@@ -10053,6 +10089,14 @@ fn llm_treatments_call(
             "end": round3(end),
             "kind": kind,
         });
+        if let Some(words) = treatment
+            .get("words")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|words| !words.is_empty())
+        {
+            row["words"] = json!(words);
+        }
         if let Some(query) = treatment
             .get("query")
             .and_then(Value::as_str)

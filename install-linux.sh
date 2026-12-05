@@ -953,13 +953,14 @@ install_mobileclip() {
         printf '%s\n' '{"mean":0.0,"std":1.0,"side":256}' \
             > "$DATA_DIR/models/mobileclip2-s0/preprocess.json"
     fi
-    # The rerank's Python half. Best effort: a machine whose Python
-    # refuses pip still gets the editor, and rerank.py names the line.
+    # The rerank's and the beat reader's Python halves. Best effort: a
+    # machine whose Python refuses pip still gets the editor, and
+    # rerank.py names the line.
     if command -v python3 >/dev/null 2>&1; then
-        if ! python3 -c 'import onnxruntime, numpy, tokenizers' >/dev/null 2>&1; then
-            say "  the vision rerank's Python extras (onnxruntime, numpy, tokenizers) ..."
-            python3 -m pip install --user --quiet onnxruntime numpy tokenizers >/dev/null 2>&1 \
-                || python3 -m pip install --user --break-system-packages --quiet onnxruntime numpy tokenizers >/dev/null 2>&1 \
+        if ! python3 -c 'import onnxruntime, numpy, tokenizers, librosa, soundfile' >/dev/null 2>&1; then
+            say "  the vision rerank and beat reader's Python extras (onnxruntime, numpy, tokenizers, librosa, soundfile) ..."
+            python3 -m pip install --user --quiet onnxruntime numpy tokenizers librosa soundfile >/dev/null 2>&1 \
+                || python3 -m pip install --user --break-system-packages --quiet onnxruntime numpy tokenizers librosa soundfile >/dev/null 2>&1 \
                 || say "  could not install them - the editor will name the pip line"
         fi
     fi

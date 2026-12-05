@@ -5491,6 +5491,18 @@ fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
         || contains("the way this works")
         || contains("it works in")
         || (contains("process") && line.intensity >= 0.6);
+    // A fork the process turns on: the flowchart is the steps diagram
+    // with branches, and a line that forks ("if", "when", "unless",
+    // "depends on") is the fork itself. A plain "if" is one of the
+    // commonest words in the language, so the branch needs the process
+    // reading behind it or the fork's own vocabulary ("either",
+    // "depends on") to carry it.
+    let branching = process
+        && (word("if")
+            || word("when")
+            || word("unless")
+            || word("either")
+            || contains("depends on"));
     // An enumeration the narration counts out: the agenda list.
     let list = (word("first") && (word("second") || word("then") || word("finally")))
         || contains("three ways")
@@ -5500,6 +5512,21 @@ fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
         || contains("two reasons")
         || contains("the recipe has")
         || contains("ingredients");
+    // A ranked enumeration the narration counts down: the bar race is
+    // the agenda that moves. A "top N", an explicit rank or a
+    // leaderboard word is a ranking, not a list - a viewer reads a
+    // ranking as movement, and the race is the graphic that moves.
+    let ranking = word("ranked")
+        || word("ranking")
+        || word("leaderboard")
+        || contains("top 3")
+        || contains("top 5")
+        || contains("top 10")
+        || contains("top three")
+        || contains("top five")
+        || contains("top ten")
+        || contains("number one")
+        || contains("number 1");
     // A direct quotation: a pull quote is the treatment the quote family
     // exists for. A double-quoted span (straight or curly) or a quoting
     // verb names one.
@@ -5510,6 +5537,81 @@ fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
             .first()
             .is_some_and(|first| matches!(*first, "said" | "says" | "told" | "asked"))
         || (contains("according to") && line.intensity >= 0.6);
+    // A head-to-head the narration names: the comparison table holds
+    // both sides against each other. "Versus" and "compared to" name a
+    // contest between two named things - a structure the plain pivot
+    // ("but") does not - so the table outranks the split where the
+    // contest is explicit.
+    let head_to_head = word("versus")
+        || word("vs")
+        || word("vs.")
+        || contains("compared to")
+        || contains("compared with")
+        || contains("pros and cons")
+        || contains("side by side");
+    // A share of a whole the narration names: the donut is what a part
+    // of a whole wears. A percent sign, a "percent", a half or a third
+    // of something - the part-of construction, not the bare ordinal,
+    // because "the third one" is a count, not a share.
+    let share = contains("%")
+        || word("percent")
+        || word("percentage")
+        || contains("half of")
+        || contains("half the")
+        || contains("a third of")
+        || contains("two thirds")
+        || contains("a quarter of")
+        || contains("most of the")
+        || contains("share of");
+    // A change over time the narration measures: the area chart is
+    // what growth and decline look like. Grew, doubled, fell - a line
+    // that names a direction across a span is a trend, and a trend
+    // reads as an area before it reads as anything else.
+    let trend = word("grew")
+        || word("doubled")
+        || word("tripled")
+        || word("fell")
+        || word("dropped")
+        || word("declined")
+        || contains("over time")
+        || contains("since then")
+        || contains("a trend");
+    // The machine the narration talks about: a line that names code, a
+    // command, a terminal or a repo is the moment the terminal reveal
+    // was authored for - the code face the library ships for a
+    // technical beat.
+    let technical = word("code")
+        || word("terminal")
+        || word("command")
+        || word("commands")
+        || word("git")
+        || word("commit")
+        || word("commits")
+        || word("script")
+        || word("repo")
+        || word("repository")
+        || word("compiler")
+        || word("api")
+        || word("bug")
+        || word("error");
+    // The screen the narration puts in the viewer's hand: a phone, a
+    // tablet, a laptop or the app that lives on one is a device
+    // moment, and the device frames hold the beat inside the screen
+    // it names - the named device, the phone for the generic "app".
+    let device = word("phone")
+        || word("smartphone")
+        || word("tablet")
+        || word("laptop")
+        || word("app")
+        || word("browser")
+        || word("website");
+    let device_preset = if word("tablet") {
+        "funcut.device.tablet"
+    } else if word("laptop") {
+        "funcut.device.laptop"
+    } else {
+        "funcut.device.phone"
+    };
     // A contrast the narration turns on: the split card holds both
     // sides. Only a real pivot earns it - "but" is the most common word
     // in the language, so it needs intensity behind it.
@@ -5518,8 +5620,6 @@ fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
             || word("however")
             || word("instead")
             || word("yet")
-            || word("versus")
-            || word("vs")
             || contains("on the other hand")
             || contains("rather than")
             || contains("the difference between"));
@@ -5538,17 +5638,33 @@ fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
             || word("everything")
             || contains("first ever")
             || contains("no one"));
-    // The most specific structure wins: a process is rarer than a list,
-    // a list is rarer than a quote, a quote is rarer than a contrast,
-    // and the superlative is the commonest of the five.
-    Some(if process {
+    // The most specific structure wins: a forked process is rarer than
+    // a plain one, a ranked enumeration than a plain one, a head-to-
+    // head than a pivot, and the part and the trend are rarer than the
+    // pivot they might ride with. The machine, the screen and the
+    // superlative are the commonest three, so they answer last.
+    Some(if branching {
+        "funcut.diagram.flowchart"
+    } else if process {
         "funcut.explainer.steps"
+    } else if ranking {
+        "funcut.leaderboard.bar-race"
     } else if list {
         "funcut.chapter.agenda"
     } else if quote {
         "funcut.quote.pull"
+    } else if share {
+        "funcut.chart.donut"
+    } else if trend {
+        "funcut.chart.area"
+    } else if head_to_head {
+        "funcut.table.comparison"
     } else if contrast {
         "funcut.compare.split"
+    } else if technical {
+        "funcut.code.terminal"
+    } else if device {
+        device_preset
     } else if superlative {
         "funcut.sting.wordmark"
     } else {
@@ -5557,19 +5673,32 @@ fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
 }
 
 /// The cards a cold-open hook may wear: the chapter chip that names the
-/// chapter the surprise opened, or the editorial glass that names the
-/// subject. Both are the library's own hook family and both sit in the
-/// low strip - which one a project opens with is its seed's pick.
-const HOOK_COLD_CARDS: &[&str] = &["funcut.chapter.chip", "funcut.lower-third.glass"];
+/// chapter the surprise opened, the editorial glass that names the
+/// subject, or the headline flash the news family ships for the
+/// announcement a surprise carries - the breaking-news band, dealt by
+/// the seed like its plainer siblings. The glass and the chip sit in
+/// the low strip; the flash is the one full-width hook the news look
+/// owns - which one a project opens with is its seed's pick.
+const HOOK_COLD_CARDS: &[&str] = &[
+    "funcut.chapter.chip",
+    "funcut.lower-third.glass",
+    "funcut.news.headline-flash",
+];
 
 /// The cards a showcase hook may wear: the native CPU 3D scene, or the
 /// editorial glass it replaced - the same showcase moment, drawn full
 /// or flat.
 const HOOK_SHOWCASE_CARDS: &[&str] = &["funcut.scene3d.showcase", "funcut.lower-third.glass"];
 
-/// The cards a plain hook may wear: the editorial glass, or the chapter
-/// chip behind it.
-const HOOK_CARDS: &[&str] = &["funcut.lower-third.glass", "funcut.chapter.chip"];
+/// The cards a plain hook may wear: the editorial glass, the chapter
+/// chip behind it, or the headline flash the news family ships for the
+/// hook that lands like an announcement - the same hand the surprise
+/// hook deals from, one seat plainer, all dealt by the seed.
+const HOOK_CARDS: &[&str] = &[
+    "funcut.lower-third.glass",
+    "funcut.chapter.chip",
+    "funcut.news.headline-flash",
+];
 
 /// The cards a reveal or a turn may wear: the sting wordmark that
 /// stamps the moment's own word, or the pull quote that carries it
@@ -5578,12 +5707,16 @@ const REVEAL_CARDS: &[&str] = &["funcut.sting.wordmark", "funcut.quote.pull"];
 
 /// The cards a proof line may wear: every one of them bears data - the
 /// triptych of three stats, the single social stat, the counting
-/// ticker - so whichever one the seed deals, a proof that names a
-/// number still shows it.
+/// ticker, and the charts a share or a trend names (a proof that names
+/// forty-five percent shows it as a donut; one that says it doubled
+/// shows it as an area) - so whichever one the seed deals, a proof
+/// that names a number still shows it.
 const PROOF_CARDS: &[&str] = &[
     "funcut.stats.triptych",
     "funcut.social.stat",
     "funcut.ticker.count",
+    "funcut.chart.donut",
+    "funcut.chart.area",
 ];
 
 /// The cards a cta may wear: the subscribe ask, or its closing end
@@ -5707,6 +5840,23 @@ fn card_confident(confidence: Option<f64>) -> bool {
 /// own choice was.
 const PROOF_ALTERNATES: u8 = 2;
 
+/// The opening window the storytelling floor watches: if no card the
+/// readings earned lands this early, the first line's own subject
+/// becomes the opener - a faceless edit that opens on bare stock reads
+/// as unfinished, not restrained.
+const OPENING_WINDOW_SECS: f64 = 6.0;
+
+/// The closing window the storytelling floor watches: if no card the
+/// readings earned lands this late, the last line's own words become the
+/// end card - the piece lands on the library's own closing frame, not
+/// on the last B-roll's tail.
+const CLOSING_WINDOW_SECS: f64 = 8.0;
+
+/// The shortest runtime the storytelling floors watch over: a
+/// test-length piece has no opening and close to design, and the
+/// coverage and backdrop rungs already floor every hole it can carry.
+const FLOORS_RUNTIME_SECS: f64 = 20.0;
+
 /// The card a preset becomes when the proof refused it: one rung down
 /// the library's own family, never a promotion, and the chain ENDS - a
 /// bounded walk cannot cycle, and the last rung's refusal is the card's
@@ -5754,6 +5904,26 @@ fn alternate_card(preset: &str) -> Option<&'static str> {
         "funcut.chapter.agenda" => "funcut.chapter.chip",
         "funcut.compare.split" => "funcut.stats.triptych",
         "funcut.backdrop.word" => "funcut.sting.wordmark",
+        // The 20 vocabulary: every preset the measured read now deals
+        // walks one rung toward the plainer family it paraphrases - the
+        // forked process falls back to the steps it branches, the race
+        // falls back to the bars it ranks with, the table falls back to
+        // the split it tabulates, the donut and the area fall back to
+        // the bars and the stats that carry their numbers, the terminal
+        // falls back to the wordmark that types one word instead, the
+        // devices fall back to the plain lower third, and the headline
+        // flash falls back to the editorial glass - never a promotion,
+        // the ladder only walks down.
+        "funcut.diagram.flowchart" => "funcut.explainer.steps",
+        "funcut.leaderboard.bar-race" => "funcut.chart.bars",
+        "funcut.table.comparison" => "funcut.compare.split",
+        "funcut.chart.donut" => "funcut.stats.triptych",
+        "funcut.chart.area" => "funcut.chart.bars",
+        "funcut.code.terminal" => "funcut.sting.wordmark",
+        "funcut.device.phone" => "funcut.lower-third.minimal",
+        "funcut.device.tablet" => "funcut.lower-third.minimal",
+        "funcut.device.laptop" => "funcut.lower-third.minimal",
+        "funcut.news.headline-flash" => "funcut.lower-third.glass",
         _ => return None,
     })
 }
@@ -6311,43 +6481,55 @@ fn motion_specs(
             }
             // The words the span speaks: the line with the strongest
             // read inside the span, cut to the three words a backdrop
-            // holds. A span with no line read keeps its first words.
+            // holds. A line whose own words are empty - a read that
+            // measured only the stopwords a backdrop will not print - is
+            // the rung the mesh backdrop exists for: the same designed
+            // colour floor with no words to hold, so the hole still
+            // becomes a deliberate moment (the 20 mesh rung - a wordless
+            // hole is a designed hole, not a skipped span).
             let line = lines
                 .iter()
                 .filter(|line| line.end > from && line.start < to)
                 .max_by(|left, right| left.intensity.total_cmp(&right.intensity));
-            let (take, at, words, intensity) = match line {
-                Some(line) => {
-                    // The card's own clock is the take's: the placement
-                    // phase maps it onto the timeline. The span length is
-                    // the same in both clocks at unity speed, so the hold
-                    // (the only other thing `end` feeds) stays honest.
-                    let words = backdrop_words(&line.text);
-                    (line.take.clone(), line.start, words, line.intensity)
-                }
-                None => continue,
-            };
-            if words.is_empty() {
+            let Some(line) = line else {
                 continue;
-            }
+            };
+            // The card's own clock is the take's: the placement
+            // phase maps it onto the timeline. The span length is
+            // the same in both clocks at unity speed, so the hold
+            // (the only other thing `end` feeds) stays honest.
+            let words = backdrop_words(&line.text);
+            // The quiet rung: a hole under a line the delivery itself
+            // read as quiet (under the emphasis pass's own floor for
+            // cards) is the hole the MESH backdrop exists for - the
+            // same designed colour floor with no words shouting over
+            // a moment the take deliberately lowered. A raised line
+            // keeps its word backdrop; a quiet one gets the gradient
+            // (the 20 mesh rung: the mesh is the calm hole's own
+            // floor, not a dead preset).
+            let mesh = line.intensity < 0.45 || words.is_empty();
             ranked.push((
-                0.55 + 0.2 * intensity,
+                0.55 + 0.2 * line.intensity,
                 MotionSpec {
-                    take,
-                    at,
-                    end: at + (to - from).min(12.0),
-                    preset: "funcut.backdrop.word",
+                    take: line.take.clone(),
+                    at: line.start,
+                    end: line.start + (to - from).min(12.0),
+                    preset: if mesh {
+                        "funcut.backdrop.mesh"
+                    } else {
+                        "funcut.backdrop.word"
+                    },
                     words,
                     act: String::new(),
                     pace: String::new(),
                     pitch_range: None,
                     pitch_lift: None,
                     earned_by: "backdrops",
-                    intensity,
+                    intensity: line.intensity,
                     pulse: None,
                     motion_speed: None,
                     chapter: false,
-                    slot: Some("Word"),
+                    slot: if mesh { None } else { Some("Word") },
                     slots: Vec::new(),
                 },
             ));
@@ -6490,6 +6672,99 @@ fn motion_specs(
         }
     }
 
+    // The storytelling floor (the 20 spine): every real-length piece
+    // opens and closes designed, whatever its readings earned. The
+    // opener: the first seconds carry a card naming the piece's own
+    // subject even when the opening line's reading earned none - a
+    // faceless edit that opens on bare stock reads as unfinished, and
+    // the chapter chip in the low strip names the subject without
+    // covering the picture the hook is showing. The close: the end
+    // card, the same upgrade a late cta earns, is guaranteed - a piece
+    // whose last line earned no card of its own still lands on the
+    // library's own closing frame, not on the last B-roll's tail.
+    // Both floors spend the first and last lines' own words, obey the
+    // same spacing floor every card obeys, and stand outside the
+    // emphasis budget the coverage rung also stands outside - they
+    // are the floor, not the cap, and a run whose readings already
+    // designed its own opening and close never sees either. A short
+    // test-length runtime earns no floor: the floors are for pieces
+    // with an opening and a close to design.
+    if runtime >= FLOORS_RUNTIME_SECS {
+        let floor_crowded = |kept: &[MotionSpec], spec: &MotionSpec| -> bool {
+            let at = timeline_of(spec);
+            let low = low_band(spec.preset);
+            kept.iter().any(|other| {
+                let spacing = if low_band(other.preset) == low {
+                    spacing_floor
+                } else {
+                    CROSS_BAND_SPACING
+                };
+                (timeline_of(other) - at).abs() < spacing
+            })
+        };
+        if let Some(first) = lines.first() {
+            let opens_designed = kept
+                .iter()
+                .any(|spec| timeline_of(spec) < OPENING_WINDOW_SECS);
+            if !opens_designed {
+                let words = card_words(&first.text);
+                if !words.is_empty() && card_confident(first.confidence) {
+                    let spec = MotionSpec {
+                        take: first.take.clone(),
+                        at: first.start,
+                        end: first.end,
+                        preset: "funcut.chapter.chip",
+                        words,
+                        act: String::new(),
+                        pace: String::new(),
+                        pitch_range: None,
+                        pitch_lift: None,
+                        earned_by: "opener",
+                        intensity: first.intensity,
+                        pulse: None,
+                        motion_speed: None,
+                        chapter: false,
+                        slot: Some("Chapter"),
+                        slots: Vec::new(),
+                    };
+                    if !floor_crowded(&kept, &spec) {
+                        kept.push(spec);
+                    }
+                }
+            }
+        }
+        if let Some(last) = lines.last() {
+            let closes_designed = kept
+                .iter()
+                .any(|spec| timeline_of(spec) > runtime - CLOSING_WINDOW_SECS);
+            if !closes_designed {
+                let words = card_words(&last.text);
+                if !words.is_empty() && card_confident(last.confidence) {
+                    let spec = MotionSpec {
+                        take: last.take.clone(),
+                        at: last.start,
+                        end: last.end,
+                        preset: "funcut.cta.endcard",
+                        words,
+                        act: String::new(),
+                        pace: String::new(),
+                        pitch_range: None,
+                        pitch_lift: None,
+                        earned_by: "close",
+                        intensity: last.intensity,
+                        pulse: None,
+                        motion_speed: None,
+                        chapter: false,
+                        slot: Some("Headline"),
+                        slots: Vec::new(),
+                    };
+                    if !floor_crowded(&kept, &spec) {
+                        kept.push(spec);
+                    }
+                }
+            }
+        }
+    }
     kept.sort_by(|left, right| left.at.total_cmp(&right.at));
     kept
 }
@@ -41120,6 +41395,319 @@ mod tests {
         );
     }
 
+    /// The full vocabulary the measured read can earn: every structure
+    /// the sentence's own words names has a preset the spine can bake,
+    /// and the most specific structure wins - the wiring that makes
+    /// every preset in the library reachable from the measured read,
+    /// not only from an author's brief. A calm line earns nothing at
+    /// all: the restraint rule holds the same as it always did.
+    #[test]
+    fn the_measured_read_reaches_the_whole_card_vocabulary() {
+        let line = |text: &str| EmotionLine {
+            take: "/t/a.wav".to_owned(),
+            start: 0.0,
+            end: 4.0,
+            emotion: "neutral".to_owned(),
+            intensity: 0.8,
+            act: "setup".to_owned(),
+            temperature: "balanced".to_owned(),
+            duck_db: -18.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: Vec::new(),
+            easing: default_ease(),
+            text: text.to_owned(),
+            pace: "conversational".to_owned(),
+            confidence: Some(0.9),
+        };
+        let cases = [
+            (
+                "Here's how it works: if the signal drops, the fallback takes over.",
+                "funcut.diagram.flowchart",
+            ),
+            (
+                "Here's how it works, in three plain steps.",
+                "funcut.explainer.steps",
+            ),
+            (
+                "The top five funds all ranked above the rest last year.",
+                "funcut.leaderboard.bar-race",
+            ),
+            (
+                "There are three ways to fold a fitted sheet.",
+                "funcut.chapter.agenda",
+            ),
+            ("\"Nobody listens,\" she told him.", "funcut.quote.pull"),
+            (
+                "Sixty percent of the budget is waste.",
+                "funcut.chart.donut",
+            ),
+            ("The audience doubled over time.", "funcut.chart.area"),
+            (
+                "Compared to the old encoder, this one is faster.",
+                "funcut.table.comparison",
+            ),
+            ("But the old way was cheaper.", "funcut.compare.split"),
+            (
+                "Run this command in the terminal to rebuild the code.",
+                "funcut.code.terminal",
+            ),
+            ("Open the app on your phone.", "funcut.device.phone"),
+            ("Open the app on your tablet.", "funcut.device.tablet"),
+            ("Type it on your laptop.", "funcut.device.laptop"),
+            (
+                "This is the biggest one they ever built.",
+                "funcut.sting.wordmark",
+            ),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(
+                comp_for_treatment(&line(text)),
+                Some(expected),
+                "the sentence's own structure earns its card: {text}"
+            );
+        }
+        let quiet = EmotionLine {
+            intensity: 0.3,
+            ..line("the plain one")
+        };
+        assert_eq!(
+            comp_for_treatment(&quiet),
+            None,
+            "a calm line earns nothing, whatever its words: the restraint rule"
+        );
+    }
+
+    /// The hook may wear the news family's headline flash: the hand a
+    /// surprise or a plain hook deals from carries the breaking-news
+    /// band beside its plainer siblings, and every card every hand
+    /// deals is a preset the library actually builds.
+    #[test]
+    fn the_hook_may_wear_the_headline_flash() {
+        assert!(
+            HOOK_COLD_CARDS.contains(&"funcut.news.headline-flash"),
+            "a cold-open hook may wear the flash"
+        );
+        assert!(
+            HOOK_CARDS.contains(&"funcut.news.headline-flash"),
+            "a plain hook may wear the flash"
+        );
+        for hand in [
+            HOOK_CARDS,
+            HOOK_COLD_CARDS,
+            HOOK_SHOWCASE_CARDS,
+            REVEAL_CARDS,
+            PROOF_CARDS,
+            CTA_CARDS,
+            TENSION_HOT_CARDS,
+            TENSION_CARDS,
+            RAISED_SETUP_CARDS,
+        ] {
+            for card in hand {
+                assert!(
+                    concat_motion::presets::build(card).is_some(),
+                    "every card a hand deals is a preset the library builds: {card}"
+                );
+            }
+        }
+        // The proof hand's charts are honest alternates on the ladder:
+        // a refused donut walks to the stats, never to a promotion.
+        assert_eq!(
+            alternate_card("funcut.chart.donut"),
+            Some("funcut.stats.triptych")
+        );
+        assert_eq!(
+            alternate_card("funcut.news.headline-flash"),
+            Some("funcut.lower-third.glass")
+        );
+    }
+
+    /// The quiet hole earns the mesh: a span the timeline shows no
+    /// picture over, under a line the delivery itself read as quiet,
+    /// is the calm hole's own designed floor - the drifting gradient
+    /// with no words shouting over a moment the take deliberately
+    /// lowered. A raised line over the same span keeps its word
+    /// backdrop.
+    #[test]
+    fn the_quiet_hole_earns_the_mesh_backdrop() {
+        let line = |intensity: f64| EmotionLine {
+            take: "/t/a.wav".to_owned(),
+            start: 0.0,
+            end: 6.0,
+            emotion: "neutral".to_owned(),
+            intensity,
+            act: "setup".to_owned(),
+            temperature: "balanced".to_owned(),
+            duck_db: -18.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: Vec::new(),
+            easing: default_ease(),
+            text: "the quiet pause before the answer".to_owned(),
+            pace: "conversational".to_owned(),
+            confidence: None,
+        };
+        let log = vec![json!({
+            "timeline": { "clips": [
+                { "id": "voice", "kind": "audio", "track": "t-voice", "media": "m-take",
+                  "start": 0.0, "duration": 12.0, "sourceStart": 0.0, "speed": 1.0 },
+            ]},
+            "media": [
+                { "id": "m-take", "path": "/t/a.wav", "duration": 12.0 },
+            ],
+        })];
+        let run = |line: EmotionLine| {
+            motion_specs(
+                &log,
+                std::slice::from_ref(&line),
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                false,
+                &crate::creative::DirectorNotes::default(),
+                1.0,
+                "/edits/Reel",
+            )
+        };
+        let quiet = run(line(0.3));
+        let card = quiet
+            .iter()
+            .find(|spec| spec.earned_by == "backdrops")
+            .expect("the quiet hole still earns its designed floor");
+        assert_eq!(card.preset, "funcut.backdrop.mesh");
+        assert_eq!(card.slot, None, "the mesh holds no words of its own");
+        let raised = run(line(0.5));
+        let card = raised
+            .iter()
+            .find(|spec| spec.earned_by == "backdrops")
+            .expect("the raised hole keeps its word backdrop");
+        assert_eq!(card.preset, "funcut.backdrop.word");
+    }
+
+    /// A real-length piece opens and closes designed: a runtime the
+    /// floors watch over, whose readings earned no card in the opening
+    /// window, ships the opener chip on its first line's own words -
+    /// and a close with no card of its own lands on the end card, not
+    /// the last B-roll's tail. A piece whose own readings already
+    /// designed its opening earns no floor card: the floor is the
+    /// floor, not an extra card.
+    #[test]
+    fn a_real_length_piece_opens_and_closes_designed() {
+        let line = |start: f64, end: f64, intensity: f64, act: &str, text: &str| EmotionLine {
+            take: "/t/a.wav".to_owned(),
+            start,
+            end,
+            emotion: "neutral".to_owned(),
+            intensity,
+            act: act.to_owned(),
+            temperature: "balanced".to_owned(),
+            duck_db: -18.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: Vec::new(),
+            easing: default_ease(),
+            text: text.to_owned(),
+            pace: "conversational".to_owned(),
+            confidence: Some(0.9),
+        };
+        let log = vec![json!({
+            "timeline": { "clips": [
+                { "id": "voice", "kind": "audio", "track": "t-voice", "media": "m-take",
+                  "start": 0.0, "duration": 40.0, "sourceStart": 0.0, "speed": 1.0 },
+                { "id": "shot", "kind": "video", "track": "t-broll", "media": "m-broll",
+                  "start": 0.0, "duration": 40.0, "sourceStart": 0.0, "speed": 1.0 },
+            ]},
+            "media": [
+                { "id": "m-take", "path": "/t/a.wav", "duration": 40.0 },
+                { "id": "m-broll", "path": "/cache/broll.mp4", "duration": 40.0 },
+            ],
+        })];
+        // A calm explainer whose every line reads under the card bar.
+        let calm = vec![
+            line(
+                0.0,
+                4.0,
+                0.4,
+                "setup",
+                "the plain opening of a calm explainer",
+            ),
+            line(
+                36.0,
+                40.0,
+                0.4,
+                "setup",
+                "and that is where we leave it today",
+            ),
+        ];
+        let specs = motion_specs(
+            &log,
+            &calm,
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            false,
+            &crate::creative::DirectorNotes::default(),
+            1.0,
+            "/edits/Reel",
+        );
+        let opener = specs
+            .iter()
+            .find(|spec| spec.earned_by == "opener")
+            .expect("a bare opening earns the opener floor");
+        assert_eq!(opener.preset, "funcut.chapter.chip");
+        assert_eq!(
+            opener.words, "the plain opening of a calm explainer",
+            "the opener names the piece's own subject in the first line's words"
+        );
+        let close = specs
+            .iter()
+            .find(|spec| spec.earned_by == "close")
+            .expect("a bare close earns the end card floor");
+        assert_eq!(close.preset, "funcut.cta.endcard");
+
+        // The same piece with its own designed opening earns no opener
+        // floor: a hook the first line reads is the opening card
+        // itself, and the floor does not pile a second one on.
+        let hooked = vec![
+            line(0.0, 4.0, 0.8, "hook", "the hook that opens the piece"),
+            line(
+                36.0,
+                40.0,
+                0.4,
+                "setup",
+                "and that is where we leave it today",
+            ),
+        ];
+        let specs = motion_specs(
+            &log,
+            &hooked,
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            false,
+            &crate::creative::DirectorNotes::default(),
+            1.0,
+            "/edits/Reel",
+        );
+        assert!(
+            specs.iter().all(|spec| spec.earned_by != "opener"),
+            "a piece that designed its own opening earns no floor card"
+        );
+        assert!(
+            specs.iter().any(|spec| spec.earned_by == "close"),
+            "the close floor still lands when nothing else closes the piece"
+        );
+    }
+
     /// The card a line earns is the project's own deal, not the table's
     /// one answer: the hand a line's reading earns holds a small set of
     /// presets that all fit the act (a proof line's all bear data, a
@@ -41177,7 +41765,11 @@ mod tests {
             assert!(
                 matches!(
                     *card,
-                    "funcut.stats.triptych" | "funcut.social.stat" | "funcut.ticker.count"
+                    "funcut.stats.triptych"
+                        | "funcut.social.stat"
+                        | "funcut.ticker.count"
+                        | "funcut.chart.donut"
+                        | "funcut.chart.area"
                 ),
                 "a proof line's card bears data: {card}"
             );

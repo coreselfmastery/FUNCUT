@@ -6467,7 +6467,25 @@ fn motion_specs(
             let Some(line) = lines.get(index) else {
                 continue;
             };
-            let words = card_words(&line.text);
+            let llm_words = treatment
+                .get("words")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|w| !w.is_empty())
+                .map(|w| {
+                    if w.contains('|') {
+                        w.split('|')
+                            .map(card_words)
+                            .collect::<Vec<_>>()
+                            .join("|")
+                            .chars()
+                            .take(160)
+                            .collect::<String>()
+                    } else {
+                        card_words(w)
+                    }
+                });
+            let words = llm_words.unwrap_or_else(|| card_words(&line.text));
             if words.is_empty() {
                 continue;
             }
@@ -7097,6 +7115,178 @@ fn card_words(text: &str) -> String {
 /// The proof (`motion_inspect`) takes exactly the fields the bake does,
 /// so the comp the oven would draw is the comp the proof read - ops
 /// included, because the words are part of what makes a card legible.
+fn ordered_preset_slots<'a>(preset: &str, all: &'a [String]) -> Vec<&'a str> {
+    let preferred: &[&str] = match preset {
+        "funcut.compare.split" => &["Before text", "After label", "Before tag", "After tag"],
+        "funcut.table.comparison" => &["Product A", "Product B", "Feature 1", "Feature 2"],
+        "funcut.explainer.steps" => &["Title", "Step 1", "Step 2", "Step 3"],
+        "funcut.chapter.agenda" => &["Heading", "Row 1", "Row 2", "Row 3", "Row 4"],
+        "funcut.timeline.horizontal" => &["First milestone", "Last milestone", "Last note"],
+        "funcut.diagram.flowchart" => &["Outcome", "Step one", "Step two"],
+        "funcut.stats.triptych" => &[
+            "Number 1", "Label 1", "Number 2", "Label 2", "Number 3", "Label 3",
+        ],
+        "funcut.leaderboard.bar-race" => &[
+            "Chart title",
+            "Leader name",
+            "Leader value",
+            "Second name",
+            "Chart subline",
+        ],
+        "funcut.chart.donut" => &["Leading share", "Chart title", "Chart subline"],
+        "funcut.ticker.count" | "funcut.chart.progress" | "funcut.social.stat" => {
+            &["Number", "Label", "Delta"]
+        }
+        "funcut.lower-third.glass" => &["Name", "Role", "Kicker"],
+        "funcut.lower-third.minimal" => &["Name", "Role"],
+        "funcut.cta.subscribe" => &["Headline", "Subline", "Button"],
+        "funcut.cta.endcard" => &["Headline", "Button one", "Button two", "Footer"],
+        "funcut.social.quote" => &["Quote", "Name", "Handle", "Likes"],
+        "funcut.quote.pull" => &["Quote", "Attribution"],
+        "funcut.news.headline-flash" => &["Headline", "Kicker", "Timestamp", "State"],
+        "funcut.map.pin-route" => &["Origin label", "Destination label", "Waypoint label"],
+        "funcut.code.diff" => &["Removed line", "Added line", "File"],
+        "funcut.sting.wordmark" => &["Wordmark", "Subline"],
+        "funcut.backdrop.word" => &["Word", "Subline"],
+        "funcut.chart.bars" | "funcut.chart.line" | "funcut.chart.area" => {
+            &["Chart title", "Chart subline"]
+        }
+        "funcut.code.terminal" => &["Window title"],
+        "funcut.device.phone" => &["Heading", "Clock", "Button"],
+        "funcut.device.tablet" => &["Title", "Primary chip"],
+        "funcut.device.laptop" => &["Heading", "Kicker"],
+        "funcut.chapter.numbered" => &["Title"],
+        "funcut.chapter.chip" => &["Chapter"],
+        _ => &[],
+    };
+    let mut out: Vec<&'a str> = Vec::new();
+    for want in preferred {
+        if let Some(found) = all.iter().find(|label| label.as_str() == *want) {
+            out.push(found.as_str());
+        }
+    }
+    if out.is_empty() {
+        let is_main = |label: &str| {
+            let lower = label.to_ascii_lowercase();
+            lower.contains("text")
+                || lower.contains("quote")
+                || lower.contains("line")
+                || lower.contains("caption")
+                || lower.contains("headline")
+                || lower.contains("value")
+                || lower.contains("number")
+                || lower.contains("title")
+                || lower.contains("stat")
+                || lower.contains("step")
+                || lower.contains("row")
+                || lower.contains("heading")
+                || lower.contains("name")
+                || lower.contains("role")
+                || lower.contains("word")
+                || lower.contains("label")
+        };
+        for label in all {
+            if is_main(label) {
+                out.push(label.as_str());
+            }
+        }
+    }
+    out
+}
+
+fn split_stat_number_and_label(words: &str) -> Option<(String, String)> {
+    let tokens: Vec<&str> = words.split_whitespace().collect();
+    let idx = tokens.iter().position(|tok| {
+        let stripped = tok.trim_matches(|c: char| {
+            !c.is_alphanumeric() && !matches!(c, '%' | '$' | '.' | '+' | '-' | ',')
+        });
+        !stripped.is_empty() && stripped.chars().any(|c| c.is_ascii_digit())
+    })?;
+    let num = tokens[idx]
+        .trim_matches(|c: char| matches!(c, ',' | ';' | ':' | '"' | '\'' | '(' | ')'))
+        .to_owned();
+    let rest: String = tokens
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != idx)
+        .map(|(_, t)| *t)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let label = rest
+        .trim_matches(|c: char| matches!(c, ',' | ';' | ':' | '-' | ' '))
+        .to_owned();
+    if label.is_empty() {
+        None
+    } else {
+        Some((num, label))
+    }
+}
+
+fn derive_slot_parts(preset: &str, words: &str) -> Vec<String> {
+    if words.contains('|') {
+        return words
+            .split('|')
+            .map(|part| part.trim().to_owned())
+            .collect();
+    }
+    match preset {
+        "funcut.ticker.count"
+        | "funcut.chart.progress"
+        | "funcut.social.stat"
+        | "funcut.chart.donut" => {
+            if let Some((num, label)) = split_stat_number_and_label(words) {
+                if preset == "funcut.chart.donut" {
+                    // chart.donut order: Leading share, Chart title, Chart subline
+                    return vec![num, label];
+                }
+                return vec![num, label];
+            }
+        }
+        "funcut.compare.split" | "funcut.table.comparison" | "funcut.code.diff" => {
+            let lower = words.to_ascii_lowercase();
+            for sep in [
+                " versus ",
+                " vs. ",
+                " vs ",
+                " compared to ",
+                " compared with ",
+                " instead of ",
+                " rather than ",
+                ", but ",
+            ] {
+                if let Some(pos) = lower.find(sep) {
+                    let left = words[..pos]
+                        .trim_matches(|c: char| matches!(c, ' ' | ',' | ';' | ':'))
+                        .to_owned();
+                    let right = words[pos + sep.len()..]
+                        .trim_matches(|c: char| matches!(c, ' ' | ',' | ';' | ':'))
+                        .to_owned();
+                    if !left.is_empty() && !right.is_empty() {
+                        return vec![left, right];
+                    }
+                }
+            }
+        }
+        "funcut.explainer.steps"
+        | "funcut.chapter.agenda"
+        | "funcut.diagram.flowchart"
+        | "funcut.timeline.horizontal" => {
+            for sep in ["; ", ", then ", " then ", ", "] {
+                let parts: Vec<String> = words
+                    .split(sep)
+                    .map(|p| p.trim().to_owned())
+                    .filter(|p| !p.is_empty())
+                    .collect();
+                if parts.len() >= 2 {
+                    return parts;
+                }
+            }
+        }
+        _ => {}
+    }
+    vec![words.trim().to_owned()]
+}
+
 fn motion_bake_arguments(
     project: &str,
     spec: &MotionSpec,
@@ -7106,61 +7296,49 @@ fn motion_bake_arguments(
         "project": project,
         "preset": spec.preset,
     });
-    // A card that names its own slot uses it; the rest take the preset's
-    // first text slot, which is what the library's own labels say.
+    // A card that names its own slot uses it; the rest follow preset-aware
+    // slot order so multi-panel cards populate cleanly instead of leaving
+    // half their panels blank or shoving full sentences into Number boxes.
     let shape = labels.and_then(|labels| labels.iter().find(|(id, ..)| id == spec.preset));
-    // The MAIN text slot, not the first one: a compare card's first slot
-    // is its "After label" tag, and putting the sentence there drew it
-    // tiny and clipped. A label/tag slot is a tag; the sentence belongs
-    // in the text slot the preset's own labels name.
-    let is_main = |label: &str| {
-        let lower = label.to_ascii_lowercase();
-        lower.contains("text")
-            || lower.contains("quote")
-            || lower.contains("line")
-            || lower.contains("caption")
-            || lower.contains("headline")
-            || lower.contains("value")
-            || lower.contains("number")
-            || lower.contains("title")
-            || lower.contains("stat")
-            || (lower.contains("label") && !lower.contains("before") && !lower.contains("after"))
-    };
-    let chosen = spec.slot.map(str::to_owned).or_else(|| {
-        shape.and_then(|(_, slot, all, _)| {
-            all.iter()
-                .find(|label| is_main(label))
-                .cloned()
-                .or_else(|| Some(slot.clone()))
-        })
-    });
-    if let Some((_, _, all, _)) = shape {
-        // One op per slot the preset carries: the extra fills (a
-        // chapter's Number), the words in their own slot, and a BLANK
-        // everywhere else - the sample text never ships as a fact the
-        // video never said. A treatment that wrote two sides with `|`
-        // fills each main text slot in order: the compare's Before and
-        // After, the ticker's Number and Label.
-        let text_labels: Vec<&String> = all.iter().filter(|label| is_main(label)).collect();
-        let parts: Vec<&str> = spec.words.split('|').map(str::trim).collect();
+    if let Some((_, first_slot, all, _)) = shape {
+        let mut text_labels = ordered_preset_slots(spec.preset, all);
+        if text_labels.is_empty() {
+            text_labels.push(first_slot.as_str());
+        }
+        if let Some(explicit) = spec.slot
+            && all.iter().any(|l| l.as_str() == explicit)
+        {
+            text_labels = vec![explicit];
+        }
+        let parts = derive_slot_parts(spec.preset, &spec.words);
+        let fillable_labels: Vec<&str> = text_labels
+            .iter()
+            .copied()
+            .filter(|lbl| {
+                !spec
+                    .slots
+                    .iter()
+                    .any(|(explicit_lbl, _)| explicit_lbl == lbl)
+            })
+            .collect();
         let ops: Vec<Value> = all
             .iter()
             .map(|label| {
                 let value = spec
                     .slots
                     .iter()
-                    .find(|(fill, _)| fill == label)
+                    .find(|(fill, _)| *fill == label.as_str())
                     .map(|(_, value)| value.clone())
                     .or_else(|| {
-                        let text_index = text_labels.iter().position(|known| *known == label);
-                        match text_index {
-                            Some(index) if parts.len() > 1 => {
-                                Some(parts.get(index).copied().unwrap_or("").to_owned())
-                            }
-                            _ if chosen.as_deref() == Some(label.as_str()) => {
-                                Some(spec.words.clone())
-                            }
-                            _ => None,
+                        let idx = fillable_labels
+                            .iter()
+                            .position(|known| *known == label.as_str())?;
+                        if parts.len() > 1 {
+                            Some(parts.get(idx).cloned().unwrap_or_default())
+                        } else if idx == 0 {
+                            Some(parts[0].clone())
+                        } else {
+                            None
                         }
                     })
                     .unwrap_or_default();
@@ -7172,7 +7350,7 @@ fn motion_bake_arguments(
             })
             .collect();
         arguments["ops"] = json!(ops);
-    } else if let Some(slot) = chosen {
+    } else if let Some(slot) = spec.slot {
         arguments["ops"] = json!([{
             "op": "set-slot", "slot": slot, "value": spec.words,
         }]);
@@ -14306,6 +14484,35 @@ fn accent_replay(accents: &[AccentSource], at: f64, replayed: &[String]) -> Opti
 /// and ceiling the motion stage's own cards hold, and the earliest
 /// interrupts survive the budget - they are the ones a viewer is
 /// guaranteed to see.
+fn planned_pattern_breaks(log: &[Value], runtime: f64) -> Vec<f64> {
+    let mut breaks = Vec::new();
+    for reply in log {
+        for ptr in [
+            "/plan/retention/patternBreaks",
+            "/retention/patternBreaks",
+            "/judgment/patternBreaks",
+            "/patternBreaks",
+        ] {
+            let Some(arr) = reply.pointer(ptr).and_then(Value::as_array) else {
+                continue;
+            };
+            for item in arr {
+                let maybe_at = item
+                    .as_f64()
+                    .or_else(|| item.get("at").and_then(Value::as_f64));
+                if let Some(at) = maybe_at
+                    && at.is_finite()
+                    && at > 0.5
+                    && at < (runtime - 0.5).max(0.5)
+                {
+                    breaks.push(round3(at));
+                }
+            }
+        }
+    }
+    breaks
+}
+
 fn retention_commands(
     view: &Value,
     log: &[Value],
@@ -14319,11 +14526,20 @@ fn retention_commands(
         .fold(0.0_f64, f64::max);
     let budget = interrupt_budget(runtime);
     // The gaps the law names, in time order, each with the midpoint its
-    // interrupt lands at.
+    // interrupt lands at, plus planned/LLM patternBreaks spaced clear of
+    // existing visual breaks so AI-directed interruptions execute cleanly.
     let mut sequence: Vec<f64> = visual_change_breaks(view, VISUAL_CHANGE_LAW)
         .into_iter()
         .map(|(_, midpoint)| midpoint)
         .collect();
+    for at in planned_pattern_breaks(log, runtime) {
+        if sequence
+            .iter()
+            .all(|existing| (*existing - at).abs() >= 3.0)
+        {
+            sequence.push(at);
+        }
+    }
     sequence.sort_by(f64::total_cmp);
     // The budget keeps the earliest interrupts - they are the ones a
     // viewer is guaranteed to see.
@@ -46191,6 +46407,110 @@ mod tests {
     /// A stretch longer than the six-second law earns exactly one
     /// pattern interrupt, aimed at the gap's own midpoint - and a
     /// timeline that obeys the law earns none.
+    #[test]
+    fn planned_pattern_breaks_drive_retention_interrupts_and_multi_slot_cards_populate() {
+        // 1. Multi-slot card population: compare.split, ticker.count, and explainer.steps
+        let compare_shape: Vec<MotionPresetShape> = vec![
+            (
+                "funcut.compare.split".to_owned(),
+                "After label".to_owned(),
+                vec![
+                    "After label".to_owned(),
+                    "Before text".to_owned(),
+                    "Before tag".to_owned(),
+                    "After tag".to_owned(),
+                ],
+                4.5,
+            ),
+            (
+                "funcut.ticker.count".to_owned(),
+                "Number".to_owned(),
+                vec!["Number".to_owned(), "Label".to_owned()],
+                3.0,
+            ),
+            (
+                "funcut.explainer.steps".to_owned(),
+                "Title".to_owned(),
+                vec![
+                    "Title".to_owned(),
+                    "Step 1".to_owned(),
+                    "Step 2".to_owned(),
+                    "Step 3".to_owned(),
+                ],
+                4.0,
+            ),
+        ];
+        let compare_spec = MotionSpec {
+            preset: "funcut.compare.split",
+            words: "raw cut vs graded motion".to_owned(),
+            ..MotionSpec::default()
+        };
+        let compare_args =
+            motion_bake_arguments("/edits/Reel", &compare_spec, Some(&compare_shape));
+        let ops = compare_args["ops"].as_array().unwrap();
+        assert_eq!(
+            ops.iter().find(|o| o["slot"] == "Before text").unwrap()["value"],
+            "raw cut"
+        );
+        assert_eq!(
+            ops.iter().find(|o| o["slot"] == "After label").unwrap()["value"],
+            "graded motion"
+        );
+
+        let stat_spec = MotionSpec {
+            preset: "funcut.ticker.count",
+            words: "90% of editors quit early".to_owned(),
+            ..MotionSpec::default()
+        };
+        let stat_args = motion_bake_arguments("/edits/Reel", &stat_spec, Some(&compare_shape));
+        let stat_ops = stat_args["ops"].as_array().unwrap();
+        assert_eq!(
+            stat_ops.iter().find(|o| o["slot"] == "Number").unwrap()["value"],
+            "90%"
+        );
+        assert_eq!(
+            stat_ops.iter().find(|o| o["slot"] == "Label").unwrap()["value"],
+            "of editors quit early"
+        );
+
+        let steps_spec = MotionSpec {
+            preset: "funcut.explainer.steps",
+            words: "Workflow|Record take|Trim pauses|Ship cut".to_owned(),
+            ..MotionSpec::default()
+        };
+        let steps_args = motion_bake_arguments("/edits/Reel", &steps_spec, Some(&compare_shape));
+        let steps_ops = steps_args["ops"].as_array().unwrap();
+        assert_eq!(
+            steps_ops.iter().find(|o| o["slot"] == "Title").unwrap()["value"],
+            "Workflow"
+        );
+        assert_eq!(
+            steps_ops.iter().find(|o| o["slot"] == "Step 1").unwrap()["value"],
+            "Record take"
+        );
+        assert_eq!(
+            steps_ops.iter().find(|o| o["slot"] == "Step 3").unwrap()["value"],
+            "Ship cut"
+        );
+
+        // 2. patternBreaks execution: even with short visual clips (<6s gap), planned patternBreaks fire
+        let view = json!({
+            "timeline": { "clips": [
+                { "id": "c1", "kind": "video", "start": 0.0, "duration": 4.0, "scale": 1.0 },
+                { "id": "c2", "kind": "video", "start": 4.0, "duration": 4.0, "scale": 1.0 },
+                { "id": "c3", "kind": "video", "start": 8.0, "duration": 4.0, "scale": 1.0 },
+            ]}
+        });
+        let log = vec![json!({
+            "plan": { "retention": { "patternBreaks": [5.5] } }
+        })];
+        let (cmds, _) = retention_commands(&view, &log, &[]);
+        assert!(
+            !cmds.is_empty(),
+            "planned patternBreaks must produce real retention commands even when no >6s gap exists"
+        );
+    }
+
     #[test]
     fn a_stretch_past_the_law_earns_one_interrupt_at_its_midpoint() {
         // The craft facts the revise reads: a clean sheet, so the only

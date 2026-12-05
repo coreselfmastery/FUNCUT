@@ -473,6 +473,16 @@ fn clamp_judgment(judgment: &mut Value) {
                 TREATMENTS.contains(&word)
             });
             for treatment in treatments.iter_mut() {
+                if let Some(words) = treatment
+                    .get("words")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                {
+                    let clamped_words: String = words.chars().take(160).collect();
+                    if let Some(entry) = treatment.as_object_mut() {
+                        entry.insert("words".to_owned(), json!(clamped_words));
+                    }
+                }
                 let clamped: Value = json!(
                     treatment
                         .get("query")

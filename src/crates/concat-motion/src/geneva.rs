@@ -246,15 +246,27 @@ impl Geneva {
             && let Some(dir) = exe.parent()
         {
             candidates.push(dir.join("geneva"));
+            candidates.push(dir.join("geneva-chromium"));
+            for ancestor in dir.ancestors().take(6) {
+                candidates.push(ancestor.join("chromium-engine/geneva-chromium"));
+            }
+        }
+        if let Some(manifest_dir) = option_env!("CARGO_MANIFEST_DIR") {
+            for ancestor in Path::new(manifest_dir).ancestors().take(5) {
+                candidates.push(ancestor.join("chromium-engine/geneva-chromium"));
+            }
         }
         if let Some(home) = std::env::var_os("HOME") {
             let home = PathBuf::from(home);
             candidates.push(home.join(".local/bin/geneva"));
             candidates.push(home.join("bin/geneva"));
+            candidates.push(home.join(".local/bin/geneva-chromium"));
+            candidates.push(home.join("bin/geneva-chromium"));
         }
         if let Some(paths) = std::env::var_os("PATH") {
             for dir in std::env::split_paths(&paths) {
                 candidates.push(dir.join("geneva"));
+                candidates.push(dir.join("geneva-chromium"));
             }
         }
         let found = Geneva::pick(&candidates);
@@ -2018,13 +2030,29 @@ fn source_of(comp: &Comp, node: &Node, scope: &str, warnings: &mut Vec<String>) 
             css,
             width,
             height,
-        } => Some(json!({
-            "kind": "html",
-            "html": markup,
-            "css": css,
-            "width": length(*width),
-            "height": length(*height),
-        })),
+            extra,
+        } => {
+            let mut obj = json!({
+                "kind": "html",
+                "html": markup,
+                "css": css,
+                "width": length(*width),
+                "height": length(*height),
+            });
+            if let Some(module) = &extra.module {
+                obj["module"] = json!(module);
+            }
+            if let Some(lang) = &extra.lang {
+                obj["lang"] = json!(lang);
+            }
+            if !extra.frameworks.is_empty() {
+                obj["frameworks"] = json!(extra.frameworks);
+            }
+            if !extra.params.is_empty() {
+                obj["params"] = json!(extra.params);
+            }
+            Some(obj)
+        }
         NodeKind::Image { asset, .. } => Some(json!({
             "kind": "image",
             "asset": format!("{scope}{asset}"),
@@ -2376,6 +2404,7 @@ mod tests {
             css: String::new(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         };
         let mut shape = comp.nodes[0].clone();
         shape.id = "gradient".into();
@@ -2408,6 +2437,7 @@ mod tests {
             css: String::new(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         };
         let mut shape = comp.nodes[0].clone();
         shape.id = "gradient".into();
@@ -2449,6 +2479,7 @@ mod tests {
             css: String::new(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         };
         assert!(ensure_geneva_expressible(&comp).is_ok());
     }

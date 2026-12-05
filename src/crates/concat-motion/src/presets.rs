@@ -455,6 +455,7 @@ fn html_node(id: &str, markup: &str, css: &str, width: Length, height: Length) -
             css: css.into(),
             width,
             height,
+            extra: Default::default(),
         },
     }
 }

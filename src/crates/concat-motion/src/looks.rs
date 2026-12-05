@@ -453,6 +453,7 @@ pub fn apply(comp: &mut Comp, look: &Look) -> Result<(), String> {
             // sheet of paper.
             width: Length::Percent(100.0),
             height: Length::Percent(100.0),
+            extra: Default::default(),
         },
     };
     if over {

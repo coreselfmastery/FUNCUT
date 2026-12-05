@@ -712,6 +712,9 @@ pub enum NodeKind {
         /// Box height.
         #[serde(default = "auto_length")]
         height: Length,
+        /// Optional module/framework bindings for rich Chromium scenes.
+        #[serde(default)]
+        extra: HtmlExtra,
     },
     /// A still.
     Image {
@@ -2572,6 +2575,7 @@ mod tests {
             css: ".layer { transform: translateX(120px); }".into(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         };
         let found = comp.validate();
         assert_eq!(found.len(), 1, "{found:?}");
@@ -2592,6 +2596,7 @@ mod tests {
             css: String::new(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         };
         let found = comp.validate();
         assert_eq!(found.len(), 1, "{found:?}");
@@ -2611,6 +2616,7 @@ mod tests {
                 .into(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         };
         assert!(comp.validate().is_empty(), "{:?}", comp.validate());
     }
@@ -2631,6 +2637,7 @@ mod tests {
                 .into(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         };
         let found = comp.validate();
         assert_eq!(found.len(), 1, "{found:?}");
@@ -2660,6 +2667,7 @@ mod tests {
             css: ".word { font-variation-settings: 'wght' 650; }".into(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         };
         let found = comp.validate();
         assert_eq!(found.len(), 1, "{found:?}");
@@ -2684,6 +2692,7 @@ mod tests {
             css: String::new(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         };
         assert!(comp.validate().is_empty(), "{:?}", comp.validate());
     }
@@ -3652,4 +3661,21 @@ mod phase1_tests {
             "a 300-degree field of view is refused"
         );
     }
+}
+
+/// Optional module, language, framework, and parameter bindings for HTML nodes.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct HtmlExtra {
+    /// Optional JS module entry point for HTML scenes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
+    /// Optional script/language tag for Chromium font/layout shaping.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    /// Additional JS/CSS framework names requested by the scene.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frameworks: Vec<String>,
+    /// Structured scene parameters forwarded to the Chromium module.
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub params: serde_json::Map<String, serde_json::Value>,
 }

@@ -107,16 +107,22 @@ def find_chromium():
     # Playwright keeps its own cache beside it (chromium_headless_shell-<ver>
     # and chromium-<ver>). All four are looked for, newest directory last.
     cache = home / ".cache/puppeteer"
-    playwright = home / ".cache/ms-playwright"
+    pw_bases = [home / ".cache/ms-playwright", Path("/ms-playwright")]
+    env_pw = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if env_pw:
+        pw_bases.insert(0, Path(env_pw))
     layouts = [
         (cache, "chrome-headless-shell/*/chrome-linux64/chrome-headless-shell"),
         (cache, "chrome-headless-shell/*/chrome-headless-shell-linux64/chrome-headless-shell"),
         (cache, "chrome/*/chrome-linux64/chrome"),
-        (playwright, "chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell"),
-        (playwright, "chromium_headless_shell-*/chrome-headless-shell-linux-arm64/chrome-headless-shell"),
-        (playwright, "chromium-*/chrome-linux64/chrome"),
-        (playwright, "chromium-*/chrome-linux-arm64/chrome"),
     ]
+    for playwright in pw_bases:
+        layouts.extend([
+            (playwright, "chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell"),
+            (playwright, "chromium_headless_shell-*/chrome-headless-shell-linux-arm64/chrome-headless-shell"),
+            (playwright, "chromium-*/chrome-linux64/chrome"),
+            (playwright, "chromium-*/chrome-linux-arm64/chrome"),
+        ])
     shells = []
     for base, pattern in layouts:
         if not base.is_dir():

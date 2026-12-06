@@ -50,6 +50,14 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = writeln!(std::io::stdout(), "{}", launch::HELP);
         return Ok(());
     }
+    // The everything download: no window, no GPU, and standard output is
+    // the progress a terminal (or the installer) reads. One line per
+    // landing and one per refusal, in the order the walk made them, so a
+    // first install's own log answers "what came down".
+    if launch == Ok(Launch::Prefetch) {
+        let _ = concat_host::logs::open_console(None);
+        return concat::prefetch().map_err(slint::PlatformError::Other);
+    }
     // An agent's MCP server: no window, no GPU, and standard output kept
     // for the protocol alone. The engine's log goes to standard error,
     // which the agent's client shows; not to a file, where every agent
@@ -115,6 +123,8 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
         // Answered above, before the log was opened.
-        Launch::Version | Launch::WhisperCpu | Launch::Help | Launch::Mcp(_) => Ok(()),
+        Launch::Version | Launch::WhisperCpu | Launch::Help | Launch::Prefetch | Launch::Mcp(_) => {
+            Ok(())
+        }
     }
 }

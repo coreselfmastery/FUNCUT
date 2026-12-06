@@ -36,9 +36,13 @@ from pathlib import Path
 VISION_ONNX = "mobileclip2_s0_vision.onnx"
 TEXT_ONNX = "mobileclip2_s0_text.onnx"
 INPUT_SIDE = 256
-MEAN = 0.5
-STD = 0.5
-PIP_LINE = "pip install onnxruntime numpy  # plus: pip install transformers (the tokenizer)"
+# This export's own image processor is scale-to-[0,1] with no mean shift:
+# on a red/blue probe it aligns at 0.30 cosine, while the README's ImageNet
+# mean collapses both to 0.05. A `preprocess.json` beside the weights can
+# still state another export's mean/std without a code edit.
+MEAN = 0.0
+STD = 1.0
+PIP_LINE = "pip install onnxruntime numpy tokenizers  # transformers is a fallback"
 
 
 def _model_dirs():
@@ -48,11 +52,15 @@ def _model_dirs():
     if env:
         dirs.append(Path(env))
     dirs.append(Path(__file__).resolve().parent)
-    app = os.environ.get(
-        "FUNCUT_VLM_DIR", str(Path.home() / ".local" / "share" / "app.concat.editor")
-    )
+    app = os.environ.get("FUNCUT_VLM_DIR")
+    if not app:
+        data = os.environ.get("XDG_DATA_HOME") or str(
+            Path.home() / ".local" / "share"
+        )
+        app = str(Path(data) / "app.concat.editor")
     dirs.append(Path(app) / "models" / "mobileclip2-s0")
-    dirs.append(Path.home() / ".cache" / "concat" / "mobileclip2-s0")
+    cache = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    dirs.append(Path(cache) / "concat" / "mobileclip2-s0")
     return dirs
 
 
@@ -73,15 +81,23 @@ def find_models():
 def _tokenizer():
     """The CLIP BPE tokenizer MobileCLIP was trained with.
 
-    Local vocabulary first, then Hugging Face, then an installed open_clip
-    - the first that answers wins.
+    The export's own `tokenizer.json` first - it is the vocabulary the
+    text tower was quantized against - then a local vocab pair, then
+    Hugging Face, then an installed open_clip. The first that answers wins.
     """
-    from transformers import CLIPTokenizer
-
     for directory in _model_dirs():
+        token = directory / "tokenizer.json"
+        if token.is_file():
+            from tokenizers import Tokenizer
+
+            return Tokenizer.from_file(str(token)), "tokenizers"
         if (directory / "vocab.json").is_file() and (directory / "merges.txt").is_file():
+            from transformers import CLIPTokenizer
+
             return CLIPTokenizer.from_pretrained(str(directory)), "files"
     try:
+        from transformers import CLIPTokenizer
+
         return CLIPTokenizer.from_pretrained("openai/clip-vit-base-patch32"), "huggingface"
     except Exception:
         from open_clip.tokenizer import SimpleTokenizer
@@ -92,12 +108,13 @@ def _tokenizer():
 def _ids_for(tokenizer, kind, text, length):
     """The query as one row of int64 ids, padded to the model's own length.
 
-    open_clip's SimpleTokenizer hands back unpadded ids ending in the EOS
-    token, which is exactly CLIP's own padding scheme once zeros follow;
-    transformers' does the padding itself.
+    The export's tokenizer and open_clip's SimpleTokenizer both hand back
+    unpadded ids ending in the EOS token, which is exactly CLIP's own
+    padding scheme once zeros follow; transformers' does the padding itself.
     """
-    if kind == "open_clip":
-        ids = tokenizer.encode(text)[:length]
+    if kind in ("tokenizers", "open_clip"):
+        ids = tokenizer.encode(text).ids if kind == "tokenizers" else tokenizer.encode(text)
+        ids = ids[:length]
         ids = ids + [0] * (length - len(ids))
         return ids
     batch = tokenizer(text, padding="max_length", truncation=True, return_tensors="np")
@@ -142,13 +159,41 @@ def _output_of(session, wanted_dim=None):
     return outputs[0].name
 
 
-def _preprocess(frame):
+def _preprocess_config():
+    """The normalisation the model was exported with.
+
+    A CLIP export from transformers.js carries mean 0 / std 1 because its
+    image processor does the scaling; an open_clip export carries the
+    dataset mean instead. A `preprocess.json` beside the weights states
+    which, so one download can serve either without a code edit.
+    """
+    import json
+
+    for directory in _model_dirs():
+        path = directory / "preprocess.json"
+        if path.is_file():
+            try:
+                stated = json.loads(path.read_text())
+                side = int(stated.get("side", INPUT_SIDE))
+                mean = stated.get("mean", MEAN)
+                std = stated.get("std", STD)
+                mean = (mean,) * 3 if isinstance(mean, (int, float)) else tuple(mean)
+                std = (std,) * 3 if isinstance(std, (int, float)) else tuple(std)
+                return mean, std, side
+            except Exception:
+                pass
+    return MEAN, STD, INPUT_SIDE
+
+
+def _preprocess(frame, mean, std, side):
     """RGB bytes into the tensor the vision tower wants."""
     import numpy as np
 
-    array = np.frombuffer(frame, dtype=np.uint8).reshape(INPUT_SIDE, INPUT_SIDE, 3)
+    array = np.frombuffer(frame, dtype=np.uint8).reshape(side, side, 3)
     array = array.astype(np.float32) / 255.0
-    array = (array - MEAN) / STD
+    mean = np.asarray(mean, dtype=np.float32).reshape(1, 1, 3)
+    std = np.asarray(std, dtype=np.float32).reshape(1, 1, 3)
+    array = (array - mean) / std
     return array.transpose(2, 0, 1)[None, :, :, :].copy()
 
 
@@ -216,6 +261,7 @@ def rerank(spec):
         import sense  # the runtime dir this file is unpacked into
 
         ff, _ = sense._tools(spec)
+        mean, std, side = _preprocess_config()
         vision_in = _input_name(vision_session, ["image", "pixel", "visual", "input"])
         wanted = _output_of(vision_session, dimension)
         best: dict[int, float] = {}
@@ -225,12 +271,14 @@ def rerank(spec):
             if identifier is None:
                 continue
             pixels, error = sense.extract_frame(
-                ff, frame["path"], float(frame.get("at") or 0.0), INPUT_SIDE, INPUT_SIDE
+                ff, frame["path"], float(frame.get("at") or 0.0), side, side, cover=True
             )
             if pixels is None:
                 continue
             vector = _normalise(
-                vision_session.run([wanted], {vision_in: _preprocess(pixels)})[0]
+                vision_session.run(
+                    [wanted], {vision_in: _preprocess(pixels, mean, std, side)}
+                )[0]
             )
             if int(vector.shape[0]) != dimension:
                 return {
@@ -301,7 +349,14 @@ def main():
         return
     if args.cmd == "selftest":
         found, reason = find_models()
-        print(json.dumps({"ok": found is not None, "error": reason}))
+        print(
+            json.dumps(
+                {
+                    "ok": found is not None,
+                    "error": None if found is not None else str(reason),
+                }
+            )
+        )
         return
     print(json.dumps(rerank(spec)))
 

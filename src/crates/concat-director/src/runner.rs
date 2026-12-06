@@ -56,6 +56,73 @@ const FIRST_PAUSE: Duration = Duration::from_secs(2);
 /// uninterruptible sleep on the strength of a number a backend sent.
 const MAX_RETRY_PAUSE: Duration = Duration::from_secs(30);
 
+/// What one lane of a fan is budgeted to stand in memory: a take's
+/// survey is PySceneDetect and OpenCV over a 1080p file with the Python
+/// interpreter and its numpy arenas beside them, measured at about a
+/// gigabyte and a half on the machines this fork is for. The number is a
+/// floor on honesty, not a ceiling on truth - a heavier lane still runs,
+/// one fewer at a time.
+const LANE_BYTES: u64 = 1536 * 1024 * 1024;
+
+/// How many lanes a fan may run at once, on this machine, for this many
+/// groups: the kernel's own MemAvailable line spent one lane per
+/// [`LANE_BYTES`], the CPU count spent one lane per thread, and the
+/// group count is the ceiling - never fewer than one lane, so a fan
+/// always runs, and never a lane the machine cannot pay for, so a
+/// twenty-take script no longer answers with twenty concurrent
+/// analysis workers and the OOM killer.
+fn lane_budget(groups: usize) -> usize {
+    let threads = std::thread::available_parallelism().map_or(1, |count| count.get());
+    lane_budget_pure(groups, available_memory(), threads)
+}
+
+/// [`lane_budget`], pure for the tests: the machine's answers passed in,
+/// so the shelves can be proven without a machine.
+fn lane_budget_pure(groups: usize, available: Option<u64>, threads: usize) -> usize {
+    if groups == 0 {
+        return 0;
+    }
+    // No answer from the kernel (no procfs - not a Linux this fork
+    // ships for): a lane per two threads, capped at four, the middle
+    // shelf between serialising a fan the machine could run and
+    // answering a fan nobody sized.
+    let by_memory = available.map_or_else(
+        || (threads / 2).clamp(1, 4),
+        |bytes| ((bytes / LANE_BYTES) as usize).max(1),
+    );
+    groups.min(by_memory).min(threads.max(1))
+}
+
+/// The memory the kernel says is available, `MemAvailable` in kB from
+/// `/proc/meminfo` - what is free plus what could be reclaimed without a
+/// fight, the honest ceiling on a machine that is also running a desktop
+/// and a browser. Read fresh at each fan: the pressure a run's own
+/// sidecars put on the machine is pressure the next fan should feel.
+/// `None` where the platform will not say.
+fn available_memory() -> Option<u64> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let line = info
+        .lines()
+        .find(|line| line.starts_with("MemAvailable:"))?;
+    let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kib.saturating_mul(1024))
+}
+
+/// A panicked lane's message, the way the per-group spawn always said
+/// it: the words a panic carried, or the honest "without a message".
+fn panic_words(caught: &Result<(), Box<dyn std::any::Any + Send>>) -> String {
+    let Some(panic) = caught.as_ref().err() else {
+        return "without a message".to_owned();
+    };
+    if let Some(text) = panic.downcast_ref::<&str>() {
+        (*text).to_owned()
+    } else if let Some(text) = panic.downcast_ref::<String>() {
+        text.clone()
+    } else {
+        "without a message".to_owned()
+    }
+}
+
 /// The slice a capped pause sleeps at a time, so a cancel lands inside
 /// a pause instead of after it: the pause between retries was a plain
 /// `sleep`, which never wakes for anything, and a stop asked for during
@@ -940,68 +1007,143 @@ impl Runner {
                         .collect();
                     let groups_len = groups.len();
                     let lane_results: Vec<DriveResult> = match lanes {
-                        Some(lanes) => std::thread::scope(|scope| {
-                            let handles: Vec<_> = groups
-                                .into_iter()
-                                .enumerate()
-                                .map(|(group_at, group)| {
-                                    let runner = self.clone();
-                                    let running = running.clone();
-                                    scope.spawn(move || match lanes.lane() {
-                                        Ok(mut lane) => runner.drive_lane(
-                                            stage,
-                                            index,
-                                            total,
-                                            run_started,
-                                            running,
-                                            group_at,
-                                            groups_len,
-                                            group,
-                                            &mut lane,
-                                        ),
-                                        Err(sentence) => (
-                                            Some((
-                                                AutoEditError::new(
-                                                    stage,
-                                                    group.first().cloned(),
-                                                    ToolError {
-                                                        message: format!(
+                        Some(lanes) => {
+                            // The lane budget: a fan's lane is a whole
+                            // worker, its calls' Python sidecars and ffmpeg
+                            // grandchildren included, and a take's survey or
+                            // repair stands a gigabyte and a half tall on a
+                            // 1080p take. One lane per take was the
+                            // unbounded shape: a twenty-take script answered
+                            // with twenty concurrent PySceneDetect and
+                            // repair processes, and the machine - eight
+                            // gigabytes is a lot of machine until twenty
+                            // workers each take their gigabyte - answered
+                            // with the OOM killer. The budget spends the
+                            // kernel's own MemAvailable line and the CPU
+                            // count, never fewer than one lane nor more than
+                            // one per 1.5 GiB and per thread; every group
+                            // still runs, only fewer at a time.
+                            let budget = lane_budget(groups_len);
+                            let next = std::sync::atomic::AtomicUsize::new(0);
+                            let mut ordered: Vec<Option<DriveResult>> =
+                                (0..groups_len).map(|_| None).collect();
+                            std::thread::scope(|scope| {
+                                let handles: Vec<_> = (0..budget)
+                                    .map(|_| {
+                                        scope.spawn(|| {
+                                            let mut landed: Vec<(usize, DriveResult)> =
+                                                Vec::new();
+                                            let mut taken: Option<usize> = None;
+                                            let caught = std::panic::catch_unwind(
+                                                std::panic::AssertUnwindSafe(|| loop {
+                                                    let group_at =
+                                                        next.fetch_add(1, Ordering::AcqRel);
+                                                    if group_at >= groups_len {
+                                                        return;
+                                                    }
+                                                    taken = Some(group_at);
+                                                    let group = groups[group_at].clone();
+                                                    let result = match lanes.lane() {
+                                                        Ok(mut lane) => self.drive_lane(
+                                                            stage,
+                                                            index,
+                                                            total,
+                                                            run_started,
+                                                            running.clone(),
+                                                            group_at,
+                                                            groups_len,
+                                                            group,
+                                                            &mut lane,
+                                                        ),
+                                                        Err(sentence) => (
+                                                            Some((
+                                                                AutoEditError::new(
+                                                                    stage,
+                                                                    group.first().cloned(),
+                                                                    ToolError {
+                                                                        message: format!(
                                                             "the lane could not open: {sentence}"
                                                         ),
-                                                        retryable: Some(true),
-                                                        retry_after: None,
-                                                        code: None,
-                                                    },
-                                                ),
-                                                1,
-                                            )),
-                                            Vec::new(),
-                                        ),
+                                                                        retryable: Some(true),
+                                                                        retry_after: None,
+                                                                        code: None,
+                                                                    },
+                                                                ),
+                                                                1,
+                                                            )),
+                                                            Vec::new(),
+                                                        ),
+                                                    };
+                                                    landed.push((group_at, result));
+                                                }),
+                                            );
+                                            // A worker that panicked names the
+                                            // group it was on the way the
+                                            // per-group spawn always did; the
+                                            // groups it never reached stay for
+                                            // the other workers to take.
+                                            if caught.is_err()
+                                                && let Some(group_at) = taken
+                                            {
+                                                let what = panic_words(&caught);
+                                                landed.push((
+                                                    group_at,
+                                                    (
+                                                        Some((
+                                                            AutoEditError::new(
+                                                                stage,
+                                                                groups[group_at]
+                                                                    .first()
+                                                                    .cloned(),
+                                                                ToolError {
+                                                                    message: format!(
+                                                                        "the lane panicked: {what}"
+                                                                    ),
+                                                                    retryable: Some(false),
+                                                                    retry_after: None,
+                                                                    code: None,
+                                                                },
+                                                            ),
+                                                            1,
+                                                        )),
+                                                        Vec::new(),
+                                                    ),
+                                                ));
+                                            }
+                                            landed
+                                        })
                                     })
-                                })
-                                .collect();
-                            handles
+                                    .collect();
+                                for handle in handles {
+                                    if let Ok(landed) = handle.join() {
+                                        for (group_at, result) in landed {
+                                            ordered[group_at] = Some(result);
+                                        }
+                                    }
+                                }
+                            });
+                            // Back in group order - the order the log merge
+                            // below has always read - and a group no worker
+                            // ever reached (only possible when every worker
+                            // died before the counter ran out) is named as
+                            // that group's own failure, not a missing reply.
+                            ordered
                                 .into_iter()
-                                .map(|handle| {
-                                    handle.join().unwrap_or_else(|panic| {
-                                        let what = if let Some(text) = panic.downcast_ref::<&str>()
-                                        {
-                                            (*text).to_owned()
-                                        } else if let Some(text) = panic.downcast_ref::<String>() {
-                                            text.clone()
-                                        } else {
-                                            "without a message".to_owned()
-                                        };
+                                .enumerate()
+                                .map(|(group_at, result)| {
+                                    result.unwrap_or_else(|| {
                                         (
                                             Some((
                                                 AutoEditError::new(
                                                     stage,
-                                                    None,
+                                                    groups[group_at].first().cloned(),
                                                     ToolError {
                                                         message: format!(
-                                                            "the lane panicked: {what}"
+                                                            "the lane never ran: all {} \
+                                                             workers of the fan died",
+                                                            budget
                                                         ),
-                                                        retryable: Some(false),
+                                                        retryable: Some(true),
                                                         retry_after: None,
                                                         code: None,
                                                     },
@@ -1013,7 +1155,7 @@ impl Runner {
                                     })
                                 })
                                 .collect()
-                        }),
+                        }
                         // No lanes: the groups still run, one after
                         // another on the one caller - correct, only
                         // slower. The drive draws against a scratch log,
@@ -2505,6 +2647,58 @@ mod tests {
             receipt.expect("the acceptance receipt is present").warnings,
             warnings
         );
+    }
+
+    #[test]
+    fn the_lane_budget_spends_the_machine_and_not_the_take_count() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        // The 4 GiB laptop (two threads, a twenty-take script): the RAM
+        // buys two lanes and never twenty - the OOM shape this budget
+        // exists to refuse.
+        assert_eq!(lane_budget_pure(20, Some(4 * GIB), 2), 2);
+        // Eight gigabytes is a lot of machine until twenty workers each
+        // take their gigabyte and a half: five lanes, not twenty.
+        assert_eq!(lane_budget_pure(20, Some(8 * GIB), 8), 5);
+        // The threads are a ceiling too: RAM to spare, four cores.
+        assert_eq!(lane_budget_pure(20, Some(8 * GIB), 4), 4);
+        // A workstation takes its whole fan.
+        assert_eq!(lane_budget_pure(20, Some(16 * GIB), 8), 8);
+        // A short fan never serialises: two groups, two lanes.
+        assert_eq!(lane_budget_pure(2, Some(4 * GIB), 2), 2);
+        // One group is one lane, on anything.
+        assert_eq!(lane_budget_pure(1, Some(GIB), 2), 1);
+        // No answer from the kernel: the middle shelf, half the threads
+        // capped at four - never the whole take count unsized.
+        assert_eq!(lane_budget_pure(20, None, 4), 2);
+        assert_eq!(lane_budget_pure(20, None, 32), 4);
+        // Nothing to run: no lanes at all.
+        assert_eq!(lane_budget_pure(0, Some(8 * GIB), 4), 0);
+    }
+
+    #[test]
+    fn the_lane_budget_reads_the_kernel_not_a_guess() {
+        // A Linux answers, and the answer is bytes the budget can spend.
+        let read = available_memory();
+        if let Some(bytes) = read {
+            assert!(bytes >= 256 * 1024 * 1024, "{read:?}");
+            // The budget on this machine is at most the machine's own
+            // lanes, whatever the group count.
+            assert!(lane_budget(1_000) >= 1);
+            assert!(lane_budget(1_000) <= 64);
+        }
+    }
+
+    #[test]
+    fn panicked_lane_words_name_the_panic() {
+        let words: Result<(), Box<dyn std::any::Any + Send>> = Err(Box::new("lane broke"));
+        assert_eq!(panic_words(&words), "lane broke");
+        let words: Result<(), Box<dyn std::any::Any + Send>> =
+            Err(Box::new("a longer one".to_owned()));
+        assert_eq!(panic_words(&words), "a longer one");
+        let quiet: Result<(), Box<dyn std::any::Any + Send>> = Err(Box::new(7usize));
+        assert_eq!(panic_words(&quiet), "without a message");
+        let fine: Result<(), Box<dyn std::any::Any + Send>> = Ok(());
+        assert_eq!(panic_words(&fine), "without a message");
     }
 
     #[test]

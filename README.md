@@ -112,7 +112,7 @@ Or run it straight from the repository:
 curl -fsSL https://raw.githubusercontent.com/coreselfmastery/FUNCUT/main/install-linux.sh | bash
 ```
 
-`install-linux.sh` downloads the newest published release for your architecture, verifies its checksum, and drops the AppImage into `~/.local/bin` — no root. It also fetches the Geneva motion sidecar (v1.6.0, ~16 MB) on a best-effort basis, and pre-fetches the core models a one-click AUTO EDIT spends — whisper base, the CLAP/YAMNet sound readers, the four picture models, both SFX generators and the BGM bed, ~1.8 GB — so the first edit asks for nothing but its local VLM (~546 MB, fetched on first run). `--no-models` leaves all of it to Settings; `--all-models` takes the whole 51-model shelf (~5 GB). Other shapes:
+`install-linux.sh` downloads the newest published release for your architecture, verifies its checksum, and drops the AppImage into `~/.local/bin` — no root. It also fetches the Geneva motion sidecar (v1.6.0, ~16 MB) on a best-effort basis, and pre-fetches everything AUTO EDIT can spend — the whole 51-model shelf (~5 GB: whisper sizes, the TTS banks, the picture and sound readers, both SFX generators and the BGM bed) plus the OpenVid stock index (~435 MB) — so the first edit asks for nothing but its local VLM (~546 MB, fetched on first run). `--core-models` narrows it to the ~1.8 GB core set; `--no-models` leaves all of it to Settings; `--no-openvid` skips the stock index. Other shapes:
 
 ```sh
 ./install-linux.sh --deb      # through apt, asks for sudo

@@ -77,6 +77,7 @@ away from a cold machine.
   remedies ride PR #324's comment thread (the coverage maps and the
   probe live on the box: /data/map_black2.py, /data/probe_black.py).
 
+>>>>>>> origin/main
 ## `efd4a27c` — the `.19` rerun pass: the same script, four runs (2026-12-04)
 
 The acceptance the `.19` runtime audit owed: release `.19`'s tree (PR

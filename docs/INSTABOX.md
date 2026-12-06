@@ -27,18 +27,36 @@ or Terminal tab is a shell there):
 ```sh
 git clone https://github.com/coreselfmastery/FUNCUT.git
 cd FUNCUT
-./install-linux.sh          # AppImage into ~/.local/bin + the AUTO EDIT core models (~1.8 GB)
+./install-linux.sh          # AppImage + every model (~5 GB) + the OpenVid stock index (~435 MB)
+                            #   + the app's own --prefetch walk: all 530 sounds, all 1,285
+                            #   stickers, both music catalogs (census included), the vision
+                            #   critic and the rerank pair - the install downloads everything,
+                            #   so no first run waits on a download
 concat --version && concat --smoke
 ```
 
 `--no-models` skips the model pre-fetch (the run then downloads what it
-needs at its own preflight); `--all-models` takes the whole 51-model shelf
-(~5 GB). A 20 GiB `/data` disk holds the install, the models and several
+needs at its own preflight); `--core-models` takes only the ~1.8 GB core
+set; `--no-openvid` skips the stock index. The app's own
+`concat --prefetch` (run by the installer right after the app lands)
+walks every remaining first-use download - every sound file, every
+sticker picture, both music catalogs, the vision critic, the rerank
+pair - and can be re-run any time; a warm machine walks past what is
+already there. A 20 GiB `/data` disk holds the install, the models and several
 projects comfortably; keep projects under `/data` (the persistent disk),
 not `/tmp` (RAM tmpfs). One Python pair the plan's own analysis wants:
 
 ```sh
 pip install --break-system-packages librosa soundfile   # the beats/beats-grid analysis
+```
+
+A checkout that builds from source can run the same everything walk
+through the lean CLI, with no window to build:
+
+```sh
+cd FUNCUT/src
+cargo build -p concat-cli
+./target/debug/concat-cli prefetch        # the same walk, machine-readable lines
 ```
 
 ## 2. Optional: arm the intelligence layer

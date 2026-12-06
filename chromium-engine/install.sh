@@ -26,8 +26,12 @@ have_chromium() {
 
 if ! have_chromium; then
   echo "fetching chrome-headless-shell..."
-  VER="$(curl -sS https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json \
-    | sed -n 's/.*"Stable": *{"version": *"\([^"]*\)".*/\1/p' | head -1)"
+  # The version line: "Stable" names the channel object, and the version
+  # key can sit behind any sibling ("channel" comes first today) - the
+  # pattern holds on the Stable object's own span ([^}]*) so a reorder
+  # on Google's side is still the Stable version, never Beta's.
+  VER="$(curl -fsSL https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json \
+    | sed -n 's/.*"Stable":[^}]*"version": *"\([^"]*\)".*/\1/p' | head -1)"
   if [ -z "$VER" ]; then
     echo "could not resolve a stable chromium version; install chromium via apt and re-run" >&2
     exit 1

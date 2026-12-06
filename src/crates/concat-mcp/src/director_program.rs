@@ -5458,6 +5458,49 @@ fn entity_graphics(log: &[Value], takes: &[TakePaths]) -> Vec<Entity> {
             })
         }
     };
+    // The dialogue's own boundaries, as the footage planner proposed them:
+    // a J-cut before each stretch of speech, an L-cut after. The planner
+    // has computed these since it was written and no stage in this program
+    // ever read one - the split-edit craft the skills teach was measured
+    // and dropped. They ride to the layer, which chooses entrances and
+    // pattern breaks; nothing is applied blind, because a J-cut means an
+    // audio lead the timeline does not yet place.
+    let split_edits = {
+        let mut j_cuts: Vec<f64> = Vec::new();
+        let mut l_cuts: Vec<f64> = Vec::new();
+        for reply in log {
+            for cut in reply["cuts"].as_array().into_iter().flatten() {
+                let (Some(at), Some(kind)) = (
+                    cut.get("atS").and_then(Value::as_f64),
+                    cut.get("type").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                let bucket = match kind {
+                    "j_cut" => &mut j_cuts,
+                    "l_cut" => &mut l_cuts,
+                    _ => continue,
+                };
+                if !bucket.iter().any(|known| (known - at).abs() < 0.01) {
+                    bucket.push(at);
+                }
+            }
+        }
+        if j_cuts.is_empty() && l_cuts.is_empty() {
+            Value::Null
+        } else {
+            j_cuts.sort_by(f64::total_cmp);
+            l_cuts.sort_by(f64::total_cmp);
+            j_cuts.truncate(12);
+            l_cuts.truncate(12);
+            json!({
+                "jCuts": j_cuts.iter().map(|at| round3(*at)).collect::<Vec<f64>>(),
+                "lCuts": l_cuts.iter().map(|at| round3(*at)).collect::<Vec<f64>>(),
+                "why": "the planner's split edits: audio leads the picture on a \
+                        J-cut, trails it on an L-cut",
+            })
+        }
+    };
     let runtime = latest_view(log)
         .and_then(|view| view["timeline"]["clips"].as_array())
         .map(|clips| {
@@ -11079,6 +11122,7 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
         "signalEvidence": signal_evidence_value,
         "measured": measured_value,
         "shots": shots,
+        "splitEdits": split_edits,
     })
 }
 
@@ -34020,6 +34064,17 @@ mod tests {
         assert_eq!(shots["meanScore"], json!(71.0));
         // No visual reading at all leaves the block absent, not empty.
         assert_eq!(enrich_arguments(&[], &[], "/project", true)["shots"], Value::Null);
+        // The planner's split edits reach the layer too: they were computed
+        // by a tool the spine calls and then never read by any stage.
+        let planner = vec![json!({ "cuts": [
+            { "atS": 4.0, "type": "j_cut", "confidence": 0.8 },
+            { "atS": 4.0, "type": "j_cut", "confidence": 0.7 },
+            { "atS": 9.5, "type": "l_cut", "confidence": 0.6 },
+            { "atS": 12.0, "type": "hard", "confidence": 0.9 },
+        ] })];
+        let context = enrich_arguments(&planner, &[], "/project", true);
+        assert_eq!(context["splitEdits"]["jCuts"], json!([4.0]));
+        assert_eq!(context["splitEdits"]["lCuts"], json!([9.5]));
     }
 
     /// The layer's rewritten hook is spent, not sanitised and dropped. The

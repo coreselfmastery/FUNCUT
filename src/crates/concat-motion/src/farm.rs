@@ -4,8 +4,8 @@
 //! The resumable farm: a long render, cut into parts that survive their
 //! own failure.
 //!
-//! `geneva farm` is the engine's own answer - it hands the parts to
-//! `geneva worker` processes, here and elsewhere, and joins them. What it
+//! `chromium farm` is the engine's own answer - it hands the parts to
+//! `chromium worker` processes, here and elsewhere, and joins them. What it
 //! does not do is *remember*: a farm whose worker dies at part seven of
 //! ten starts again at part one, and a forty-minute render that dies at
 //! minute thirty-nine is a rerun, not a resume.
@@ -41,7 +41,7 @@ use serde_json::{Value as Json, json};
 
 use crate::cache;
 use crate::engine::MotionError;
-use crate::geneva::Geneva;
+use crate::chromium::Chromium;
 use crate::progress;
 use crate::sequence::Plan;
 
@@ -92,13 +92,13 @@ fn marker_key(text: &str) -> Option<String> {
     text.split_whitespace().next().map(ToString::to_string)
 }
 
-/// Ask the engine where the good part boundaries are: `geneva plan`,
+/// Ask the engine where the good part boundaries are: `chromium plan`,
 /// the same split its own farm hands its workers. The engine refuses
 /// parts shorter than two seconds and says so in a note, so the number
 /// asked for is a ceiling, not a promise - the report that comes back is
 /// the truth.
 fn ask_for_parts(
-    geneva: &Geneva,
+    chromium: &Chromium,
     dir: &Path,
     parts: u32,
     out: &Path,
@@ -107,7 +107,7 @@ fn ask_for_parts(
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "reel.mp4".into());
-    let report = geneva.run_in(
+    let report = chromium.run_in(
         dir,
         &[
             "--format".into(),
@@ -148,7 +148,7 @@ fn ask_for_parts(
 /// A part is never visible half-written, so a worker that reads the farm
 /// mid-render sees whole parts or missing ones, and nothing else.
 fn render_part(
-    geneva: &Geneva,
+    chromium: &Chromium,
     dir: &Path,
     from: u32,
     to: u32,
@@ -170,7 +170,7 @@ fn render_part(
     }
     args.push("-o".into());
     args.push(part.display().to_string());
-    geneva.run_in(dir, &args)?;
+    chromium.run_in(dir, &args)?;
     cache::publish(&part, to_path).map_err(|source| MotionError::Io {
         doing: "publishing a farm part".into(),
         path: to_path.to_path_buf(),
@@ -189,7 +189,7 @@ fn render_part(
 /// plan verb decides the real split, and a timeline too short to split
 /// is one part, honestly reported.
 pub fn render(
-    geneva: &Geneva,
+    chromium: &Chromium,
     plan: &Plan,
     dir: &Path,
     farm_dir: &Path,
@@ -204,7 +204,7 @@ pub fn render(
         source,
     })?;
     let out = crate::sequence::absolute(out);
-    let (ranges, has_audio) = ask_for_parts(geneva, dir, parts, &out)?;
+    let (ranges, has_audio) = ask_for_parts(chromium, dir, parts, &out)?;
     // A new render begins a new story: the stream is truncated and the
     // plan is said before the first part draws, so a reader that arrives
     // mid-render knows how many parts there are to wait for.
@@ -243,7 +243,7 @@ pub fn render(
         if !served {
             let part_started = Instant::now();
             progress::said_part_start(farm_dir, index, from, to)?;
-            render_part(geneva, dir, from, to, &path, false)?;
+            render_part(chromium, dir, from, to, &path, false)?;
             cache::mark_done(&path, &key, 0.0).map_err(|source| MotionError::Io {
                 doing: "marking a farm part done".into(),
                 path: marker.clone(),
@@ -287,7 +287,7 @@ pub fn render(
             && path.is_file();
         if !served {
             let part_started = Instant::now();
-            render_part(geneva, dir, 0, 0, &path, true)?;
+            render_part(chromium, dir, 0, 0, &path, true)?;
             cache::mark_done(&path, &key, 0.0).map_err(|source| MotionError::Io {
                 doing: "marking the farm's audio part done".into(),
                 path: marker,
@@ -340,7 +340,7 @@ pub fn render(
     }
     args.push("-o".into());
     args.push(out.display().to_string());
-    geneva.run_in(dir, &args)?;
+    chromium.run_in(dir, &args)?;
 
     report.seconds = started.elapsed().as_secs_f64();
     progress::said_done(farm_dir, &out, report.seconds)?;
@@ -390,15 +390,15 @@ mod tests {
         use tempfile::TempDir;
 
         fn serial() -> std::sync::MutexGuard<'static, ()> {
-            let guard = crate::geneva::BREAKER_TEST_LOCK
+            let guard = crate::chromium::BREAKER_TEST_LOCK
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
-            crate::geneva::reset_breaker_for_tests();
+            crate::chromium::reset_breaker_for_tests();
             guard
         }
 
-        fn stub_geneva(dir: &TempDir) -> Geneva {
-            let path = dir.path().join("geneva-stub");
+        fn stub_chromium(dir: &TempDir) -> Chromium {
+            let path = dir.path().join("chromium-stub");
             std::fs::write(
                 &path,
                 concat!(
@@ -428,16 +428,16 @@ mod tests {
             .expect("the stub is written");
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
                 .expect("the stub is executable");
-            Geneva::at(&path)
+            Chromium::at(&path)
         }
 
-        fn plan(geneva: &Geneva) -> Plan {
+        fn plan(chromium: &Chromium) -> Plan {
             let mut reel = Sequence::new(320, 180, 30.0);
             let comp = crate::presets::build("funcut.sting.wordmark").expect("a preset");
             let mut scene = sequence::Scene::new(comp);
             scene.comp.duration = 3.0;
             reel.push(scene);
-            sequence::plan(geneva, &reel).expect("a plan")
+            sequence::plan(chromium, &reel).expect("a plan")
         }
 
         /// A first run renders every part and marks each; a second run
@@ -446,13 +446,13 @@ mod tests {
         fn a_failed_run_costs_only_its_missing_parts() {
             let _serial = serial();
             let dir = TempDir::new().unwrap();
-            let geneva = stub_geneva(&dir);
-            let plan = plan(&geneva);
+            let chromium = stub_chromium(&dir);
+            let plan = plan(&chromium);
             let render_dir = dir.path().join("render");
             let farm_dir = dir.path().join("farm");
             let out = dir.path().join("reel.mp4");
 
-            let first = render(&geneva, &plan, &render_dir, &farm_dir, &out, 2).expect("farms");
+            let first = render(&chromium, &plan, &render_dir, &farm_dir, &out, 2).expect("farms");
             assert_eq!(first.parts.len(), 2);
             assert!(
                 first.parts.iter().all(|part| part.rendered),
@@ -470,7 +470,7 @@ mod tests {
             assert!(calls.contains("--audio-only"));
             assert!(calls.contains(" join "), "the join runs");
 
-            let second = render(&geneva, &plan, &render_dir, &farm_dir, &out, 2).expect("farms");
+            let second = render(&chromium, &plan, &render_dir, &farm_dir, &out, 2).expect("farms");
             assert_eq!(second.served, 3, "every part was served, nothing drawn");
             assert_eq!(second.rendered, 0);
             assert_eq!(
@@ -482,7 +482,7 @@ mod tests {
             // A worker that died after the first part: the second part's
             // marker never arrived, so only the second part re-renders.
             let _ = std::fs::remove_file(farm_dir.join("part-001.done"));
-            let third = render(&geneva, &plan, &render_dir, &farm_dir, &out, 2).expect("farms");
+            let third = render(&chromium, &plan, &render_dir, &farm_dir, &out, 2).expect("farms");
             assert_eq!(third.rendered, 1, "only the lost part is redrawn");
             assert_eq!(third.served, 2);
         }
@@ -494,13 +494,13 @@ mod tests {
         fn a_farm_render_tells_its_story_as_it_happens() {
             let _serial = serial();
             let dir = TempDir::new().unwrap();
-            let geneva = stub_geneva(&dir);
-            let plan = plan(&geneva);
+            let chromium = stub_chromium(&dir);
+            let plan = plan(&chromium);
             let render_dir = dir.path().join("render");
             let farm_dir = dir.path().join("farm");
             let out = dir.path().join("reel.mp4");
 
-            render(&geneva, &plan, &render_dir, &farm_dir, &out, 2).expect("farms");
+            render(&chromium, &plan, &render_dir, &farm_dir, &out, 2).expect("farms");
             let read = crate::progress::progress(&farm_dir).expect("the story reads back");
             assert_eq!(read.parts.len(), 2, "the plan named two picture parts");
             assert!(read.audio, "the plan named the audio part");
@@ -516,7 +516,7 @@ mod tests {
 
             // A second run serves every part: a new story, told whole, with
             // the served states instead of the drawn ones.
-            render(&geneva, &plan, &render_dir, &farm_dir, &out, 2).expect("farms");
+            render(&chromium, &plan, &render_dir, &farm_dir, &out, 2).expect("farms");
             let read = crate::progress::progress(&farm_dir).expect("the story reads back");
             assert!(
                 read.parts.iter().all(|part| part.state == "served"),
@@ -532,16 +532,16 @@ mod tests {
         fn a_changed_plan_is_a_changed_farm() {
             let _serial = serial();
             let dir = TempDir::new().unwrap();
-            let geneva = stub_geneva(&dir);
-            let first_plan = plan(&geneva);
+            let chromium = stub_chromium(&dir);
+            let first_plan = plan(&chromium);
             let render_dir = dir.path().join("render");
             let farm_dir = dir.path().join("farm");
             let out = dir.path().join("reel.mp4");
-            render(&geneva, &first_plan, &render_dir, &farm_dir, &out, 2).expect("farms");
+            render(&chromium, &first_plan, &render_dir, &farm_dir, &out, 2).expect("farms");
 
-            let mut changed = plan(&geneva);
+            let mut changed = plan(&chromium);
             changed.document["output"]["encode"]["video"]["crf"] = Json::from(28u32);
-            let rerun = render(&geneva, &changed, &render_dir, &farm_dir, &out, 2).expect("farms");
+            let rerun = render(&chromium, &changed, &render_dir, &farm_dir, &out, 2).expect("farms");
             assert_eq!(rerun.rendered, 3, "a new timeline re-renders every part");
         }
     }

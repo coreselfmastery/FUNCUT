@@ -14,7 +14,7 @@ fails here, in CI, instead of in a video a person already exported.
     python3 scripts/motion/scene-quality.py [--agent BIN] [--out DIR] [--refresh]
 
       --agent BIN   the concat-motion-agent binary (default: built from
-                    src/ by the caller; see geneva.yml)
+                    src/ by the caller; see chromium.yml)
       --out DIR     where frames and the report land (default: a temp dir)
       --refresh     re-measure every scene and print the manifest rows to
                     paste back, rather than checking floors

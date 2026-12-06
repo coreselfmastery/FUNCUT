@@ -130,7 +130,7 @@ or three free provider keys instead of paying for one.
 
 ## What is deliberately not here
 
-- **Geneva motion cards** — shipped since, as the plan sequenced: see
+- **Chromium motion cards** — shipped since, as the plan sequenced: see
   [docs/MOTION.md](../MOTION.md) and the `motion` skill.
 - **Generative video APIs** (Kling/Runway/Veo) — optional and last-resort by
   design; stock search is free and instant.

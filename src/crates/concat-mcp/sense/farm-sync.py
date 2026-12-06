@@ -363,26 +363,26 @@ def marker_key(text: str) -> str | None:
     return text.split()[0] if text.split() else None
 
 
-def find_geneva(named: str | None) -> str:
+def find_chromium(named: str | None) -> str:
     """The sidecar: the one the caller named, the env's own, or one on
     PATH - the same order the agent binary discovers it."""
     if named:
         return named
-    env = os.environ.get("CONCAT_GENEVA_BIN")
+    env = os.environ.get("CONCAT_CHROMIUM_BIN")
     if env:
         return env
-    found = shutil.which("geneva")
+    found = shutil.which("chromium-shell")
     if found:
         return found
-    raise S3Error("no geneva binary: name it with `geneva`, set "
-                  "CONCAT_GENEVA_BIN, or put one on PATH")
+    raise S3Error("no chromium-shell engine: name it with `chromium`, set "
+                  "CONCAT_CHROMIUM_BIN, or put one on PATH")
 
 
-def ask_geneva_for_parts(geneva: str, staged: Path, parts: int) -> tuple[list[tuple[int, int]], bool]:
+def ask_chromium_for_parts(chromium: str, staged: Path, parts: int) -> tuple[list[tuple[int, int]], bool]:
     """The engine's own plan verb: where the good part boundaries are.
     The same call `farm::ask_for_parts` makes, answered the same way."""
     command = [
-        geneva, "--format", "json", "plan", "timeline.json",
+        chromium, "--format", "json", "plan", "timeline.json",
         "--parts", str(max(1, parts)), "--output", "reel.mp4",
     ]
     done = subprocess.run(command, cwd=staged, capture_output=True, text=True,
@@ -402,7 +402,7 @@ def ask_geneva_for_parts(geneva: str, staged: Path, parts: int) -> tuple[list[tu
     return ranges, has_audio
 
 
-def render_one_part(geneva: str, staged: Path, farm: Path, index: int,
+def render_one_part(chromium: str, staged: Path, farm: Path, index: int,
                     start: int, end: int, audio_only: bool,
                     timeline: int, timeout: float) -> str:
     """Render one part into the farm, atomically, and mark it done with
@@ -411,7 +411,7 @@ def render_one_part(geneva: str, staged: Path, farm: Path, index: int,
     name = "audio" if audio_only else f"part-{index:03d}"
     final = farm / f"{name}.mp4"
     temp = final.with_suffix(final.suffix + ".part")
-    args = [geneva, "--format", "json", "render", "timeline.json"]
+    args = [chromium, "--format", "json", "render", "timeline.json"]
     if audio_only:
         args.append("--audio-only")
     else:
@@ -610,8 +610,8 @@ def cmd_work(spec: dict) -> dict:
     if parts <= 0:
         raise S3Error("`work` needs `parts`, or a progress.jsonl whose plan "
                       "event says the number the orchestrator asked for")
-    geneva = find_geneva(spec.get("geneva"))
-    ranges, has_audio = ask_geneva_for_parts(geneva, staged, parts)
+    chromium = find_chromium(spec.get("chromium"))
+    ranges, has_audio = ask_chromium_for_parts(chromium, staged, parts)
     timeout = float(spec.get("timeoutSeconds") or 3600.0)
     wanted = int(spec["part"]) if spec.get("part") is not None else None
 
@@ -643,7 +643,7 @@ def cmd_work(spec: dict) -> dict:
     if wanted is not None:
         chosen = next((entry for entry in missing if entry[0] == wanted), chosen)
     index, start, end, audio = chosen
-    key = render_one_part(geneva, staged, farm, index, start, end, audio,
+    key = render_one_part(chromium, staged, farm, index, start, end, audio,
                           timeline, timeout)
     pushed = []
     name = "audio" if audio else f"part-{index:03d}"
@@ -656,7 +656,7 @@ def cmd_work(spec: dict) -> dict:
         "ok": True, "done": False, "part": index, "from": start, "to": end,
         "audio": audio, "key": key, "pushed": pushed,
         "remaining": len(missing) - 1, "parts": len(candidates),
-        "geneva": geneva,
+        "chromium": chromium,
     }
 
 
@@ -782,12 +782,12 @@ class MockS3Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body.encode())
 
 
-def _stub_geneva(dirpath: Path) -> Path:
+def _stub_chromium(dirpath: Path) -> Path:
     """A stand-in sidecar that speaks the two verbs the farm drives:
     `plan` names three 30-frame parts, `render` writes the bytes it was
     asked for. The real one is pinned, downloaded and hashed; this one
     exists so the selftest proves the WORKFLOW, not the engine."""
-    path = dirpath / "geneva-stub"
+    path = dirpath / "chromium-stub"
     path.write_text(
         "#!/usr/bin/env python3\n"
         "import json, sys\n"
@@ -882,9 +882,9 @@ def cmd_selftest(_spec: dict) -> dict:
         worker_root = Path(tempfile.mkdtemp(prefix="farm-sync-worker-"))
         worker_farm = worker_root / "farm"
         worker_staged = worker_root / "staged"
-        geneva = _stub_geneva(worker_root)
+        chromium = _stub_chromium(worker_root)
         work = cmd_work({"farm": str(worker_farm), "staged": str(worker_staged),
-                         "parts": 3, "geneva": str(geneva), "prefix": "farms/selftest/"})
+                         "parts": 3, "chromium": str(chromium), "prefix": "farms/selftest/"})
         assert work["ok"] and work["done"] is False, work
         assert work["part"] == 0 and work["from"] == 0 and work["to"] == 30, work
         marker = (worker_farm / "part-000.done").read_text(encoding="utf-8")
@@ -894,13 +894,13 @@ def cmd_selftest(_spec: dict) -> dict:
                       "with the joiner's own key")
 
         work = cmd_work({"farm": str(worker_farm), "staged": str(worker_staged),
-                         "parts": 3, "geneva": str(geneva), "prefix": "farms/selftest/"})
+                         "parts": 3, "chromium": str(chromium), "prefix": "farms/selftest/"})
         assert work["done"] is False and work["part"] == 1, work
         work = cmd_work({"farm": str(worker_farm), "staged": str(worker_staged),
-                         "parts": 3, "geneva": str(geneva), "prefix": "farms/selftest/"})
+                         "parts": 3, "chromium": str(chromium), "prefix": "farms/selftest/"})
         assert work["done"] is False and work["part"] == 2, work
         work = cmd_work({"farm": str(worker_farm), "staged": str(worker_staged),
-                         "parts": 3, "geneva": str(geneva), "prefix": "farms/selftest/"})
+                         "parts": 3, "chromium": str(chromium), "prefix": "farms/selftest/"})
         assert work["done"] is True, work
         checks.append("work: parts 1 and 2 drawn, the fourth call serves")
 

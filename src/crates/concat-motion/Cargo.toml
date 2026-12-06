@@ -11,7 +11,7 @@ description = "Motion comps: the document model, the curves, and the engines tha
 default = ["raster"]
 # The native engine: a CPU raster compositor over tiny-skia, with the
 # shaped-run text path from concat-text. Default because the fallback
-# story needs it - a machine without the Geneva sidecar bakes comps on
+# story needs it - a machine without the Chromium engine bakes comps on
 # this engine, so it is only optional for builds that render nothing.
 raster = [
     "dep:tiny-skia",

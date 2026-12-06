@@ -22,7 +22,7 @@ The estimate breaks down roughly as:
 | Transcript, word times and `voice_signals` | 15–40k |
 | Edit plan and its validation | 10–20k |
 | Stock search, contact sheets and ranking | 50–120k |
-| Geneva inspect/frame/bake/reel | 40–120k |
+| Chromium inspect/frame/bake/reel | 40–120k |
 | Captions, sound, grade and their proofs | 15–40k |
 | `watch_render` + `craft_critique` passes | 60–150k |
 | Revisions and re-watches | 30–100k |

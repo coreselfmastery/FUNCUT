@@ -15,14 +15,14 @@
 //!
 //! | Engine | What it draws | Cost |
 //! | --- | --- | --- |
-//! | [`engine::EngineKind::Geneva`] | everything, markup included, browserless | one pinned binary |
+//! | [`engine::EngineKind::Chromium`] | everything, markup included, headless Chromium | chrome-headless-shell + pinned fonts |
 //! | [`engine::EngineKind::Native`] | shapes, paths, text, images, vector/solid Lottie, nested comps, masks, mattes and supported effects | in-process tiny-skia + rasterlottie compositor |
 //! | [`engine::EngineKind::Lottie`] | Lottie and dotLottie files | reserved; a player is not implemented |
 //!
-//! [`engine::EnginePreference::default`] is Geneva, because a comp written by a
+//! [`engine::EnginePreference::default`] is Chromium, because a comp written by a
 //! designer, a template or an agent may contain markup. The native engine is
 //! implemented in-process and is the fallback for supported non-markup comps
-//! when Geneva is unavailable. It renders vector/solid Lottie and dotLottie
+//! when Chromium is unavailable. It renders vector/solid Lottie and dotLottie
 //! nodes through the pure-Rust rasterlottie player, including supported image
 //! and text assets. Unsupported Lottie features are surfaced by its support
 //! analyzer; HTML/markup and shader packages remain outside the native engine.
@@ -49,7 +49,7 @@
 //! # Example
 //!
 //! ```no_run
-//! use concat_motion::{comp::Comp, engine::{BakeRequest, CompEngine, EnginePreference}, geneva::Geneva, presets};
+//! use concat_motion::{comp::Comp, engine::{BakeRequest, CompEngine, EnginePreference}, chromium::Chromium, presets};
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let comp: Comp = presets::build("funcut.lower-third.glass").expect("a preset");
@@ -57,9 +57,9 @@
 //! assert!(problems.is_empty());
 //!
 //! let preference = EnginePreference::default();
-//! let geneva = Geneva::discover(preference.geneva.as_deref()).expect("the sidecar");
+//! let chromium = Chromium::discover(preference.chromium.as_deref()).expect("the sidecar");
 //! let request = BakeRequest { source_dir: "comps".into(), ..BakeRequest::default() };
-//! let baked = geneva.bake(&comp, &request, std::path::Path::new("cache/comps/abc"))?;
+//! let baked = chromium.bake(&comp, &request, std::path::Path::new("cache/comps/abc"))?;
 //! println!("{} frames of {}x{}", baked.frames, baked.width, baked.height);
 //! # Ok(())
 //! # }
@@ -82,14 +82,14 @@ pub mod engine;
 pub mod farm;
 pub mod footage;
 pub mod framepipe;
-pub mod geneva;
+pub mod chromium;
 pub mod grade;
 pub mod graphics;
 pub mod ik;
 pub mod lint;
 pub mod looks;
 /// The native engine, behind the `raster` feature: the in-process
-/// compositor a machine without the Geneva sidecar falls back to, and
+/// compositor a machine without the Chromium sidecar falls back to, and
 /// the only engine that draws vector paths, shape gradients, track
 /// mattes and adjustment layers.
 #[cfg(feature = "raster")]
@@ -127,7 +127,7 @@ pub use engine::{
     Route, RouteReason, Sidecar,
 };
 pub use footage::{FootagePlan, suggest_footage};
-pub use geneva::{Breaker, CallLimits, Diagnostic, Geneva, fix_for};
+pub use chromium::{Breaker, CallLimits, Diagnostic, Chromium, fix_for};
 pub use graphics::{Area, Chart, ChartKind, Counter, Datum, NumberFormat};
 pub use lint::{Finding, RULES, Rule, rule_count};
 pub use looks::Look;

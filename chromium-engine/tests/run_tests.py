@@ -4,7 +4,7 @@
 """
 The chromium engine's own conformance suite.
 
-Checks the geneva CLI protocol contract end to end, on the same timeline
+Checks the chromium CLI protocol contract end to end, on the same timeline
 shapes concat-motion emits. Run from anywhere:
 
     python3 tests/run_tests.py
@@ -22,7 +22,7 @@ import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ENGINE = HERE.parent / "geneva-chromium"
+ENGINE = HERE.parent / "chromium-shell"
 
 FAILURES = []
 
@@ -74,7 +74,7 @@ def main():
 
     # validate catches a broken timeline
     broken = work / "broken.json"
-    broken.write_text(json.dumps({"geneva": "1.1", "output": {"width": 10}}))
+    broken.write_text(json.dumps({"chromium": "1.1", "output": {"width": 10}}))
     proc = run("--format", "json", "validate", "broken.json", cwd=work)
     check("validate refuses a broken document", not report_ok(proc), proc.stdout[:200])
 
@@ -229,7 +229,7 @@ def main():
         rf = run("scene", "render", str(free), "-o", str(free_video))
         check("the free scene renders to video", free_video.is_file() and report_ok(rf), (rf.stderr or "")[-300:])
 
-        # a module clip on a geneva timeline (the protocol door)
+        # a module clip on a chromium timeline (the protocol door)
         mod_timeline = {
             "output": {"width": 320, "height": 180, "fps": 12, "duration": "1.5s"},
             "layers": [{"clips": [{
@@ -239,7 +239,7 @@ def main():
                                      "d.textContent = 'TS ' + (ctx.W) + 'x' + (ctx.H) + ' t=' + (0).toFixed(1);"
                                      "d.style.cssText = 'position:absolute;left:20px;top:20px;color:#0ff;font:bold 28px monospace';"
                                      "ctx.root.appendChild(d);"
-                                     "geneva.onFrame((t) => { d.textContent = 'TS ' + ctx.W + 'x' + ctx.H + ' t=' + t.toFixed(1); });",
+                                     "chromium.onFrame((t) => { d.textContent = 'TS ' + ctx.W + 'x' + ctx.H + ' t=' + t.toFixed(1); });",
                            "lang": "ts", "frameworks": []},
             }]}],
         }

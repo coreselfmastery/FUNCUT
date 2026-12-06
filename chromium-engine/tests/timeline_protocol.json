@@ -1,5 +1,5 @@
 {
-  "geneva": "1.1",
+  "chromium": "1.1",
   "output": {
     "width": 1280,
     "height": 720,
@@ -57,7 +57,7 @@
         {
           "source": {
             "kind": "html",
-            "html": "<div class=\"wrap\"><div class=\"chip\">GENEVA-COMPATIBLE</div><div class=\"title\">CHROMIUM<br>MOTION</div></div>",
+            "html": "<div class=\"wrap\"><div class=\"chip\">CHROMIUM-COMPATIBLE</div><div class=\"title\">CHROMIUM<br>MOTION</div></div>",
             "css": ".wrap{font-family:'Inter','Noto Sans SC',sans-serif;text-align:center}.chip{display:inline-block;padding:10px 26px;border-radius:999px;background:linear-gradient(90deg,#6ee7ff,#a78bfa);color:#0b0d14;font-weight:800;letter-spacing:.28em;font-size:20px;margin-bottom:26px}.title{font-size:110px;font-weight:900;line-height:.95;letter-spacing:-.01em;background:linear-gradient(105deg,#fff 30%,#6ee7ff 55%,#fff 80%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 2.4s linear infinite}@keyframes shine{0%{background-position:120% 0}100%{background-position:-120% 0}}",
             "width": 900,
             "height": 400

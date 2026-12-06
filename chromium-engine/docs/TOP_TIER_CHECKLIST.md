@@ -23,7 +23,7 @@
 | 9 | Pitch-direction entrances | ✅ (new) rising line enters from below, falling settles | motion read, this branch |
 | 10 | 3D CSS transforms / perspective | 🟡 Chromium renders full CSS 3D; scene wiring owed | `runtime.js` (html clips already can) |
 | 11 | SVG path masks, text-on-path, write-on | 🟡 Chromium renders SVG natively; node types owed | engine |
-| 12 | Free-form JS comps (Remotion model) | 🟡 `html` clips + `geneva.onFrame` + frozen clock exist; AI authoring surface owed | `runtime.js` |
+| 12 | Free-form JS comps (Remotion model) | 🟡 `html` clips + `chromium.onFrame` + frozen clock exist; AI authoring surface owed | `runtime.js` |
 | 13 | Green screen / rotoscope / stabilize | ✅ cutout RVM+ISNet, slimsam, stabilize | `concat-vision` |
 | 14 | Speed ramps | ✅ curve 1/16–16x, preserve-pitch | `clip_speed` |
 | 15 | Blend modes / mattes / masks | ✅ 9 blends, rect/ellipse masks, feather | timeline model |

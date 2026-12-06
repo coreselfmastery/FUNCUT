@@ -30,7 +30,7 @@ below are the cut points; each chapter is one shot list entry.
 - Screen recording at the display's native rate. Record the actual
   sustained capture rate and dropped frames; do not imply GPU acceleration
   or a frame-rate target without measuring it.
-- The Geneva sidecar installed (the installer brings it) so the motion
+- The Chromium sidecar installed (the installer brings it) so the motion
   passes run.
 
 ## Chapter 1 — the door (0:00)

@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use concat_motion::authoring::Op;
 use concat_motion::comp::{Asset, Rgba};
 use concat_motion::curve::Curve;
-use concat_motion::geneva::Geneva;
+use concat_motion::chromium::Chromium;
 use concat_motion::presets;
 use concat_motion::sequence::{AudioBed, Curtain, Scene, Sequence};
 
@@ -421,10 +421,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let geneva = Geneva::discover(None)
-        .ok_or("no geneva binary: set CONCAT_GENEVA_BIN or put geneva on the path")?;
+    let chromium = Chromium::discover(None)
+        .ok_or("no chromium binary: set CONCAT_CHROMIUM_BIN or put chromium on the path")?;
     let sequence = reel(assets);
-    let plan = concat_motion::sequence::plan(&geneva, &sequence)?;
+    let plan = concat_motion::sequence::plan(&chromium, &sequence)?;
 
     for warning in &plan.warnings {
         eprintln!("warning: {warning}");
@@ -437,14 +437,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if let Some(at) = frame {
         let path = out.unwrap_or_else(|| PathBuf::from("frame.jpg"));
-        let report = plan.frame(&geneva, &cache, at, &path)?;
+        let report = plan.frame(&chromium, &cache, at, &path)?;
         println!("{report}");
         return Ok(());
     }
 
     let path = out.unwrap_or_else(|| PathBuf::from("reel.mp4"));
     let started = std::time::Instant::now();
-    let report = plan.render(&geneva, &cache, &path)?;
+    let report = plan.render(&chromium, &cache, &path)?;
     let seconds = started.elapsed().as_secs_f64();
     eprintln!(
         "{} scenes, {:.1}s of picture, rendered in {:.1}s ({:.1} fps) -> {}",

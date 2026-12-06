@@ -8,7 +8,7 @@
 //!
 //! - [`EngineKind::Native`] - the project's own compositor. No sidecar, no
 //!   extra install, and the default for everything the native path can draw.
-//! - [`EngineKind::Geneva`] - the browserless HTML/CSS engine, spoken to over
+//! - [`EngineKind::Chromium`] - the headless-Chromium engine, spoken to over
 //!   its JSON timeline and its `--format json` report. It is what makes
 //!   design-grade markup comps possible without putting Chromium in the
 //!   installer, and it is the default engine for comps that carry markup.
@@ -33,34 +33,34 @@ use crate::comp::Comp;
 pub enum EngineKind {
     /// The project's own compositor: `concat-render` plus `concat-text`.
     Native,
-    /// The browserless HTML/CSS engine, as a pinned sidecar binary.
-    Geneva,
+    /// The headless-Chromium engine (the chromium-shell wrapper).
+    Chromium,
     /// A Lottie or dotLottie player.
     Lottie,
 }
 
 impl EngineKind {
     /// Every engine, in the order the editor lists them.
-    pub const ALL: [EngineKind; 3] = [EngineKind::Geneva, EngineKind::Native, EngineKind::Lottie];
+    pub const ALL: [EngineKind; 3] = [EngineKind::Chromium, EngineKind::Native, EngineKind::Lottie];
 
     /// The name used in documents, settings and diagnostics.
     pub fn as_str(self) -> &'static str {
         match self {
             EngineKind::Native => "native",
-            EngineKind::Geneva => "geneva",
+            EngineKind::Chromium => "chromium",
             EngineKind::Lottie => "lottie",
         }
     }
 
     /// Whether this engine is the one that draws markup.
     pub fn draws_markup(self) -> bool {
-        matches!(self, EngineKind::Geneva)
+        matches!(self, EngineKind::Chromium)
     }
 }
 
 /// What this install prefers, and where to find the sidecar.
 ///
-/// Geneva is the default: it is the engine that draws a comp as written,
+/// Chromium is the default: it is the engine that draws a comp as written,
 /// including the CSS a template or an agent authors, and it costs one pinned
 /// binary rather than a browser. The native engine takes over per comp when a
 /// project asks it to, or when the sidecar is not installed.
@@ -69,7 +69,7 @@ pub struct EnginePreference {
     /// The engine to use for a comp that does not name one.
     pub default: EngineKind,
     /// Where the sidecar lives, when it is not on `PATH`.
-    pub geneva: Option<PathBuf>,
+    pub chromium: Option<PathBuf>,
     /// Where bakes are cached. `None` means the project's own `cache/comps`.
     pub cache: Option<PathBuf>,
 }
@@ -77,8 +77,8 @@ pub struct EnginePreference {
 impl Default for EnginePreference {
     fn default() -> Self {
         EnginePreference {
-            default: EngineKind::Geneva,
-            geneva: None,
+            default: EngineKind::Chromium,
+            chromium: None,
             cache: None,
         }
     }
@@ -92,17 +92,17 @@ impl EnginePreference {
     /// sidecar, so on a machine without one it falls back to the native
     /// engine - the comps it can draw - rather than failing to open the
     /// project. A comp with markup does not get that fallback: the native
-    /// engine cannot draw markup, so keeping Geneva makes the bake fail
+    /// engine cannot draw markup, so keeping Chromium makes the bake fail
     /// loudly with the sidecar's install instructions in the message
     /// rather than quietly drawing something else. Asking for an engine
     /// that is not installed is not an error here: it becomes one at bake
     /// time, with the comp's id in the message.
-    pub fn engine_for(&self, comp: &Comp, geneva_available: bool) -> EngineKind {
-        if self.default == EngineKind::Geneva && !comp.needs_markup() {
-            // Prefer the native compositor when Geneva's own mapper says a
+    pub fn engine_for(&self, comp: &Comp, chromium_available: bool) -> EngineKind {
+        if self.default == EngineKind::Chromium && !comp.needs_markup() {
+            // Prefer the native compositor when Chromium's own mapper says a
             // feature would be dropped or approximated. This keeps the
             // default engine from silently trading fidelity for availability.
-            if !geneva_available || !comp.geneva_inexpressible().is_empty() {
+            if !chromium_available || !comp.chromium_inexpressible().is_empty() {
                 return EngineKind::Native;
             }
         }
@@ -110,22 +110,22 @@ impl EnginePreference {
     }
 
     /// The one-engine route for `comp`: the surface the product promises
-    /// (Geneva by default) and the renderer that will actually draw it.
+    /// (Chromium by default) and the renderer that will actually draw it.
     ///
     /// The surface is what the user and the agent see; the renderer is the
-    /// honest internal answer. A Geneva surface delegates native-only
+    /// honest internal answer. A Chromium surface delegates native-only
     /// features to the native compositor instead of exposing a second
     /// engine choice, so a comp with paths, mattes, 3D, rigs or Lottie still
     /// bakes under the one engine name.
     pub fn route(&self, comp: &Comp, sidecar: Sidecar) -> Route {
-        let mut delegated = comp.geneva_inexpressible();
+        let mut delegated = comp.chromium_inexpressible();
         let markup = comp.needs_markup();
         let lottie = comp.needs_lottie();
         if lottie && !delegated.contains(&"a Lottie asset") {
             delegated.push("a Lottie asset");
         }
 
-        if self.default != EngineKind::Geneva {
+        if self.default != EngineKind::Chromium {
             return Route {
                 surface: self.default,
                 renderer: self.default,
@@ -143,28 +143,28 @@ impl EnginePreference {
             };
             let note = if !delegated.is_empty() {
                 Some(
-                    "this markup comp also uses features the flattened Geneva timeline cannot \
-                     draw; Geneva will refuse the bake rather than silently degrade the output"
+                    "this markup comp also uses features the flattened Chromium timeline cannot \
+                     draw; Chromium will refuse the bake rather than silently degrade the output"
                         .to_owned(),
                 )
             } else {
                 match sidecar {
                     Sidecar::Ready => None,
                     Sidecar::Missing => Some(
-                        "the geneva sidecar is not installed; this comp needs markup and \
+                        "the chromium sidecar is not installed; this comp needs markup and \
                          will refuse the bake with its install instructions"
                             .to_owned(),
                     ),
                     Sidecar::Failing { failures } => Some(format!(
-                        "geneva failed {failures} times in the last minute; this comp needs \
-                         markup, so it keeps Geneva and will refuse rather than draw the \
+                        "chromium failed {failures} times in the last minute; this comp needs \
+                         markup, so it keeps Chromium and will refuse rather than draw the \
                          wrong thing"
                     )),
                 }
             };
             return Route {
-                surface: EngineKind::Geneva,
-                renderer: EngineKind::Geneva,
+                surface: EngineKind::Chromium,
+                renderer: EngineKind::Chromium,
                 reason,
                 delegated,
                 note,
@@ -173,12 +173,12 @@ impl EnginePreference {
 
         if lottie {
             return Route {
-                surface: EngineKind::Geneva,
+                surface: EngineKind::Chromium,
                 renderer: EngineKind::Native,
                 reason: RouteReason::Lottie,
                 delegated,
                 note: Some(
-                    "Geneva has no Lottie player; the one engine delegates this comp to the \
+                    "Chromium has no Lottie player; the one engine delegates this comp to the \
                      native rasterizer, which draws the vector/solid subset and warns about \
                      the rest"
                         .to_owned(),
@@ -188,12 +188,12 @@ impl EnginePreference {
 
         if !delegated.is_empty() {
             return Route {
-                surface: EngineKind::Geneva,
+                surface: EngineKind::Chromium,
                 renderer: EngineKind::Native,
                 reason: RouteReason::NativeOnly,
                 delegated,
                 note: Some(
-                    "Geneva's flattened timeline would drop or approximate a native-only \
+                    "Chromium's flattened timeline would drop or approximate a native-only \
                      feature; the one engine delegates this comp to the native rasterizer \
                      to preserve fidelity"
                         .to_owned(),
@@ -203,30 +203,30 @@ impl EnginePreference {
 
         match sidecar {
             Sidecar::Ready => Route {
-                surface: EngineKind::Geneva,
-                renderer: EngineKind::Geneva,
+                surface: EngineKind::Chromium,
+                renderer: EngineKind::Chromium,
                 reason: RouteReason::Simple,
                 delegated,
                 note: None,
             },
             Sidecar::Missing => Route {
-                surface: EngineKind::Geneva,
+                surface: EngineKind::Chromium,
                 renderer: EngineKind::Native,
                 reason: RouteReason::SidecarMissing,
                 delegated,
                 note: Some(
-                    "the geneva sidecar is not installed; drawing this comp on the native \
+                    "the chromium sidecar is not installed; drawing this comp on the native \
                      engine"
                         .to_owned(),
                 ),
             },
             Sidecar::Failing { failures } => Route {
-                surface: EngineKind::Geneva,
+                surface: EngineKind::Chromium,
                 renderer: EngineKind::Native,
                 reason: RouteReason::SidecarFailing,
                 delegated,
                 note: Some(format!(
-                    "geneva failed {failures} times in the last minute; drawing this comp \
+                    "chromium failed {failures} times in the last minute; drawing this comp \
                      on the native engine while its circuit breaker is open"
                 )),
             },
@@ -240,7 +240,7 @@ impl EnginePreference {
     /// note a caller is asked to log says so, because a fallback nobody
     /// can see is a fallback nobody can trust.
     ///
-    /// A markup comp keeps Geneva even on a tripped breaker, for the same
+    /// A markup comp keeps Chromium even on a tripped breaker, for the same
     /// reason it keeps it on a missing sidecar: the native engine cannot
     /// draw markup, and the honest answer is the refusal - now a fast
     /// one, answered by the breaker, rather than a minute spent learning
@@ -250,25 +250,25 @@ impl EnginePreference {
             Sidecar::Ready => {
                 let engine = self.engine_for(comp, true);
                 let note = if engine == EngineKind::Native
-                    && self.default == EngineKind::Geneva
+                    && self.default == EngineKind::Chromium
                     && !comp.needs_markup()
                 {
                     Some(
                         concat!(
-                            "geneva would drop or approximate a feature in this comp; ",
+                            "chromium would drop or approximate a feature in this comp; ",
                             "drawing it on the native engine to preserve fidelity"
                         )
                         .to_owned(),
                     )
-                } else if engine == EngineKind::Geneva
-                    && self.default == EngineKind::Geneva
+                } else if engine == EngineKind::Chromium
+                    && self.default == EngineKind::Chromium
                     && comp.needs_markup()
-                    && !comp.geneva_inexpressible().is_empty()
+                    && !comp.chromium_inexpressible().is_empty()
                 {
                     Some(
                         concat!(
                             "this markup comp also uses native-only features; ",
-                            "Geneva will refuse the bake rather than silently degrade the output"
+                            "Chromium will refuse the bake rather than silently degrade the output"
                         )
                         .to_owned(),
                     )
@@ -279,17 +279,17 @@ impl EnginePreference {
             }
             Sidecar::Missing => Choice {
                 engine: self.engine_for(comp, false),
-                note: (!comp.needs_markup() && self.default == EngineKind::Geneva).then(|| {
-                    "the geneva sidecar is not installed; drawing this comp on the native \
+                note: (!comp.needs_markup() && self.default == EngineKind::Chromium).then(|| {
+                    "the chromium sidecar is not installed; drawing this comp on the native \
                      engine"
                         .to_owned()
                 }),
             },
             Sidecar::Failing { failures } => Choice {
                 engine: self.engine_for(comp, false),
-                note: (!comp.needs_markup() && self.default == EngineKind::Geneva).then(|| {
+                note: (!comp.needs_markup() && self.default == EngineKind::Chromium).then(|| {
                     format!(
-                        "geneva failed {failures} times in the last minute; drawing this \
+                        "chromium failed {failures} times in the last minute; drawing this \
                          comp on the native engine while its circuit breaker is open"
                     )
                 }),
@@ -298,7 +298,7 @@ impl EnginePreference {
     }
 }
 
-/// What state the Geneva sidecar is in, for [`EnginePreference::choose`].
+/// What state the Chromium sidecar is in, for [`EnginePreference::choose`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sidecar {
     /// Installed, versioned, and its breaker closed.
@@ -327,15 +327,15 @@ pub struct Choice {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RouteReason {
-    /// A comp Geneva draws as written, with the sidecar ready.
+    /// A comp Chromium draws as written, with the sidecar ready.
     Simple,
-    /// Markup: Geneva is the only engine that draws it.
+    /// Markup: Chromium is the only engine that draws it.
     Markup,
-    /// Markup plus a feature the flattened Geneva timeline cannot draw.
+    /// Markup plus a feature the flattened Chromium timeline cannot draw.
     MarkupWithUnsupported,
     /// A native-only feature (path, matte, 3D, rig, adjustment, effect...).
     NativeOnly,
-    /// A Lottie node: Geneva has no player, native rasterlottie does.
+    /// A Lottie node: Chromium has no player, native rasterlottie does.
     Lottie,
     /// The sidecar is not installed; native takes the comps it can draw.
     SidecarMissing,
@@ -363,9 +363,9 @@ impl RouteReason {
 
 /// The one-engine answer: what the product promises and what will draw it.
 ///
-/// `surface` is the engine the user or agent asked for (Geneva by default).
+/// `surface` is the engine the user or agent asked for (Chromium by default).
 /// `renderer` is the engine that will actually bake the comp. When they
-/// differ, the one Geneva surface has delegated the comp to the native
+/// differ, the one Chromium surface has delegated the comp to the native
 /// rasterizer, and `reason`/`delegated` say exactly why.
 #[derive(Clone, Debug, Serialize)]
 pub struct Route {
@@ -375,7 +375,7 @@ pub struct Route {
     pub renderer: EngineKind,
     /// Why this renderer was chosen.
     pub reason: RouteReason,
-    /// Native-only features the Geneva surface delegated, when any.
+    /// Native-only features the Chromium surface delegated, when any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub delegated: Vec<&'static str>,
     /// A human sentence for the reply, when the route is news.
@@ -396,7 +396,7 @@ pub struct BakeRequest {
     ///
     /// A key's field and a manifest's, honest about what it moves: the
     /// engines that bake RGBA honour it in the frames themselves, and a
-    /// metadata-only engine (Geneva's PNG sequence is always RGBA, so the
+    /// metadata-only engine (Chromium's PNG sequence is always RGBA, so the
     /// flag changes nothing it draws) still compares and stores it - the
     /// audit's finding 7, said where the field lives rather than left
     /// for a reader to mistake for a promise the renderer never made.
@@ -747,12 +747,12 @@ impl std::fmt::Display for MotionError {
             }
             MotionError::TimedOut { what, limit } => write!(
                 f,
-                "geneva did not finish {what} within {limit:.1}s and was killed - the call \
+                "chromium did not finish {what} within {limit:.1}s and was killed - the call \
                  is abandoned, not hung"
             ),
             MotionError::CircuitOpen { failures, window } => write!(
                 f,
-                "geneva has failed {failures} times in the last {window:.0}s and its circuit \
+                "chromium has failed {failures} times in the last {window:.0}s and its circuit \
                  breaker is open: calls are refused for a while instead of spent on a sidecar \
                  that is not answering. A comp without markup is drawn by the native \
                  engine meanwhile; a markup comp or a reel waits for the breaker to close"
@@ -811,12 +811,12 @@ mod tests {
     }
 
     #[test]
-    fn geneva_is_the_default_engine() {
-        assert_eq!(EnginePreference::default().default, EngineKind::Geneva);
+    fn chromium_is_the_default_engine() {
+        assert_eq!(EnginePreference::default().default, EngineKind::Chromium);
     }
 
     #[test]
-    fn a_markup_comp_stays_with_geneva_when_the_sidecar_is_missing() {
+    fn a_markup_comp_stays_with_chromium_when_the_sidecar_is_missing() {
         let comp = comp_with(NodeKind::Html {
             extra: HtmlExtra::default(),
             markup: "<div>x</div>".into(),
@@ -825,11 +825,11 @@ mod tests {
             height: Length::Auto,
         });
         let preference = EnginePreference::default();
-        assert_eq!(preference.engine_for(&comp, true), EngineKind::Geneva);
+        assert_eq!(preference.engine_for(&comp, true), EngineKind::Chromium);
         // Native cannot draw markup, so the fallback would quietly draw
-        // the wrong thing: the comp stays with Geneva and the bake says
+        // the wrong thing: the comp stays with Chromium and the bake says
         // the sidecar is missing, with the install instructions.
-        assert_eq!(preference.engine_for(&comp, false), EngineKind::Geneva);
+        assert_eq!(preference.engine_for(&comp, false), EngineKind::Chromium);
     }
 
     #[test]
@@ -843,14 +843,14 @@ mod tests {
             radius: 0.0,
         });
         let preference = EnginePreference::default();
-        assert_eq!(preference.engine_for(&comp, true), EngineKind::Geneva);
+        assert_eq!(preference.engine_for(&comp, true), EngineKind::Chromium);
         // A comp the native engine can draw falls back to it when the
         // sidecar is missing, as the crate docs promise.
         assert_eq!(preference.engine_for(&comp, false), EngineKind::Native);
     }
 
     #[test]
-    fn nested_markup_stays_on_geneva_when_the_sidecar_is_missing() {
+    fn nested_markup_stays_on_chromium_when_the_sidecar_is_missing() {
         let mut outer = comp_with(NodeKind::Composition {
             comp: "inner".into(),
         });
@@ -865,7 +865,7 @@ mod tests {
         assert!(outer.needs_markup());
         assert_eq!(
             EnginePreference::default().engine_for(&outer, false),
-            EngineKind::Geneva
+            EngineKind::Chromium
         );
     }
 
@@ -894,7 +894,7 @@ mod tests {
         gradient.id = "gradient".into();
         comp.nodes.push(gradient);
         let choice = EnginePreference::default().choose(&comp, Sidecar::Ready);
-        assert_eq!(choice.engine, EngineKind::Geneva);
+        assert_eq!(choice.engine, EngineKind::Chromium);
         assert!(
             choice
                 .note
@@ -928,7 +928,7 @@ mod tests {
     }
 
     #[test]
-    fn a_shape_gradient_uses_native_instead_of_genevas_solid_colour_approximation() {
+    fn a_shape_gradient_uses_native_instead_of_chromiums_solid_colour_approximation() {
         let comp = comp_with(NodeKind::Ellipse {
             width: Length::px(100.0),
             height: Length::px(100.0),
@@ -1006,7 +1006,7 @@ mod tests {
     }
 
     #[test]
-    fn a_positioned_parent_with_an_unpositioned_child_uses_geneva_after_translation_flattening() {
+    fn a_positioned_parent_with_an_unpositioned_child_uses_chromium_after_translation_flattening() {
         let mut comp = comp_with(NodeKind::Group {
             children: vec!["child".into()],
         });
@@ -1023,17 +1023,17 @@ mod tests {
         .remove(0);
         child.id = "child".into();
         child.parent = Some("n".into());
-        // Geneva now folds the static ancestor translation into the child's
+        // Chromium now folds the static ancestor translation into the child's
         // flattened position, including the child's implicit (0, 0) origin.
         comp.nodes.push(child);
         assert_eq!(
             EnginePreference::default().engine_for(&comp, true),
-            EngineKind::Geneva
+            EngineKind::Chromium
         );
     }
 
     #[test]
-    fn a_plain_shape_still_uses_geneva_when_it_preserves_fidelity() {
+    fn a_plain_shape_still_uses_chromium_when_it_preserves_fidelity() {
         let comp = comp_with(NodeKind::Rect {
             width: Length::px(10.0),
             height: Length::px(10.0),
@@ -1044,7 +1044,7 @@ mod tests {
         });
         assert_eq!(
             EnginePreference::default().engine_for(&comp, true),
-            EngineKind::Geneva
+            EngineKind::Chromium
         );
     }
 
@@ -1075,9 +1075,9 @@ mod tests {
             }),
             radius: 0.0,
         });
-        // Ready: Geneva, and nothing to log.
+        // Ready: Chromium, and nothing to log.
         let ready = preference.choose(&shapes, Sidecar::Ready);
-        assert_eq!(ready.engine, EngineKind::Geneva);
+        assert_eq!(ready.engine, EngineKind::Chromium);
         assert_eq!(ready.note, None);
         // Missing: native, with a note that says so.
         let missing = preference.choose(&shapes, Sidecar::Missing);
@@ -1099,7 +1099,7 @@ mod tests {
     }
 
     #[test]
-    fn a_markup_comp_keeps_geneva_even_when_the_breaker_is_open() {
+    fn a_markup_comp_keeps_chromium_even_when_the_breaker_is_open() {
         let preference = EnginePreference::default();
         let markup = comp_with(NodeKind::Html {
             extra: HtmlExtra::default(),
@@ -1109,19 +1109,19 @@ mod tests {
             height: Length::Auto,
         });
         // The native engine cannot draw markup, so the fallback would
-        // quietly draw the wrong thing: the comp stays with Geneva and
+        // quietly draw the wrong thing: the comp stays with Chromium and
         // the next call is answered by the breaker - fast, with the
         // fallback story - instead of by another minute of silence.
         let failing = preference.choose(&markup, Sidecar::Failing { failures: 3 });
-        assert_eq!(failing.engine, EngineKind::Geneva);
+        assert_eq!(failing.engine, EngineKind::Chromium);
         assert_eq!(failing.note, None);
         let missing = preference.choose(&markup, Sidecar::Missing);
-        assert_eq!(missing.engine, EngineKind::Geneva);
+        assert_eq!(missing.engine, EngineKind::Chromium);
         assert_eq!(missing.note, None);
     }
 
     #[test]
-    fn the_one_engine_surface_routes_markup_to_geneva() {
+    fn the_one_engine_surface_routes_markup_to_chromium() {
         let comp = comp_with(NodeKind::Html {
             extra: HtmlExtra::default(),
             markup: "<div>title</div>".into(),
@@ -1130,14 +1130,14 @@ mod tests {
             height: Length::Auto,
         });
         let route = EnginePreference::default().route(&comp, Sidecar::Ready);
-        assert_eq!(route.surface, EngineKind::Geneva);
-        assert_eq!(route.renderer, EngineKind::Geneva);
+        assert_eq!(route.surface, EngineKind::Chromium);
+        assert_eq!(route.renderer, EngineKind::Chromium);
         assert_eq!(route.reason, RouteReason::Markup);
         assert!(route.delegated.is_empty());
     }
 
     #[test]
-    fn a_native_only_feature_is_delegated_under_the_geneva_surface() {
+    fn a_native_only_feature_is_delegated_under_the_chromium_surface() {
         let comp = comp_with(NodeKind::Ellipse {
             width: Length::px(100.0),
             height: Length::px(100.0),
@@ -1150,7 +1150,7 @@ mod tests {
             }),
         });
         let route = EnginePreference::default().route(&comp, Sidecar::Ready);
-        assert_eq!(route.surface, EngineKind::Geneva);
+        assert_eq!(route.surface, EngineKind::Chromium);
         assert_eq!(route.renderer, EngineKind::Native);
         assert_eq!(route.reason, RouteReason::NativeOnly);
         assert!(
@@ -1170,7 +1170,7 @@ mod tests {
             r#loop: false,
         });
         let route = EnginePreference::default().route(&comp, Sidecar::Ready);
-        assert_eq!(route.surface, EngineKind::Geneva);
+        assert_eq!(route.surface, EngineKind::Chromium);
         assert_eq!(route.renderer, EngineKind::Native);
         assert_eq!(route.reason, RouteReason::Lottie);
         assert!(
@@ -1191,7 +1191,7 @@ mod tests {
             radius: 0.0,
         });
         let routed = preference.route(&simple, Sidecar::Missing);
-        assert_eq!(routed.surface, EngineKind::Geneva);
+        assert_eq!(routed.surface, EngineKind::Chromium);
         assert_eq!(routed.renderer, EngineKind::Native);
         assert_eq!(routed.reason, RouteReason::SidecarMissing);
 
@@ -1203,8 +1203,8 @@ mod tests {
             height: Length::Auto,
         });
         let kept = preference.route(&markup, Sidecar::Missing);
-        assert_eq!(kept.surface, EngineKind::Geneva);
-        assert_eq!(kept.renderer, EngineKind::Geneva);
+        assert_eq!(kept.surface, EngineKind::Chromium);
+        assert_eq!(kept.renderer, EngineKind::Chromium);
         assert_eq!(kept.reason, RouteReason::Markup);
         assert!(
             kept.note.as_deref().unwrap_or_default().contains("refuse"),

@@ -395,18 +395,34 @@ the conversion (the manifest carries each sound's `syncAt`). The
 manifest's `source` line on every one of them points back at the dataset.
 
 
-## The motion sidecar (Geneva)
+## The motion engine (Chromium)
 
-`motion_bake`, `motion_frame` and the sequence tools use **Geneva**
-(https://github.com/geneva-render/geneva), a browserless HTML/CSS
-renderer distributed under the **MIT licence**. The Linux `.deb`, `.rpm`
-and AppImage built by `build-app.yml` carry the unmodified pinned v1.6.0
-binary beside the Concat executable (which is where
-`Geneva::discover` looks first), checksum-checked against the same
-SHA-256 digests `install-linux.sh` uses. Source installs and tarball
-users get it from `install-linux.sh` instead. Concat's own sources are
-AGPL-3.0-or-later; Geneva is a separate executable invoked as a process,
-not linked into Concat.
+`motion_bake`, `motion_frame` and the sequence tools draw through the
+**Chromium motion engine** (`chromium-engine/`), this repository's own
+AGPL-3.0-or-later Python engine: pure standard library, driving a
+headless Chromium over the DevTools protocol. The runtime pieces it
+stages at install time are:
+
+- **chrome-headless-shell** (Chrome for Testing), fetched by
+  `chromium-engine/install.sh` from Google's `chrome-for-testing-public`
+  storage. The binary ships under Google's Chrome for Testing terms;
+  it is invoked as a separate process, never linked into Concat.
+- **OFL fonts** (Inter, Montserrat, Bebas Neue, Playfair Display,
+  JetBrains Mono, Archivo, Archivo Black, Space Grotesk, and the Noto
+  script families) fetched from the google/fonts repository — all
+  SIL Open Font License 1.1.
+- the vendored JavaScript framework shelf (22 libraries: React,
+  three.js, PixiJS, GSAP, anime.js, p5.js, paper.js, opentype.js,
+  Tone.js, D3, curtains.gl, lottie-web, matter-js, Babel, the Tailwind
+  Play engine and friends), sha-256-pinned by
+  `chromium-engine/fetch-vendor.py`; each carries its own licence, MIT
+  or BSD-style.
+
+The Linux `.deb`, `.rpm` and AppImage built by `build-app.yml` carry
+the staged engine tree beside the Concat executable (which is where the
+engine's own discovery looks first). Source installs and tarball users
+stage it with `chromium-engine/install.sh` instead. Concat's own
+sources, the engine included, are AGPL-3.0-or-later.
 
 ## The maestro skill (design, motion and video judgment for agents)
 

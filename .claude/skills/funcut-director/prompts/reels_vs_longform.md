@@ -102,7 +102,7 @@ For a vertical reel:
   a 16:9 clip is `fill`ed and reframed, never shrunk with letterbox bars;
 - keep faces and the subject in the middle 60%; keep captions above the
   platform's bottom UI and below its top chrome;
-- compose Geneva comps and generated images at 1080×1920, not a 16:9 bake
+- compose Chromium comps and generated images at 1080×1920, not a 16:9 bake
   cropped later;
 - prefer vertical push-ins and drifts; lateral whips lose their read;
 - one idea per screen: the viewer sees one screen at a time.

@@ -48,7 +48,7 @@
 # below, the way they always were - a hand-made draft is none of this
 # script's business until a person publishes it.)
 #
-# Beside the app it offers the motion sidecar - Geneva v1.6.0, pinned by
+# Beside the app it offers the Chromium motion engine -
 # checksum - into ~/.local/bin: the editor runs without it (a comp with
 # no markup bakes on the native engine), so its failure is said and
 # never fatal.
@@ -1094,27 +1094,21 @@ fi
 # ── the motion engine ────────────────────────────────────────
 # The chromium engine draws a markup comp: chrome-headless-shell, the
 # headless-only Chromium the motion layer bakes through, staged with
-# its pinned font set by the engine's own installer. It replaced the
-# closed-source geneva sidecar - same CLI protocol, the whole web
-# platform instead of the sidecar's documented limits - and the
-# engine's own discovery finds the wrapper it installs. The Linux
-# .deb/.rpm/AppImage built by CI bundle the old sidecar beside the
-# executable (/opt/concat/geneva), which discovery still honours, so
-# those installs are covered here too and never re-download. What is
-# left is source and tarball installs, where a machine that never
-# touches a comp need never download a browser. The editor runs
-# without it (a comp with no markup bakes on the native engine), so
-# every failure here is said and carried on, never fatal.
+# its pinned font set by the engine's own installer. It is the one and
+# only motion engine - the closed-source sidecar it replaced is gone -
+# and the engine's own discovery finds the wrapper it installs. The
+# Linux .deb/.rpm/AppImage built by CI bundle the engine tree beside
+# the executable (chromium-engine/chromium-shell), which discovery
+# also finds, so those installs never re-download. What is left is
+# source and tarball installs, where a machine that never touches a
+# comp need never download a browser. The editor runs without it (a
+# comp with no markup bakes on the native engine), so every failure
+# here is said and carried on, never fatal.
 ENGINE_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/chromium-engine"
-if command -v geneva >/dev/null 2>&1 \
-    || [ -x /opt/concat/geneva ] \
-    || [ -x "$HOME/.local/bin/geneva" ]; then
+if command -v chromium-shell >/dev/null 2>&1 \
+    || [ -x "$HOME/.local/bin/chromium-shell" ]; then
     say ""
-    say "the motion engine: geneva is already installed - left as it is"
-elif command -v geneva-chromium >/dev/null 2>&1 \
-    || [ -x "$HOME/.local/bin/geneva-chromium" ]; then
-    say ""
-    say "the motion engine: geneva-chromium is already installed - left as it is"
+    say "the motion engine: chromium-shell is already installed - left as it is"
 elif [ -x "$ENGINE_DIR/install.sh" ]; then
     say ""
     say "the motion engine: chromium (chrome-headless-shell + fonts, ~250 MB)"
@@ -1123,12 +1117,12 @@ elif [ -x "$ENGINE_DIR/install.sh" ]; then
         # PATH is a one-line shim carrying the absolute path - a copy or
         # symlink would resolve the wrong directory.
         mkdir -p "$HOME/.local/bin"
-        printf '#!/bin/sh\nexec "%s/geneva-chromium" "$@"\n' "$ENGINE_DIR" \
-            > "$HOME/.local/bin/geneva-chromium"
-        chmod +x "$HOME/.local/bin/geneva-chromium"
-        ENGINE_VERSION=$("$HOME/.local/bin/geneva-chromium" --version 2>/dev/null || true)
+        printf '#!/bin/sh\nexec "%s/chromium-shell" "$@"\n' "$ENGINE_DIR" \
+            > "$HOME/.local/bin/chromium-shell"
+        chmod +x "$HOME/.local/bin/chromium-shell"
+        ENGINE_VERSION=$("$HOME/.local/bin/chromium-shell" --version 2>/dev/null || true)
         if [ -n "$ENGINE_VERSION" ]; then
-            say "  installed: $HOME/.local/bin/geneva-chromium ($ENGINE_VERSION)"
+            say "  installed: $HOME/.local/bin/chromium-shell ($ENGINE_VERSION)"
         else
             say "  installed but it did not run here - the editor runs without it"
         fi
@@ -1139,11 +1133,10 @@ else
     say ""
     say "the motion engine: no chromium-engine/ checkout beside the installer - skipped"
 fi
-
 # ── the motion fonts ──────────────────────────────────────
 # The motion presets draw in three faces - Inter for text, Archivo for
 # display, JetBrains Mono for code - all OFL, vendored in this
-# repository under assets/fonts. Geneva resolves a family name through
+# repository under assets/fonts. The chromium engine resolves a family name through
 # fontconfig, so a machine without them falls back to whatever is
 # installed and the comps' metrics move: same comp, different look.
 # From a checkout the files are copied; over curl|bash they are fetched

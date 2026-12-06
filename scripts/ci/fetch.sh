@@ -17,7 +17,7 @@
 # it; scripts/ci/fetch.sh prints the digest it got when they differ.
 #
 # The release-asset CDN returns intermittent 500s and 504s for minutes
-# at a stretch -- BtbN's FFmpeg, the Geneva sidecar and ONNX Runtime all
+# at a stretch -- BtbN's FFmpeg, the Chromium engine and ONNX Runtime all
 # went dark in one afternoon, and curl's own --retry backoff is spent
 # in half a minute. So each asset is fetched up to eight times with an
 # exponential backoff (2s, 4s, 8s, 16s, 32s, then 60s a time, slept

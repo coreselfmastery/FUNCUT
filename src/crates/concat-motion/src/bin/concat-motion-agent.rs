@@ -33,7 +33,7 @@ use concat_motion::authoring::{CompSummary, apply_json};
 use concat_motion::comp::{Asset, Comp};
 use concat_motion::critic::Fix;
 use concat_motion::engine::{BakeRequest, CompEngine, EnginePreference};
-use concat_motion::geneva::Geneva;
+use concat_motion::chromium::Chromium;
 use concat_motion::presets;
 use concat_motion::sequence::SceneLayer;
 use concat_motion::storyboard;
@@ -85,8 +85,8 @@ fn usage() -> serde_json::Value {
             "fix": "agent fix <comp.json> <fixes.json|-> [-o out.json] [--vars JSON] - apply a critic's fixes (where/problem/change/op, and a patch when the number was measured); a patch is applied as written, a skip is said",
             "frame": "agent frame <comp.json> <seconds> [-o frame.png] [--width N] [--vars JSON]",
             "bake": "agent bake <comp.json> <dir> [--width N] [--height N] [--fps N] [--opaque] [--encode out.mp4|webm|mov] [--crf N] [--vars JSON]",
-            "reel": "agent reel <storyboard.json> [-o reel.mp4] [--cache DIR] [--frame SECONDS] [--plan] [--geneva-timeout SECONDS]",
-            "render": "agent render <storyboard.json> [-o out.mp4] [--parts N] [--farm DIR] [--frame SECONDS] [--plan] [--geneva-timeout SECONDS] - the whole board in one pass; --parts N renders through geneva farm, the parallel path for long reels; --farm DIR renders in resumable parts that survive a failed run and serve on the way back",
+            "reel": "agent reel <storyboard.json> [-o reel.mp4] [--cache DIR] [--frame SECONDS] [--plan] [--chromium-timeout SECONDS]",
+            "render": "agent render <storyboard.json> [-o out.mp4] [--parts N] [--farm DIR] [--frame SECONDS] [--plan] [--chromium-timeout SECONDS] - the whole board in one pass; --parts N renders through chromium farm, the parallel path for long reels; --farm DIR renders in resumable parts that survive a failed run and serve on the way back",
             "captions": "agent captions <words.json> [-o storyboard.json] [--words-per-line N] [--max-line S] [--preset ID] [--plate IMG] [--audio WAV|MP3]"
         },
         "ops": [
@@ -158,18 +158,18 @@ fn reel(args: &[String]) -> Result<serde_json::Value, String> {
         .unwrap_or_else(|| PathBuf::from("cache/reel"));
     let at_frame: Option<f64> = flag(args, "--frame").and_then(|value| value.parse().ok());
     let plan_only = args.iter().any(|arg| arg == "--plan");
-    // `--geneva-timeout SECONDS`: no call to the sidecar may run past
+    // `--chromium-timeout SECONDS`: no call to the sidecar may run past
     // this. A render is the long call, so the number is its cap; the
     // quick calls - plan, one frame - are capped at their own 60 s
     // default when this is looser than that, and at this when it is
     // tighter. A call that outlives its cap is killed and named, and a
     // sidecar that fails three times in a minute is refused with the
     // fallback story instead of being asked a fourth.
-    let geneva_timeout = flag(args, "--geneva-timeout").and_then(|value| value.parse::<f64>().ok());
-    if let Some(secs) = geneva_timeout
+    let chromium_timeout = flag(args, "--chromium-timeout").and_then(|value| value.parse::<f64>().ok());
+    if let Some(secs) = chromium_timeout
         && !(5.0..=3600.0).contains(&secs)
     {
-        return Err("--geneva-timeout is seconds, between 5 and 3600".to_owned());
+        return Err("--chromium-timeout is seconds, between 5 and 3600".to_owned());
     }
 
     let script = Path::new(script_path);
@@ -184,15 +184,15 @@ fn reel(args: &[String]) -> Result<serde_json::Value, String> {
 
     let sequence = board.sequence(&root)?;
 
-    let geneva = engine()?;
-    let geneva = match geneva_timeout {
-        Some(secs) => geneva.with_limits(concat_motion::CallLimits::capped_at(
+    let chromium = engine()?;
+    let chromium = match chromium_timeout {
+        Some(secs) => chromium.with_limits(concat_motion::CallLimits::capped_at(
             std::time::Duration::from_secs_f64(secs),
         )),
-        None => geneva,
+        None => chromium,
     };
     let planned =
-        concat_motion::sequence::plan(&geneva, &sequence).map_err(|error| error.to_string())?;
+        concat_motion::sequence::plan(&chromium, &sequence).map_err(|error| error.to_string())?;
     let summary = json!({
         "ok": true,
         "scenes": planned.scenes,
@@ -212,7 +212,7 @@ fn reel(args: &[String]) -> Result<serde_json::Value, String> {
     if let Some(at) = at_frame {
         let path = out.unwrap_or_else(|| PathBuf::from("frame.jpg"));
         let report = planned
-            .frame(&geneva, &cache, at, &path)
+            .frame(&chromium, &cache, at, &path)
             .map_err(|error| error.to_string())?;
         return Ok(
             json!({ "ok": true, "at": at, "frame": path.display().to_string(),
@@ -224,7 +224,7 @@ fn reel(args: &[String]) -> Result<serde_json::Value, String> {
     // The scene-aware cache: one scene, one entry, so an edit to one
     // scene re-renders that scene and serves the rest. The cache flag's
     // directory is the cache root.
-    let report = concat_motion::reel::render_reel(&geneva, &board, &root, &path, &cache, 18)
+    let report = concat_motion::reel::render_reel(&chromium, &board, &root, &path, &cache, 18)
         .map_err(|error| error.to_string())?;
     let mut value = summary;
     value["written"] = json!(path.display().to_string());
@@ -251,7 +251,7 @@ fn reel(args: &[String]) -> Result<serde_json::Value, String> {
 /// The whole board in **one pass** - the same plan the reel verb lays,
 /// rendered as the single document it is, without the scene-by-scene
 /// cache. The cache is the everyday door; this is the long-reel one, and
-/// the reason it exists is `--parts N`: **`geneva farm`** cuts the render
+/// the reason it exists is `--parts N`: **`chromium farm`** cuts the render
 /// into parts, hands each to its own worker process, and joins them
 /// without a re-encode - minutes for the price of one on a machine with
 /// cores to spare, and the door to workers on other machines (see
@@ -293,11 +293,11 @@ fn render(args: &[String]) -> Result<serde_json::Value, String> {
     if farm_dir.is_some() && parts.is_some() && args.iter().any(|arg| arg == "--frame") {
         return Err("--farm renders the whole board; --frame is one still".to_owned());
     }
-    let geneva_timeout = flag(args, "--geneva-timeout").and_then(|value| value.parse::<f64>().ok());
-    if let Some(secs) = geneva_timeout
+    let chromium_timeout = flag(args, "--chromium-timeout").and_then(|value| value.parse::<f64>().ok());
+    if let Some(secs) = chromium_timeout
         && !(5.0..=3600.0).contains(&secs)
     {
-        return Err("--geneva-timeout is seconds, between 5 and 3600".to_owned());
+        return Err("--chromium-timeout is seconds, between 5 and 3600".to_owned());
     }
 
     let script = Path::new(script_path);
@@ -311,15 +311,15 @@ fn render(args: &[String]) -> Result<serde_json::Value, String> {
         .unwrap_or_else(|| PathBuf::from("."));
 
     let sequence = board.sequence(&root)?;
-    let geneva = engine()?;
-    let geneva = match geneva_timeout {
-        Some(secs) => geneva.with_limits(concat_motion::CallLimits::capped_at(
+    let chromium = engine()?;
+    let chromium = match chromium_timeout {
+        Some(secs) => chromium.with_limits(concat_motion::CallLimits::capped_at(
             std::time::Duration::from_secs_f64(secs),
         )),
-        None => geneva,
+        None => chromium,
     };
     let planned =
-        concat_motion::sequence::plan(&geneva, &sequence).map_err(|error| error.to_string())?;
+        concat_motion::sequence::plan(&chromium, &sequence).map_err(|error| error.to_string())?;
     let summary = json!({
         "ok": true,
         "scenes": planned.scenes,
@@ -339,7 +339,7 @@ fn render(args: &[String]) -> Result<serde_json::Value, String> {
     if let Some(at) = at_frame {
         let path = out.unwrap_or_else(|| PathBuf::from("frame.jpg"));
         let report = planned
-            .frame(&geneva, &cache, at, &path)
+            .frame(&chromium, &cache, at, &path)
             .map_err(|error| error.to_string())?;
         return Ok(
             json!({ "ok": true, "at": at, "frame": path.display().to_string(),
@@ -350,7 +350,7 @@ fn render(args: &[String]) -> Result<serde_json::Value, String> {
     let path = out.unwrap_or_else(|| PathBuf::from("render.mp4"));
     let report = if let Some(farm) = farm_dir {
         let parts = parts.unwrap_or(4);
-        let farmed = concat_motion::farm::render(&geneva, &planned, &cache, &farm, &path, parts)
+        let farmed = concat_motion::farm::render(&chromium, &planned, &cache, &farm, &path, parts)
             .map_err(|error| error.to_string())?;
         let mut value = summary;
         value["written"] = json!(path.display().to_string());
@@ -362,10 +362,10 @@ fn render(args: &[String]) -> Result<serde_json::Value, String> {
     } else {
         match parts {
             Some(parts) => planned
-                .render_parts(&geneva, &cache, &path, parts)
+                .render_parts(&chromium, &cache, &path, parts)
                 .map_err(|error| error.to_string())?,
             None => planned
-                .render(&geneva, &cache, &path)
+                .render(&chromium, &cache, &path)
                 .map_err(|error| error.to_string())?,
         }
     };
@@ -727,15 +727,15 @@ fn write_comp(comp: &Comp, path: &Path) -> Result<(), String> {
     std::fs::write(path, text).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-fn engine() -> Result<Geneva, String> {
+fn engine() -> Result<Chromium, String> {
     let preference = EnginePreference::default();
-    let geneva = Geneva::discover(preference.geneva.as_deref())
-        .ok_or("no geneva binary: set CONCAT_GENEVA_BIN, put it on PATH, or install the sidecar")?;
-    let probe = geneva.probe();
+    let chromium = Chromium::discover(preference.chromium.as_deref())
+        .ok_or("no chromium binary: set CONCAT_CHROMIUM_BIN, put it on PATH, or install the sidecar")?;
+    let probe = chromium.probe();
     if !probe.available {
-        return Err(format!("geneva does not run: {}", probe.detail));
+        return Err(format!("chromium does not run: {}", probe.detail));
     }
-    Ok(geneva)
+    Ok(chromium)
 }
 
 fn frame(args: &[String]) -> Result<serde_json::Value, String> {
@@ -750,13 +750,13 @@ fn frame(args: &[String]) -> Result<serde_json::Value, String> {
     let width: Option<u32> = flag(args, "--width").and_then(|value| value.parse().ok());
 
     let comp = load(comp_path, vars.as_ref())?;
-    let geneva = engine()?;
+    let chromium = engine()?;
     // The comp's assets resolve from its own folder, like a bake's do.
     let source_dir = Path::new(comp_path)
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_default();
-    let produced = geneva
+    let produced = chromium
         .frame(&comp, at, width, &source_dir)
         .map_err(|error| error.to_string())?;
     // The scratch a frame is drawn in is the call's own, and it is never
@@ -785,7 +785,7 @@ fn bake(args: &[String]) -> Result<serde_json::Value, String> {
     let dir = PathBuf::from(args.get(1).ok_or("bake needs an output directory")?);
 
     let comp = load(comp_path, vars.as_ref())?;
-    let geneva = engine()?;
+    let chromium = engine()?;
     let request = BakeRequest {
         width: flag(args, "--width").and_then(|value| value.parse().ok()),
         height: flag(args, "--height").and_then(|value| value.parse().ok()),
@@ -798,14 +798,14 @@ fn bake(args: &[String]) -> Result<serde_json::Value, String> {
         ..BakeRequest::default()
     };
     let started = std::time::Instant::now();
-    let baked = geneva
+    let baked = chromium
         .bake(&comp, &request, &dir)
         .map_err(|error| error.to_string())?;
     let seconds = started.elapsed().as_secs_f64();
     // `--encode out.mp4`: the timeline the bake staged is rendered once
     // more with its encode instruction switched to a video codec, straight
     // to a file the editor's timeline plays like any other footage. The
-    // codec is the extension's: `.webm` asks Geneva for VP9, `.mov` for
+    // codec is the extension's: `.webm` asks Chromium for VP9, `.mov` for
     // ProRes 4444, and anything else for the H.264 every player reads.
     let mut notes: Vec<String> = Vec::new();
     let file = match flag(args, "--encode") {
@@ -863,14 +863,14 @@ fn bake(args: &[String]) -> Result<serde_json::Value, String> {
                 "-o".into(),
                 out.display().to_string(),
             ];
-            geneva
+            chromium
                 .run_in(&dir, &render)
                 .map_err(|error| error.to_string())?;
             // A render that says yes and leaves nothing is a bug in the
             // chain, not a file: the reply says so instead of a path.
             if !out.is_file() {
                 return Err(format!(
-                    "geneva reported success but {} was not written",
+                    "chromium reported success but {} was not written",
                     out.display()
                 ));
             }

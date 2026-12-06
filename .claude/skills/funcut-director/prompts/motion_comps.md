@@ -189,7 +189,7 @@ hand-authored comps, 54.6 s of 1080p30 in 1638 frames, rendered in 121 s on two 
 
 ## 6. 3D, camera and bone rigs — the power the presets do not show
 
-Geneva is not only 2D cards. A comp document can carry a **3D camera** and a
+Chromium is not only 2D cards. A comp document can carry a **3D camera** and a
 **bone rig**, and those are the moves that make a designed beat feel filmed
 rather than pasted:
 
@@ -223,12 +223,12 @@ read. Prefer vertical push-ins, slow drifts and rotations around the subject's
 axis; keep the subject in the middle 60%; and compose the comp at the reel's
 own frame size, never a 16:9 bake cropped later.
 
-### From measured signals to Geneva moves
+### From measured signals to Chromium moves
 
 A comp is designed against measurements, not defaults — each voice or
-visual signal maps onto a Geneva instruction, and the mapping is doctrine:
+visual signal maps onto a Chromium instruction, and the mapping is doctrine:
 
-| The measured signal | The Geneva instruction |
+| The measured signal | The Chromium instruction |
 | --- | --- |
 | emphasis words (`prosody.emphasisWords`) | time text entrances — the pop lands on the stressed word, not the sentence's start |
 | pitch contour (`prosody.pitchContourHz`) | sets intensity: a rising line earns a spring entrance, a falling one a settle |
@@ -253,17 +253,17 @@ position says.
 
 - Three frames per comp: mid-entrance, settled, mid-exit. A comp that is right at 2 s and wrong at
   6 s is a bug you have not seen yet.
-- `needs_markup: true` needs the Geneva sidecar; without it the bake is **refused with the
+- `needs_markup: true` needs the Chromium sidecar; without it the bake is **refused with the
   reason and the install instructions** (native cannot draw markup, so it never pretends to) —
   install the sidecar rather than trusting any other picture. A comp with no markup bakes on
   `native` when the sidecar is missing; read the bake manifest's warnings either way.
 - A comp that renders empty is either a transparent background (correct for an overlay) or a node
   whose `start` is later than the frame you looked at.
 - Backdrops are the expensive bake (full-frame gradients). Bake once at cut size and reuse.
-- Geneva skips rather than fakes: a gradient in a shape's `fill` becomes one colour with a warning, a
+- Chromium skips rather than fakes: a gradient in a shape's `fill` becomes one colour with a warning, a
   `path` node and a `shadow` effect are native-only, `conic-gradient` draws nothing. Gradients, radial
   light, glass and gradient-clipped type belong in **markup**; masks and soft light belong on **shapes**.
-- The mapping is tested: every preset maps onto a Geneva timeline with zero warnings, so a warning in a
+- The mapping is tested: every preset maps onto a Chromium timeline with zero warnings, so a warning in a
   bake is about *your* comp, not the library.
 - Determinism: the same frames rendered twice are byte-identical. If two renders differ, something in
   the comp is reading time or randomness it should not.

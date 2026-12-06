@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LOCK = ROOT / "scripts" / "ci" / "deps.lock"
 WORKFLOWS = (
     ROOT / ".github" / "workflows" / "ci.yml",
-    ROOT / ".github" / "workflows" / "geneva.yml",
+    ROOT / ".github" / "workflows" / "chromium.yml",
     ROOT / ".github" / "workflows" / "build-app.yml",
 )
 ROWS = {

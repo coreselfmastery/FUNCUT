@@ -234,7 +234,7 @@ against the code that made it.
 - **CI on the exact head:** all nine check-runs **success** on
   `f8188c0c` - the engine lane (CI run `46280322123`), Format/locales
   and models, the analysis senses, the `changes` gate, Build app's
-  linux-x86_64 and linux-aarch64 (run `46280322156`), the Geneva
+  linux-x86_64 and linux-aarch64 (run `46280322156`), the Chromium
   multi-layer example, the dependency dance and the RustSec audit. The
   engine lane's own log prints **2,445 workspace tests run: 2,445
   passed, 13 skipped**, **9** documentation tests and **30** gRPC
@@ -286,7 +286,7 @@ against the code that made it.
 ## `feat/completion-2026-11-10` units (A/C/D/F/G + ledger)
 
 - Local at each commit: `cargo test -p concat-motion` → 451 passed
-  0 failed 5 ignored (+6 doc-tests); `cargo test -p geneva-adapter` →
+  0 failed 5 ignored (+6 doc-tests); `cargo test -p motion-adapter` →
   42 passed; `cargo test -p concat-export` → new read-back test green
   (4 pre-existing no-GPU failures reproduced on the UNMODIFIED tree —
   the sandbox has no lavapipe; CI passes them);
@@ -297,7 +297,7 @@ against the code that made it.
 - Branch CI: **all five checks success on PR #78's head `4b9f8f81`** —
   Format/locales/models; analysis senses; the dependency dance; Engine
   tests and lints; the multi-layer example rendered and inspected (the
-  Geneva sidecar lane). **PR #78 merged at `3adb448c`.** The merge
+  Chromium sidecar lane). **PR #78 merged at `3adb448c`.** The merge
   commit's own main-push run and this final state push's run are the
   last two records; both are docs-equivalent content over a green tree.
 
@@ -312,7 +312,7 @@ the exact digest-pinned FFmpeg 8.1.3/ONNX 1.28.0/sherpa 1.13.7 through
 `scripts/ci/fetch.sh` (all sha256-verified against `scripts/ci/deps.lock`)
 and unpacks them at the repo root the way the CI engine job does, then
 
-> Version note (18 November 2026): this recorded reproduction used ONNX Runtime 1.28.0. The 1.28.3 GitHub and SourceForge download attempts returned HTTP 404 in hosted CI. The current candidate is ONNX Runtime 1.30.1; its newer C API retains the requested v1.28 table (GetApi returns a requested supported API version). This historical local run is not evidence for the new runtime. The PR's CI must validate both 1.30.1 downloads, engine tests, Geneva, the x86 ISA scan and both packaged architectures.
+> Version note (18 November 2026): this recorded reproduction used ONNX Runtime 1.28.0. The 1.28.3 GitHub and SourceForge download attempts returned HTTP 404 in hosted CI. The current candidate is ONNX Runtime 1.30.1; its newer C API retains the requested v1.28 table (GetApi returns a requested supported API version). This historical local run is not evidence for the new runtime. The PR's CI must validate both 1.30.1 downloads, engine tests, Chromium, the x86 ISA scan and both packaged architectures.
 `source scripts/funcut-env.sh` exports the env the CI engine job uses
 (`FFMPEG_DIR`, `ORT_LIB_LOCATION`, `ORT_PREFER_DYNAMIC_LINK`,
 `LD_LIBRARY_PATH`, `SHERPA_ONNX_LIB_DIR`). No system packages are
@@ -344,7 +344,7 @@ with the ICD json's `library_path` rewritten to the sysroot copy).
   concat-render -p concat-mcp -p concat-api -p concat-project -p
   concat-effects -p voice-signals --all-targets -- -D warnings`: green.
 - `cargo test -p concat-motion`: 535 passed, 0 failed, 5 ignored (the
-  Geneva-sidecar lanes; no sidecar binary on this box, unchanged
+  Chromium-sidecar lanes; no sidecar binary on this box, unchanged
   before this session). The new regressions among them:
   `a_translucent_child_of_a_group_composites_once`,
   `a_matte_source_inside_a_group_draws_nothing_of_its_own`,

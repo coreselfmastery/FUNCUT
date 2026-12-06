@@ -806,7 +806,7 @@ mod tests {
         let motion = concat_project::model::MotionClip {
             comp: "funcut.lower-third.glass".to_owned(),
             hash: format!("{hash}.json"),
-            engine: "geneva".to_owned(),
+            engine: "chromium".to_owned(),
             width: 0,
             height: 0,
         };
@@ -840,7 +840,7 @@ mod tests {
         let manifest = format!(
             "{{\"hash\": {hash}, \"frames\": {frames}, \"width\": {width}, \
              \"height\": {height}, \"fps\": 30.0, \"alpha\": {alpha}, \
-             \"engine\": \"geneva\", \"engine_version\": \"1.1\"}}"
+             \"engine\": \"chromium\", \"engine_version\": \"1.1\"}}"
         );
         std::fs::write(bake.join("manifest.json"), manifest).expect("writes the manifest");
         for index in 1..=present {
@@ -862,7 +862,7 @@ mod tests {
         let motion = concat_project::model::MotionClip {
             comp: "funcut.lower-third.glass".to_owned(),
             hash: "0123456789abcdef.json".to_owned(),
-            engine: "geneva".to_owned(),
+            engine: "chromium".to_owned(),
             width: 0,
             height: 0,
         };
@@ -915,7 +915,7 @@ mod tests {
         let motion = concat_project::model::MotionClip {
             comp: "funcut.lower-third.glass".to_owned(),
             hash: "0123456789abcdef.json".to_owned(),
-            engine: "geneva".to_owned(),
+            engine: "chromium".to_owned(),
             width: 0,
             height: 0,
         };

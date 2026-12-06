@@ -15,7 +15,7 @@ name: Release
 #
 # The bundles are self-contained: the Linux packages
 # (.deb, .rpm, .AppImage, Arch) carry the
-# FFmpeg runtime libraries beside the binary. CI, Geneva's rendered example
+# FFmpeg runtime libraries beside the binary. CI, Chromium's rendered example
 # and dependency checks, the Nix package build and the RustSec dependency audit
 # must all pass on the selected tag before anything is published. Each bundle
 # is also launched where it was built:
@@ -122,11 +122,11 @@ jobs:
       ref: ${{ needs.check.outputs.tag }}
 
   # The motion renderer is part of the shipped editor; the same tag must
-  # pass its real sidecar, rendered example, quality floors and dependency dance.
-  geneva:
-    name: Geneva
+  # pass its real engine, rendered example, quality floors and dependency dance.
+  chromium:
+    name: Chromium
     needs: [check, engine]
-    uses: ./.github/workflows/geneva.yml
+    uses: ./.github/workflows/chromium.yml
     with:
       ref: ${{ needs.check.outputs.tag }}
 
@@ -158,7 +158,7 @@ jobs:
 
   publish:
     name: Publish release
-    needs: [check, engine, build, nix, security, geneva]
+    needs: [check, engine, build, nix, security, chromium]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

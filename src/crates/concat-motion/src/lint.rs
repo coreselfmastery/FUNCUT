@@ -20,7 +20,7 @@
 //! | Determinism | `L5xx` | the network, the clock and the unseeded |
 //!
 //! The code namespace is the lint's own: the sidecar owns `E###`/`W###`
-//! ([`crate::geneva::fix_for`]), and a document-side finding says `L###`, so
+//! ([`crate::chromium::fix_for`]), and a document-side finding says `L###`, so
 //! the two can never collide or be read as one another's. The codes are
 //! **stable**: `L400` means the same thing in every future version, a new
 //! rule takes a new code, and no rule is ever renumbered - [`RULES`] is the
@@ -534,7 +534,7 @@ fn assets(comp: &Comp, source_dir: &Path, found: &mut Vec<Finding>) {
         let extension = Path::new(&asset.src)
             .extension()
             .map(|ext| ext.to_string_lossy().to_lowercase());
-        let inferred = extension.as_deref().and_then(crate::geneva::extension_kind);
+        let inferred = extension.as_deref().and_then(crate::chromium::extension_kind);
         if asset.kind.is_none() && inferred.is_none() {
             found.push(
                 Finding::new(
@@ -557,7 +557,7 @@ fn assets(comp: &Comp, source_dir: &Path, found: &mut Vec<Finding>) {
             && matches!(kind, AssetKind::Video | AssetKind::Audio)
             && !extension
                 .as_deref()
-                .is_some_and(|ext| crate::geneva::extension_kind(ext) == Some(kind))
+                .is_some_and(|ext| crate::chromium::extension_kind(ext) == Some(kind))
         {
             let (family, table) = match kind {
                 AssetKind::Video => ("a video", "mp4, mov, mkv, webm"),

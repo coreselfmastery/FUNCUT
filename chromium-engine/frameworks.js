@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 //
-// geneva-chromium frameworks — the free-composition runtime.
+// chromium-shell frameworks — the free-composition runtime.
 //
 // This is the layer that lets an author (a human in the GUI, a script on
 // the CLI, or FUNCUT's AI in an auto-edit) compose motion with the whole
@@ -19,7 +19,7 @@
 // Determinism: a module runs once, at build time, against the frozen
 // virtual clock. Its imports resolve through the engine's import map to
 // locally vendored bytes - never the network. Anything it draws must be
-// a function of the geneva.onFrame(t) calls the runtime makes per frame;
+// a function of the chromium.onFrame(t) calls the runtime makes per frame;
 // the seek pattern (advance your own sim time to t) is the law the
 // authoring guide teaches.
 
@@ -64,7 +64,7 @@
   // Run one author module against one record. `record` is the clip or
   // track record whose frameHooks/raf/timers the module binds to; `ctx`
   // is what a setup() export receives. The module may also simply call
-  // geneva.onFrame(fn) at its top level - the runtime binds the record
+  // chromium.onFrame(fn) at its top level - the runtime binds the record
   // for the whole (async) life of the import.
   function run(job) {
     var code = job.code, lang = job.lang, record = job.record, ctx = job.ctx;

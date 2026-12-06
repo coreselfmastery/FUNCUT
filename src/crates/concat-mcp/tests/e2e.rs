@@ -861,14 +861,14 @@ fn an_agent_lists_models_and_is_refused_a_download_it_cannot_mean() {
 /// reader, so a machine without the sidecar has nothing true to test
 /// and the test says so and passes.
 fn engine() -> Option<std::path::PathBuf> {
-    if let Some(bin) = std::env::var_os("CONCAT_GENEVA_BIN") {
+    if let Some(bin) = std::env::var_os("CONCAT_CHROMIUM_BIN") {
         let bin = std::path::PathBuf::from(bin);
         if bin.is_file() {
             return Some(bin);
         }
     }
     if let Some(home) = std::env::var_os("HOME") {
-        for tail in [".local/bin/geneva", "bin/geneva"] {
+        for tail in [".local/bin/chromium", "bin/chromium"] {
             let bin = std::path::Path::new(&home).join(tail);
             if bin.is_file() {
                 return Some(bin);
@@ -877,7 +877,7 @@ fn engine() -> Option<std::path::PathBuf> {
     }
     if let Some(paths) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&paths) {
-            let bin = dir.join("geneva");
+            let bin = dir.join("chromium");
             if bin.is_file() {
                 return Some(bin);
             }
@@ -920,7 +920,7 @@ fn tone_wav(path: &Path) {
 #[test]
 fn an_agent_probes_media_and_reads_the_validated_timeline_before_rendering() {
     let Some(engine) = engine() else {
-        eprintln!("skipping: no geneva sidecar on this machine");
+        eprintln!("skipping: no chromium sidecar on this machine");
         return;
     };
     let scratch = tempfile::tempdir().expect("scratch");
@@ -930,7 +930,7 @@ fn an_agent_probes_media_and_reads_the_validated_timeline_before_rendering() {
         "headless",
         &[
             ("CONCAT_MCP_ROOTS", home.to_string_lossy().into_owned()),
-            ("CONCAT_GENEVA_BIN", engine.to_string_lossy().into_owned()),
+            ("CONCAT_CHROMIUM_BIN", engine.to_string_lossy().into_owned()),
         ],
     );
 

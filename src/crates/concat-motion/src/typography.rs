@@ -156,7 +156,7 @@ pub enum Entrance {
 
 /// A weight ramp across the stagger: the first unit at `from`, the last
 /// at `to`, the units between interpolated. Written as a static
-/// `font-weight` on each unit, because Geneva 1.6.0 cannot animate
+/// `font-weight` on each unit, because Chromium 1.6.0 cannot animate
 /// weight at all - `font-variation-settings` is not drawn (W450) and
 /// `font-weight` in a keyframe is refused (E442) - while a static
 /// `font-weight` is snapped to the family's own instances and drawn: a
@@ -294,7 +294,7 @@ impl Kinetic {
 
     /// Ramp the units' weights from `from` to `to` across the line: the
     /// first unit light, the last heavy - static `font-weight` values the
-    /// engine draws, because Geneva 1.6.0 cannot animate weight at all.
+    /// engine draws, because Chromium 1.6.0 cannot animate weight at all.
     pub fn flexing_weight(mut self, from: u32, to: u32) -> Kinetic {
         self.weight = Some(WeightFlex {
             from: from.clamp(100, 900),
@@ -1559,7 +1559,7 @@ mod tests {
         caption_node.transform.position = Some(crate::comp::Point::new(960.0, 900.0));
         comp.nodes.push(caption_node);
         assert!(comp.validate().is_empty(), "{:?}", comp.validate());
-        let (document, warnings) = crate::geneva::Geneva::at("geneva")
+        let (document, warnings) = crate::chromium::Chromium::at("chromium")
             .timeline(&comp, &crate::engine::BakeRequest::default());
         assert!(warnings.is_empty(), "{warnings:?}");
         let layers = document["layers"].as_array().expect("layers");

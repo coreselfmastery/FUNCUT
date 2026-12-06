@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
 //! The timing benchmarks: what the motion engine's hot paths cost, said
-//! as numbers a person can check. Item 15 of the Geneva roadmap.
+//! as numbers a person can check. Item 15 of the Chromium roadmap.
 //!
 //! These are `#[ignore]`d on purpose - the same contract the vision
 //! crate's `time_a_frame_at_the_analysis_size` set: a timing assertion
@@ -15,7 +15,7 @@
 //!
 //! What is measured, and why each one earns its place:
 //!
-//! - **the timeline document** (`Geneva::timeline`) is the pure half of
+//! - **the timeline document** (`Chromium::timeline`) is the pure half of
 //!   every bake - the JSON the sidecar reads, built for every comp on
 //!   every render. It is the floor under the whole engine.
 //! - **track sampling** (`Track::sample`) runs per animated property per
@@ -44,7 +44,7 @@ mod tests {
 
     use crate::cache;
     use crate::engine::BakeRequest;
-    use crate::geneva::Geneva;
+    use crate::chromium::Chromium;
     use crate::noise::Noise;
     use crate::presets;
     use crate::track::{Key, Track, Value};
@@ -62,7 +62,7 @@ mod tests {
         // `at` never launches anything - `timeline` is the pure half - and a
         // path that is not there names that plainly: this measures the
         // document, not the engine that would read it.
-        let engine = Geneva::at(PathBuf::from("the-benchmarks-own-geneva"));
+        let engine = Chromium::at(PathBuf::from("the-benchmarks-own-chromium"));
         let dir = tempfile::tempdir().expect("a throwaway directory");
         let request = BakeRequest {
             source_dir: dir.path().to_path_buf(),

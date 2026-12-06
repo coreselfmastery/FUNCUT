@@ -488,10 +488,10 @@ class Studio:
             tools = len(session.tool_names()) if session.alive else 0
         except Exception:
             pass
-        engine = os.environ.get("CONCAT_GENEVA_BIN", "")
-        motion = (f"motion engine: geneva-chromium ({engine}) — NVENC on the T4s, "
+        engine = os.environ.get("CONCAT_CHROMIUM_BIN", "")
+        motion = (f"motion engine: chromium-shell ({engine}) — NVENC on the T4s, "
                   "deterministic Chromium raster" if engine
-                  else "motion engine: stock geneva sidecar (the chromium engine did not stage)")
+                  else "motion engine: not staged - native engine only (the chromium engine did not stage)")
         return (f"```\nconcat {info.get('concat', 'not started')}\n"
                 f"mode {info.get('mcp', {}).get('mode', '-')} | writes under {info.get('mcp', {}).get('writesUnder', self.lay.edits)}\n"
                 f"tools served: {tools}\n\n"

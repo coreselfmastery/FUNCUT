@@ -60,7 +60,7 @@
     </release>
     <release version="0.2.8-funcut.14" date="2026-11-23">
       <description>
-        <p>The .13 tree with its Geneva lane green again, plus the work
+        <p>The .13 tree with its motion-engine lane green again, plus the work
            that missed the .13 tag: a shared-memory frame pipe, a
            streaming playback ring, safe zones and a WCAG gate, and the
            headless door to AUTO EDIT - a whole faceless edit from one

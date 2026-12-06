@@ -105,10 +105,14 @@ pub(super) fn apply(
                 if clip.kind == ClipKind::Motion {
                     let comp = motion.comp.trim().to_owned();
                     let hash = motion.hash.trim().to_ascii_lowercase();
-                    let engine = if motion.engine.trim().is_empty() {
-                        "geneva".to_owned()
-                    } else {
-                        motion.engine.trim().to_owned()
+                    // `geneva` is the legacy spelling of the chromium
+                    // engine in documents written before the rename: it
+                    // reads as `chromium` so an old project's clips keep
+                    // opening and re-save on the new name.
+                    let engine = match motion.engine.trim() {
+                        "" => "chromium".to_owned(),
+                        "geneva" => "chromium".to_owned(),
+                        other => other.to_owned(),
                     };
                     if !valid_motion_reference(&comp, &hash, &engine) {
                         return Err(CommandError::InvalidMotion);

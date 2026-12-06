@@ -62,7 +62,7 @@ scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial
     "}",
   ].join("\\n"),
 })));
-geneva.onFrame((t) => { uniforms.u_time.value = t; renderer.render(scene, camera); });
+chromium.onFrame((t) => { uniforms.u_time.value = t; renderer.render(scene, camera); });
 '''
 
 # --- React + Tailwind: the title card, TSX -------------------------------
@@ -76,7 +76,7 @@ const App: React.FC = () => {
   const title = useRef<HTMLHeadingElement>(null);
   const sub = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
-    geneva.onFrame((t: number) => {
+    chromium.onFrame((t: number) => {
       const pop = Math.min(1, t / 0.9);
       const ease = 1 - Math.pow(1 - pop, 3);
       if (title.current) {
@@ -118,7 +118,7 @@ lines.forEach((d, i) => {
   tl.fromTo(d, { opacity: 0, x: -140, skewX: -18 }, { opacity: 1, x: 0, skewX: 0, duration: 0.7, ease: "back.out(1.6)" }, i * 0.5);
   tl.to(d, { x: 160, opacity: 0, duration: 0.55, ease: "power2.in" }, 1.0 + i * 0.5);
 });
-geneva.onFrame((t) => { tl.time(Math.min(t, tl.duration()), true); });
+chromium.onFrame((t) => { tl.time(Math.min(t, tl.duration()), true); });
 '''
 
 # --- PixiJS: an expanding spiral of circles ------------------------------
@@ -133,7 +133,7 @@ ctx.root.appendChild(app.canvas);
 const g = new Graphics();
 app.stage.addChild(g);
 const N = 240;
-geneva.onFrame((t) => {
+chromium.onFrame((t) => {
   g.clear();
   const grow = Math.min(1, t / 1.4);
   for (let i = 0; i < N; i++) {
@@ -169,7 +169,7 @@ const bars = data.map((v, i) => {
 svg.append("text").text("D3 - data, joined")
   .attr("x", ctx.W / 2).attr("y", ctx.H * 0.24).attr("text-anchor", "middle")
   .attr("fill", "#94a3b8").attr("font-size", ctx.H * 0.034).attr("font-family", "Inter, sans-serif");
-geneva.onFrame((t) => {
+chromium.onFrame((t) => {
   data.forEach((v, i) => {
     const grow = Math.min(1, Math.max(0, (t - i * 0.12) / 0.8));
     const e = 1 - Math.pow(1 - grow, 3);
@@ -180,7 +180,7 @@ geneva.onFrame((t) => {
 });
 '''
 
-# --- p5.js: a flow field drawn from the geneva clock ---------------------
+# --- p5.js: a flow field drawn from the chromium clock ---------------------
 P5_FLOW = r'''
 let time = 0;
 const p = new p5((sk) => {
@@ -209,7 +209,7 @@ const p = new p5((sk) => {
     }
   };
 }, ctx.root);
-geneva.onFrame((t) => { time = t; p.redraw(); });
+chromium.onFrame((t) => { time = t; p.redraw(); });
 '''
 
 # --- paper.js: two waves of vector curves -------------------------------
@@ -225,7 +225,7 @@ const label = new paper.PointText({
   point: [ctx.W / 2, ctx.H * 0.18], content: "paper.js - vectors",
   fillColor: "#94a3b8", fontSize: ctx.H * 0.034, fontFamily: "Inter", justification: "center",
 });
-geneva.onFrame((t) => {
+chromium.onFrame((t) => {
   wave1.removeSegments(); wave2.removeSegments();
   for (let i = 0; i <= 90; i++) {
     const x = (i / 90) * ctx.W;
@@ -255,7 +255,7 @@ tl.add({ targets: cells, scale: [0, 1], delay: anime.stagger(26, { grid: [cols, 
   .add({ targets: cells, backgroundColor: "#6ee7ff", delay: anime.stagger(20, { grid: [cols, rows], from: "last" }), duration: 650 }, 850)
   .add({ targets: cells, rotate: () => 45, delay: anime.stagger(16, { grid: [cols, rows], from: "index" }), duration: 750 }, 1450)
   .add({ targets: cells, scale: 0, delay: anime.stagger(11, { grid: [cols, rows], from: "center" }), duration: 550, easing: "easeInBack" }, 2350);
-geneva.onFrame((t) => { tl.seek(Math.min(t * 1000, tl.duration)); });
+chromium.onFrame((t) => { tl.seek(Math.min(t * 1000, tl.duration)); });
 '''
 
 # --- opentype.js: live glyph outlines from a vendored font ---------------
@@ -270,7 +270,7 @@ canvas.style.position = "absolute";
 ctx.root.appendChild(canvas);
 const g = canvas.getContext("2d");
 const word = "TYPE";
-geneva.onFrame((t) => {
+chromium.onFrame((t) => {
   g.clearRect(0, 0, ctx.W, ctx.H);
   const size = ctx.H * 0.32;
   const total = word.length;
@@ -303,7 +303,7 @@ chords.forEach((ch, ci) => ch.forEach((n) => {
   notes.push({ midi: Tone.Frequency(n).toMidi(), at: ci * 1.0, dur: 0.9 });
 }));
 const span = 4.0;
-geneva.onFrame((t) => {
+chromium.onFrame((t) => {
   g.clearRect(0, 0, ctx.W, ctx.H);
   const laneW = ctx.W * 0.62, laneX = ctx.W * 0.06, laneTop = ctx.H * 0.24, laneH = ctx.H * 0.58;
   const px = laneW / span;
@@ -345,9 +345,9 @@ function Knot() {
   const ref = useRef<THREE.Mesh>(null);
   useFrame(() => {
     if (!ref.current) return;
-    ref.current.rotation.x = geneva.time * 0.7;
-    ref.current.rotation.y = geneva.time * 0.9;
-    ref.current.position.y = Math.sin(geneva.time * 1.4) * 0.25;
+    ref.current.rotation.x = chromium.time * 0.7;
+    ref.current.rotation.y = chromium.time * 0.9;
+    ref.current.position.y = Math.sin(chromium.time * 1.4) * 0.25;
   });
   return (
     <mesh ref={ref}>
@@ -490,7 +490,7 @@ let glPlane = null;
 try { glPlane = new Plane(shaderCurtains, titleHost, params); } catch (e) { /* the plane is optional dressing */ }
 
 let lastT = 0;
-geneva.onFrame((t) => {
+chromium.onFrame((t) => {
   // matter: replay fixed steps from 0 to t - pure function of t
   while (lastT + 1 / 60 <= t) {
     Matter.Engine.update(engine, 1000 / 60);
@@ -550,7 +550,7 @@ const Outro: React.FC = () => {
   useLayoutEffect(() => {
     if (!host.current) return;
     const anim = lottie.loadAnimation({ container: host.current, animationData: pulse, autoplay: false, loop: true });
-    geneva.onFrame((t: number) => {
+    chromium.onFrame((t: number) => {
       anim.goToAndStop(Math.max(0, t * 30), true);
       if (line1.current) line1.current.style.opacity = String(Math.min(1, Math.max(0, (t - 0.4) / 0.7)));
     });

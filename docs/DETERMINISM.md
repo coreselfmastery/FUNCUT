@@ -29,9 +29,9 @@ that are nothing without it:
 | the comp document | the JSON itself, hashed canonically |
 | the **bytes** of every referenced asset | streamed and hashed into the bake key (`manifest.json`'s `assets`) and every reel key - a re-saved picture is a new key, whatever its name says |
 | width, height, fps, alpha | the bake request / the storyboard |
-| the engine and its version | the pinned Geneva sidecar, checked against a digest by the installer and `scripts/ci/fetch.sh`; the manifest records the version it used |
+| the engine and its version | the pinned Chromium sidecar, checked against a digest by the installer and `scripts/ci/fetch.sh`; the manifest records the version it used |
 
-Given those, `Geneva::bake`, `render_reel` and `farm::render` produce the
+Given those, `Chromium::bake`, `render_reel` and `farm::render` produce the
 same PNG frames and the same joined encodes. The suite proves the halves:
 
 - **Across runs, one machine**: `scripts/motion/golden.py` renders one
@@ -79,9 +79,9 @@ written against, and by recording the version every bake used.
 | Guarantee | Enforced by |
 | --- | --- |
 | the document refuses non-determinism | `css::network_refs` + `Comp::validate` (tests in `css.rs`, `comp.rs`) |
-| the cache key covers the files | `geneva::bake_assets_key` (streamed), `reel::scene_key`'s asset hashes - "changed logo, new bake" is a test |
+| the cache key covers the files | `chromium::bake_assets_key` (streamed), `reel::scene_key`'s asset hashes - "changed logo, new bake" is a test |
 | the cache never serves a half-written entry | atomic publish + `.done` sentinels (`cache.rs`); the manifest is written last |
-| renders are byte-stable | `golden.py`'s twice-rendered frame, `DSSIM` goldens in CI (`.github/workflows/geneva.yml`) |
+| renders are byte-stable | `golden.py`'s twice-rendered frame, `DSSIM` goldens in CI (`.github/workflows/chromium.yml`) |
 | noise is seeded | `noise.rs` is a pure function of its seed; tests hold two machines' worth of the promise by construction |
 
 ## What it means for you

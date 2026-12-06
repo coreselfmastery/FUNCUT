@@ -11,7 +11,7 @@ had (SANDBOX.md section 6) grown into the thing the notebook deserves.
 once: working keeps the install, scratch carries the cargo target and the
 HF cache), `bootstrap.py` (release install through `install-linux.sh
 --bin-dir`, plus the edge source build: the CI's own recipe with thin
-LTO, pinned natives, staged libraries, Geneva beside the binary, and
+LTO, pinned natives, staged libraries, Chromium beside the binary, and
 sccache warmth under `/kaggle/working/.sccache`), `mcp.py` (the MCP
 stdio client - the same wire `scripts/auto_director.py` speaks, tested
 against a mock that speaks it back), `driver.py` (auto_edit with the
@@ -121,7 +121,7 @@ this box.
 1. `ci`: a documentation-only pull request is decided by a `changes` job
    and skips the engine and analysis lanes by job-level `if` (never a
    workflow `paths` filter - that leaves the required checks pending);
-   Geneva's pull_request takes `paths-ignore` and both its jobs pay for
+   Chromium's pull_request takes `paths-ignore` and both its jobs pay for
    the same 16 GB swap the engine lane pays; the app lane's rust-cache
    saves on failure. The class: PRs #228 and #245, two docs-only trees,
    each paid the engine lane's cold two-and-a-half-hour price and one of
@@ -230,7 +230,7 @@ pushed separately. Status: done / in-progress / planned / dropped(why).
 
 | Item | State | Evidence |
 | --- | --- | --- |
-| `.15` tree at `573a661` | all seven checks green | CI `45169594535`, Geneva `45169594539`, Build app `45169594545` |
+| `.15` tree at `573a661` | all seven checks green | CI `45169594535`, Chromium `45169594539`, Build app `45169594545` |
 | Native 3D scene layer | shipped in `.15` | commit `61057bb`; `NodeKind::Scene3D`, five geometries, three light types, camera path |
 | `v0.2.8-funcut.15` | published, Latest | ten assets; checksums and manifest verified |
 | Release workflow | fully green | Nix rerun and publish passed; release body restored |
@@ -238,7 +238,7 @@ pushed separately. Status: done / in-progress / planned / dropped(why).
 | Branch protection | configured | three `ci.yml` checks required; `enforce_admins` on; PR approval not required |
 
 The `.14` tag and its cancelled release run are superseded by `.15`.
-Target-machine proxy/Geneva acceptance, VAAPI on real hardware, motion-clip
+Target-machine proxy/Chromium acceptance, VAAPI on real hardware, motion-clip
 acceptance and a real AI Director brief-to-export run remain open in
 `KNOWN_ISSUES.md`.
 
@@ -252,13 +252,13 @@ Working and CI-proven (7/7 checks green at baseline):
   codec capability probing, 109 MCP tools with full schema tests, director
   skill on the segment-based plan contract.
 - Motion: comp document (10 node kinds, 5 curve families, tracks, slots,
-  sub-comps 8 deep), Geneva sidecar binding (limits, breaker, cache with
+  sub-comps 8 deep), Chromium sidecar binding (limits, breaker, cache with
   asset-bytes keys), sequences/reels with 6 choreographed transitions,
   pulse (audio-reactive bake), seeded noise/wobble, grade/looks/styles,
   critic loop with applicable fixes, 5-family lint, kinetic typography
   builder, captions pipeline, 10 chart kinds, particles (deterministic,
   baked), 2.5D camera (from/to + depths), 18 presets, farm + progress.
-- Honest limitation, documented in-repo: Geneva 1.6.0 cannot draw paths,
+- Honest limitation, documented in-repo: Chromium 1.6.0 cannot draw paths,
   variable-font axes, or in-keyframe weights; the code measures and guards
   each refusal.
 
@@ -268,7 +268,7 @@ The original G1–G5 findings below are closed by PR #78 and the subsequent docu
 
 | # | Finding | Current status | Evidence |
 | --- | --- | --- | --- |
-| G1 | E303 keyframe collision after millisecond rounding | **Fixed** | PR #78 regression test; `geneva.rs` keyframe normalization |
+| G1 | E303 keyframe collision after millisecond rounding | **Fixed** | PR #78 regression test; `chromium.rs` keyframe normalization |
 | G2 | Missing named particle presets | **Fixed** | PR #78 particle preset vocabulary and patch semantics |
 | G3 | Camera limited to from/to | **Fixed** | PR #78 multi-waypoint camera paths and per-segment curves |
 | G4 | Export output not verified after write | **Fixed** | PR #78 read-back probe and `verifying` stage |
@@ -293,14 +293,14 @@ The original G1–G5 findings below are closed by PR #78 and the subsequent docu
 | I | Fix G6: native `CompEngine` impl | **merged via PR #79** | `de804c75` |
 | J | Preserve decoded native still-image cache across bake frames | **merged via PR #80** | `dce1a750` |
 | K | Explain and test mixed-markup safe refusal at selection time | **merged via PR #85** | `cf82462c` |
-| L | Fail-closed Geneva installer checks + reproducible 1080p30 benchmark | **merged via PR #86** | `cc48ce81` |
+| L | Fail-closed Chromium installer checks + reproducible 1080p30 benchmark | **merged via PR #86** | `cc48ce81` |
 
 **PR #79 merged at `de804c75`** after all five checks passed on its
 head: native `CompEngine` (shapes, paths, text, stills, nested comps, masks,
 mattes and supported effects). **PR #78 merged at `3adb448c`** after all five checks passed on its
 head `4b9f8f81`: Format, locales and models; The analysis senses against
 real fixtures; The dependency dance, pinned and green; Engine tests and
-lints; The multi-layer example, rendered and inspected (the Geneva
+lints; The multi-layer example, rendered and inspected (the Chromium
 sidecar lane — the motion units rendered through the real engine).
 
 Dropped (with reasons):
@@ -316,7 +316,7 @@ Dropped (with reasons):
 Branch `fix/deep-review-2026-11-16`, based on `81439cc3` (the PR #147
 content, retargeted to main through PR #149 after the stacked-base
 mishap recorded in AGENT_STATE.md). Seven parallel read-only reviews
-(host; motion+geneva; media/render/export; mcp/director/server/api;
+(host; motion+chromium; media/render/export; mcp/director/server/api;
 project/core/text/effects/vision/speech; the GUI crate; the director
 harness Python + CI/packaging), each finding verified against the code
 before a fix was written. No P0 crash on the Rust side; the two P0s
@@ -333,7 +333,7 @@ self-feeding watcher shipped no editor bug but lied about evidence.
 | M3 | SoftLight's dark arm uses the W3C factor `(1-Cb)` (it borrowed the light arm's `D(Cb)`); `soft_light` test pins the table | fixed + test |
 | M4 | Chromatic aberration normalises by the farthest corner from the centre, not the bottom-right one | fixed |
 | M5 | Bakes publish every frame through `part_path`/`publish` and unlink the stale manifest before rewriting frames (a cache hit can no longer count a half-written frame) | fixed |
-| M6 | A positionless child of a positioned group rides the ancestor transform to the ancestor's origin, matching the Geneva timeline's folded placement; cross-engine regression test | fixed + test |
+| M6 | A positionless child of a positioned group rides the ancestor transform to the ancestor's origin, matching the Chromium timeline's folded placement; cross-engine regression test | fixed + test |
 | E1 | `with_backdrops`' `opaque` word reads the flattener's `preserve_alpha` mark beside the stills and cutouts (a full-frame RGBA comp kept its chosen background instead of compositing clear-over-black); `alpha_clips` carried through `BuiltTimeline`; regression test through `preview_sources_of` | fixed + test |
 | E2 | `Upscaler::run` waits on the device within `gpu::DEVICE_WAIT`, the bounded-wait doctrine the crate already enforces everywhere else | fixed |
 | P1 | `track_subject`'s hint states the seconds-to-`0..=1` conversion for `keyframe_set` (the old hint silently collapsed every key past 1 s onto the clip's end) | fixed |

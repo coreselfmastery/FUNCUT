@@ -424,30 +424,20 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # ── Package: Linux ─────────────────────────────────────────────────
-      # The motion sidecar. install-linux.sh used to be the ONLY thing that
-      # fetched geneva, so a .deb / .rpm / AppImage install had no motion
-      # engine and motion_bake failed until the user ran an extra installer.
-      # Geneva::discover looks beside the executable first, so ship the
-      # pinned, checksum-checked binary there: the two rows in
-      # scripts/ci/deps.lock are the same builds install-linux.sh checks
-      # (verified 2026-10-27), fetched through scripts/ci/fetch.sh so this
-      # download gets the same five-attempt backoff against the CDN's 504s
-      # as every other one.
-      - name: Geneva motion sidecar (Linux)
+      # ── Package: Linux ─────────────────────────────────────────
+      # The Chromium motion engine. The editor discovers exactly one
+      # engine - chromium-engine/chromium-shell beside the executable -
+      # and package-time runs the engine's own installer
+      # (chrome-headless-shell + pinned fonts + the vendored framework
+      # shelf) so a .deb / .rpm / AppImage install bakes motion out of
+      # the box, with no first-run download.
+      - name: The Chromium motion engine (Linux)
         if: matrix.platform == 'linux'
         shell: bash
         run: |
           set -euo pipefail
-          name="geneva-$( [ "${{ matrix.arch }}" = x86_64 ] && echo linux64 || echo linuxarm64 )"
-          scripts/ci/fetch.sh "$name" geneva.tar.gz
-          mkdir -p geneva-out
-          tar -xzf geneva.tar.gz -C geneva-out
-          bin=$(find geneva-out -type f -name geneva | head -n 1)
-          test -n "$bin"
-          cp "$bin" geneva
-          chmod +x geneva
-          ./geneva --version
+          sh chromium-engine/install.sh
+          chromium-engine/chromium-shell --version
 
       # The binary, the FFmpeg runtime libraries it loads from lib/ beside
       # it (the rpath above), a desktop entry and an icon, in one folder.
@@ -459,8 +449,10 @@ jobs:
           name="Concat-${VERSION}-linux-${{ matrix.arch }}"
           mkdir -p "stage/$name/lib"
           cp "src/target/${{ matrix.target }}/app/concat" "stage/$name/concat"
-          cp geneva "stage/$name/geneva"
-          chmod +x "stage/$name/geneva"
+          # The whole Chromium engine tree (wrapper, python engine, vendored
+          # frameworks, pinned fonts, chrome-headless-shell), beside the
+          # binary where the editor's discovery looks for it.
+          cp -a chromium-engine "stage/$name/chromium-engine"
           # The motion CLI agents and shell scripts call: same folder, same
           # libraries, one more door into the engine (see docs/MOTION.md).
           cp "src/target/${{ matrix.target }}/app/concat-motion-agent" "stage/$name/concat-motion-agent"
@@ -667,8 +659,7 @@ jobs:
           rm -rf "$appdir"
           mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" "$appdir/usr/share/metainfo"
           cp "$STAGE/concat" "$appdir/usr/bin/concat"
-          cp "$STAGE/geneva" "$appdir/usr/bin/geneva"
-          chmod +x "$appdir/usr/bin/geneva"
+          cp -a "$STAGE/chromium-engine" "$appdir/usr/bin/chromium-engine"
           cp "$STAGE/concat-motion-agent" "$appdir/usr/bin/concat-motion-agent"
           cp "$STAGE/voice-signals" "$appdir/usr/bin/voice-signals"
           chmod +x "$appdir/usr/bin/voice-signals"

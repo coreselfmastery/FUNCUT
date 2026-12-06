@@ -33,7 +33,7 @@ project/
     plans/
       edit-plan.json            the canonical plan (the schema's own shape)
       audio-arrangement.json    soundEvents + musicArrangement, extracted
-      motion-storyboard.json    the Geneva scenes and their timing
+      motion-storyboard.json    the Chromium scenes and their timing
     execution/
       operation-receipts.json   every applied edit, by tool and arguments
       model-execution.json      which models ran, on what, for how long

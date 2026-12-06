@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 //
-// geneva-chromium runtime — the in-page interpreter for FUNCUT timeline
-// documents (geneva timeline v1.1) and scene documents.
+// chromium-shell runtime — the in-page interpreter for FUNCUT timeline
+// documents (chromium timeline v1.1) and scene documents.
 //
 // Contract with the host (chromium_motion.py):
 //   __GC.build(timelineJsonText, options)   -> {ok, diagnostics, layers}
@@ -36,7 +36,7 @@
     timerId: 0,
     errors: [],
     moduleJobs: [],      // free-composition modules settling at build (frameworks.js)
-    _moduleRecord: null, // the record a module's geneva.onFrame calls bind to
+    _moduleRecord: null, // the record a module's chromium.onFrame calls bind to
   };
 
   // ---------------------------------------------------------------- clock
@@ -175,7 +175,7 @@
 
   // The authoring API every html <script> source sees. Times are the
   // clip's own local time, exactly like the css-animation seek below.
-  window.geneva = {
+  window.chromium = {
     get time() { return V.t; },
     get frame() { return Math.round(V.t * GC.fps); },
     get duration() { return GC.duration; },
@@ -343,7 +343,7 @@
 
   function runScripts(root) {
     // innerHTML does not execute scripts; re-create them so markup sources
-    // can register frame callbacks through the geneva API.
+    // can register frame callbacks through the chromium API.
     var scripts = root.querySelectorAll('script');
     for (var i = 0; i < scripts.length; i++) {
       var s = scripts[i];
@@ -570,7 +570,7 @@
       node.appendChild(box);
       record.htmlRoot = box;
       // scripts run now, at local time 0, against the frozen clock, and
-      // geneva.onFrame binds to this clip.
+      // chromium.onFrame binds to this clip.
       GC._currentHtmlClip = record;
       record.hooksStart = { raf: GC.raf.length, timers: GC.timers.length };
       runScripts(box);
@@ -590,7 +590,7 @@
           theme: null,
           W: GC.width, H: GC.height, width: GC.width, height: GC.height,
           fps: GC.fps, duration: dur,
-          api: window.geneva,
+          api: window.chromium,
         };
         var clipIndex = GC.layers.length;
         (function (idx) {
@@ -940,7 +940,7 @@
     });
   };
 
-  // geneva.onFrame binds to the html clip being built (its local clock) -
+  // chromium.onFrame binds to the html clip being built (its local clock) -
   // or, while a free-composition module is settling, to that module's
   // record, which can be a timeline clip or a scene track.
   var currentHtmlClip = null;
@@ -948,7 +948,7 @@
     get: function () { return currentHtmlClip; },
     set: function (v) { currentHtmlClip = v; },
   });
-  window.geneva.onFrame = function (fn) {
+  window.chromium.onFrame = function (fn) {
     if (typeof fn !== 'function') return fn;
     var target = GC._moduleRecord || currentHtmlClip;
     if (target) {

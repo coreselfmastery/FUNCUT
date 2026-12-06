@@ -9,7 +9,7 @@ One paragraph, so no request wastes a turn picking the wrong skill:
   pulls from phase by phase (design/motion judgment; cutting craft). They
   are not entry points: a request that arrives at one of them should be
   handed to `funcut-director` rather than answered with an interview.
-- `motion` (Geneva) is the motion engine's own manual — read it when
+- `motion` (Chromium) is the motion engine's own manual — read it when
   composing or debugging a comp, a reel, kinetic captions or a pulse.
 - `run-concat` is dev-only: building and testing the editor itself.
 

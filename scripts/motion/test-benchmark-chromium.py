@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic unit tests for the local Geneva benchmark helpers."""
+"""Deterministic unit tests for the local Chromium benchmark helpers."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MODULE_PATH = ROOT / "scripts" / "motion" / "benchmark-geneva.py"
-SPEC = importlib.util.spec_from_file_location("benchmark_geneva", MODULE_PATH)
+MODULE_PATH = ROOT / "scripts" / "motion" / "benchmark-chromium.py"
+SPEC = importlib.util.spec_from_file_location("benchmark_chromium", MODULE_PATH)
 if SPEC is None or SPEC.loader is None:
     raise RuntimeError(f"cannot load benchmark module: {MODULE_PATH}")
 benchmark = importlib.util.module_from_spec(SPEC)

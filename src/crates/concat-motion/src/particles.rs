@@ -893,7 +893,7 @@ mod tests {
         built.nodes.extend(nodes);
         let problems = built.validate();
         assert!(problems.is_empty(), "{problems:?}");
-        let (document, warnings) = crate::geneva::Geneva::at("geneva")
+        let (document, warnings) = crate::chromium::Chromium::at("chromium")
             .timeline(&built, &crate::engine::BakeRequest::default());
         let layers = document["layers"].as_array().expect("layers");
         assert_eq!(layers.len(), built.nodes.len(), "a particle was skipped");

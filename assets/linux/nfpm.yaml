@@ -31,12 +31,12 @@ contents:
     dst: /opt/concat/concat
     file_info:
       mode: 0755
-  # The motion sidecar, found by Geneva::discover beside the executable.
-  # Without it a packaged install could not bake motion comps at all.
-  - src: geneva
-    dst: /opt/concat/geneva
-    file_info:
-      mode: 0755
+  # The Chromium motion engine tree (wrapper, python engine, vendored
+  # frameworks, pinned fonts, chrome-headless-shell), found by the
+  # editor's discovery beside the executable. Without it a packaged
+  # install could not bake motion comps at all.
+  - src: chromium-engine
+    dst: /opt/concat/chromium-engine
   - src: concat-motion-agent
     dst: /opt/concat/concat-motion-agent
     file_info:

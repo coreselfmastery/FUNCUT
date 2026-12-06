@@ -1,4 +1,4 @@
-name: Geneva
+name: Chromium
 
 # The motion lane. ci.yml proves the whole workspace on a runner that
 # never renders a frame; this workflow proves the other half - the
@@ -38,13 +38,13 @@ on:
     # sidecar and the manifests that select them. Everything else is
     # rendered on the main commit its merge produces.
     paths:
-      - ".github/workflows/geneva.yml"
+      - ".github/workflows/chromium.yml"
       - ".github/workflows/release.yml"
       - "scripts/motion/**"
       - "scripts/ci/deps.lock"
       - "scripts/ci/fetch.sh"
       - "src/crates/concat-motion/**"
-      - "src/crates/geneva-adapter/**"
+      - "src/crates/motion-adapter/**"
       - "src/crates/concat-core/**"
       - "src/Cargo.toml"
       - "src/Cargo.lock"
@@ -106,21 +106,19 @@ jobs:
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
       # The motion engine, staged from the tree itself: the chromium
-      # engine (chrome-headless-shell) that replaced the closed-source
-      # geneva sidecar, installed by its own installer and pointed at
-      # through CONCAT_GENEVA_BIN so nothing has to be on PATH. The
-      # --version handshake proves the shell actually runs on this
-      # machine before any render pays for it.
+      # engine (chrome-headless-shell), installed by its own installer
+      # and pointed at through CONCAT_CHROMIUM_BIN so nothing has to be
+      # on PATH. The --version handshake proves the shell actually runs
+      # on this machine before any render pays for it.
       - name: The Chromium motion engine
         run: |
           set -euo pipefail
           sh chromium-engine/install.sh
-          chromium-engine/geneva-chromium --version
-          echo "CONCAT_GENEVA_BIN=$PWD/chromium-engine/geneva-chromium" >> "$GITHUB_ENV"
-      # FFmpeg for the chromium engine's encoder: the closed-source
-      # sidecar encoded inside its own process, the chromium engine
-      # shells out to an ffmpeg binary, so the machine that renders
-      # through it must carry one (FUNCUT_FFMPEG overrides the path).
+          chromium-engine/chromium-shell --version
+          echo "CONCAT_CHROMIUM_BIN=$PWD/chromium-engine/chromium-shell" >> "$GITHUB_ENV"
+      # FFmpeg for the chromium engine's encoder: the engine shells out
+      # to an ffmpeg binary, so the machine that renders through it must
+      # carry one (FUNCUT_FFMPEG overrides the path).
       - name: FFmpeg for the chromium engine
         run: |
           if command -v ffmpeg >/dev/null; then
@@ -208,10 +206,10 @@ jobs:
           set -euo pipefail
           cargo build --release -p concat-motion --example layers
           cd ..
-          python3 scripts/motion/benchmark-geneva.py --skip-build --output-dir check/geneva-benchmark
+          python3 scripts/motion/benchmark-chromium.py --skip-build --output-dir check/chromium-benchmark
           python3 - <<'PY'
           import json, os
-          path = "check/geneva-benchmark/benchmark.json"
+          path = "check/chromium-benchmark/benchmark.json"
           report = json.load(open(path))
           assert report["workload"]["width"] == 1920, report
           assert report["workload"]["height"] == 1080, report
@@ -399,8 +397,8 @@ jobs:
         run: |
           set -euo pipefail
           sh chromium-engine/install.sh
-          chromium-engine/geneva-chromium --version
-          echo "CONCAT_GENEVA_BIN=$PWD/chromium-engine/geneva-chromium" >> "$GITHUB_ENV"
+          chromium-engine/chromium-shell --version
+          echo "CONCAT_CHROMIUM_BIN=$PWD/chromium-engine/chromium-shell" >> "$GITHUB_ENV"
 
       # The crates the motion work touches, built and tested against the
       # dance: the document library, the timeline model and the MCP

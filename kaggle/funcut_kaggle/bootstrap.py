@@ -8,7 +8,7 @@ Two ways to put `concat` on a Kaggle machine, and the promise each makes:
   the work the notebook exists to spend — with sccache warmth kept in
   `/kaggle/working` so a later edge session links in a fraction of the
   first. The CI-proven recipe, run where the CI runs it: thin LTO, pinned
-  natives, staged libraries, Geneva beside the binary. After the build,
+  natives, staged libraries, the chromium engine beside the binary. After the build,
   one MCP session pre-fetches the core model set, so the first run does
   not pay the downloads inside its own preflight.
 - **release**: `install-linux.sh --bin-dir` drops the newest published
@@ -50,7 +50,7 @@ EDGE_ENV_KEYS = (
     "CARGO_PROFILE_APP_CODEGEN_UNITS", "GGML_NATIVE", "GGML_BACKEND_DL",
     "GGML_CPU_ALL_VARIANTS", "FFMPEG_DIR", "ORT_LIB_LOCATION",
     "ORT_PREFER_DYNAMIC_LINK", "SHERPA_ONNX_LIB_DIR", "LD_LIBRARY_PATH",
-    "CONCAT_GENEVA_BIN",
+    "CONCAT_CHROMIUM_BIN",
 )
 
 
@@ -99,10 +99,10 @@ def ensure_repo(lay: Layout | None = None, ref: str = "main") -> Layout:
     return lay
 
 
-def geneva_chromium_bin(lay: Layout | None = None) -> str | None:
+def chromium_shell_bin(lay: Layout | None = None) -> str | None:
     """The chromium motion engine's wrapper, when the repo carries it staged."""
     lay = lay or layout()
-    wrapper = os.path.join(lay.repo, "chromium-engine", "geneva-chromium")
+    wrapper = os.path.join(lay.repo, "chromium-engine", "chromium-shell")
     return wrapper if os.path.exists(wrapper) else None
 
 
@@ -110,24 +110,23 @@ def install_chromium_engine(lay: Layout | None = None,
                             verbose: bool = False) -> str | None:
     """Stage the chromium motion engine — the .19 motion story, on the machine.
 
-    `geneva-chromium` speaks the same CLI protocol the stock sidecar speaks,
-    so the editor needs no code change: `CONCAT_GENEVA_BIN` pointed at the
-    wrapper upgrades every motion bake, frame, preview and reel to headless
-    Chromium — the full web platform, deterministic JS animation — and its
+    `chromium-shell` is the one and only motion engine: `CONCAT_CHROMIUM_BIN`
+    pointed at the wrapper drives every motion bake, frame, preview and reel
+    through headless Chromium — the full web platform, deterministic JS
+    animation — and its
     encode picks NVENC on both T4s where the driver answers. The engine is
     pure-stdlib Python; `install.sh` fetches chrome-headless-shell and the
     pinned OFL fonts into the repo (which `/kaggle/working` keeps, so a
     saved session never pays twice).
 
-    Best-effort by design: when the fetch refuses, the stock geneva binary
-    the install already laid down keeps answering, and the returned None
-    leaves the env unwired rather than lying about it.
+    Best-effort by design: when the fetch refuses, the returned None leaves
+    the env unwired rather than lying about it.
     """
     lay = lay or layout()
     engine_dir = os.path.join(lay.repo, "chromium-engine")
     if not os.path.isdir(engine_dir):
         return None
-    wrapper = os.path.join(engine_dir, "geneva-chromium")
+    wrapper = os.path.join(engine_dir, "chromium-shell")
     if not os.path.exists(wrapper):
         return None
     marker = os.path.join(engine_dir, ".engine-staged")
@@ -137,7 +136,7 @@ def install_chromium_engine(lay: Layout | None = None,
         sh("sh ./install.sh", cwd=engine_dir, timeout=2400, capture=not verbose)
     except RuntimeError as error:
         if verbose:
-            print(f"the chromium engine did not stage ({error}); motion keeps the stock sidecar")
+            print(f"the chromium engine did not stage ({error}); motion bakes on the native engine")
         return None
     open(marker, "w", encoding="utf-8").write("staged\n")
     return wrapper
@@ -161,9 +160,9 @@ def apply_session_env(lay: Layout | None = None) -> dict[str, str]:
     # The chromium motion engine, wired when it is staged: the env every
     # session re-applies, so a saved session keeps the .19 motion path
     # without re-running the bootstrap.
-    engine = geneva_chromium_bin(lay)
+    engine = chromium_shell_bin(lay)
     if engine:
-        values["CONCAT_GENEVA_BIN"] = engine
+        values["CONCAT_CHROMIUM_BIN"] = engine
     kept = {k: v for k, v in os.environ.items() if k in EDGE_ENV_KEYS and v}
     kept.update(values)
     with open(lay.session_env, "w", encoding="utf-8") as handle:
@@ -226,7 +225,7 @@ def install_source(lay: Layout | None = None, ref: str = "main",
     The CI's own recipe on the notebook's own disk: pinned toolchain, pinned
     natives, thin LTO against the linker's appetite, sccache warmth under
     working, the target dir on scratch where a session may lose it, and the
-    staged binary + libraries + Geneva written where the launcher finds them.
+    staged binary + libraries + engine written where the launcher finds them.
     """
     lay = lay or layout()
     lay.ensure()
@@ -279,7 +278,7 @@ def install_source(lay: Layout | None = None, ref: str = "main",
 
 
 def _stage_binary(lay: Layout, env: dict[str, str]) -> str:
-    """Copy the built binary, its libraries and Geneva where the launcher runs."""
+    """Copy the built binary, its libraries and the engine where the launcher runs."""
     target = env["CARGO_TARGET_DIR"]
     app = os.path.join(target, "app")
     stage = os.path.join(lay.working, "funcut-edge")
@@ -292,14 +291,16 @@ def _stage_binary(lay: Layout, env: dict[str, str]) -> str:
     # whisper's own shared objects live in the build script's out dir.
     for out_dir in _glob_dirs(os.path.join(target, "app", "build", "whisper-rs-sys-*", "out")):
         _copy_libs(out_dir, stage)
-    # Geneva, beside the executable where discovery looks first.
-    geneva = os.path.join(lay.bin_dir, "geneva")
-    if not os.path.exists(geneva):
+    # The chromium engine tree, beside the executable where discovery
+    # looks first (chromium-engine/chromium-shell), staged by its own
+    # installer when the checkout carries it.
+    engine_tree = os.path.join(stage, "chromium-engine")
+    if not os.path.exists(os.path.join(engine_tree, "chromium-shell")):
         try:
-            sh("bash scripts/ci/fetch.sh geneva-linux64 geneva.tar.gz", cwd=lay.repo,
-               env=env, timeout=1200)
-            sh(f"tar -xzf geneva.tar.gz && cp -f geneva {geneva!r} && "
-               f"cp -f geneva {os.path.join(stage, 'geneva')!r}", cwd=lay.repo, env=env, timeout=300)
+            sh("sh ./install.sh", cwd=os.path.join(lay.repo, "chromium-engine"),
+               env=env, timeout=2400)
+            shutil.copytree(os.path.join(lay.repo, "chromium-engine"), engine_tree,
+                           dirs_exist_ok=True, ignore=shutil.ignore_patterns("tests", "docs", "kaggle"))
         except RuntimeError:
             pass  # best-effort, as the installer itself says
     launcher = os.path.join(lay.bin_dir, "concat")
@@ -422,8 +423,8 @@ def setup(mode: str = "source", models: str = "core", ref: str = "main",
             _prefetch_models(lay, verbose=verbose)
     else:
         info = install_release(lay, models=models, verbose=verbose)
-    engine = geneva_chromium_bin(lay)
-    info["motion_engine"] = engine or "stock geneva sidecar"
+    engine = chromium_shell_bin(lay)
+    info["motion_engine"] = engine or "not staged (native engine only)"
     banner(f"concat is ready — {info.get('version')}"
            + (f" · motion: chromium engine" if engine else ""))
     return info

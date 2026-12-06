@@ -26,7 +26,7 @@ concat-effects = { path = "crates/concat-effects" }
 concat-text = { path = "crates/concat-text" }
 concat-vision = { path = "crates/concat-vision" }
 concat-motion = { path = "crates/concat-motion" }
-geneva-adapter = { path = "crates/geneva-adapter" }
+motion-adapter = { path = "crates/motion-adapter" }
 concat = { path = "crates/concat" }
 
 serde_json = "1"
@@ -86,7 +86,7 @@ codegen-units = 1
 # deadly signal", Nix run on 4a65a7b0). Sixty-four: every piece half
 # the size again, the same cure the knob gave every time before, and
 # the thin LTO still joins them all. The data-graphics layer, the
-# Geneva phases and the director's own page grew the module again, and
+# the motion phases and the director page grew the module again, and
 # on the Nix builder sixty-four units was killed the same way a third
 # time (the same signature, one process, no neighbour, dead forty-two
 # minutes in, Nix run on 04d16d9 - whose eight gigabytes of swap

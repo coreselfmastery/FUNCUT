@@ -22,7 +22,7 @@
 //! - [`lottie`] turns a bodymovin document into a comp: solids, images,
 //!   shape layers (rectangles, ellipses, paths), grouped and nested
 //!   transforms, keyframed properties with their bezier and hold eases,
-//!   layer parenting and in/out points. Item 03 of the Geneva roadmap.
+//!   layer parenting and in/out points. Item 03 of the motion roadmap.
 //! - [`gsap`] applies a GSAP-style timeline to a comp's nodes: tweens on
 //!   `x`, `y`, `scale`, `rotation`, `opacity` and `blur`, with the ease
 //!   families the named-curve map covers, `delay`, `stagger`, `repeat` and

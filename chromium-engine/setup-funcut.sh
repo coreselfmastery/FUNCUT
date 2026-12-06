@@ -15,7 +15,7 @@
 #   3. the sound shelf's manifest, the sticker index, the OpenVid stock
 #      index (937,957 keyless clips)
 #   4. the Chromium motion engine + its font set (every script, no tofu)
-#   5. an environment line to source: CONCAT_GENEVA_BIN wired, so every
+#   5. an environment line to source: CONCAT_CHROMIUM_BIN wired, so every
 #      motion bake renders through the full web platform
 #
 # After it finishes:
@@ -186,7 +186,7 @@ mkdir -p "$(dirname "$ENV_FILE")"
 cat > "$ENV_FILE" << ENV
 # FUNCUT stack - sourced by ~/.profile
 export PATH="$BIN_DIR:\$PATH"
-export CONCAT_GENEVA_BIN="$HERE/geneva-chromium"
+export CONCAT_CHROMIUM_BIN="$HERE/chromium-shell"
 ${ENV_EXTRA:-}
 ENV
 # One line in the profile, idempotent

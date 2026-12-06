@@ -7358,7 +7358,7 @@ struct MotionSpec {
     at: f64,
     /// Where it ends, in file seconds.
     end: f64,
-    /// The Geneva preset the card is built from.
+    /// The Chromium preset the card is built from.
     preset: &'static str,
     /// The words the card carries: the line's, trimmed to a card's length.
     words: String,
@@ -15502,7 +15502,7 @@ fn spoken_wav(output: &str) -> Option<(String, f64)> {
 
 /// The media reader's duration, used by older speech servers whose job
 /// output is only the WAV path rather than the JSON-encoded SpeakResult.
-/// The MCP media_probe wraps Geneva's report under "probe".
+/// The MCP media_probe wraps Chromium's report under "probe".
 fn probed_wav_duration(reply: &Value) -> Option<f64> {
     let probe = reply.get("probe").unwrap_or(reply);
     ["duration", "durationSeconds", "seconds", "length"]
@@ -23467,7 +23467,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     }
     // 9. The graphics, then the entrance. Two motions in one stage, in
     //    the order an editor works: the designed cards are baked through
-    //    the Geneva engine and placed on the timeline as motion clips
+    //    the Chromium engine and placed on the timeline as motion clips
     //    (linked to their comp, so the card stays editable and the export
     //    finds its bake by the comp's hash), and then the captions the
     //    previous stage landed are given their entrance.
@@ -23541,7 +23541,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     // The captions' entrance keys land FIRST: under the
                     // warn policy one failed bake used to abort the whole
                     // derive loop and take the entrance pass with it - a
-                    // machine without the Geneva sidecar lost every card
+                    // machine without the Chromium sidecar lost every card
                     // AND every caption entrance in one refusal.
                     if !entrances {
                         entrances = true;
@@ -23757,7 +23757,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     // engine rides along when the bake said
                                     // one: the clip records the engine that
                                     // drew its frames, so a native bake is
-                                    // never recorded as geneva's pixels.
+                                    // never recorded as chromium's pixels.
                                     let mut command = json!({
                                         "op": "addMotionClip",
                                         "start": round3(start),
@@ -23768,7 +23768,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         baked["engine"].as_str().filter(|engine| {
                                             matches!(
                                                 *engine,
-                                                "geneva" | "native" | "lottie" | "chromium"
+                                                "chromium" | "native" | "lottie" | "chromium"
                                             )
                                         })
                                     {
@@ -43100,7 +43100,7 @@ mod tests {
         // The proof passes: no validation problems, a renderer that draws.
         log.push(json!({
             "comp": { "problems": [] },
-            "route": { "renderer": "geneva" },
+            "route": { "renderer": "chromium" },
         }));
         let bake = (motion.next)(&log)
             .expect("the bake is asked")
@@ -43112,7 +43112,7 @@ mod tests {
         );
         // The bake's reply carries the comp's hash: the card lands as a
         // motion clip linked to it, where the line now plays.
-        log.push(json!({ "hash": "ab12cd34ef56ab12", "engine": "geneva" }));
+        log.push(json!({ "hash": "ab12cd34ef56ab12", "engine": "chromium" }));
         let place = (motion.next)(&log)
             .expect("the card is placed")
             .expect("the derive owed a call");
@@ -43121,7 +43121,7 @@ mod tests {
         assert_eq!(place.arguments["command"]["start"], 0.0);
         assert_eq!(place.arguments["command"]["comp"], "ab12cd34ef56ab12.json");
         assert_eq!(place.arguments["command"]["hash"], "ab12cd34ef56ab12");
-        assert_eq!(place.arguments["command"]["engine"], "geneva");
+        assert_eq!(place.arguments["command"]["engine"], "chromium");
         // The card lands at the editorial default and is trimmed to the
         // line's own hold, capped by the comp's own duration.
         log.push(json!({
@@ -43221,7 +43221,7 @@ mod tests {
         for refusal in [
             json!({
                 "comp": { "problems": ["slots.Title: the text overflows the card"] },
-                "route": { "renderer": "geneva" },
+                "route": { "renderer": "chromium" },
             }),
             json!({
                 "comp": { "problems": [] },
@@ -43229,7 +43229,7 @@ mod tests {
             }),
             json!({
                 "comp": { "problems": ["slots.Quote: the text overflows the card"] },
-                "route": { "renderer": "geneva" },
+                "route": { "renderer": "chromium" },
             }),
         ] {
             let proof = (motion.next)(&log)
@@ -47232,7 +47232,7 @@ mod tests {
         });
         let bake = json!({
             "hash": "abc123def4567890",
-            "engine": "geneva",
+            "engine": "chromium",
         });
         let (commands, accents) = revise_commands(&[craft, bake, view], None);
         let ops: Vec<&str> = commands
@@ -47258,7 +47258,7 @@ mod tests {
         assert_eq!(card["comp"], json!("abc123def4567890.json"));
         assert_eq!(card["hash"], json!("abc123def4567890"));
         assert_eq!(card["duration"], json!(2.0), "a signpost, not a beat");
-        assert_eq!(card["engine"], json!("geneva"));
+        assert_eq!(card["engine"], json!("chromium"));
         // The accent rung: the run's own sound, replayed at the level
         // its own placement carries.
         assert_eq!(accents.len(), 1, "the fifth gap takes the accent");

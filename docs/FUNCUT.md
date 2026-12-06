@@ -48,9 +48,9 @@ The quickest way, from a checkout of this repository:
 
 That downloads the newest published release for your architecture - an
 AppImage it drops into `~/.local/bin`, no root, no packages - and checks it
-against the release's checksum first. Beside the app it also fetches the
-motion sidecar (Geneva v1.6.0, ~16 MB, checksum-checked, into
-`~/.local/bin`) that markup motion comps bake with - best effort: the
+against the release's checksum first. Beside the app it also stages the
+Chromium motion engine (chrome-headless-shell + the pinned font set, ~250 MB,
+into `~/.local/bin/chromium-shell`) that markup motion comps bake with - best effort: the
 editor runs without it, and a comp with no markup bakes on the native
 engine. Other shapes:
 

@@ -1773,12 +1773,17 @@ def selftest(only=None):
             "identify_music": {"audio": music},
             "analyze_music_structure": {"audio": music},
         }
-        # The four writers filter through ffmpeg; without a decoder they
+        # The five writers filter through ffmpeg; without a decoder they
         # must refuse cleanly, naming the way to one - that refusal is
-        # what the selftest proves on a machine with no ffmpeg, beside
-        # the music reads, which decode WAV natively and prove fully.
+        # what the selftest proves on a machine with no ffmpeg (the
+        # checks lane ships none), beside the music reads, which decode
+        # WAV natively and prove fully. notch_bed is a writer the same
+        # way the enhancers are: it carves its EQ pocket through ffmpeg,
+        # and on a decoder-less machine it must refuse as cleanly or the
+        # whole selftest fails on a machine the family still serves.
         writers = ("enhance_speech", "remove_hiss_hum_rumble",
-                   "repair_by_diagnosis", "normalize_loudness")
+                   "repair_by_diagnosis", "normalize_loudness",
+                   "notch_bed")
         no_ffmpeg = _needs_ffmpeg({}) is not None
         for name, handler in TOOLS.items():
             if only and name != only:

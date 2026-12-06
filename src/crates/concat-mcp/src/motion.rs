@@ -1537,11 +1537,13 @@ pub fn bake(arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, ApiE
         let to = dirty.iter().rposition(|dirty| *dirty);
         match (from, to) {
             (Some(from), Some(to)) => {
-                render_range = Some((from as u32, to as u32 + 1));
+                // `dirty` is 0-indexed (`frame = 0` is `0001.png`); `request.frames`
+                // is 1-based inclusive (`from..=to`), so both endpoints shift by +1.
+                render_range = Some((from as u32 + 1, to as u32 + 1));
                 request.frames = render_range;
-                // The engine draws `from..=to+1` (1-based inclusive):
+                // The engine draws `from + 1..=to + 1` (1-based inclusive):
                 // the inheritance fills the rest, to the comp's count.
-                let rendered = to + 1 - from + 1;
+                let rendered = to - from + 1;
                 inherit_cap = Some(frames.saturating_sub(rendered));
             }
             (None, None) => {

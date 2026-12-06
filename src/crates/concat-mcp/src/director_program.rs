@@ -10185,7 +10185,11 @@ fn title_concepts(
     // template the code filled. Its basis is the layer's, and it is marked
     // as such so a reader can tell the model's words from the templates'.
     if let Some(hook) = hook_rewrite {
-        push(hook.to_owned(), "hook", "the layer rewrote the opening line");
+        push(
+            hook.to_owned(),
+            "hook",
+            "the layer rewrote the opening line",
+        );
     }
     push(
         format!("Why {subject} is not what you think"),
@@ -11022,7 +11026,11 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
         let mut readability: Option<f64> = None;
         let mut reading_level = String::new();
         for reply in log {
-            match reply.get("tool").and_then(Value::as_str).unwrap_or_default() {
+            match reply
+                .get("tool")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+            {
                 "detect_speech_acts" => {
                     if let Some(counts) = reply.get("counts").and_then(Value::as_object) {
                         for (act, count) in counts {
@@ -11044,10 +11052,8 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
                 }
                 "extract_claim_graph" => {
                     if let Some(summary) = reply.get("summary") {
-                        claims = summary
-                            .get("claims")
-                            .and_then(Value::as_u64)
-                            .unwrap_or(0) as usize;
+                        claims =
+                            summary.get("claims").and_then(Value::as_u64).unwrap_or(0) as usize;
                         let supported = summary
                             .get("supportedClaims")
                             .and_then(Value::as_u64)
@@ -11068,11 +11074,7 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
                 _ => {}
             }
         }
-        if acts.is_empty()
-            && topics.is_empty()
-            && claims == 0
-            && readability.is_none()
-        {
+        if acts.is_empty() && topics.is_empty() && claims == 0 && readability.is_none() {
             Value::Null
         } else {
             json!({
@@ -14579,17 +14581,17 @@ fn measured_values(log: &[Value]) -> Value {
         // needs. A critic told only a crest factor cannot tell a take that
         // wants holding shots from one that wants cutting on every onset.
         if let Some(read) = VoiceRead::of(reply) {
-            let text = |value: &str| -> Option<Value> {
-                (!value.trim().is_empty()).then(|| json!(value))
-            };
+            let text =
+                |value: &str| -> Option<Value> { (!value.trim().is_empty()).then(|| json!(value)) };
             insert("cutStyle", text(&read.take_wide.cut_style));
             insert("cutRule", text(&read.take_wide.cut_rule));
             insert("musicGenre", text(&read.take_wide.music_genre));
             insert(
                 "bgmDecision",
-                read.take_wide.bgm_decision.clone().and_then(|decision| {
-                    (!decision.trim().is_empty()).then(|| json!(decision))
-                }),
+                read.take_wide
+                    .bgm_decision
+                    .clone()
+                    .and_then(|decision| (!decision.trim().is_empty()).then(|| json!(decision))),
             );
             insert("bgmReason", text(&read.take_wide.bgm_reason));
             insert("font", text(&read.take_wide.font));
@@ -14608,7 +14610,10 @@ fn measured_values(log: &[Value]) -> Value {
                 .filter(|pause| pause.class == "dead_air" && !pause.keep)
                 .collect();
             insert("keptPauses", (kept > 0).then(|| json!(kept)));
-            insert("deadAirPauses", (!dead.is_empty()).then(|| json!(dead.len())));
+            insert(
+                "deadAirPauses",
+                (!dead.is_empty()).then(|| json!(dead.len())),
+            );
             insert(
                 "longestDeadAirSec",
                 dead.iter()
@@ -14640,8 +14645,7 @@ fn measured_values(log: &[Value]) -> Value {
             );
             insert(
                 "phrases",
-                (!read.take_wide.phrases.is_empty())
-                    .then(|| json!(read.take_wide.phrases.len())),
+                (!read.take_wide.phrases.is_empty()).then(|| json!(read.take_wide.phrases.len())),
             );
             insert(
                 "reverbTailSec",
@@ -14716,9 +14720,8 @@ fn measured_values(log: &[Value]) -> Value {
             );
             insert(
                 "fillers",
-                (!fillers.is_empty()).then(|| {
-                    json!(fillers.iter().take(6).collect::<Vec<&String>>())
-                }),
+                (!fillers.is_empty())
+                    .then(|| json!(fillers.iter().take(6).collect::<Vec<&String>>())),
             );
             insert(
                 "sentenceTypes",
@@ -16626,7 +16629,8 @@ fn census_door_warning(log: &[Value]) -> Result<Option<ToolCall>, ToolError> {
 /// lowercase terms. The author's own guard, and the one brief field that
 /// can change what the run SHOP rather than what a prompt says about it.
 fn avoid_terms(project: &str) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(std::path::Path::new(project).join("creative-brief.json"))
+    let Ok(text) =
+        std::fs::read_to_string(std::path::Path::new(project).join("creative-brief.json"))
     else {
         return Vec::new();
     };
@@ -29436,19 +29440,22 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     // gated: a machine that cannot report its release has still shipped
     // the file.
     steps.push(
-        DerivedStep::react(Stage::Deliver, Box::new({
-            let mut asked = false;
-            move |_log| {
-                if asked {
-                    return None;
+        DerivedStep::react(
+            Stage::Deliver,
+            Box::new({
+                let mut asked = false;
+                move |_log| {
+                    if asked {
+                        return None;
+                    }
+                    asked = true;
+                    Some(call(
+                        "sense_visual",
+                        json!({ "action": "models", "release": true }),
+                    ))
                 }
-                asked = true;
-                Some(call(
-                    "sense_visual",
-                    json!({ "action": "models", "release": true }),
-                ))
-            }
-        }))
+            }),
+        )
         .warn()
         .into(),
     );
@@ -34199,7 +34206,10 @@ mod tests {
         )
         .unwrap();
         let terms = avoid_terms(dir.to_str().unwrap());
-        assert_eq!(terms, vec!["generic handshake".to_string(), "ai".to_string()]);
+        assert_eq!(
+            terms,
+            vec!["generic handshake".to_string(), "ai".to_string()]
+        );
         assert!(avoided(&terms, "Business people in a Generic Handshake"));
         assert!(!avoided(&terms, "A river at dawn"));
         // "AI" is a whole word here, so it matches; it must not fire on the
@@ -34239,7 +34249,10 @@ mod tests {
         assert_eq!(narrative["fleschReadingEase"], json!(71.5));
         assert_eq!(narrative["readingLevel"], json!("easy"));
         // No narrative reading at all leaves it absent, not empty.
-        assert_eq!(enrich_arguments(&[], &[], "/project", true)["narrative"], Value::Null);
+        assert_eq!(
+            enrich_arguments(&[], &[], "/project", true)["narrative"],
+            Value::Null
+        );
     }
 
     /// The layer's cut calls are spent: a model could write the hook, pick
@@ -34302,7 +34315,10 @@ mod tests {
         assert_eq!(shots["cameraMoves"]["pan"], json!(1));
         assert_eq!(shots["meanScore"], json!(71.0));
         // No visual reading at all leaves the block absent, not empty.
-        assert_eq!(enrich_arguments(&[], &[], "/project", true)["shots"], Value::Null);
+        assert_eq!(
+            enrich_arguments(&[], &[], "/project", true)["shots"],
+            Value::Null
+        );
         // The planner's split edits reach the layer too: they were computed
         // by a tool the spine calls and then never read by any stage.
         let planner = vec![json!({ "cuts": [
@@ -34400,7 +34416,6 @@ mod tests {
         assert_eq!(take["sentenceTypes"]["statement"], json!(1));
         // A reading the reply never carried stays out, exactly as before.
         assert!(take.get("dominantPeriodSec").is_none(), "{take:?}");
-
     }
 
     /// The critic's structured fixes are spent, not ignored: a fix that

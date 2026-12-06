@@ -129,3 +129,55 @@ index b43d49a6..7f097180 100755
      }
 -- 
 2.47.3
+
+
+From 8b83935fbfc1cfe1bdf86a27681418349304a064 Mon Sep 17 00:00:00 2001
+From: ci-fix <ci-fix@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 17:40:07 +0000
+Subject: [PATCH 2/2] fix(tests): move shot_boundary_of into the test module so
+ the ledger's source scan sees the whole program
+
+---
+ src/crates/concat-mcp/src/director_program.rs | 20 +++++++++----------
+ 1 file changed, 10 insertions(+), 10 deletions(-)
+
+diff --git a/src/crates/concat-mcp/src/director_program.rs b/src/crates/concat-mcp/src/director_program.rs
+index 0cb37a49..4d4590ff 100755
+--- a/src/crates/concat-mcp/src/director_program.rs
++++ b/src/crates/concat-mcp/src/director_program.rs
+@@ -4353,16 +4353,6 @@ fn shot_boundary_from_row(row: &Value) -> Option<f64> {
+         })
+ }
+ 
+-/// Latest `shot_boundaries` reading in `log` (test helper for un-pathed mocks).
+-#[cfg(test)]
+-fn shot_boundary_of(log: &[Value]) -> Option<f64> {
+-    let row = log
+-        .iter()
+-        .rev()
+-        .find(|reply| reply.get("action") == Some(&json!("shot_boundaries")))?;
+-    shot_boundary_from_row(row)
+-}
+-
+ /// Latest `shot_boundaries` reading in `log` whose `path` matches `path`.
+ fn shot_boundary_for(log: &[Value], path: &str) -> Option<f64> {
+     let row = log.iter().rev().find(|reply| {
+@@ -27316,6 +27306,16 @@ mod tests {
+     use std::sync::Mutex;
+     use std::sync::MutexGuard;
+ 
++    /// Latest `shot_boundaries` reading in `log` (test helper for un-pathed
++    /// mocks).
++    fn shot_boundary_of(log: &[Value]) -> Option<f64> {
++        let row = log
++            .iter()
++            .rev()
++ .find(|reply| reply.get("action") == Some(&json!("shot_boundaries")))?;
++        shot_boundary_from_row(row)
++    }
++
+     /// The licensed shelf's key, held between the tests that walk the
+     /// gather stage: the stage's own headless run reads the provider
+     /// key from the process environment (the window's stock page passes
+-- 
+2.47.3

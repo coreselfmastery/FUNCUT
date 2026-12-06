@@ -69,6 +69,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import gc
 import json
 import math
 import os
@@ -3029,6 +3030,24 @@ CLASSICAL = [
 
 
 def models(spec):
+    # Two lifecycle calls that are not readings at all: `release` closes
+    # every ONNX session this process still holds and hands the memory back
+    # - the run is over, and a session kept for the next one is an arena
+    # that grows until the box swaps. `warm` opens the sessions a run is
+    # ABOUT to need before it needs them, so the gather's first frame pays
+    # a load that already happened instead of stalling mid-cut.
+    if spec.get("release"):
+        held = len(_SESSIONS)
+        _SESSIONS.clear()
+        gc.collect()
+        return {
+            "ok": True,
+            "tool": "models",
+            "released": held,
+            "note": "every ONNX session this process held is closed and its "
+                    "memory returned; nothing is loaded until a door is asked "
+                    "for again",
+        }
     dirs = [str(candidate) for candidate in _model_candidates(spec)]
     rows = []
     for model in VISUAL_MODELS:
@@ -3052,7 +3071,7 @@ def models(spec):
         })
     present = [row["id"] for row in rows if row["present"]]
     missing = [row["id"] for row in rows if not row["present"]]
-    return {
+    reply = {
         "ok": True,
         "tool": "models",
         "dirs": dirs,
@@ -3071,6 +3090,25 @@ def models(spec):
                 "when the row has one, or `url`/`hfRepo`+`file`, and pins what "
                 "arrived.",
     }
+    # The lifecycle half of the same door: a run that names the doors it is
+    # about to open gets them opened here, and the readiness list above
+    # still answers in full, so the sheet that reads it changes nothing.
+    if isinstance(spec.get("warm"), list) and spec["warm"]:
+        loaded, refused = [], []
+        for wanted in spec["warm"]:
+            wanted = str(wanted)
+            path, why = _model_file({**spec, "modelId": wanted}, wanted)
+            if path is None:
+                refused.append(f"{wanted}: {why}")
+                continue
+            try:
+                _onnx_session(path)
+                loaded.append(wanted)
+            except Exception as exc:  # no runtime, no numpy, a bad file
+                refused.append(f"{wanted}: {exc}")
+        reply["warmed"] = loaded
+        reply["warmRefused"] = refused
+    return reply
 
 
 def _has_onnxruntime():

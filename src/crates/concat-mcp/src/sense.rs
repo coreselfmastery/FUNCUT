@@ -2476,7 +2476,10 @@ const SENSE_FAMILY_TOOLS: &[SenseFamilyTool] = &[
         tool: "models",
         cmd: "visual",
         base: 60,
-        fields: &["modelDir"],
+        // `release` and `warm` are the run's lifecycle calls on the same
+        // door: free every session the sidecar holds after an export, and
+        // open the ones a run is about to need before it needs them.
+        fields: &["modelDir", "release", "warm"],
     },
     SenseFamilyTool {
         tool: "action_class",

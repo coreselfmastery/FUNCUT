@@ -17620,7 +17620,20 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
         // reply says is installed, so a checkpoint nobody downloaded is
         // a door the run does not pretend to open, and one that is there
         // is never left shut for want of a question.
-        call("sense_visual", json!({ "action": "models" })),
+        // The same call also WARMS the doors this run is about to open:
+        // the CLIP rerank the gather scores every candidate with, the
+        // scene-cut detector and the shot-scale classifier load here, at
+        // the start, where a second of loading costs nothing - instead of
+        // mid-gather, where it stalls the first frame of every clip. A
+        // door that is not on disk lands in `refused` and the stage reads
+        // that family the classical way, exactly as before.
+        call(
+            "sense_visual",
+            json!({
+                "action": "models",
+                "warm": ["clip-vit-b32", "transnetv2", "film-shot-classifier"],
+            }),
+        ),
         call("project_open", json!({ "path": project.clone() })),
     ];
     // The orientation the run was handed lands before anything else
@@ -29079,6 +29092,31 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 }
             }),
         )
+        .warn()
+        .into(),
+    );
+    // The last thing the run does with the machine: give it back. Every
+    // ONNX door the gather opened is still resident in the sidecar - up to
+    // four sessions, and a CLIP or detector graph is hundreds of megabytes
+    // of arena - so the next run, or the window's own preview render, pays
+    // for this one in swap or in an OOM kill. The release lands after the
+    // deliverable exists and before the process idles; it is warned, never
+    // gated: a machine that cannot report its release has still shipped
+    // the file.
+    steps.push(
+        DerivedStep::react(Stage::Deliver, Box::new({
+            let mut asked = false;
+            move |_log| {
+                if asked {
+                    return None;
+                }
+                asked = true;
+                Some(call(
+                    "sense_visual",
+                    json!({ "action": "models", "release": true }),
+                ))
+            }
+        }))
         .warn()
         .into(),
     );

@@ -14409,8 +14409,65 @@ fn measured_values(log: &[Value]) -> Value {
                 read.take_wide.sample_peak_dbfs.map(|v| json!(v)),
             );
             insert(
+                "truePeakDbfs",
+                whole
+                    .pointer("/loudness/truePeakDbfs")
+                    .and_then(Value::as_f64)
+                    .map(|v| json!(v)),
+            );
+            insert(
                 "onsetRatePerMin",
                 read.take_wide.onset_rate_per_min.map(|v| json!(v)),
+            );
+            // What the delivery stressed, and what it padded with. The
+            // brief already carried the stressed WORDS, bare; it never
+            // carried where each one lands or how hard the energy peaked on
+            // it, which is what a caption highlight and a motion hit are
+            // timed by - and it never carried the fillers at all, the words
+            // a cut may drop. Gathered per take from the line reads.
+            let mut emphasis: Vec<(f64, String, f64)> = Vec::new();
+            let mut fillers: Vec<String> = Vec::new();
+            let mut sentences: std::collections::BTreeMap<String, usize> =
+                std::collections::BTreeMap::new();
+            for line in &read.lines {
+                for mark in &line.emphasis {
+                    emphasis.push((mark.strength, mark.word.clone(), mark.at));
+                }
+                for filler in &line.fillers {
+                    if !fillers.iter().any(|known| known == &filler.word) {
+                        fillers.push(filler.word.clone());
+                    }
+                }
+                if !line.sentence_type.trim().is_empty() {
+                    *sentences.entry(line.sentence_type.clone()).or_default() += 1;
+                }
+            }
+            emphasis.sort_by(|left, right| right.0.total_cmp(&left.0));
+            insert(
+                "emphasisWords",
+                (!emphasis.is_empty()).then(|| {
+                    json!(
+                        emphasis
+                            .iter()
+                            .take(8)
+                            .map(|(strength, word, at)| json!({
+                                "word": word,
+                                "at": (at * 1000.0).round() / 1000.0,
+                                "strength": (strength * 100.0).round() / 100.0,
+                            }))
+                            .collect::<Vec<Value>>()
+                    )
+                }),
+            );
+            insert(
+                "fillers",
+                (!fillers.is_empty()).then(|| {
+                    json!(fillers.iter().take(6).collect::<Vec<&String>>())
+                }),
+            );
+            insert(
+                "sentenceTypes",
+                (!sentences.is_empty()).then(|| json!(sentences)),
             );
         }
     }
@@ -33762,7 +33819,12 @@ mod tests {
                 { "start": 9.0, "end": 10.6, "class": "dead_air", "keep": false },
             ],
             "motifs": [ { "phrase": "the rain", "count": 3, "lineIndices": [0, 2, 5] } ],
-            "lines": [ { "start": 0.0, "end": 3.0, "text": "the rain dissolves the rock" } ],
+            "lines": [ {
+                "start": 0.0, "end": 3.0, "text": "the rain dissolves the rock",
+                "sentence": { "type": "statement" },
+                "emphasis": [ { "word": "rock", "at": 2.4, "strength": 0.82 } ],
+                "fillers": [ { "word": "um", "kind": "safe", "start": 1.1 } ],
+            } ],
         })];
         let measured = measured_values(&log);
         let take = &measured["take"];
@@ -33780,6 +33842,13 @@ mod tests {
         assert_eq!(take["reverbTailSec"], json!(0.8));
         assert_eq!(take["musicLikelihood"], json!(0.12));
         assert_eq!(take["loudnessRangeLu"], json!(7.5));
+        // The words the delivery stressed and the ones it padded with: the
+        // caption highlight and the words a cut may drop, both per line
+        // before this and invisible to the layer.
+        assert_eq!(take["emphasisWords"][0]["word"], json!("rock"));
+        assert_eq!(take["emphasisWords"][0]["strength"], json!(0.82));
+        assert_eq!(take["fillers"][0], json!("um"));
+        assert_eq!(take["sentenceTypes"]["statement"], json!(1));
         // A reading the reply never carried stays out, exactly as before.
         assert!(take.get("dominantPeriodSec").is_none(), "{take:?}");
 

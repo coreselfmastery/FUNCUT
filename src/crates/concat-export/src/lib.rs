@@ -1851,14 +1851,6 @@ fn track_slice(track: &AnimTrack, x0: f64, x1: f64) -> AnimTrack {
 /// changes over it. Sound can only change tempo in steps, so a curve is cut
 /// into pieces of constant rate, each at the mean of its stretch of the
 /// curve and starting where the curve says the source had got to.
-/// The start of the last group the coalescer holds, as a fraction of
-/// the clip: the group's own `x0`, read back out of the tuple it lives
-/// in so the two-second cap can be checked without restructuring the
-/// fold.
-fn coalesced_last_start(groups: &[(f64, f64, f64, f64)]) -> f64 {
-    groups.last().map(|(x0, _, _, _)| *x0).unwrap_or(0.0)
-}
-
 pub fn audio_pieces(clip: &ExportClip) -> Vec<AudioClip> {
     let chain = clip.filter_chain.clone();
     let track = volume_track(clip);
@@ -1893,16 +1885,21 @@ pub fn audio_pieces(clip: &ExportClip) -> Vec<AudioClip> {
     let count = ((clip.duration / 0.1).ceil() as usize).clamp(8, 4_000);
     let mut coalesced: Vec<(f64, f64, f64, f64)> = Vec::new();
     for (x0, x1, consumed, mean) in curve.pieces(count) {
-        match coalesced.last_mut() {
-            Some((_, end, total_consumed, running))
-                if *end - coalesced_last_start(coalesced) < 2.0
-                    && (*running - mean).abs() <= 0.02 => {
-                *end = x1;
-                *total_consumed += consumed;
-                let span = *end - coalesced_last_start(coalesced);
-                *running = *total_consumed / span.max(f64::EPSILON);
+        let merge = match coalesced.last() {
+            Some((start, end, _, running)) => {
+                *end - *start < 2.0 && (*running - mean).abs() <= 0.02
             }
-            _ => coalesced.push((x0, x1, consumed, mean)),
+            None => false,
+        };
+        if merge
+            && let Some((start, end, total_consumed, running)) = coalesced.last_mut()
+        {
+            *end = x1;
+            *total_consumed += consumed;
+            let span = *end - *start;
+            *running = *total_consumed / span.max(f64::EPSILON);
+        } else {
+            coalesced.push((x0, x1, consumed, mean));
         }
     }
     coalesced

@@ -532,7 +532,7 @@ fn axis_gutter(chart: &Chart, label_size: f64, plot_width: f64) -> f64 {
     }
     // lo <= hi always: a plot narrower than its own label gutter
     // clamped with lo > hi and panicked the whole bake.
-    (label_size * 0.8 * 4.0).clamp(48.0.min(plot_width * 0.2), plot_width * 0.2)
+    (label_size * 0.8 * 4.0).clamp(48.0_f64.min(plot_width * 0.2), plot_width * 0.2)
 }
 
 /// One tick of the lettered axis: the number a hairline carries, in the
@@ -1404,9 +1404,9 @@ fn bar_race(
     let tick_size = label_size * 0.8;
     let axis_row = label_size * 1.9;
     let name_gutter = (label_size * 4.0)
-        .clamp(72.0.min(plot.width * 0.28), plot.width * 0.28);
+        .clamp(72.0_f64.min(plot.width * 0.28), plot.width * 0.28);
     let value_room = if chart.show_values {
-        (value_size * 2.8).clamp(48.0.min(plot.width * 0.16), plot.width * 0.16)
+        (value_size * 2.8).clamp(48.0_f64.min(plot.width * 0.16), plot.width * 0.16)
     } else {
         0.0
     };
@@ -2203,7 +2203,7 @@ fn dot_chart(
     nodes: &mut Vec<Node>,
 ) {
     // The labels take a gutter at the left; the axis takes what is left.
-    let gutter = (label_size * 9.0).clamp(72.0.min(plot.width * 0.3), plot.width * 0.3);
+    let gutter = (label_size * 9.0).clamp(72.0_f64.min(plot.width * 0.3), plot.width * 0.3);
     let axis = Area {
         x: plot.x + gutter,
         y: plot.y,

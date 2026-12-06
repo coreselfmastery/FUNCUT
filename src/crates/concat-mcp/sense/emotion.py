@@ -18,12 +18,18 @@ Two engines, both honest about what they are:
   over the seven edit labels, with negation windows, amplifiers,
   hedges, caps and punctuation intensity. English-only - confidence 0.55.
   A bag of words is a real signal, not a model.
-- `model` (free tier, when `FUNCUT_EMOTION_API_KEY` / `HF_TOKEN` is set):
-  the `tabularisai/multilingual-emotion-classification` text classifier
-  (XLM-RoBERTa, 23 languages, 11 labels folded onto the edit's seven) via
-  the HuggingFace Inference API - milliseconds per line, no local install.
-  When it answers, it carries 75% of the weight and the lexicon 25%;
-  confidence 0.85.
+- `model` (the read, whenever one is armed): the CONNECTED chat model the
+  run already talks to - `apiBase` + `chatModel` on the call, else the
+  `FUNCUT_LLM_*` / `OPENAI_*` exports, else the Forge page's
+  `GEMINI_API_KEY` on the provider's OpenAI-compatible root, the same door
+  `src/llm.rs` walks - is asked for the emotion and intensity of every
+  line in one call, validated against the seven and refused if it strays.
+  Failing that, the `tabularisai/multilingual-emotion-classification`
+  classifier (XLM-RoBERTa, 23 languages) via the HuggingFace Inference API.
+  When a model answers it carries 75% of the weight and the lexicon 25%
+  (confidence 0.85); `lexicon: false` or `require: model` gives the model's
+  read undiluted, and a run with a model armed is never silently answered
+  by the lexicon - it fails with the reason instead.
 
 The "hormone" field is a creative shorthand (adrenaline, cortisol,
 dopamine, serotonin, oxytocin, endorphin) for the state a beat puts the
@@ -641,14 +647,169 @@ def _hf_scores(lines, key, model, timeout=30.0):
     return scores
 
 
-def _merge_scores(model, lexicon):
-    """The hosted model carries 75% when it answers; the lexicon keeps 25%
-    because it sees punctuation and caps the model never will. The model is
-    the read now - it is multilingual and semantic; the lexicon is the
-    marginal signal, not the peer it was beside the English-only model."""
+# The same door the run's judgment layer walks (src/llm.rs): the primary
+# shape is the three FUNCUT_LLM_* exports, the plain OPENAI_* names answer
+# for them, and the Forge page's one Gemini key arms the provider's own
+# OpenAI-compatible root. Read here so the emotional read comes from the
+# connected model, not from a classifier the user never configured.
+GEMINI_OPENAI_ROOT = "https://generativelanguage.googleapis.com/v1beta/openai"
+CHAT_ENV = ("FUNCUT_LLM_BASE_URL", "FUNCUT_LLM_API_KEY", "FUNCUT_LLM_MODEL",
+            "OPENAI_BASE_URL", "OPENAI_API_KEY", "OPENAI_MODEL",
+            "GEMINI_API_KEY", "GEMINI_MODEL", "FUNCUT_EMOTION_ALLOW_LEXICON",
+            "FUNCUT_EMOTION_API_KEY", "HF_TOKEN", "HUGGINGFACE_API_KEY")
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+
+
+def _env(name):
+    value = os.environ.get(name)
+    return value.strip() if value and value.strip() else ""
+
+
+def _chat_config(spec):
+    """The chat model this run already talks to, as (base, key, model), or
+    None when nothing is configured. Explicit spec fields win; otherwise the
+    environment the run's own LLM client resolves is mirrored exactly - all
+    three of a shape, never a mix of two providers."""
+    base = str(spec.get("apiBase") or "").strip().rstrip("/")
+    model = str(spec.get("chatModel") or "").strip()
+    if base and model:
+        return (base, str(spec.get("llmKey") or "").strip(), model)
+    for prefix, fallback_prefix in (("FUNCUT_LLM_", "OPENAI_"),):
+        base = _env(prefix + "BASE_URL") or _env(fallback_prefix + "BASE_URL")
+        key = _env(prefix + "API_KEY") or _env(fallback_prefix + "API_KEY")
+        model = _env(prefix + "MODEL") or _env(fallback_prefix + "MODEL")
+        if base and key and model:
+            return (base.rstrip("/"), key, model)
+        break
+    key = _env("GEMINI_API_KEY")
+    if key:
+        return (GEMINI_OPENAI_ROOT, key, _env("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL)
+    return None
+
+
+CHAT_BATCH = 40
+
+_CHAT_SYSTEM = (
+    "You are the emotional read of a voiceover. For each numbered line, name "
+    "the emotion it carries as performed, and how intensely, for a video edit. "
+    "Answer ONLY JSON: {\"lines\":[{\"i\":1,\"emotion\":\"joy\",\"intensity\":0.7,"
+    "\"second\":\"surprise\",\"secondIntensity\":0.3}]} with no prose, no code "
+    "fence. `emotion` and `second` must be one of: " + ", ".join(EMOTIONS) + ". "
+    "`intensity` is 0..1 and is the strength of the read, not loudness. Use "
+    "`neutral` only when a line genuinely carries no feeling. `second` is the "
+    "runner-up label and is required; `secondIntensity` is its share 0..1. "
+    "Judge irony and sarcasm from meaning, not from punctuation alone."
+)
+
+
+def _llm_scores(lines, base, key, model, timeout=60.0):
+    """Per-line 7-label score dicts from a chat model, or raises with the
+    honest reason. One call per chunk of CHAT_BATCH lines: the arc is a fact
+    about the whole transcript, so the model reads lines in context rather
+    than one at a time. Strict validation - a label outside the seven, a
+    missing line, an out-of-range number - is an error, never a silent
+    neutral, because a mislabelled read steers every layer downstream."""
+    url = base + "/chat/completions"
+    scores = []
+    for start in range(0, len(lines), CHAT_BATCH):
+        chunk = lines[start:start + CHAT_BATCH]
+        numbered = "\n".join(
+            f"{start + offset + 1}. {text}" for offset, text in enumerate(chunk)
+        )
+        body = json.dumps({
+            "model": model,
+            "temperature": 0.0,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": _CHAT_SYSTEM},
+                {"role": "user", "content": numbered},
+            ],
+        }).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        request = urllib.request.Request(url, data=body, method="POST", headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as reply:
+                payload = json.loads(reply.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:200]
+            raise RuntimeError(f"HTTP {exc.code} from {base}: {detail}")
+        except Exception as exc:
+            raise RuntimeError(f"{type(exc).__name__}: {exc}")
+        try:
+            content = payload["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError):
+            raise RuntimeError("the chat model returned no message")
+        # Some gateways wrap the object in a code fence anyway.
+        content = str(content).strip()
+        if content.startswith("```"):
+            content = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", content).strip()
+        try:
+            rows = json.loads(content).get("lines")
+        except (ValueError, AttributeError):
+            raise RuntimeError("the chat model did not answer the JSON shape it was given")
+        if not isinstance(rows, list) or len(rows) != len(chunk):
+            raise RuntimeError(
+                f"the chat model read {len(rows) if isinstance(rows, list) else 0} "
+                f"of {len(chunk)} lines"
+            )
+        by_index = {}
+        for row in rows:
+            if not isinstance(row, dict):
+                raise RuntimeError("the chat model returned a row that is not an object")
+            try:
+                index = int(row.get("i"))
+            except (TypeError, ValueError):
+                raise RuntimeError("the chat model returned a row with no line number")
+            by_index[index] = row
+        for offset, text in enumerate(chunk):
+            row = by_index.get(start + offset + 1)
+            if row is None:
+                raise RuntimeError(f"the chat model skipped line {start + offset + 1}")
+            scores.append(_chat_row_scores(row))
+    return scores
+
+
+def _chat_row_scores(row):
+    """One chat answer folded onto the seven. The primary label carries its
+    intensity; the runner-up takes the share the primary left, scaled by its
+    own intensity - so a line that is 0.6 joy and 0.4 fear scores both."""
+    folded = {emotion: 0.0 for emotion in EMOTIONS}
+    primary = str(row.get("emotion", "")).strip().lower()
+    if primary not in EMOTIONS:
+        raise RuntimeError(
+            f"the chat model answered the label {primary!r}, which is not one of the seven"
+        )
+    try:
+        intensity = float(row.get("intensity", 0.0))
+    except (TypeError, ValueError):
+        raise RuntimeError("the chat model answered a non-numeric intensity")
+    if not (intensity == intensity and -0.0 <= intensity <= 1.0):
+        raise RuntimeError("the chat model answered an intensity outside 0..1")
+    folded[primary] = max(0.0, intensity)
+    secondary = str(row.get("second", "")).strip().lower()
+    if secondary and secondary in EMOTIONS and secondary != primary:
+        try:
+            share = float(row.get("secondIntensity", 0.0))
+        except (TypeError, ValueError):
+            share = 0.0
+        if not (share == share):
+            share = 0.0
+        folded[secondary] = max(0.0, min(1.0, share)) * max(0.0, 1.0 - intensity)
+    return folded
+
+
+def _merge_scores(model, lexicon, model_weight=0.75):
+    """The model's read, carrying `model_weight` of the answer. The default
+    keeps the existing 75/25 because the lexicon still sees punctuation and
+    caps; a run that asked for the model alone passes 1.0 (`lexicon: false`
+    or `require: model`) and gets the model's read undiluted - sharing with
+    a stem list is exactly what the director rejected."""
     merged = {}
     for emotion in EMOTIONS:
-        merged[emotion] = 0.75 * (model or {}).get(emotion, 0.0) + 0.25 * (lexicon or {}).get(emotion, 0.0)
+        merged[emotion] = model_weight * (model or {}).get(emotion, 0.0) \
+            + (1.0 - model_weight) * (lexicon or {}).get(emotion, 0.0)
     return merged
 
 
@@ -909,17 +1070,58 @@ def extract(spec):
     brief_arc = brief.get("emotionalArc") if isinstance(brief, dict) else None
 
     key = _emotion_api_key(spec)
-    hf_rows = None
+    # Which engine the run asked for, and whether the lexicon is allowed to
+    # answer at all. `require: "model"` is the standing instruction made
+    # checkable: the read comes from a model or the call fails honestly -
+    # a stem lexicon standing in for the emotional model is not an
+    # acceptable answer, it is a silent downgrade of the edit's driver.
+    want = str(spec.get("engine") or "").strip().lower()
+    # A model is configured when either door is armed: the run's own chat
+    # model, or the hosted classifier's key. With one armed, the read comes
+    # from a MODEL or the call says why not - swapping in the stem lexicon
+    # would change the engine behind the same reply, which is the fallback
+    # the director rejected. `FUNCUT_EMOTION_ALLOW_LEXICON=1` restores the
+    # old degrade for a machine that would rather have a weak read than none.
+    allow_lexicon = _env("FUNCUT_EMOTION_ALLOW_LEXICON") not in ("", "0", "false", "no")
+    require_model = str(spec.get("require") or "").strip().lower() in ("model", "true", "yes")
+    if not require_model and not allow_lexicon and "require" not in spec:
+        require_model = bool(_chat_config(spec) or _emotion_api_key(spec))
+    model_rows = None
     engine_note = ""
-    if key:
+    engine_model = ""
+    if want in ("", "auto", "llm", "model"):
+        chat = _chat_config(spec)
+        if chat:
+            try:
+                model_rows = _llm_scores(texts, chat[0], chat[1], chat[2])
+                engine_model = f"chat model {chat[2]}"
+            except Exception as exc:
+                engine_note = f" (chat model {chat[2]} could not answer: {exc})"
+    if model_rows is None and key and want in ("", "auto", "hf"):
         model = spec.get("model") or os.environ.get("FUNCUT_EMOTION_MODEL") or DEFAULT_MODEL
         try:
-            hf_rows = _hf_scores(texts, key, model)
-            engine = "model+lexicon"
-            confidence = 0.85
+            model_rows = _hf_scores(texts, key, model)
+            engine_model = f"hosted classifier {model}"
         except Exception as exc:
-            engine_note = f" (hosted model unavailable: {exc}; fell back to the lexicon)"
-    if hf_rows is None:
+            engine_note += f" (hosted classifier unavailable: {exc})"
+    if model_rows is None and (require_model or want in ("llm", "model", "hf")):
+        # No model, no read. Say what would make it possible rather than
+        # paying for the answer with a lexicon the director refused.
+        return {"ok": False,
+                "error": "the emotion model did not answer and the lexicon was "
+                         "refused" + (engine_note or " (no model configured)") +
+                         "; give the connected chat model apiBase + chatModel "
+                         "(+ llmKey), or set FUNCUT_EMOTION_API_KEY for the hosted "
+                         f"classifier {DEFAULT_MODEL}"}
+    if model_rows is not None:
+        # The model is the read. The lexicon keeps its 25% only when the run
+        # has not asked for the model alone; `lexicon: false` and
+        # `require: model` both mean undiluted.
+        blended = not (require_model or spec.get("lexicon") is False)
+        model_weight = 0.75 if blended else 1.0
+        engine = "model+lexicon" if blended else "model"
+        confidence = 0.85
+    else:
         engine = "lexicon"
         confidence = 0.55
         # The lexicon is English-only; a narration in another script would
@@ -941,11 +1143,13 @@ def extract(spec):
         raw_start = line.get("start")
         line_start = raw_start if isinstance(raw_start, (int, float)) else None
         lexicon = _lexicon_scores(text)
-        if hf_rows is not None:
-            scores = _normalise_distribution(_merge_scores(hf_rows[index], lexicon))
-            # The hosted model's own top probability is its support: a 0.95
-            # read is full evidence, a coin-flip is half.
-            support = min(1.0, max((hf_rows[index] or {}).values(), default=0.0))
+        if model_rows is not None:
+            scores = _normalise_distribution(
+                _merge_scores(model_rows[index], lexicon, model_weight)
+            )
+            # The model's own top probability is its support: a 0.95 read is
+            # full evidence, a coin-flip is half.
+            support = min(1.0, max((model_rows[index] or {}).values(), default=0.0))
         else:
             scores = _normalise_distribution(lexicon)
             # Lexicon support: two distinct stem or phrase hits carry a
@@ -1020,11 +1224,15 @@ def extract(spec):
         "confidence": confidence,
         "lines": decorated,
         "arc": _arc_analysis(decorated, brief_arc),
+        "engineModel": engine_model,
         "note": "emotions are measured from the words ("
-                + (f"hosted multilingual model + lexicon: {model}"
-                   if engine == "model+lexicon"
-                   else "stem lexicon; set FUNCUT_EMOTION_API_KEY for the hosted "
-                        f"multilingual model {DEFAULT_MODEL}")
+                + (f"{engine_model}"
+                   + (", blended with the stem lexicon 75/25"
+                      if engine == "model+lexicon" else ", the model alone")
+                   if engine in ("model", "model+lexicon")
+                   else "stem lexicon; set apiBase + chatModel for the connected "
+                        "chat model, or FUNCUT_EMOTION_API_KEY for the hosted "
+                        f"classifier {DEFAULT_MODEL}")
                 + "); the hormone field is a creative shorthand for the viewer's "
                   "state, not physiology" + engine_note,
     }
@@ -1037,8 +1245,9 @@ def extract(spec):
         result["audio"] = spec["audio"]
     if key:
         result["apiKey"] = _mask(key)
-    if engine == "model+lexicon":
-        result["model"] = model
+    if engine_model:
+        # Which model answered, in the field the callers already read.
+        result["model"] = engine_model
     if isinstance(spec.get("brand"), dict):
         result["brand"] = brand_apply(spec["brand"], decorated)
     return result
@@ -2086,6 +2295,43 @@ def selftest():
     assert report["engine"] == "lexicon" and "multilingual" in report["note"], report["note"]
     assert report["lines"][0]["emotion"] == "neutral", report["lines"][0]
     out["multilingual"] = "ok"
+
+    # The engine switch: the model is the read, and a run that armed one is
+    # never quietly answered by the stem lexicon instead. Deterministic and
+    # offline - the refusal path is what runs, because the endpoint below is
+    # a closed port on loopback and the rest is arithmetic on the fold.
+    assert abs(_chat_row_scores({"emotion": "fear", "intensity": 0.8,
+                                 "second": "sadness", "secondIntensity": 0.5})["sadness"]
+               - 0.1) < 1e-9
+    assert _merge_scores({"joy": 1.0}, {"sadness": 1.0}, 1.0)["sadness"] == 0.0
+    try:
+        _chat_row_scores({"emotion": "warm", "intensity": 0.5})
+        raise AssertionError("a label outside the seven was accepted")
+    except RuntimeError as exc:
+        assert "not one of the seven" in str(exc), str(exc)
+    saved = {name: os.environ.get(name) for name in CHAT_ENV}
+    for name in CHAT_ENV:
+        os.environ.pop(name, None)
+    try:
+        refused = extract({"script": "The room was silent.", "require": "model"})
+        assert refused.get("ok") is False, refused
+        assert "lexicon was refused" in refused["error"], refused["error"]
+        os.environ.update({"FUNCUT_LLM_BASE_URL": "http://127.0.0.1:9/v1",
+                           "FUNCUT_LLM_API_KEY": "k", "FUNCUT_LLM_MODEL": "m"})
+        assert _chat_config({}) == ("http://127.0.0.1:9/v1", "k", "m"), _chat_config({})
+        # Armed but unreachable: refuse, never swap the engine silently.
+        armed = extract({"script": "The room was silent."})
+        assert armed.get("ok") is False, armed
+        # Two of the three exports are not a layer, exactly as llm.rs reads it.
+        os.environ.pop("FUNCUT_LLM_MODEL")
+        assert _chat_config({}) is None, _chat_config({})
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+    out["engine_switch"] = "ok"
 
     out["selftest"] = True
     return out

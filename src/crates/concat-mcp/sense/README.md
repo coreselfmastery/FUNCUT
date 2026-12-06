@@ -230,7 +230,7 @@ available, zero dependencies, confidence 0.55, English-only) and the hosted
 `tabularisai/multilingual-emotion-classification` text classifier
 (XLM-RoBERTa across 23 languages — Bengali, Hindi, Urdu, Arabic, Chinese,
 Spanish and more — its 11 labels folded onto the edit's 7) on
-HuggingFace's free Inference API when `FUNCUT_EMOTION_API_KEY` / `HF_TOKEN`
+the run's own chat model (`FUNCUT_LLM_*` / `OPENAI_*` / `GEMINI_API_KEY`, the door `llm.rs` walks) or HuggingFace's free Inference API when `FUNCUT_EMOTION_API_KEY` / `HF_TOKEN`
 is set (75/25 blend with the lexicon, confidence 0.85 — the model is the
 read, multilingual and semantic; the lexicon keeps a quarter for the
 punctuation and caps the model never will). The pipeline never *requires*

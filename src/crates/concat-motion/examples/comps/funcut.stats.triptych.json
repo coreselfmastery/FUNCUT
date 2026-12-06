@@ -1,0 +1,124 @@
+{
+  "format": 1,
+  "id": "funcut.stats.triptych",
+  "name": "Stat cards",
+  "width": 1920,
+  "height": 1080,
+  "fps": 30.0,
+  "duration": 5.0,
+  "background": {
+    "r": 0.0,
+    "g": 0.0,
+    "b": 0.0,
+    "a": 0.0
+  },
+  "assets": {},
+  "curves": {},
+  "nodes": [
+    {
+      "id": "row",
+      "start": 0.0,
+      "duration": 0.0,
+      "transform": {
+        "scale": 1.0,
+        "rotation": 0.0
+      },
+      "opacity": 1.0,
+      "blend": "normal",
+      "tracks": {
+        "opacity": [
+          {
+            "at": 0.0,
+            "value": {
+              "kind": "number",
+              "value": 0.0
+            },
+            "curve": {
+              "kind": "bezier",
+              "x1": 0.0,
+              "y1": 0.0,
+              "x2": 0.58,
+              "y2": 1.0
+            }
+          },
+          {
+            "at": 0.25,
+            "value": {
+              "kind": "number",
+              "value": 1.0
+            }
+          }
+        ],
+        "scale": [
+          {
+            "at": 0.0,
+            "value": {
+              "kind": "number",
+              "value": 0.92
+            },
+            "curve": {
+              "kind": "spring",
+              "stiffness": 260.0,
+              "damping": 15.0,
+              "mass": 1.0
+            }
+          },
+          {
+            "at": 0.55,
+            "value": {
+              "kind": "number",
+              "value": 1.0
+            }
+          }
+        ]
+      },
+      "kind": "html",
+      "markup": "\n<div class=\"row\">\n  <div class=\"card\"><div class=\"num\">127</div><div class=\"lab\">SHADER PACKS</div>\n    <div class=\"track\"><div class=\"fill\" style=\"width: 88%\"></div></div></div>\n  <div class=\"card\"><div class=\"num\">67</div><div class=\"lab\">MCP TOOLS</div>\n    <div class=\"track\"><div class=\"fill\" style=\"width: 46%\"></div></div></div>\n  <div class=\"card\"><div class=\"num\">10-BIT</div><div class=\"lab\">LINEAR LIGHT</div>\n    <div class=\"track\"><div class=\"fill\" style=\"width: 72%\"></div></div></div>\n</div>\n",
+      "css": "\n.row { position: absolute; left: 132px; width: 1656px; top: 360px;\n  display: flex; flex-direction: row; gap: 28px; }\n.card { flex: 1; display: flex; flex-direction: column; gap: 10px;\n  padding: 36px 36px 40px 36px; border-radius: 14px;\n  background: rgba(12,13,16,0.92); border: 1px solid rgba(244,241,234,0.10);\n  border-top: 3px solid #d9a441;\n  animation: rise 0.55s cubic-bezier(0.16,1,0.3,1) both; }\n.card:nth-child(2) { animation-delay: 0.12s; }\n.card:nth-child(3) { animation-delay: 0.24s; }\n.num { font-family: Archivo, Inter, DejaVu Sans; font-size: 108px; font-weight: 800; letter-spacing: -0.04em; color: #f4f1ea; line-height: 1; }\n.lab { font-family: JetBrains Mono, DejaVu Sans Mono, monospace; font-size: 16px; letter-spacing: 0.24em; color: #9a978e; }\n.track { height: 4px; border-radius: 2px; background: rgba(244,241,234,0.10); margin-top: 16px; }\n.fill { height: 4px; border-radius: 2px; background: #d9a441; transform-origin: left center;\n  animation: widen 1.0s cubic-bezier(0.16,1,0.3,1) 0.5s both; }\n@keyframes widen { from { transform: scaleX(0) } to { transform: scaleX(1) } }\n@keyframes rise { from { opacity: 0; transform: translateY(14px) } to { opacity: 1; transform: translateY(0) } }\n",
+      "width": {
+        "px": 1920.0
+      },
+      "height": {
+        "px": 1080.0
+      }
+    }
+  ],
+  "slots": [
+    {
+      "node": "row",
+      "field": "text",
+      "sample": "SHADER PACKS",
+      "label": "Label 1"
+    },
+    {
+      "node": "row",
+      "field": "text",
+      "sample": "127",
+      "label": "Number 1"
+    },
+    {
+      "node": "row",
+      "field": "text",
+      "sample": "67",
+      "label": "Number 2"
+    },
+    {
+      "node": "row",
+      "field": "text",
+      "sample": "MCP TOOLS",
+      "label": "Label 2"
+    },
+    {
+      "node": "row",
+      "field": "text",
+      "sample": "10-BIT",
+      "label": "Number 3"
+    },
+    {
+      "node": "row",
+      "field": "text",
+      "sample": "LINEAR LIGHT",
+      "label": "Label 3"
+    }
+  ]
+}

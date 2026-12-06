@@ -26,7 +26,10 @@ use std::sync::{Arc, Mutex};
 use concat_host::{AppDirs, SingleFlight};
 use concat_media::{AudioDecoder, AudioOptions, SampleFormat};
 use serde::{Deserialize, Serialize};
-use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+use whisper_rs::{
+    FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperVadContext,
+    WhisperVadContextParams, WhisperVadParams,
+};
 
 use crate::{DownloadProgress, JobStage};
 
@@ -102,6 +105,24 @@ const KNOWN_MODELS: &[KnownModel] = &[
 
 fn known(id: &str) -> Option<&'static KnownModel> {
     KNOWN_MODELS.iter().find(|model| model.id == id)
+}
+
+/// Whether a model can only hear English. Whisper names those with an
+/// `.en` suffix, and they cannot refuse non-English audio - they
+/// transliterate it, which is the failure this is here to catch before
+/// the words are spent on captions.
+pub fn is_english_only(model_id: &str) -> bool {
+    known(model_id).map_or_else(|| model_id.ends_with(".en"), |model| model.english_only)
+}
+
+/// The same size model with every language, for an English-only id:
+/// `base.en` -> `base`, `small.en` -> `small`. `None` when the id is not
+/// one of the library's English-only models.
+pub fn multilingual_model(model_id: &str) -> Option<&'static str> {
+    known(model_id)
+        .filter(|model| model.english_only)
+        .and_then(|model| known(model.id.trim_end_matches(".en")))
+        .map(|model| model.id)
 }
 
 /// The file a model arrives as, and what it is called on the mirror.
@@ -224,6 +245,76 @@ fn model_file(dirs: &AppDirs, id: &str) -> Result<PathBuf, String> {
     Ok(models_dir(dirs)?.join(format!("ggml-{id}.bin")))
 }
 
+/// Silero VAD v6.2.0 in whisper.cpp's format, from ggml-org/whisper-vad
+/// (MIT; sha256 2aa269b7...6987). It tells whisper where the speech is, so
+/// whisper hears only that and times each caption from where its words
+/// begin. Without it a caption started where the one before had ended:
+/// the silence between them went to the next line, which came up seconds
+/// before anyone spoke (#438). Under a megabyte, so it ships inside the
+/// app rather than as a second download.
+const VAD_MODEL: &[u8] = include_bytes!("../assets/ggml-silero-v6.2.0.bin");
+
+/// The spans of `samples` (16 kHz mono) that are speech, in seconds, by
+/// Silero VAD. Empty when the model cannot be had or will not run: the
+/// captions then keep whisper's own times, as they always did.
+fn speech_spans(dirs: &AppDirs, samples: &[f32], threads: usize) -> Vec<(f64, f64)> {
+    let spans = vad_model(dirs).and_then(|path| {
+        let path = path
+            .to_str()
+            .ok_or_else(|| format!("{} is not a path whisper can open", path.display()))?
+            .to_owned();
+        let mut context_params = WhisperVadContextParams::new();
+        context_params.set_n_threads(threads as i32);
+        context_params.set_use_gpu(false);
+        let mut context = WhisperVadContext::new(&path, context_params)
+            .map_err(|error| format!("could not load {path}: {error}"))?;
+        let segments = context
+            .segments_from_samples(WhisperVadParams::new(), samples)
+            .map_err(|error| format!("voice detection failed: {error}"))?;
+        // Centiseconds, like whisper's own timestamps.
+        Ok(segments
+            .map(|span| (f64::from(span.start) / 100.0, f64::from(span.end) / 100.0))
+            .collect())
+    });
+    spans.unwrap_or_else(|error: String| {
+        log::warn!("transcribe: captions keep whisper's times: {error}");
+        Vec::new()
+    })
+}
+
+/// A caption's span drawn in to the speech it covers. Whisper starts a
+/// caption where the one before it ended, so the silence between two lines
+/// went to the second, which came up seconds before it was said (#438); the
+/// voice detector knows where the words begin and end. A caption over no
+/// detected speech - a whisper too quiet for the detector, say - keeps the
+/// times whisper gave it.
+fn on_speech(start: f64, end: f64, speech: &[(f64, f64)]) -> (f64, f64) {
+    let mut covered = speech
+        .iter()
+        .filter(|(from, to)| *from < end && *to > start);
+    let Some(&(first, mut last)) = covered.next() else {
+        return (start, end);
+    };
+    if let Some(&(_, to)) = covered.next_back() {
+        last = to;
+    }
+    (start.max(first), end.min(last))
+}
+
+/// The VAD model as a file whisper can open, written beside the
+/// transcription models the first time it is wanted.
+fn vad_model(dirs: &AppDirs) -> Result<PathBuf, String> {
+    let path = models_dir(dirs)?.join("ggml-silero-v6.2.0.bin");
+    let whole = std::fs::metadata(&path).is_ok_and(|meta| meta.len() == VAD_MODEL.len() as u64);
+    if !whole {
+        let part = path.with_extension("part");
+        std::fs::write(&part, VAD_MODEL)
+            .and_then(|()| std::fs::rename(&part, &path))
+            .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+    }
+    Ok(path)
+}
+
 /// One model, as the settings panel shows it.
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -262,6 +353,48 @@ pub struct Segment {
     pub end: f64,
     /// What was said.
     pub text: String,
+    /// The same words, measured one by one: whisper's token timestamps
+    /// grouped into words, clamped to the segment's own span. This is
+    /// what `captions_animate` needs - segment times with per-word
+    /// estimates interpolated from them are not timing.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<Word>,
+    /// The segment's own recognition confidence, 0..=1, the mean of its
+    /// words' token probabilities. Absent when the engine reported none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f32>,
+}
+
+/// One word, measured from the tokens it was made of.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Word {
+    /// Seconds from the window's start.
+    pub start: f64,
+    /// Seconds from the window's start.
+    pub end: f64,
+    /// The word itself, without the leading space that began it.
+    pub text: String,
+    /// How sure whisper was of this word, 0..=1: the mean probability of
+    /// the tokens it was grouped from. Absent when the engine reported no
+    /// token probabilities. This is the reading an uncertain-word gate
+    /// spends; a word is not made true by being transcribed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f32>,
+}
+
+/// One transcription's whole answer: the timed words, and the language the
+/// multilingual model heard when it detected one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Transcription {
+    /// The timed segments, relative to the transcribed window's start.
+    pub segments: Vec<Segment>,
+    /// The language whisper detected, as an ISO code, when the model is
+    /// multilingual; `None` for an English-only model or a failed
+    /// detection. A Bengali take read by `base.en` comes back with Latin
+    /// transliteration, so this field is what lets a caller notice that
+    /// the model and the audio disagreed.
+    pub language: Option<String>,
 }
 
 /// What to transcribe.
@@ -280,6 +413,99 @@ pub struct TranscribeRequest {
     pub window: f64,
     /// Which model to use, e.g. "base.en".
     pub model_id: String,
+}
+
+/// Normalizes a caller's language hint to Whisper's ISO language code.
+/// English-only models always run English and refuse an explicit other
+/// language instead of quietly pretending to honor it.
+fn whisper_language(multilingual: bool, hint: Option<&str>) -> Result<String, String> {
+    let hint = hint.map(str::trim).filter(|hint| !hint.is_empty());
+    if !multilingual {
+        if let Some(hint) = hint {
+            let primary = hint.split(['-', '_']).next().unwrap_or(hint);
+            if !hint.eq_ignore_ascii_case("auto") && !primary.eq_ignore_ascii_case("en") {
+                return Err(format!(
+                    "model is English-only; choose a multilingual Whisper model for `{hint}`"
+                ));
+            }
+        }
+        return Ok("en".to_owned());
+    }
+    let Some(hint) = hint else {
+        return Ok("auto".to_owned());
+    };
+    if hint.eq_ignore_ascii_case("auto") {
+        return Ok("auto".to_owned());
+    }
+    if hint.contains('\0') {
+        return Err("language hint must be an ISO language code, not contain NUL".to_owned());
+    }
+    let code = hint
+        .split(['-', '_'])
+        .next()
+        .unwrap_or(hint)
+        .to_ascii_lowercase();
+    if code.is_empty() || whisper_rs::get_lang_id(&code).is_none() {
+        return Err(format!(
+            "unknown Whisper language hint `{hint}`; use an ISO language code or `auto`"
+        ));
+    }
+    Ok(code)
+}
+
+/// The initial prompt, as whisper takes it: a glossary of the proper nouns
+/// and jargon a take uses, handed to the model before the first window so
+/// the spelling the opening words establish is the one the whole run
+/// keeps. A null byte is refused rather than passed on - whisper's own
+/// setter panics on one, and a refusal naming the byte is the honest door -
+/// and an empty prompt is no prompt, the cold start the caller did not
+/// name.
+fn whisper_prompt(prompt: Option<&str>) -> Result<Option<&str>, String> {
+    let Some(prompt) = prompt.map(str::trim).filter(|prompt| !prompt.is_empty()) else {
+        return Ok(None);
+    };
+    if prompt.contains('\0') {
+        return Err("initial prompt must be words, not contain NUL".to_owned());
+    }
+    Ok(Some(prompt))
+}
+
+#[cfg(test)]
+mod language_hint_tests {
+    use super::{whisper_language, whisper_prompt};
+
+    #[test]
+    fn multilingual_models_receive_normalized_language_hints() {
+        assert_eq!(whisper_language(true, None).unwrap(), "auto");
+        assert_eq!(whisper_language(true, Some(" AUTO ")).unwrap(), "auto");
+        assert_eq!(whisper_language(true, Some("fr-FR")).unwrap(), "fr");
+        assert_eq!(whisper_language(true, Some("EN_us")).unwrap(), "en");
+        assert!(whisper_language(true, Some("zz")).is_err());
+        assert!(whisper_language(true, Some("fr\0")).is_err());
+    }
+
+    #[test]
+    fn english_only_models_refuse_hints_they_cannot_honor() {
+        assert_eq!(whisper_language(false, None).unwrap(), "en");
+        assert_eq!(whisper_language(false, Some("en-US")).unwrap(), "en");
+        assert_eq!(whisper_language(false, Some("auto")).unwrap(), "en");
+        assert!(
+            whisper_language(false, Some("fr"))
+                .unwrap_err()
+                .contains("English-only")
+        );
+    }
+
+    #[test]
+    fn a_glossary_prompt_is_trimmed_and_a_nul_is_refused() {
+        assert_eq!(whisper_prompt(None).unwrap(), None);
+        assert_eq!(whisper_prompt(Some("  ")).unwrap(), None);
+        assert_eq!(
+            whisper_prompt(Some("  FUNCUT, Kokoro, oximedia  ")).unwrap(),
+            Some("FUNCUT, Kokoro, oximedia")
+        );
+        assert!(whisper_prompt(Some("FUNCUT\0")).is_err());
+    }
 }
 
 struct LoadedModel {
@@ -373,6 +599,18 @@ impl Transcriber {
         Ok(())
     }
 
+    /// What model `id` is called as a file, and every address a download
+    /// of it tries, in order: for a person whose network lets their
+    /// browser through and not Concat, who can fetch the first in the
+    /// browser and hand the file to [`concat_host::models::supply`] under
+    /// that name. `None` for a model Concat does not know.
+    pub fn model_sources(id: &str) -> Option<(String, Vec<String>)> {
+        known(id)?;
+        let file = model_archive(id);
+        let sources = concat_host::models::sources(&file, &model_upstream(id));
+        Some((file, sources))
+    }
+
     /// Asks the running download to stop. Idle is a harmless no-op.
     pub fn cancel_download(&self) {
         self.downloads.cancel();
@@ -398,27 +636,76 @@ impl Transcriber {
         loaded.as_ref().map(|model| model.id.clone())
     }
 
-    /// Transcribes one clip's audio window into caption segments. Blocks
-    /// for the whole run: run it on its own thread. `progress` is told each
-    /// stage as it begins, and in whisper's work each window it starts:
-    /// whisper reads thirty seconds at a time, so `next` is a window on.
-    ///
-    /// Timestamps come back relative to the window: 0 is `source_start`. The
-    /// caller owns the clip, so the map onto the timeline (divide by speed,
-    /// add the clip's start) happens there, next to the numbers it needs.
+    /// Drops the model loaded from the last run, freeing the memory it
+    /// held, and names the id it dropped. The file on disk stays; a
+    /// transcription after it loads the model again, exactly as a cold
+    /// one would. `None` when nothing was loaded - or when a
+    /// transcription is running, which is a model in use, not a model
+    /// parked.
+    pub fn unload(&self) -> Option<String> {
+        let mut loaded = self.model.try_lock().ok()?;
+        loaded.take().map(|model| model.id)
+    }
+
+    /// Transcribes one clip's audio window into caption segments using
+    /// Whisper's automatic language behavior (English for English-only
+    /// models). Timestamps come back relative to the window: 0 is
+    /// `source_start`; the caller maps them onto its timeline.
     pub fn transcribe(
         &self,
         dirs: &AppDirs,
         request: &TranscribeRequest,
-        mut progress: impl FnMut(JobStage) + Send + 'static,
+        progress: impl FnMut(JobStage) + Send + 'static,
     ) -> Result<Vec<Segment>, String> {
+        self.transcribe_with_language(dirs, request, None, None, progress)
+    }
+
+    /// Transcribes one clip's audio window into caption segments. Blocks
+    /// for the whole run: run it on its own thread. `language_hint` accepts
+    /// an ISO language code, a BCP-47 tag (primary language is used), or
+    /// `auto`; multilingual models honor it, while English-only models refuse
+    /// an explicit non-English hint. `initial_prompt` is the glossary - the
+    /// proper nouns and jargon the take uses - handed to whisper before its
+    /// first window, so the spelling the opening words establish is the one
+    /// the whole run keeps; `None` is whisper's own cold start. `progress`
+    /// is told each stage as it begins, and in whisper's work each window it
+    /// starts: whisper reads thirty seconds at a time, so `next` is a
+    /// window on.
+    ///
+    /// Timestamps come back relative to the window: 0 is `source_start`. The
+    /// caller owns the clip, so the map onto the timeline (divide by speed,
+    /// add the clip's start) happens there, next to the numbers it needs.
+    pub fn transcribe_with_language(
+        &self,
+        dirs: &AppDirs,
+        request: &TranscribeRequest,
+        language_hint: Option<&str>,
+        initial_prompt: Option<&str>,
+        progress: impl FnMut(JobStage) + Send + 'static,
+    ) -> Result<Vec<Segment>, String> {
+        self.transcribe_detailed(dirs, request, language_hint, initial_prompt, progress)
+            .map(|transcription| transcription.segments)
+    }
+
+    /// [`Self::transcribe_with_language`], keeping the language the
+    /// multilingual model detected beside the words. An English-only
+    /// model reports no detection: it heard what it was built to hear.
+    pub fn transcribe_detailed(
+        &self,
+        dirs: &AppDirs,
+        request: &TranscribeRequest,
+        language_hint: Option<&str>,
+        initial_prompt: Option<&str>,
+        mut progress: impl FnMut(JobStage) + Send + 'static,
+    ) -> Result<Transcription, String> {
         let job = self.gate.begin("transcription")?;
         let cancel = job.cancel_handle();
 
         let model_path = model_file(dirs, &request.model_id)?;
         if !model_path.is_file() {
             return Err(format!(
-                "model {} is not downloaded - see Settings > Transcriber",
+                "model {} is not downloaded - download it with models_download, or \
+                 Settings > Transcriber in the window",
                 request.model_id
             ));
         }
@@ -480,21 +767,49 @@ impl Transcriber {
             .unwrap_or(4);
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         params.set_n_threads(threads as i32);
-        // The language is whisper's to hear, when it can hear more than
-        // one: a multilingual model detects it from the first window. An
-        // English-only model asked for "auto" still runs the detection,
-        // over a vocabulary it was never trained on, and "hears" Thai at
-        // one percent - so it is simply told English.
-        params.set_language(Some(if context.is_multilingual() {
-            "auto"
-        } else {
-            "en"
-        }));
+        // Whisper's own decode-quality gate can refuse a window: an
+        // avg_logprobs under -1.0 with speech present is a window it
+        // reads as too uncertain to answer. Its documented fallback is
+        // a temperature ladder - the same window re-decoded at 0.2, 0.4
+        // ... up to 1.0, where a hotter sample keeps its words. A
+        // binding that leaves the increment at zero arms no ladder, so
+        // the first refusal ends the take's transcription outright (the
+        // v7 seam: one long synthetic take refused at temperature 0.00,
+        // its transcript came back without the word timings every
+        // caption and slot downstream is built on, and the whole
+        // auto-edit failed at the transcribe stage). The increment is
+        // armed explicitly here: whisper.cpp's own documented climb,
+        // spent the moment its gate says a window needs it.
+        params.set_temperature_inc(0.2);
+        let language = whisper_language(context.is_multilingual(), language_hint)?;
+        params.set_language(Some(&language));
+        // The glossary, when the caller gave one: whisper starts its run
+        // from these words, so the proper nouns it meets already spelled
+        // right are spelled right in every window that follows.
+        if let Some(prompt) = whisper_prompt(initial_prompt)? {
+            params.set_initial_prompt(prompt);
+        }
         params.set_print_special(false);
         params.set_print_progress(false);
         params.set_print_realtime(false);
         params.set_print_timestamps(false);
         params.set_suppress_blank(true);
+        // Token-level timestamps: the words this run measures are what
+        // `captions_animate` needs, and they cost one flag - whisper
+        // fills each token's t0/t1 from the same attention that timed
+        // the segments.
+        params.set_token_timestamps(true);
+        // Whisper's own non-speech suppression - suppress_nst, off by
+        // whisper.cpp's C default. OpenAI's reference decoder refuses
+        // the tokens no caption is ever made of ("*", "#", the brackets,
+        // the long dashes), and the greedy read on music and silence
+        // reaches for exactly those to spell its hallucinations. The
+        // .18 acceptance's read-back counted 31 duplicated words the
+        // render never placed (A3-4, A3-5); the temperature fallback
+        // ladder is armed by the C defaults already, and this is the one
+        // door the reference implementation keeps closed that ours did
+        // not.
+        params.set_suppress_nst(true);
         // The raw hooks, not `set_abort_callback_safe`. whisper-rs 0.16's
         // safe one hands whisper a pointer to a boxed trait object with a
         // trampoline typed for the closure itself, so whisper reads the
@@ -524,10 +839,15 @@ impl Transcriber {
             });
         });
 
+        // Where the speech is, for timing the captions; see `VAD_MODEL`.
+        // Without it the captions come out as whisper timed them.
+        let speech = speech_spans(dirs, &samples, threads);
+        let run = state.full(params, &samples);
+
         // An abort ends whisper's run as an error of its own - "failed to
         // encode", -6 - so a Cancel read as a failure, and the person was
         // told transcription failed when they had stopped it (#388).
-        if let Err(error) = state.full(params, &samples) {
+        if let Err(error) = run {
             if cancel.load(Ordering::Relaxed) {
                 return Err("transcription cancelled".to_owned());
             }
@@ -537,16 +857,49 @@ impl Transcriber {
             return Err("transcription cancelled".to_owned());
         }
 
-        Ok(state
+        let language = if context.is_multilingual() {
+            language_code(state.full_lang_id_from_state())
+        } else {
+            None
+        };
+        let segments: Vec<Segment> = state
             .as_iter()
             .filter_map(|segment| {
                 // Whisper's timestamps are centiseconds.
                 let start = segment.start_timestamp() as f64 / 100.0;
                 let end = segment.end_timestamp() as f64 / 100.0;
+                let (start, end) = on_speech(start, end, &speech);
                 let text = segment.to_str_lossy().ok()?.trim().to_owned();
-                keep_segment(start, end, text)
+                // `words_of` clamps its word timestamps into the segment, and
+                // a clamp needs end >= start: measure the words AFTER the
+                // degenerate spans are gone. A hallucinated segment whose
+                // end falls before its start used to reach the clamp first
+                // and panic it, taking the whole transcription job down.
+                keep_segment(start, end, text).map(|mut seg| {
+                    let (words, looped) = collapse_loops(&words_of(&segment, start, end));
+                    if looped > 0 {
+                        // A loop collapsed: the caption is rebuilt from the
+                        // words that survived - the stored transcript's
+                        // words and its text never disagree about what was
+                        // said - and the segment's span shrinks to the
+                        // surviving turn's own times, not the loop's tail.
+                        seg.text = words
+                            .iter()
+                            .map(|word| word.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        if let (Some(first), Some(last)) = (words.first(), words.last()) {
+                            seg.start = first.start;
+                            seg.end = last.end;
+                        }
+                    }
+                    seg.words = words;
+                    seg.confidence = mean_confidence(&seg.words);
+                    seg
+                })
             })
-            .collect())
+            .collect();
+        Ok(Transcription { segments, language })
     }
 
     /// Asks the running transcription to stop at its next check.
@@ -567,12 +920,344 @@ fn keep_segment(start: f64, end: f64, text: String) -> Option<Segment> {
     if text.is_empty() || (text.starts_with('[') && text.ends_with(']')) {
         return None;
     }
-    (end > start).then_some(Segment { start, end, text })
+    (end > start).then_some(Segment {
+        start,
+        end,
+        text,
+        words: Vec::new(),
+        confidence: None,
+    })
+}
+
+/// The shortest run of the same phrase that is a transcriber's loop, not a
+/// repeat the take said: an edit never places the same phrase three times
+/// in a row, while a clip-boundary seam can duplicate a word once.
+const LOOP_MIN_REPEATS: usize = 3;
+
+/// The longest phrase a loop can run: whisper's loops are a word or a short
+/// phrase - "Thank you. Thank you. Thank you." - not a sentence.
+const LOOP_MAX_GRAM: usize = 4;
+
+/// A word's loop key: lowercase, letters and digits kept, every other run
+/// squeezed to one space - "Thank" and "thank," are the same word to the
+/// loop detector, and a word that keys to nothing (pure punctuation) is no
+/// loop's anchor.
+fn loop_key(word: &Word) -> String {
+    let mut key = String::with_capacity(word.text.len());
+    let mut gap = false;
+    for letter in word.text.chars().flat_map(char::to_lowercase) {
+        if letter.is_ascii_alphanumeric() {
+            if gap {
+                key.push(' ');
+                gap = false;
+            }
+            key.push(letter);
+        } else if !key.is_empty() {
+            gap = true;
+        }
+    }
+    key
+}
+
+/// Collapse a transcriber's loop to the one turn the take said: a word or
+/// short phrase (up to [`LOOP_MAX_GRAM`] words) repeated
+/// [`LOOP_MIN_REPEATS`] or more times in a row keeps its FIRST turn - the
+/// words, each with its own measured times - and the repeats are dropped,
+/// counted apart. Whisper's greedy read loops on music and silence ("Thank
+/// you. Thank you. Thank you." over a window that never spoke), and the
+/// .18 acceptance's read-back counted 31 duplicated words the render never
+/// placed (A3-4, A3-5). The collapse runs in the segment-keeping path, so
+/// the stored transcript - the words the captions animate and the verify
+/// re-reads - never carries a loop, while a seam's single repeat survives
+/// to be judged as the render's own.
+fn collapse_loops(words: &[Word]) -> (Vec<Word>, usize) {
+    let keys: Vec<String> = words.iter().map(loop_key).collect();
+    let mut kept = Vec::with_capacity(words.len());
+    let mut looped = 0;
+    let mut i = 0;
+    while i < words.len() {
+        let mut fired = false;
+        for n in 1..=LOOP_MAX_GRAM {
+            if i + LOOP_MIN_REPEATS * n > words.len() {
+                break;
+            }
+            let block = &keys[i..i + n];
+            if block.iter().any(String::is_empty) {
+                continue;
+            }
+            let mut repeats = 1;
+            while i + (repeats + 1) * n <= words.len()
+                && keys[i + repeats * n..i + (repeats + 1) * n] == *block
+            {
+                repeats += 1;
+            }
+            if repeats >= LOOP_MIN_REPEATS {
+                // One turn kept - the words the take may have said once,
+                // each with its own times. The rest is the loop the
+                // transcriber made, not the edit.
+                kept.extend_from_slice(&words[i..i + n]);
+                looped += (repeats - 1) * n;
+                i += repeats * n;
+                fired = true;
+                break;
+            }
+        }
+        if !fired {
+            kept.push(words[i].clone());
+            i += 1;
+        }
+    }
+    (kept, looped)
+}
+
+/// The ISO code whisper names a language id by. `None` for the "failed to
+/// detect" id (-1) and for an id whisper has no name for.
+fn language_code(id: i32) -> Option<String> {
+    if id < 0 {
+        return None;
+    }
+    whisper_rs::get_lang_str(id)
+        .filter(|code| !code.is_empty())
+        .map(str::to_owned)
+}
+
+/// A segment's confidence: the mean of its words' token probabilities,
+/// `None` when the engine reported none for any word.
+fn mean_confidence(words: &[Word]) -> Option<f32> {
+    let mut total = 0.0_f32;
+    let mut counted = 0_usize;
+    for word in words {
+        if let Some(confidence) = word.confidence {
+            total += confidence;
+            counted += 1;
+        }
+    }
+    (counted > 0).then(|| total / counted as f32)
+}
+
+/// Groups a segment's tokens into measured words.
+///
+/// A whisper token that begins a word begins with a space (the tokenizer's
+/// own convention), so a space-led token closes the word in progress and
+/// opens the next; every other token appends to the word in progress. A
+/// word runs from its first token's t0 to its last token's t1, both clamped
+/// to the segment - a token whose attention wandered outside its segment is
+/// a timing glitch, not a caption that starts before its own sentence.
+/// whisper's own stage-direction tokens (`[_TT_...]` and friends) decode
+/// bracketed and are skipped on sight.
+fn words_of(segment: &whisper_rs::WhisperSegment<'_>, start: f64, end: f64) -> Vec<Word> {
+    let mut tokens = Vec::new();
+    for index in 0..segment.n_tokens() {
+        let Some(token) = segment.get_token(index) else {
+            continue;
+        };
+        let text = token
+            .to_str_lossy()
+            .unwrap_or_default()
+            .trim_matches('\u{fffd}')
+            .to_owned();
+        let data = token.token_data();
+        tokens.push((text, data.t0, data.t1, data.p));
+    }
+    group_words(&tokens, start, end)
+}
+
+/// The grouping itself, on `(text, t0, t1, probability)` in centiseconds -
+/// the part a test can run without a model behind it. A word's confidence
+/// is the mean probability of the tokens it was grouped from: a word is
+/// only as sure as its pieces, and whisper reports one probability per
+/// token, not per word.
+fn group_words(tokens: &[(String, i64, i64, f32)], start: f64, end: f64) -> Vec<Word> {
+    let mut words = Vec::new();
+    let mut current: Option<(String, f64, f64, f32, usize)> = None;
+    // A clamp needs low <= high: a hallucinated segment whose end fell
+    // before its start must cost the segment, not panic the job - and this
+    // must hold even if a future caller measures the words before the
+    // degenerate spans are filtered again.
+    let (lo, hi) = if start <= end {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    let probability = |p: f32| p.is_finite().then(|| p.clamp(0.0, 1.0));
+    for (text, t0, t1, p) in tokens {
+        // Stage directions arrive space-led too (" [BLANK_AUDIO]"), so the
+        // bracket check reads the trimmed text.
+        let stage = text.trim();
+        if stage.is_empty() || (stage.starts_with('[') && stage.ends_with(']')) {
+            continue;
+        }
+        let t0 = (*t0 as f64 / 100.0).clamp(lo, hi);
+        let t1 = (*t1 as f64 / 100.0).clamp(lo, hi);
+        // A token that begins a spaceless-script word right after another
+        // spaceless-script word opens its own word: the space-led
+        // convention the grouping rides on never happens in these
+        // scripts, so without this a whole Chinese or Japanese segment
+        // glues into one mega-word and the karaoke caption timing
+        // collapses with it.
+        let spaceless_boundary = {
+            let first = stage.chars().next();
+            let last = current
+                .as_ref()
+                .and_then(|(word, ..)| word.chars().next_back());
+            matches!((last, first), (Some(last), Some(first)) if spaceless(last) && spaceless(first))
+        };
+        let opens_word = text.starts_with(' ') || current.is_none() || spaceless_boundary;
+        if let Some((closed, word_start, word_end, sum, count)) = current.take_if(|_| opens_word) {
+            push_word(&mut words, closed, word_start, word_end, sum, count);
+        }
+        if let Some((word, _, word_end, sum, count)) = current.as_mut() {
+            word.push_str(text);
+            *word_end = t1;
+            if let Some(p) = probability(*p) {
+                *sum += p;
+                *count += 1;
+            }
+        } else {
+            let word = text.trim_start();
+            if !word.is_empty() {
+                let (sum, count) = probability(*p).map_or((0.0, 0), |p| (p, 1));
+                current = Some((word.to_owned(), t0, t1, sum, count));
+            }
+        }
+    }
+    if let Some((text, word_start, word_end, sum, count)) = current.take() {
+        push_word(&mut words, text, word_start, word_end, sum, count);
+    }
+    words
+}
+
+/// Closes one word, dropping the empty ones a run of skipped tokens can
+/// leave behind.
+fn push_word(
+    words: &mut Vec<Word>,
+    text: String,
+    start: f64,
+    end: f64,
+    probability_sum: f32,
+    probability_count: usize,
+) {
+    let text = text.trim();
+    if !text.is_empty() && end > start {
+        words.push(Word {
+            start,
+            end,
+            text: text.to_owned(),
+            confidence: (probability_count > 0).then(|| probability_sum / probability_count as f32),
+        });
+    }
+}
+
+/// The scripts whose writing carries no spaces between words: Han,
+/// Kana, Hangul, Thai, Lao, Myanmar, Khmer. A token in one of them
+/// following another opens its own word, because the space-led grouping
+/// convention whisper rides on never happens there.
+fn spaceless(c: char) -> bool {
+    matches!(c as u32,
+        0x2E80..=0x9FFF        // CJK radicals, Kangxi, Han, Hiragana, Katakana
+        | 0xA960..=0xA97F      // Hangul Jamo extended-A
+        | 0xAC00..=0xD7FF      // Hangul syllables and Jamo extended-B
+        | 0x0E00..=0x0E7F      // Thai
+        | 0x0E80..=0x0EFF      // Lao
+        | 0x1000..=0x109F      // Myanmar
+        | 0x1780..=0x17FF      // Khmer
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The centisecond tuple the grouping reads, spelled short.
+    fn tok(text: &str, t0: i64, t1: i64) -> (String, i64, i64, f32) {
+        (text.to_owned(), t0, t1, 0.9)
+    }
+
+    /// CJK tokens carry no leading space, so without the spaceless rule a
+    /// whole Chinese sentence glues into one word and every karaoke span
+    /// that reads word timings collapses. Each ideographic token keeps
+    /// its own timing instead.
+    #[test]
+    fn spaceless_scripts_split_per_token() {
+        let words = group_words(
+            &[
+                tok("你好", 0, 120),
+                tok("世界", 120, 240),
+                tok("这", 240, 300),
+                tok("是", 300, 360),
+                tok("字幕", 360, 480),
+            ],
+            0.0,
+            4.8,
+        );
+        let texts: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(texts, ["你好", "世界", "这", "是", "字幕"]);
+        assert!((words[1].start - 1.2).abs() < 1e-9);
+        assert!((words[1].end - 2.4).abs() < 1e-9);
+    }
+
+    /// A Latin word after an ideographic one still rides whisper's own
+    /// space convention when it carries one, and glues only when the
+    /// model gave no space at all - the same rule as before, with the
+    /// spaceless check added beside it.
+    #[test]
+    fn latin_after_spaceless_keeps_the_space_rule() {
+        let words = group_words(&[tok("你好", 0, 100), tok(" world", 100, 200)], 0.0, 2.0);
+        assert_eq!(words.len(), 2);
+        assert_eq!(words[0].text, "你好");
+        assert_eq!(words[1].text, "world");
+    }
+
+    /// Prints the captions a downloaded model makes of a file, for timing
+    /// them by hand against the speech: `CONCAT_CAPTION_FILE=talk.wav
+    /// CONCAT_CAPTION_MODEL=base.en cargo test -p concat-speech --
+    /// --ignored --nocapture captions_of_a_file`.
+    #[test]
+    #[ignore = "needs a downloaded model and a file to caption"]
+    fn captions_of_a_file() {
+        let path = std::env::var("CONCAT_CAPTION_FILE").expect("CONCAT_CAPTION_FILE");
+        let model_id = std::env::var("CONCAT_CAPTION_MODEL").unwrap_or("base.en".to_owned());
+        let dirs = AppDirs::locate().expect("app dirs");
+        // Past the end is fine: the decoder stops where the sound does.
+        let window = 3600.0;
+        let segments = Transcriber::new()
+            .transcribe(
+                &dirs,
+                &TranscribeRequest {
+                    path,
+                    audio_stream: None,
+                    source_start: 0.0,
+                    window,
+                    model_id,
+                },
+                |_| {},
+            )
+            .expect("transcribes");
+        for segment in segments {
+            println!(
+                "{:7.2} {:7.2}  {}",
+                segment.start, segment.end, segment.text
+            );
+        }
+    }
+
+    /// The reporter's clip in #438: five lines, each after a silence.
+    /// Whisper started each where the last had ended; the speech says
+    /// where it starts.
+    #[test]
+    fn a_caption_starts_and_ends_with_the_speech_it_covers() {
+        let speech = [(3.07, 4.93), (14.08, 16.48), (25.09, 27.52)];
+        assert_eq!(on_speech(0.0, 7.0, &speech), (3.07, 4.93));
+        assert_eq!(on_speech(7.0, 18.0, &speech), (14.08, 16.48));
+        // A line whisper split in two keeps its split.
+        assert_eq!(on_speech(25.0, 26.0, &speech), (25.09, 26.0));
+        assert_eq!(on_speech(26.0, 30.0, &speech), (26.0, 27.52));
+        // Two spans under one caption: from the first to the last.
+        assert_eq!(on_speech(0.0, 20.0, &speech), (3.07, 16.48));
+        // Over no detected speech, or with no detector: whisper's times.
+        assert_eq!(on_speech(40.0, 45.0, &speech), (40.0, 45.0));
+        assert_eq!(on_speech(0.0, 7.0, &[]), (0.0, 7.0));
+    }
 
     #[test]
     fn stage_directions_and_degenerate_spans_are_not_captions() {
@@ -583,6 +1268,189 @@ mod tests {
         assert!(keep_segment(2.5, 2.5, "degenerate".to_owned()).is_none());
         assert!(keep_segment(3.0, 4.0, "[BLANK_AUDIO]".to_owned()).is_none());
         assert!(keep_segment(3.0, 4.0, String::new()).is_none());
+    }
+
+    /// Whisper's greedy read loops on music and silence - "Thank you."
+    /// until the window ends - and the .18 acceptance's read-back counted
+    /// 31 duplicated words the render never placed (A3-4, A3-5). A loop
+    /// is the transcriber's, not the take's: one turn of the phrase is
+    /// kept - the FIRST, with the times whisper measured for it - and the
+    /// repeats are counted apart as the transcriber's own.
+    #[test]
+    fn a_looped_phrase_collapses_to_the_one_turn_the_take_said() {
+        let mut tokens = Vec::new();
+        let mut at = 0_i64;
+        for _ in 0..3 {
+            tokens.push((" Thank".to_owned(), at, at + 40, 0.9));
+            at += 40;
+            tokens.push((" you.".to_owned(), at, at + 30, 0.9));
+            at += 30;
+        }
+        let words = group_words(&tokens, 0.0, at as f64 / 100.0);
+        let (kept, looped) = collapse_loops(&words);
+        let text = |word: &Word| word.text.clone();
+        assert_eq!(
+            kept.iter().map(text).collect::<Vec<_>>(),
+            vec!["Thank", "you."]
+        );
+        // The surviving turn keeps the first occurrence's own times - not
+        // the last's, and not stretched over the loop.
+        assert_eq!(kept[0].start, 0.0);
+        assert_eq!(kept[0].end, 0.4);
+        assert_eq!(kept[1].start, 0.4);
+        assert_eq!(kept[1].end, 0.7);
+        // Four words were the loop, never the take.
+        assert_eq!(looped, 4);
+    }
+
+    /// A clip-boundary seam repeats a word or a phrase once - a duplicate
+    /// the render may owe - and two turns are not a loop: the words
+    /// survive untouched, nothing is counted as looped, and the verify
+    /// still gets to judge the duplicate as the render's own.
+    #[test]
+    fn a_seams_single_repeat_is_not_a_loop() {
+        let tokens = vec![
+            (" the".to_owned(), 0, 20, 0.9),
+            (" seam".to_owned(), 20, 50, 0.9),
+            (" the".to_owned(), 50, 70, 0.9),
+            (" seam".to_owned(), 70, 100, 0.9),
+        ];
+        let words = group_words(&tokens, 0.0, 1.0);
+        let (kept, looped) = collapse_loops(&words);
+        assert_eq!(kept.len(), words.len());
+        assert_eq!(looped, 0);
+    }
+
+    /// A loop in the middle of a segment: the words around it survive, the
+    /// phrase collapses to its first turn, and the keys are blind to case
+    /// and punctuation - "Thank" and "thank," are the same word to the
+    /// detector, so a loop the decode whispered unevenly is still a loop.
+    #[test]
+    fn a_loop_mid_segment_collapses_and_the_words_around_it_survive() {
+        let tokens = vec![
+            (" Hello".to_owned(), 0, 30, 0.9),
+            (" Thank".to_owned(), 30, 60, 0.9),
+            (" you.".to_owned(), 60, 90, 0.9),
+            (" thank".to_owned(), 90, 120, 0.9),
+            (" you,".to_owned(), 120, 150, 0.9),
+            (" Thank".to_owned(), 150, 180, 0.9),
+            (" you!".to_owned(), 180, 210, 0.9),
+            (" Goodbye".to_owned(), 210, 240, 0.9),
+        ];
+        let words = group_words(&tokens, 0.0, 2.4);
+        let (kept, looped) = collapse_loops(&words);
+        let text = |word: &Word| word.text.clone();
+        assert_eq!(
+            kept.iter().map(text).collect::<Vec<_>>(),
+            vec!["Hello", "Thank", "you.", "Goodbye"]
+        );
+        assert_eq!(looped, 4);
+        assert_eq!(kept[1].start, 0.3);
+        assert_eq!(kept[2].end, 0.9);
+    }
+
+    /// A hallucinated segment whose end falls before its start: the words
+    /// are clamped inside a low..=high range that exists, instead of the
+    /// t0.clamp(start, end) that panicked (min > max) and took the whole
+    /// transcription job down over one bad segment.
+    #[test]
+    fn an_end_before_its_start_clamps_instead_of_panicking() {
+        let tokens = vec![
+            (" backwards".to_owned(), 500, 200, 0.9),
+            (" span".to_owned(), 200, 100, 0.9),
+        ];
+        let words = group_words(&tokens, 5.0, 3.0);
+        // The swap keeps every timestamp inside 3.0..=5.0 - a wrong but
+        // bounded answer, not a panic.
+        for word in &words {
+            assert!((3.0..=5.0).contains(&word.start), "{}", word.start);
+            assert!((3.0..=5.0).contains(&word.end), "{}", word.end);
+            assert!(word.end >= word.start);
+        }
+        // The empty and single-token edges clamp quietly too.
+        assert!(group_words(&[], 2.0, 1.0).is_empty());
+        let one = group_words(&[(" alone".to_owned(), 0, 50, 0.9)], 1.0, 0.0);
+        assert!(one.is_empty() || one[0].end <= 1.0);
+    }
+
+    /// Words as whisper really emits them: space-led tokens that open
+    /// words, piece tokens that continue them, stage directions skipped,
+    /// times clamped to the segment's own span.
+    #[test]
+    fn tokens_group_into_measured_words() {
+        let tokens = vec![
+            (" Hello".to_owned(), 0, 30, 0.9),
+            (" wor".to_owned(), 30, 62, 0.9),
+            ("ld".to_owned(), 62, 90, 0.9),
+            ("[_TT_700]".to_owned(), 90, 120, 0.9),
+            (" 5".to_owned(), 120, 150, 0.9),
+            (" fall".to_owned(), 150, 200, 0.9),
+            ("acies".to_owned(), 200, 250, 0.9),
+            (" [BLANK_AUDIO]".to_owned(), 250, 280, 0.9),
+        ];
+        let words = group_words(&tokens, 0.0, 2.8);
+        let text = |word: &Word| word.text.clone();
+        assert_eq!(
+            words.iter().map(text).collect::<Vec<_>>(),
+            vec!["Hello", "world", "5", "fallacies"]
+        );
+        assert_eq!(words[0].start, 0.0);
+        assert_eq!(words[0].end, 0.3);
+        assert_eq!(words[1].start, 0.3);
+        assert_eq!(words[1].end, 0.9);
+        assert_eq!(words[3].start, 1.5);
+        assert_eq!(words[3].end, 2.5);
+        // A token whose attention ran past its segment clamps to it: a
+        // caption never ends after the sentence it belongs to.
+        let runaway = vec![(" out".to_owned(), 250, 9999, 0.9)];
+        let words = group_words(&runaway, 2.5, 2.8);
+        assert_eq!(words[0].end, 2.8);
+        // Nothing kept but stage directions: no words, no panic.
+        assert!(group_words(&[("[_TT_150]".to_owned(), 0, 150, 0.9)], 0.0, 1.5).is_empty());
+    }
+
+    /// A word's confidence is the mean of the token probabilities it was
+    /// grouped from, so a piece the recogniser doubted drags the word's
+    /// confidence down instead of being averaged away at segment level.
+    #[test]
+    fn a_words_confidence_is_the_mean_of_its_token_probabilities() {
+        let tokens = vec![
+            (" sure".to_owned(), 0, 30, 0.98),
+            (" doubt".to_owned(), 30, 60, 0.42),
+            ("ful".to_owned(), 60, 90, 0.52),
+            (" certain".to_owned(), 90, 120, 0.90),
+        ];
+        let words = group_words(&tokens, 0.0, 1.2);
+        let confidence = |word: &Word| word.confidence.expect("whisper reported probabilities");
+        assert!((confidence(&words[0]) - 0.98).abs() < 1e-6);
+        assert!((confidence(&words[1]) - 0.47).abs() < 1e-6);
+        assert!((confidence(&words[2]) - 0.90).abs() < 1e-6);
+        let mean = mean_confidence(&words).expect("the segment has words");
+        assert!((mean - (0.98 + 0.47 + 0.90) / 3.0).abs() < 1e-6);
+    }
+
+    /// A non-finite probability is not a confidence reading: the word is
+    /// kept, its confidence absent, and the segment does not average a
+    /// NaN into every word beside it.
+    #[test]
+    fn a_non_finite_token_probability_leaves_the_word_unrated() {
+        let words = group_words(&[(" odd".to_owned(), 0, 30, f32::NAN)], 0.0, 0.3);
+        assert_eq!(words.len(), 1);
+        assert_eq!(words[0].confidence, None);
+        assert_eq!(mean_confidence(&words), None);
+    }
+
+    /// The `.en` suffix is the model's own word for "English only", and the
+    /// multilingual counterpart is the same size with the suffix dropped.
+    #[test]
+    fn english_only_models_name_their_multilingual_counterpart() {
+        assert!(is_english_only("base.en"));
+        assert!(!is_english_only("base"));
+        assert!(!is_english_only("small"));
+        assert_eq!(multilingual_model("base.en"), Some("base"));
+        assert_eq!(multilingual_model("small.en"), Some("small"));
+        assert_eq!(multilingual_model("tiny.en"), Some("tiny"));
+        assert_eq!(multilingual_model("base"), None);
     }
 
     #[test]

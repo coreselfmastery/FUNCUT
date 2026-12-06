@@ -1,7 +1,9 @@
 name: CI
 
-# The engine's tests and lints on every push and pull request. The bundles
-# are built by release.yml, on a tag; see that file.
+# The engine's tests and lints on pushes to main and on every pull
+# request (a push to another branch waits for its pull request, which is
+# the only trigger that starts this file's jobs for it). The bundles are
+# built by release.yml, on a tag; see that file.
 #
 # Every action is pinned to a commit, with the tag it was in a comment
 # beside it: a tag can be moved to other code after a run has trusted it,
@@ -23,19 +25,71 @@ on:
         type: string
         default: ""
 
-# Keyed on what is tested, so a release testing its tag and a push to
-# main never cancel each other. Only a pull request's run is cancelled by
-# the next push to it: a run on main is the record of whether main is
-# green, and cancelling it leaves a gap where the answer should be.
-concurrency:
-  group: ci-${{ inputs.ref || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# The tests and lints read the tree and post their results; nothing a
+# green run needs the token to write.
+
+# No `concurrency` block on purpose: every run gets its own lane, so a
+# run never waits behind another run of the same ref and none is
+# cancelled to make room. The account's concurrent-job limit is the
+# only throttle.
+
+permissions:
+  contents: read
 
 jobs:
+  # A documentation-only pull request is decided here, in a job of its
+  # own, so the two heavy lanes below can skip it by the job's own
+  # `if` rather than by a workflow-level `paths` filter: a filter that
+  # suppresses the whole run leaves the three required checks this file
+  # carries forever pending - unmergeable - while a skipped job reports
+  # `skipped`, which branch protection counts as met. The docs-only
+  # class is real: two documentation pull requests (#228, #245) each
+  # paid the engine lane's cold-cache price - two and a half hours,
+  # `--build-jobs 1` across the whole workspace - for trees that cannot
+  # change a compiled byte, and one of the runners died mid-build and
+  # showed the pull request red for an infrastructure death no change
+  # of the code could have caused. Markdown at any depth, and anything
+  # under docs/, is documentation; anything else, including this
+  # directory and the workflows in it, is code and runs the lanes.
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.filter.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history, so the three-dot diff below can name the
+          # merge base however far behind the branch is.
+          fetch-depth: 0
+      - name: Which files the pull request touches
+        id: filter
+        run: |
+          set -uo pipefail
+          base="${{ github.event.pull_request.base.sha }}"
+          if ! files=$(git diff --name-only "$base...HEAD"); then
+            echo "the diff against $base could not be read; the lanes run" >&2
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          docs_only=true
+          while IFS= read -r f; do
+            case "$f" in
+              ""|docs/*|*.md) ;;
+              *) docs_only=false ;;
+            esac
+          done <<< "$files"
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+
   # The checks that need no libraries, in a job of their own: a string
   # slip or an unformatted line fails here in a minute, and no longer
   # skips clippy and the tests behind it.
   checks:
+    # This name is a branch-protection required check; do not rename it
+    # without moving the required check with it. It runs on every pull
+    # request, documentation included: the locale, model and sense tables
+    # the markdown ships beside are what this lane holds.
     name: Format, locales and models
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -52,6 +106,19 @@ jobs:
           components: rustfmt
       - run: cargo fmt --check
         working-directory: src
+      # The Linux installer carries architecture-specific, checksum-pinned
+      # Geneva downloads; keep its shell syntax in the same fast CI gate.
+      - run: bash -n install-linux.sh
+      - run: bash -n scripts/ci/apt-retry.sh
+      # The fetch retries a truncated body and still refuses a wrong digest;
+      # this pins both against a local server, with no release CDN involved.
+      - run: bash scripts/ci/test-fetch.sh
+      - run: python3 -m py_compile scripts/motion/check-geneva-pins.py
+      - run: python3 scripts/motion/check-geneva-pins.py
+      - run: python3 scripts/ci/check-ort-pins.py
+      - run: python3 -m py_compile scripts/motion/benchmark-geneva.py
+      - run: python3 scripts/motion/benchmark-geneva.py --help >/dev/null
+      - run: python3 scripts/motion/test-benchmark-geneva.py
       # Every string the interface shows is a key in a locale file; this
       # keeps en.json the inventory of them and every shipped language
       # keyed off it. See TRANSLATING.md.
@@ -63,22 +130,224 @@ jobs:
       # the two saying the same thing. See models/manifest.toml.
       - run: python3 scripts/models.py --check
         if: ${{ !cancelled() }}
+      # The sense sidecar's selftest: pure stdlib, no ffmpeg and no model,
+      # it proves the PNG pipeline and the model-reply parsers the Rust
+      # tests cannot reach - the parsers were exactly where the e2e gaps
+      # used to hide.
+      - run: python3 src/crates/concat-mcp/sense/sense.py selftest
+        if: ${{ !cancelled() }}
+      # The emotion reader's own selftest, same contract: pure stdlib,
+      # deterministic, no network - it proves the lexicon, the act
+      # classifier, the gate and the transcript alignment.
+      - run: python3 src/crates/concat-mcp/sense/emotion.py selftest
+      # The cloud farm's own selftest: the S3 client against a mock that
+      # verifies every signature, and the whole work loop over a stub
+      # sidecar - no network, nothing skipped.
+      - run: python3 src/crates/concat-mcp/sense/farm-sync.py selftest
+        if: ${{ !cancelled() }}
+      # The vision critic's selftest, same contract again: the key masking,
+      # the loopback detector behind every privacy note, the archive
+      # traversal rules, the provider table's shape and a config
+      # round-trip in a scratch dir. The config round-trip is the seam the
+      # hosted-critic setup once broke silently.
+      - run: python3 src/crates/concat-mcp/sense/vlm.py selftest
+        if: ${{ !cancelled() }}
+      # Keep the Director's human-readable signal matrix in exact sync
+      # with the runtime catalogue: no invented aliases, missing readings
+      # or stale family counts can reach a creative run.
+      - run: python3 scripts/check-signal-matrix.py
+        if: ${{ !cancelled() }}
+      # The coverage ledger: every sense reading is taught in the matrix,
+      # and every reading is either asked by the AUTO EDIT spine or named
+      # in its NOT_APPLICABLE ledger with the call that answers it. The
+      # gate is on now that the wiring is complete, so a reading added
+      # without a consumer - or a ledger entry gone stale - fails here.
+      - run: python3 scripts/check-signal-coverage.py --require-button
+        if: ${{ !cancelled() }}
+      - run: python3 scripts/ci/check-release-gates.py
+        if: ${{ !cancelled() }}
+      # The voice-signal reader's own selftest: the catalogue's measured
+      # readings, their sources and the conservative fallbacks on a synthetic take.
+      - run: python3 src/crates/concat-mcp/sense/voice_signals.py selftest
+        if: ${{ !cancelled() }}
+      # The consumption layer's family selftests: discourse (the script
+      # as language), voiceq (the take's health), prosody (the delivery),
+      # audiorepair (the clean and the music - the three writing tools
+      # write to a scratch dir and prove their files), captions (the
+      # words and the take made to agree, including the seal round trip)
+      # and visual (the picture - motion, camera, scale, scene, quality,
+      # palette, saliency and the batch read the gather spends).
+      # soundmodel has no selftest here on purpose: it needs numpy and
+      # ONNX Runtime, which this job does not install, and its own
+      # acceptance test is scripts/sound-model/bench.py. Pure stdlib plus
+      # ffmpeg, synthetic fixtures, no network.
+      - run: python3 src/crates/concat-mcp/sense/discourse.py selftest
+        if: ${{ !cancelled() }}
+      - run: python3 src/crates/concat-mcp/sense/voice_quality.py selftest
+        if: ${{ !cancelled() }}
+      - run: python3 src/crates/concat-mcp/sense/prosody_style.py selftest
+        if: ${{ !cancelled() }}
+      - run: python3 src/crates/concat-mcp/sense/audio_repair.py selftest
+        if: ${{ !cancelled() }}
+      - run: python3 src/crates/concat-mcp/sense/captions.py selftest
+        if: ${{ !cancelled() }}
+      - run: python3 src/crates/concat-mcp/sense/visual_sense.py selftest
+        if: ${{ !cancelled() }}
+      # The sound reader: six synthetic sounds whose expected read is
+      # arithmetic, plus the peak-position, wrong-sound, level, repetition
+      # and library-index checks. Pure stdlib - decoding a real .ogg needs
+      # the ffmpeg CLI, and the selftest deliberately does not.
+      - run: python3 src/crates/concat-mcp/sense/sound_sense.py selftest
+        if: ${{ !cancelled() }}
 
-  engine:
-    name: Engine tests and lints
+  # The analysis senses against real fixtures: beats, silence and scene
+  # cuts measured on generated media, so the JSON the API parses is
+  # checked at the source. Strictly parsed - the NaN a beatless file used
+  # to print is what serde_json refuses, and this catches it in CI
+  # instead of as "the analysis did not print JSON" in production.
+  analysis:
+    # `changes` decides: a documentation-only pull request cannot change
+    # what this lane senses, and skips it. Anything else - a push, a
+    # dispatch, a workflow_call from release.yml - runs it.
+    needs: changes
+    # The changes job is skipped on push and workflow_call. This status
+    # function overrides GitHub's implicit success() so those events still
+    # run the required lane. A docs-only PR still skips, and a failed filter
+    # falls through to run rather than hiding a failed required check.
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true') }}
+    # This name is a branch-protection required check; do not rename it
+    # without moving the required check with it.
+    name: The analysis senses against real fixtures
     runs-on: ubuntu-24.04
-    # The steps that can run long have timeouts of their own, 150 minutes
-    # between them, so a stuck step is named by its own timeout; this is
-    # for a job stuck anywhere else. A warm run takes about twenty minutes.
-    timeout-minutes: 155
-    env:
-      # See build-app.yml: the version the ort crate is built against.
-      # scripts/ci/deps.lock pins the file.
-      ORT_VERSION: 1.28.0
+    # The fixtures themselves are about a minute's work; the job's cost is
+    # FFmpeg. When the runner image ships it the install is a no-op, but an
+    # image without it pulls 105 MB from the Ubuntu mirror, and a slow
+    # mirror has held that download past fifteen minutes (two runs were
+    # cancelled at the old limit while still fetching packages). Thirty
+    # minutes leaves the install room; --no-install-recommends below cuts
+    # the download itself, and the ffmpeg check skips apt when the image
+    # already has the binary.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
+      - name: FFmpeg for real-fixture analysis
+        run: |
+          if command -v ffmpeg >/dev/null; then
+            ffmpeg -version | head -n 1
+            exit 0
+          fi
+          bash scripts/ci/apt-retry.sh update
+          bash scripts/ci/apt-retry.sh install -y --no-install-recommends ffmpeg
+      # The Director self-test renders real synthetic video/audio and probes
+      # the silent-export refusal, so it belongs in the FFmpeg-equipped job.
+      - name: Auto Director end-to-end safety self-test
+        run: python3 scripts/auto_director.py --self-test
+      - run: pip install --break-system-packages -r src/crates/concat-api/analysis/requirements.txt
+      - run: bash src/crates/concat-api/analysis/tests/make_test_media.sh
+      - run: python3 src/crates/concat-api/analysis/tests/run_tests.py
+
+  engine:
+    # `changes` decides: a documentation-only pull request cannot change a
+    # compiled byte, and skips the two-and-a-half-hour cold lane rather
+    # than paying for it on a runner that keeps dying under it. Anything
+    # else - a push, a dispatch, a workflow_call from release.yml - runs
+    # it. A skipped job still reports its check run as `skipped`, which
+    # branch protection counts as met, so the required check holds.
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true') }}
+    # This name is a branch-protection required check; do not rename it
+    # without moving the required check with it.
+    name: Engine tests and lints
+    runs-on: ubuntu-24.04
+    # The steps that can run long have timeouts of their own, 245 minutes
+    # between them, so a stuck step is named by its own timeout; this is
+    # for a job stuck anywhere else. A warm run takes about twenty minutes,
+    # but a cold one on a shared runner now takes two and a half hours: the
+    # 155 minutes this used to be left three minutes of margin on the run
+    # that merged #173 (2h32m), and a run cancelled by its own ceiling is
+    # indistinguishable from a broken build on the report card. The ceiling
+    # keeps five minutes of margin above the steps' own budgets, the same
+    # shape 155 kept above 150; anything less and the longest legal run is
+    # cancelled by the job it belongs to.
+    timeout-minutes: 310
+    env:
+      # See build-app.yml: the version the ort crate is built against.
+      # scripts/ci/deps.lock pins the file.
+      ORT_VERSION: 1.30.1
+      # The test binaries on CI carry no debug information at all. The
+      # line tables the profiles keep locally (see [profile.dev] in
+      # Cargo.toml) are a cost the whole workspace's test binaries pay at
+      # once on the runner - every crate's tests, one of them the window
+      # crate with Slint and wgpu linked whole - and twice the runner
+      # stopped answering at this job's test build with the disk and the
+      # linker both at the edge, which GitHub reports as the runner losing
+      # communication with the server. The app release builds, which carry
+      # no debug information, link whole on the same runner size; the
+      # trade here is a failing test's panic on CI naming its file and
+      # line. Locally nothing changes: the profiles still carry line
+      # tables, and `CARGO_PROFILE_DEV_DEBUG=2 cargo test` remains the
+      # door to full debug information for a session that wants it.
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DOCTEST_DEBUG: "0"
+      # Incremental artifacts are a second copy of everything the test
+      # build emits, and nothing here rebuilds twice: the run below finds
+      # what this step built. Off, the disk pays for one copy.
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+      # The runner's disk, before the test build asks for it. The image
+      # ships toolchains this job never runs - the Android SDK, .NET,
+      # GHC, CodeQL's databases, Boost - and they hold most of what the
+      # runner has to spare. The test build is the workspace's largest
+      # artifact set: one binary per crate, the window crate's linking
+      # Slint and wgpu whole. It has died an hour in, twice, with the
+      # disk at the edge, and GitHub reports that as the runner losing
+      # communication rather than as a failed step - so the step below
+      # pays for the space it needs instead of discovering the ceiling.
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          echo "== disk before =="; df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          sudo apt-get clean || true
+          echo "== disk after =="; df -h /
+      # The disk cure above was not the constraint that was binding. The
+      # engine lane's deaths continued past it - exit 143 mid-compile in
+      # `Build the tests`, the log stopping mid-line, the runner reported
+      # as losing communication - the same signature the aarch64 app lane
+      # left in its own record when one fat-LTO rustc did not fit the
+      # machine: a killed agent, not a failed build. `--build-jobs 1`
+      # bounds the aggregate, not the one `ld` that links the window
+      # crate's test binary - Slint, wgpu, whisper and all - whole, and
+      # the image ships ~3 GB of swap against a peak that has outgrown
+      # the remaining 13. The nix lane met the same wall and paid for the
+      # room: sixteen gigabytes of swap beside the build, so the one
+      # process that does not fit RAM fits the machine. The same cure,
+      # same runner, same lane class.
+      - name: Room for the build
+        run: |
+          set -euo pipefail
+          echo "== memory =="; free -h
+          echo "== swap before =="; swapon --show || true
+          swap_kib() { awk 'NR>1 { sum += $3 } END { print sum + 0 }' /proc/swaps; }
+          had_kib=$(swap_kib)
+          if [ "$had_kib" -lt 16777216 ]; then
+            for where in /mnt /; do
+              if sudo fallocate -l 16G "$where/swapfile" 2>/dev/null; then
+                sudo chmod 600 "$where/swapfile"
+                sudo mkswap "$where/swapfile"
+                sudo swapon "$where/swapfile"
+                echo "swap on at $where/swapfile, beside the ${had_kib} KiB already there"
+                break
+              fi
+            done
+          fi
+          echo "== swap after =="; swapon --show || true
       # The toolchain src/rust-toolchain.toml pins, installed by name: every
       # cargo command below runs from src/, where the pin applies, so a
       # stable installed here would only be fetched and left.
@@ -109,11 +378,12 @@ jobs:
       # here rather than skipping for want of an adapter.
       - name: System libraries
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          bash scripts/ci/apt-retry.sh update
+          bash scripts/ci/apt-retry.sh install -y \
             libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libgl1-mesa-dev \
             libgtk-3-dev libasound2-dev libclang-dev cmake \
-            libvulkan1 mesa-vulkan-drivers
+            libvulkan1 mesa-vulkan-drivers \
+            libva2 libva-drm2
 
       # Ubuntu's packaged FFmpeg is older than the 7 the engine needs, so the
       # libraries come from BtbN, and FFMPEG_DIR tells the bindings where.
@@ -170,30 +440,76 @@ jobs:
       # before tests: they finish in a fraction of the time and catch the
       # most.
       #
-      # One job at a time and no debug info, the same treatment the test
-      # build below gives itself: with the default four jobs, the whisper,
-      # Slint and ort crates are checked at once and the runner is killed
-      # for its memory mid-lint. Every run of the Linux-only tree ended
+      # One job at a time, the same treatment the test build below gives
+      # itself: with the default four jobs, the whisper, Slint and ort
+      # crates are checked at once and the runner is killed for its
+      # memory mid-lint. Every run of the Linux-only tree ended
       # that way, at concat-speech, behind what looked like an infra
       # failure (exit code 143) that kept the last lints from ever being
       # named.
+      #
+      # The forty minutes this once allowed covers a warm cache: the
+      # crates that build C++ (whisper, ort, skia) plus the window crate's
+      # Slint codegen, one job wide, ran past it on a cold cache and a
+      # slow shared runner - timed out with the lints never named, the
+      # same shape as the memory kill the -j 1 was for. The budget is a
+      # warm run's time plus the cold path's build.
       - run: cargo clippy --workspace --all-targets -j 1 -- -D warnings
-        timeout-minutes: 40
+        timeout-minutes: 75
         working-directory: src
-        env:
-          CARGO_PROFILE_DEV_DEBUG: "0"
 
       # The tests are compiled in a step of their own, so a slow compile
       # and a slow test are told apart by which step ran out of time. One
-      # job at a time and no debug info, to stay inside the runner's
-      # memory; the run below finds everything already built.
-      # A cold cache, one build job at a time, has run past 25 minutes.
+      # job at a time, to stay inside the runner's memory; the absence of
+      # debug information above does the rest, and the run below finds
+      # everything already built.
+      # A cold cache, one build job at a time, has run past 25 minutes; the
+      # motion and adapter shelves grew the tree since that was measured,
+      # so the budget takes them. On 2026-11-25 the full-integration tree
+      # then had three runs die in this step, an hour in twice - the runner
+      # stopped answering, the step stayed in_progress and the log never
+      # uploaded, the same seam the debug profiles above were cut for; a
+      # runner that dies never reaches the cache's save, so the next run
+      # starts from whatever the branch had. Ninety minutes gives the cold
+      # path room to finish rather than die at the ceiling, the same trade
+      # every budget in this file has been set by.
       - name: Build the tests
-        timeout-minutes: 50
+        # The cold link of the whole workspace's test bins - the window
+        # crate's whole - has outgrown 90: on 3 December three runs in a
+        # row died inside this step, an hour in, the log never uploaded,
+        # and main stayed red at this seam for nine hours. The budget
+        # takes the cold path the tree now asks for, the same trade the
+        # 90 once made for the tree it was measured on.
+        timeout-minutes: 150
         working-directory: src
-        env:
-          CARGO_PROFILE_DEV_DEBUG: "0"
-        run: cargo nextest run --workspace --no-run --build-jobs 1
+        run: |
+          # A sampler beside the build, for the same reason the nix lane
+          # carries one: a run that dies in this step has left nothing
+          # but a log cut mid-line and a conclusion that names neither
+          # the constraint that bound it nor the process that crossed
+          # it. One line a minute puts the memory and swap on the record
+          # for as long as the machine survives, and a build that dies
+          # says what the machine held when it did - the kernel's own
+          # record of the kill included - so the next cure targets the
+          # constraint that was binding, not the one that was last time.
+          (
+            while :; do
+              sleep 60
+              printf '== memory %s ==\n' "$(date -u +%H:%M:%S)"
+              free -m | sed -n '2,3p'
+            done
+          ) &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
+          if cargo nextest run --workspace --no-run --build-jobs 1; then
+            exit 0
+          fi
+          echo "== the machine at the failure =="; free -h
+          swapon --show || true
+          df -h / /mnt || true
+          sudo dmesg | tail -n 40 || true
+          exit 1
+
       # CONCAT_REQUIRE_GPU: the GPU tests fail rather than skip when no
       # adapter is usable, so the parity suite is known to have run. The
       # report and the log are kept when it fails (the last step).
@@ -201,7 +517,6 @@ jobs:
         timeout-minutes: 20
         working-directory: src
         env:
-          CARGO_PROFILE_DEV_DEBUG: "0"
           CONCAT_REQUIRE_GPU: "1"
         run: |
           set -o pipefail
@@ -211,20 +526,27 @@ jobs:
           exit "$status"
       # nextest does not run the examples in the documentation; cargo does.
       - name: Run the documentation's examples
-        timeout-minutes: 10
+        # This workspace's doc-test build is a separate cold compile after
+        # nextest. The 10-minute limit killed it after compilation had
+        # finished and all doctests were passing; allow the cold path to end.
+        timeout-minutes: 15
         working-directory: src
-        env:
-          CARGO_PROFILE_DEV_DEBUG: "0"
         run: cargo test --workspace --doc -j 1
+      # SCH-02: the two committed plan schemas are generated from the
+      # plan types and the template, never hand-edited. The drift test in
+      # concat-mcp's own suite answers the same question; this step puts
+      # the refusal on the job's face, with the reconciling command.
+      - name: The plan schemas are generated, not hand-edited
+        timeout-minutes: 15
+        working-directory: src
+        run: cargo run -p concat-mcp --bin plan-schema -- --check
       # The gRPC transport is a feature nothing else in the workspace turns
       # on, so it is linted and tested here on its own. See concat-server.
-      # One job at a time and no debug info, like the lint above and the
-      # test build below it: the tonic stack is checked from nothing here.
+      # One job at a time, like the lint above and the test build below
+      # it: the tonic stack is checked from nothing here.
       - run: cargo clippy -p concat-server -p concat-cli --features grpc --all-targets -j 1 -- -D warnings
         timeout-minutes: 20
         working-directory: src
-        env:
-          CARGO_PROFILE_DEV_DEBUG: "0"
       - name: Run the gRPC tests
         timeout-minutes: 10
         working-directory: src

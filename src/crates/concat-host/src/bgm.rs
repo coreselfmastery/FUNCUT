@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
-//! The background-music library: two shelves of whole CC0 tracks, none of
-//! them in the repository or the app, fetched one track at a time.
+//! The background-music library: two shelves of whole tracks - FreePD's
+//! CC0 and the Lo-Fi shelf's non-commercial MobyGratis - none of them in
+//! the repository or the app, fetched one track at a time.
 //!
-//! Two sources, both public domain, both read the same way the OpenVid
-//! stock library is: a small list of what exists is fetched once and kept,
+//! Two sources, both free, both read the same way the OpenVid stock
+//! library is: a small list of what exists is fetched once and kept,
 //! and a track's own bytes move only when that track is picked - a click
 //! previews one, a plus lays one at the playhead - so the app never holds
 //! a music collection it was never asked for (#71).
@@ -17,7 +18,9 @@
 //! size - and a track is a plain HTTPS GET of its own file.
 //!
 //! *Lo-Fi* is Moby's MobyGratis instrumentals, republished as the OpenLo-Fi
-//! pack (166 tracks, 10 categories, CC0 1.0). The pack's whole audio sits
+//! pack (166 tracks, 10 categories, MobyGratis: free for non-commercial
+//! use only - the licence `bgm_import` enforces on monetized edits). The
+//! pack's whole audio sits
 //! in one 554 MB zip on a GitHub release, and that zip honours byte
 //! ranges - so the library reads the zip's end-of-central-directory and
 //! central directory once (~80 KB of ranged reads, kept), measures each
@@ -32,6 +35,7 @@
 //! whenever. The API and the MCP server reach the same library through
 //! the same methods, so a person and an agent see one shelf each.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -243,6 +247,7 @@ pub fn shared(dirs: &AppDirs) -> &'static Library {
         dirs: dirs.clone(),
         freepd: Shelf::new(),
         lofi: Shelf::new(),
+        turns: Mutex::new(HashMap::new()),
     })
 }
 
@@ -285,7 +290,7 @@ impl Shelf {
         match &*self
             .state
             .lock()
-            .expect("the bgm shelf lock is not poisoned")
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
         {
             Held::Missing => Status::Missing,
             Held::Loading => Status::Loading(self.percent.load(Ordering::Relaxed).min(100)),
@@ -299,7 +304,7 @@ impl Shelf {
         match &*self
             .state
             .lock()
-            .expect("the bgm shelf lock is not poisoned")
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
         {
             Held::Ready(tracks) => Some(Arc::clone(tracks)),
             _ => None,
@@ -312,7 +317,7 @@ impl Shelf {
         *self
             .state
             .lock()
-            .expect("the bgm shelf lock is not poisoned") = held;
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = held;
         self.moved_on.notify_all();
     }
 }
@@ -326,6 +331,14 @@ pub struct Library {
     freepd: Shelf,
     /// Moby's MobyGratis instrumentals, as the OpenLo-Fi pack.
     lofi: Shelf,
+    /// One turn per track: a track's fetch holds its own lock, so two
+    /// askers of the same track - the window's click and the API's
+    /// call, or two windows over one data folder - queue behind each
+    /// other instead of appending to the same partial from two
+    /// places, which `models::download`'s resume would let corrupt
+    /// the track silently. The second asker wakes, finds the track on
+    /// disk, and returns it.
+    turns: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 impl Library {
@@ -400,7 +413,7 @@ impl Library {
         let mut state = shelf
             .state
             .lock()
-            .expect("the bgm shelf lock is not poisoned");
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         loop {
             match &*state {
                 Held::Ready(_) => return Ok(()),
@@ -418,7 +431,7 @@ impl Library {
                     state = shelf
                         .moved_on
                         .wait(state)
-                        .expect("the bgm shelf lock is not poisoned");
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
                 }
             }
         }
@@ -453,34 +466,66 @@ impl Library {
     }
 
     /// Searches both shelves - or one, when the query names it - by the
-    /// words, the category and the length the caller set. A shelf that is
-    /// not ready refuses the search with words that say how to make it
-    /// ready, rather than quietly searching half a library; a search that
-    /// names neither shelf needs both.
+    /// words, the category and the length the caller set. A query that
+    /// names a shelf needs that shelf ready and refuses with words that
+    /// say how to make it so. A query that names neither searches
+    /// whichever shelves are ready and refuses only when none are: one
+    /// shelf down - the Archive has its days - must not make the whole
+    /// library unusable, the same way the sticker library degrades.
     pub fn search(&self, query: &Query) -> Result<Found, String> {
+        let ready = |source: Source| self.shelf(source).catalog().is_some();
         let sources = match query.source {
-            Some(source) => vec![source],
-            None => vec![Source::FreePd, Source::Lofi],
+            Some(source) => {
+                if !ready(source) {
+                    return Err(self.not_ready(source));
+                }
+                vec![source]
+            }
+            None => {
+                if !(ready(Source::FreePd) || ready(Source::Lofi)) {
+                    // Neither shelf is usable: name the one further from
+                    // ready - the Lo-Fi census is the part worth watching.
+                    let source = if matches!(self.shelf(Source::Lofi).status(), Status::Loading(_))
+                    {
+                        Source::Lofi
+                    } else {
+                        Source::FreePd
+                    };
+                    return Err(self.not_ready(source));
+                }
+                [Source::FreePd, Source::Lofi]
+                    .into_iter()
+                    .filter(|source| ready(*source))
+                    .collect()
+            }
         };
         let mut pool: Vec<Track> = Vec::new();
         for source in sources {
-            let shelf = self.shelf(source);
-            let Some(catalog) = shelf.catalog() else {
-                return Err(match shelf.status() {
-                    Status::Loading(_) => format!(
-                        "the {} list is still loading; poll bgm_status until it is ready",
-                        source.name()
-                    ),
-                    _ => format!(
-                        "the {} list is not on this machine yet; call bgm_prepare once, \
-                         then poll bgm_status until it is ready",
-                        source.name()
-                    ),
-                });
-            };
-            pool.extend(catalog.iter().cloned());
+            if let Some(catalog) = self.shelf(source).catalog() {
+                pool.extend(catalog.iter().cloned());
+            }
         }
         search(&pool, query)
+    }
+
+    /// The refusal for a shelf that is not ready, in words that say how
+    /// far it is and what brings it: the one sentence a headless caller
+    /// reads instead of a Settings page.
+    fn not_ready(&self, source: Source) -> String {
+        match self.shelf(source).status() {
+            Status::Loading(percent) => format!(
+                "the {} list is still loading ({percent}%); poll bgm_status until it is ready",
+                source.name()
+            ),
+            Status::Failed(error) => {
+                format!("the {} list is unusable: {error}", source.name())
+            }
+            _ => format!(
+                "the {} list is not on this machine yet; call bgm_prepare once, then poll \
+                 bgm_status until it is ready",
+                source.name()
+            ),
+        }
     }
 
     /// Where a track is, if its bytes are on this machine.
@@ -512,6 +557,22 @@ impl Library {
                 track.title, track.bytes
             ));
         }
+        // The track's turn: one writer at a time, and the askers that
+        // queued behind the winner find the track on disk when theirs
+        // comes round.
+        let turn = {
+            let mut turns = self
+                .turns
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            Arc::clone(turns.entry(track.id.clone()).or_default())
+        };
+        let _held = turn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Another asker may have finished the track while this one
+        // waited for its turn.
+        if target.is_file() {
+            return Ok(target);
+        }
         let folder = target.parent().unwrap_or_else(|| Path::new("."));
         std::fs::create_dir_all(folder)
             .map_err(|error| format!("could not create {}: {error}", folder.display()))?;
@@ -530,7 +591,7 @@ impl Library {
                 // A partial FreePD download is worth keeping - the next
                 // attempt resumes it - but a Lo-Fi span is one read, and
                 // a wrong-size or failed one is better gone.
-                if track.source == Source::FreePd && error != "cancelled" {
+                if track.source == Source::Lofi {
                     let _ = std::fs::remove_file(&partial);
                 }
                 Err(error)
@@ -576,14 +637,16 @@ struct ArchiveFile {
 /// Fetches the FreePD listing and turns it into the shelf's tracks.
 /// Fails - rather than half-loads - when the listing cannot be read.
 fn prepare_freepd(dirs: &AppDirs, shelf: &Shelf) -> Result<Vec<Track>, String> {
-    let agent = crate::net::agent(
+    // The listing rides the proxy when the machine names one, the way
+    // the track files themselves already do (models::download's path).
+    let network = crate::net::Shelf::new(
+        FREEPD_METADATA,
         std::time::Duration::from_secs(20),
         std::time::Duration::from_secs(60),
     );
-    let response = agent
-        .get(FREEPD_METADATA)
-        .call()
-        .map_err(|error| format!("the Archive did not answer: {error}"))?;
+    let response = network
+        .get(FREEPD_METADATA, &|request| request)
+        .map_err(|failure| format!("the Archive did not answer: {failure}"))?;
     let mut bytes = Vec::new();
     use std::io::Read;
     response
@@ -749,14 +812,17 @@ struct ZipEntry {
 /// measures every track's start and length from its own headers: the
 /// one-time census, the only part of a Lo-Fi prepare that takes seconds.
 fn prepare_lofi(dirs: &AppDirs, shelf: &Shelf, cancel: &AtomicBool) -> Result<Vec<Track>, String> {
-    let agent = crate::net::agent(
+    // The catalogue and the zip both ride the proxy when the machine
+    // names one: github.com is one of the hosts it exists to reach, and
+    // the models already ride it for the same host.
+    let network = crate::net::Shelf::new(
+        LOFI_CATALOG,
         std::time::Duration::from_secs(20),
         std::time::Duration::from_secs(60),
     );
-    let response = agent
-        .get(LOFI_CATALOG)
-        .call()
-        .map_err(|error| format!("the Lo-Fi list did not answer: {error}"))?;
+    let response = network
+        .get(LOFI_CATALOG, &|request| request)
+        .map_err(|failure| format!("the Lo-Fi list did not answer: {failure}"))?;
     let mut bytes = Vec::new();
     use std::io::Read;
     response
@@ -772,17 +838,17 @@ fn prepare_lofi(dirs: &AppDirs, shelf: &Shelf, cancel: &AtomicBool) -> Result<Ve
 
     // The zip's shape: a kept index, believed only while the live zip
     // still says the same total size; anything else is read again.
-    let total = live_total(&agent)?;
+    let total = live_total(&network)?;
     let mut index = read_zip_index(dirs);
     if index.version != 1 || index.entries.is_empty() || index.total != total {
-        index = read_zip(&agent, total)?;
+        index = read_zip(&network, total)?;
         write_zip_index(dirs, &index);
     }
 
     // The census: every member's data start, measured from its own local
     // header, and every track's playing time, measured from its own first
     // MPEG frames. One small ranged read a track, once, kept for good.
-    census(&agent, &mut index, &shelf.percent, cancel)?;
+    census(&network, &mut index, &shelf.percent, cancel)?;
     write_zip_index(dirs, &index);
 
     // The manifest and the zip must agree, member for member, or the
@@ -824,12 +890,10 @@ fn prepare_lofi(dirs: &AppDirs, shelf: &Shelf, cancel: &AtomicBool) -> Result<Ve
 
 /// Whether a kept zip index is the live zip's own shape: the one ranged
 /// read of nothing - `bytes=0-0` - whose `Content-Range` names the total.
-fn live_total(agent: &ureq::Agent) -> Result<u64, String> {
-    let response = agent
-        .get(LOFI_ZIP)
-        .set("Range", "bytes=0-0")
-        .call()
-        .map_err(|error| format!("the zip did not answer: {error}"))?;
+fn live_total(shelf: &crate::net::Shelf) -> Result<u64, String> {
+    let response = shelf
+        .get(LOFI_ZIP, &|request| request.set("Range", "bytes=0-0"))
+        .map_err(|failure| format!("the zip did not answer: {failure}"))?;
     if response.status() != 206 {
         return Err(format!(
             "the zip would not serve a byte range (status {})",
@@ -847,11 +911,17 @@ fn live_total(agent: &ureq::Agent) -> Result<u64, String> {
 /// its tail, and the central directory itself - every member's name,
 /// method, sizes, CRC and offset - out of one more ranged read. ~80 KB
 /// moves for a 554 MB zip, and nothing else.
-fn read_zip(agent: &ureq::Agent, total: u64) -> Result<ZipIndex, String> {
+fn read_zip(shelf: &crate::net::Shelf, total: u64) -> Result<ZipIndex, String> {
     // The end-of-central-directory record is in the last 64 KB; the zip
     // is half a gigabyte, so no zip64 endings are looked for and one
     // found is refused in words rather than misread.
-    let tail = ranged(agent, total.saturating_sub(64 * 1024 + 21), total - 1)?;
+    let tail = ranged(
+        shelf,
+        total.saturating_sub(64 * 1024 + 21),
+        total
+            .checked_sub(1)
+            .ok_or_else(|| "the zip says it is empty".to_owned())?,
+    )?;
     let eocd = tail
         .windows(4)
         .rposition(|window| window == b"PK\x05\x06")
@@ -870,8 +940,16 @@ fn read_zip(agent: &ureq::Agent, total: u64) -> Result<ZipIndex, String> {
         return Err("the zip's own directory sits outside the zip".to_owned());
     }
 
-    // The central directory itself: every member's place and span.
-    let directory = ranged(agent, at, at + size - 1)?;
+    // The central directory itself: every member's place and span. A
+    // directory that claims no size is refused rather than read with
+    // arithmetic that would wrap trying to reach its last byte.
+    let directory = ranged(
+        shelf,
+        at,
+        at.checked_add(size)
+            .and_then(|end| end.checked_sub(1))
+            .ok_or_else(|| "the zip's own directory was cut short".to_owned())?,
+    )?;
     let mut members: Vec<ZipEntry> = Vec::with_capacity(entries);
     let mut place = 0usize;
     for _ in 0..entries {
@@ -927,7 +1005,7 @@ fn read_zip(agent: &ureq::Agent, total: u64) -> Result<ZipIndex, String> {
 /// track's own bytes - the reads five at a time, the progress a per-cent
 /// while it runs.
 fn census(
-    agent: &ureq::Agent,
+    shelf: &crate::net::Shelf,
     index: &mut ZipIndex,
     percent: &AtomicU32,
     cancel: &AtomicBool,
@@ -965,13 +1043,24 @@ fn census(
                     }
                     let entry = &index.entries[todo[at]];
                     let span = CENSUS_READ.min(entry.csize + 96);
-                    if let Ok(bytes) = ranged(agent, entry.offset, entry.offset + span - 1)
+                    if let Ok(bytes) = ranged(shelf, entry.offset, entry.offset + span - 1)
                         && bytes.len() >= 30
                         && &bytes[..4] == b"PK\x03\x04"
                     {
                         let name_len = u16::from_le_bytes([bytes[26], bytes[27]]) as u64;
                         let extra_len = u16::from_le_bytes([bytes[28], bytes[29]]) as u64;
-                        let head = &bytes[(30 + name_len + extra_len) as usize..];
+                        let head_at = 30 + name_len + extra_len;
+                        // The lengths are the zip's own say-so: a proxy
+                        // that closes a 206 early (or a changed archive)
+                        // can name a header the span does not carry, and
+                        // a slice past the read is a panic the shipping
+                        // abort profile would take the whole app down
+                        // with. The member falls out below as one the
+                        // census could not measure - the honest refusal.
+                        if head_at > bytes.len() as u64 {
+                            continue;
+                        }
+                        let head = &bytes[head_at as usize..];
                         // Deflated members arrive compressed: the first of
                         // the track's own bytes is the first of what inflates
                         // from the span's front, read forward as far as the
@@ -989,7 +1078,7 @@ fn census(
                         let data = entry.offset + 30 + name_len + extra_len;
                         found
                             .lock()
-                            .expect("the census lock is not poisoned")
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
                             .push((todo[at], data, duration));
                     }
                     let measured = done.fetch_add(1, Ordering::Relaxed) + 1;
@@ -1004,7 +1093,9 @@ fn census(
     if cancel.load(Ordering::Relaxed) {
         return Err("cancelled".to_owned());
     }
-    let found = found.into_inner().expect("the census lock is not poisoned");
+    let found = found
+        .into_inner()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     for (at, data, duration) in found {
         index.entries[at].data = data;
         index.entries[at].duration = duration;
@@ -1033,20 +1124,21 @@ fn fetch_lofi(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), String> {
-    let agent = crate::net::agent(
+    let network = crate::net::Shelf::new(
+        LOFI_ZIP,
         std::time::Duration::from_secs(20),
         std::time::Duration::from_secs(90),
     );
     // The index as this machine holds it, re-read when the zip has
     // changed; a kept index that names a member the manifest does not is
     // a stale one, and the honest answer is to read the zip again.
-    let total = live_total(&agent)?;
+    let total = live_total(&network)?;
     let mut index = read_zip_index(dirs);
     if index.version != 1 || index.entries.is_empty() || index.total != total {
-        index = read_zip(&agent, total)?;
+        index = read_zip(&network, total)?;
         write_zip_index(dirs, &index);
         let percent = AtomicU32::new(0);
-        census(&agent, &mut index, &percent, cancel)?;
+        census(&network, &mut index, &percent, cancel)?;
         write_zip_index(dirs, &index);
     }
     let Some(entry) = index.entries.iter().find(|entry| entry.name == track.file) else {
@@ -1060,7 +1152,7 @@ fn fetch_lofi(
     } else {
         // An index the census never finished: read the member's own local
         // header rather than refuse, the same read the census makes.
-        let head = ranged(&agent, entry.offset, entry.offset + 29)
+        let head = ranged(&network, entry.offset, entry.offset + 29)
             .map_err(|error| format!("the zip did not answer: {error}"))?;
         if head.len() < 30 || &head[..4] != b"PK\x03\x04" {
             return Err("the zip's member header was not where it says".to_owned());
@@ -1078,11 +1170,13 @@ fn fetch_lofi(
 
     // The track's own span, read as it arrives and drawn as it does.
     progress(0, entry.usize);
-    let response = agent
-        .get(LOFI_ZIP)
-        .set("Range", &format!("bytes={data}-{}", data + entry.csize - 1))
-        .call()
-        .map_err(|error| format!("the zip did not answer: {error}"))?;
+    let span_start = data;
+    let span_end = data + entry.csize - 1;
+    let response = network
+        .get(LOFI_ZIP, &|request| {
+            request.set("Range", &format!("bytes={span_start}-{span_end}"))
+        })
+        .map_err(|failure| format!("the zip did not answer: {failure}"))?;
     if response.status() != 206 {
         return Err(format!(
             "the zip would not serve a byte range (status {})",
@@ -1311,11 +1405,35 @@ fn search(pool: &[Track], query: &Query) -> Result<Found, String> {
                 .then_with(|| a.1.title.to_lowercase().cmp(&b.1.title.to_lowercase()))
         }),
         Sort::Surprise => {
-            // A different order every call: an xorshift over the pool,
-            // seeded from the clock, the same shuffle a card deck gets.
-            let mut seed = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0x9e37_79b9_7f4a_7c15, |since| since.as_nanos() as u64);
+            // A different order per query, the same order per ask: an
+            // xorshift over the pool, seeded FNV-1a from the query's own
+            // words and bounds - the same shuffle a card deck gets, dealt
+            // by the hand that asked rather than by the clock on the
+            // wall. A clock seed made two identical searches answer
+            // differently inside one run, and the same project shuffle
+            // differently between runs - the non-determinism every other
+            // shelf's seed ordering already gave up.
+            let mut seed: u64 = 0xcbf2_9ce4_8422_2325;
+            for byte in query
+                .text
+                .as_deref()
+                .unwrap_or_default()
+                .bytes()
+                .chain(query.category.as_deref().unwrap_or_default().bytes())
+                .flat_map(|byte| {
+                    [
+                        byte,
+                        query.min_seconds.map_or(b'm', |_| b'M'),
+                        query.max_seconds.map_or(b'x', |_| b'X'),
+                    ]
+                })
+            {
+                seed ^= u64::from(byte);
+                seed = seed.wrapping_mul(0x100_0000_01b3);
+            }
+            if query.source.is_some() {
+                seed ^= 0x9e37_79b9_7f4a_7c15;
+            }
             if seed == 0 {
                 seed = 0x9e37_79b9_7f4a_7c15;
             }
@@ -1346,15 +1464,15 @@ fn search(pool: &[Track], query: &Query) -> Result<Found, String> {
 /// given: one ranged GET, the status checked to be 206 - a 200 would
 /// mean the range was ignored and the whole 554 MB zip was about to
 /// arrive, which is stopped here rather than read.
-fn ranged(agent: &ureq::Agent, start: u64, end: u64) -> Result<Vec<u8>, String> {
+fn ranged(shelf: &crate::net::Shelf, start: u64, end: u64) -> Result<Vec<u8>, String> {
     if end < start {
         return Err("the zip was asked for a span that ends before it starts".to_owned());
     }
-    let response = agent
-        .get(LOFI_ZIP)
-        .set("Range", &format!("bytes={start}-{end}"))
-        .call()
-        .map_err(|error| format!("the zip did not answer: {error}"))?;
+    let response = shelf
+        .get(LOFI_ZIP, &|request| {
+            request.set("Range", &format!("bytes={start}-{end}"))
+        })
+        .map_err(|failure| format!("the zip did not answer: {failure}"))?;
     if response.status() != 206 {
         return Err(format!(
             "the zip would not serve a byte range (status {})",
@@ -1523,6 +1641,113 @@ mod tests {
             bytes: 1000,
             file: format!("{}.mp3", title.to_lowercase().replace(' ', "-")),
         }
+    }
+
+    /// A poisoned shelf lock keeps its valid state available to later callers.
+    #[test]
+    fn a_poisoned_shelf_lock_remains_usable() {
+        let dir = scratch("poisoned-lock");
+        let shelf = Shelf::new();
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _state = shelf.state.lock().expect("initial lock");
+            panic!("poison the shelf lock");
+        }));
+        assert!(panic.is_err(), "the caught panic poisons the lock");
+        assert!(matches!(shelf.status(), Status::Missing));
+        assert!(shelf.catalog().is_none());
+
+        shelf.lands(Held::Ready(Arc::new(Vec::new())));
+        assert!(matches!(shelf.status(), Status::Ready));
+        assert!(shelf.catalog().is_some());
+
+        let library = Library {
+            dirs: dirs_at(&dir),
+            freepd: shelf,
+            lofi: Shelf::new(),
+            turns: Mutex::new(HashMap::new()),
+        };
+        assert!(
+            library
+                .prepare(Source::FreePd, &AtomicBool::new(false))
+                .is_ok(),
+            "prepare reuses the ready shelf without fetching"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One shelf down must not make the whole library unusable: a search
+    /// that names neither shelf searches whichever are ready, and refuses
+    /// only when none are. A search that names a shelf still needs it.
+    #[test]
+    fn a_search_degrades_to_the_shelves_that_are_ready() {
+        let dir = scratch("degrade");
+        let library = Library {
+            dirs: dirs_at(&dir),
+            freepd: Shelf::new(),
+            lofi: Shelf::new(),
+            turns: Mutex::new(HashMap::new()),
+        };
+        // FreePD failed - the Archive has its days; Lo-Fi is ready.
+        library
+            .freepd
+            .lands(Held::Failed("the Archive did not answer".to_owned()));
+        library.lofi.lands(Held::Ready(Arc::new(vec![track(
+            Source::Lofi,
+            "Rain Off The Neon Signs",
+            "Moby (MobyGratis)",
+            "late-night",
+            118.0,
+        )])));
+
+        // A query that names neither shelf searches what is ready.
+        let found = library
+            .search(&Query {
+                text: Some("rain".to_owned()),
+                limit: 10,
+                ..Query::default()
+            })
+            .expect("the ready shelf is searched");
+        assert_eq!(found.total, 1);
+        assert_eq!(found.tracks[0].source, Source::Lofi);
+
+        // A query that names the failed shelf is refused with its error.
+        let error = library
+            .search(&Query {
+                text: Some("rain".to_owned()),
+                limit: 10,
+                source: Some(Source::FreePd),
+                ..Query::default()
+            })
+            .expect_err("the named shelf is not usable");
+        assert!(error.contains("unusable"), "{error}");
+        assert!(error.contains("the Archive did not answer"), "{error}");
+
+        // A query that names the ready shelf works as before.
+        let found = library
+            .search(&Query {
+                text: Some("rain".to_owned()),
+                limit: 10,
+                source: Some(Source::Lofi),
+                ..Query::default()
+            })
+            .expect("the named shelf is ready");
+        assert_eq!(found.total, 1);
+
+        // And with neither shelf usable, the refusal names a shelf and
+        // its remedy.
+        library.freepd.lands(Held::Missing);
+        library
+            .lofi
+            .lands(Held::Failed("the Hub did not answer".to_owned()));
+        let error = library
+            .search(&Query {
+                text: Some("rain".to_owned()),
+                limit: 10,
+                ..Query::default()
+            })
+            .expect_err("no shelf is usable");
+        assert!(error.contains("bgm_prepare"), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The words are ANDed and prefix-matched over the title, the artist

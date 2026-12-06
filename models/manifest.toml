@@ -84,6 +84,57 @@ sha256 = "1940a93ee08283a0a7286183186357b1688fe9fa8ede74604b424586aaddf112"
 licence = "BSD-3-Clause"
 upstream = "https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/resolve/c6a971706797c7502945a2b4c4274fce4900d4ab/realesr-general-x4v3.onnx"
 
+# The sound readers. CLAP puts a sound and a description in one space;
+# YAMNet names what a recording contains. In the cutout family for the
+# same reason Enhance is: the family is the engine table a row is checked
+# against, and all five live in the vision crate's table beside the
+# cutout models. Apache-2.0 throughout - docs/SOUND-MODEL.md section 2
+# says why these were chosen over the stronger non-commercial models.
+[[model]]
+id = "clap-audio"
+family = "cutout"
+file = "clap_audio.onnx"
+bytes = 34301667
+sha256 = "3fcff2c8824e7bcb83a983f2a49edab3b60cbcf4872ac70efee517355173bd1f"
+licence = "Apache-2.0"
+upstream = "https://huggingface.co/Xenova/clap-htsat-unfused/resolve/c28f2883575e590e04d3146ff0713c2448d691ba/onnx/audio_model_quantized.onnx"
+
+[[model]]
+id = "clap-text"
+family = "cutout"
+file = "clap_text.onnx"
+bytes = 126603263
+sha256 = "1a3df8b197e249816e08415fd040434c44762b2eea7eb7bf8a48a0f0bf3c14e5"
+licence = "Apache-2.0"
+upstream = "https://huggingface.co/Xenova/clap-htsat-unfused/resolve/c28f2883575e590e04d3146ff0713c2448d691ba/onnx/text_model_quantized.onnx"
+
+[[model]]
+id = "clap-tokenizer"
+family = "cutout"
+file = "clap_tokenizer.json"
+bytes = 2108774
+sha256 = "dc239041d98de27ffc3975473a1a23e3db4c937b23c138c38bbc66588bd247e5"
+licence = "Apache-2.0"
+upstream = "https://huggingface.co/Xenova/clap-htsat-unfused/resolve/c28f2883575e590e04d3146ff0713c2448d691ba/tokenizer.json"
+
+[[model]]
+id = "yamnet"
+family = "cutout"
+file = "yamnet.onnx"
+bytes = 16093603
+sha256 = "1510041dce24a2e9e84ec546807ac408ae496da6d1ed41bc3ccba649623f8e19"
+licence = "Apache-2.0"
+upstream = "https://huggingface.co/zeropointnine/yamnet-onnx/resolve/ac2ca3bd45d12ec1f19f1144205ea529b4e9dedf/yamnet.onnx"
+
+[[model]]
+id = "yamnet-classes"
+family = "cutout"
+file = "yamnet_class_map.csv"
+bytes = 14096
+sha256 = "cdf24d193e196d9e95912a2667051ae203e92a2ba09449218ccb40ef787c6df2"
+licence = "Apache-2.0"
+upstream = "https://huggingface.co/zeropointnine/yamnet-onnx/resolve/ac2ca3bd45d12ec1f19f1144205ea529b4e9dedf/yamnet_class_map.csv"
+
 # ── Text to speech ───────────────────────────────────────────────────────
 # src/crates/concat-speech/src/tts.rs. Kokoro v1.0 multi-language, the
 # official sherpa-onnx conversions; the two differ only in quantisation.
@@ -92,8 +143,8 @@ upstream = "https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/resolve
 id = "kokoro-int8-multi-lang-v1_0"
 family = "tts"
 file = "kokoro-int8-multi-lang-v1_0.tar.bz2"
-bytes = 132303094
-sha256 = "4c3052abaa60943a341f193888cf6abd68787dae6ab8ae5c925a706caa247e4e"
+bytes = 132353410
+sha256 = "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653"
 licence = "Apache-2.0"
 upstream = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2"
 
@@ -101,8 +152,8 @@ upstream = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/k
 id = "kokoro-multi-lang-v1_0"
 family = "tts"
 file = "kokoro-multi-lang-v1_0.tar.bz2"
-bytes = 349906910
-sha256 = "c5f7e2d2caf082bc1d20fb70334a61d99d20b484500aad32e7cf84c128ea3298"
+bytes = 349886476
+sha256 = "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4"
 licence = "Apache-2.0"
 upstream = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2"
 
@@ -113,8 +164,8 @@ upstream = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/k
 id = "pocket-tts-int8-2026-01-26"
 family = "tts"
 file = "sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2"
-bytes = 98336520
-sha256 = "2f3b88823cbbb9bf0b2477ec8ae7b3fec417b3a87b6bb5f256dba66f2ad967cb"
+bytes = 98337865
+sha256 = "f4da7c7bd465f7b91e89191487fe90504396a51d6f0bcf94d0787633e2657293"
 licence = "CC-BY-4.0"
 upstream = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2"
 
@@ -262,3 +313,230 @@ bytes = 487601967
 sha256 = "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"
 licence = "MIT"
 upstream = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin"
+
+[[model]]
+id = "transnetv2"
+family = "cutout"
+file = "transnetv2.onnx"
+bytes = 31250929
+sha256 = "c4d54a682bace32f25136ef83ca2c9d403e8f8193775efeb995172a0d95a8e0c"
+licence = "MIT"
+upstream = "https://huggingface.co/elya5/transnetv2/resolve/main/transnetv2.onnx"
+
+[[model]]
+id = "depth-anything-v2-small"
+family = "cutout"
+file = "depth-anything-v2-small.onnx"
+bytes = 27258801
+sha256 = "fcf51f1b230362b28690bb9d1809bf0431f29cad20534e3f589bd7285547f20d"
+licence = "Apache-2.0"
+upstream = "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_quantized.onnx"
+
+[[model]]
+id = "dinov2-small"
+family = "cutout"
+file = "dinov2-small.onnx"
+bytes = 24446700
+sha256 = "c179f8f7f592449c4c1bca4cd124a7538021428c5ffb89afde9503935b197efb"
+licence = "Apache-2.0"
+upstream = "https://huggingface.co/onnx-community/dinov2-small/resolve/main/onnx/model_quantized.onnx"
+
+[[model]]
+id = "clip-vit-b32-visual"
+family = "cutout"
+file = "clip-vit-b32-visual.onnx"
+bytes = 89117001
+sha256 = "583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299"
+licence = "MIT"
+upstream = "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/vision_model_quantized.onnx"
+# ── Sound generation ─────────────────────────────────────────────────────
+# Three text-to-audio models, each a set of files rather than one graph.
+# In the cutout family because that is the table `concat-vision` owns and
+# `scripts/models.py --check` reads a mirror row against; the settings
+# sheet groups them by the engine's `kind`, which is "generate".
+#
+# TinyAudio-MF (MIT): 87 M parameters, one mean-flow step, 10 s at
+# 44.1 kHz. The small SFX row, and the cheapest of the three by far.
+[[model]]
+id = "sfx-small-tokenizer"
+family = "cutout"
+file = "sfx-small-tokenizer.json"
+bytes = 2132967
+sha256 = "9fd55248d51d33976b324fc11592e28071da7d41e0e9401dfb7082e30574b7b1"
+licence = "MIT"
+upstream = "https://huggingface.co/junxiliu/TinyAudio/resolve/28e4c990d18044131e77e8528d5d79c3e7714891/cpu/standard/tokenizer/tokenizer.json"
+
+[[model]]
+id = "sfx-small-pipeline"
+family = "cutout"
+file = "sfx-small-pipeline.json"
+bytes = 670
+sha256 = "c01a8b8fbff62edcac4a3c2be02affa425a85444a4f1ebff6321cd3675cf4a39"
+licence = "MIT"
+upstream = "https://huggingface.co/junxiliu/TinyAudio/resolve/28e4c990d18044131e77e8528d5d79c3e7714891/cpu/standard/pipeline.json"
+
+[[model]]
+id = "sfx-small-text"
+family = "cutout"
+file = "sfx-small-text.onnx"
+bytes = 127777800
+sha256 = "a02961c9e08e7a1091786be95ead5be443ca11dc2fccca376ee40d11c75d2323"
+licence = "MIT"
+upstream = "https://huggingface.co/junxiliu/TinyAudio/resolve/28e4c990d18044131e77e8528d5d79c3e7714891/cpu/standard/text_encoder.onnx"
+
+[[model]]
+id = "sfx-small-vae"
+family = "cutout"
+file = "sfx-small-vae.onnx"
+bytes = 83011126
+sha256 = "1aff9ec512d2aca3e1b3dc0632e419497a7f9b62fab68b407e87268418229b92"
+licence = "MIT"
+upstream = "https://huggingface.co/junxiliu/TinyAudio/resolve/28e4c990d18044131e77e8528d5d79c3e7714891/cpu/standard/vae_decode.onnx"
+
+[[model]]
+id = "sfx-small-flow"
+family = "cutout"
+file = "sfx-small-flow.onnx"
+bytes = 142610964
+sha256 = "2fff20b9ac9055da2734d2d9cb4ad1ab6b2775d6001cdc03e729c7bfacd1a847"
+licence = "MIT"
+upstream = "https://huggingface.co/junxiliu/TinyAudio/resolve/28e4c990d18044131e77e8528d5d79c3e7714891/cpu/standard/meanflow_step.onnx"
+
+# Stable Audio Open Small (Stability AI Community License): 341 M
+# parameters, eight distilled rectified-flow steps, 11.9 s of stereo at
+# 44.1 kHz. The heavier SFX row; its licence asks a reader to check the
+# revenue threshold before monetizing.
+[[model]]
+id = "sfx-large-tokenizer"
+family = "cutout"
+file = "sfx-large-tokenizer.json"
+bytes = 2424332
+sha256 = "30ecc5c7c3f2a5e24f1837df50ad6288e12aef9c78a12eede8f67489faec1c45"
+licence = "Stability AI Community License"
+upstream = "https://huggingface.co/fernhoof/stable-audio-open-small/resolve/3278b34d2e551b21bc36787f3331106220c08559/t5_tokenizer_json.json"
+
+[[model]]
+id = "sfx-large-seconds"
+family = "cutout"
+file = "sfx-large-seconds.json"
+bytes = 4405016
+sha256 = "0e08dd6200826d602e55ed20655f9fc30cdc46ef831d2dbde9575ce60495e250"
+licence = "Stability AI Community License"
+upstream = "https://huggingface.co/fernhoof/stable-audio-open-small/resolve/3278b34d2e551b21bc36787f3331106220c08559/seconds_embedder.json"
+
+[[model]]
+id = "sfx-large-meta"
+family = "cutout"
+file = "sfx-large-meta.json"
+bytes = 835
+sha256 = "22206201697ebdb7bc6496c489e0185c17251b3d24c1fe40902c9c58d8e1d8e3"
+licence = "Stability AI Community License"
+upstream = "https://huggingface.co/fernhoof/stable-audio-open-small/resolve/3278b34d2e551b21bc36787f3331106220c08559/model_weights_meta.json"
+
+[[model]]
+id = "sfx-large-t5"
+family = "cutout"
+file = "sfx-large-t5.onnx"
+bytes = 330376
+sha256 = "95d8b885c5d7a855366f5061abc6aafe08a378ab22ecb86c3bad57e9ee673784"
+licence = "Stability AI Community License"
+upstream = "https://huggingface.co/fernhoof/stable-audio-open-small/resolve/3278b34d2e551b21bc36787f3331106220c08559/t5_text_encoder.onnx"
+
+# The weights keep the name the graph was exported with: ONNX stores that
+# name as the external-data location, so a renamed file would leave a
+# graph that cannot find its own bytes.
+[[model]]
+id = "sfx-large-t5-data"
+family = "cutout"
+file = "t5_text_encoder.onnx.data"
+bytes = 110216576
+sha256 = "d48426eaafeacd0e20ebd48b67179a7278ee2df6e6ad3801ee4c2bcdc371941e"
+licence = "Stability AI Community License"
+upstream = "https://huggingface.co/fernhoof/stable-audio-open-small/resolve/3278b34d2e551b21bc36787f3331106220c08559/t5_text_encoder.onnx.data"
+
+[[model]]
+id = "sfx-large-dit"
+family = "cutout"
+file = "sfx-large-dit.onnx"
+bytes = 930150
+sha256 = "1b52abe1ac0f0b5c8208bed89db538ca860e030ebc09e8a1bb338ea11044531e"
+licence = "Stability AI Community License"
+upstream = "https://huggingface.co/fernhoof/stable-audio-open-small/resolve/3278b34d2e551b21bc36787f3331106220c08559/dit_step.onnx"
+
+[[model]]
+id = "sfx-large-dit-data"
+family = "cutout"
+file = "dit_step.onnx.data"
+bytes = 341714944
+sha256 = "9ccaac2be9c02fe6b320a6d4af2a90509b2b76ed61e70c6519ef298d75fe1bb2"
+licence = "Stability AI Community License"
+upstream = "https://huggingface.co/fernhoof/stable-audio-open-small/resolve/3278b34d2e551b21bc36787f3331106220c08559/dit_step.onnx.data"
+
+[[model]]
+id = "sfx-large-vae"
+family = "cutout"
+file = "sfx-large-vae.onnx"
+bytes = 250288
+sha256 = "896a3aa833b84a0a314d11b5b2630c73a1fbe86495e498c375d163d038acafb5"
+licence = "Stability AI Community License"
+upstream = "https://huggingface.co/fernhoof/stable-audio-open-small/resolve/3278b34d2e551b21bc36787f3331106220c08559/vae_decoder.onnx"
+
+[[model]]
+id = "sfx-large-vae-data"
+family = "cutout"
+file = "vae_decoder.onnx.data"
+bytes = 78289664
+sha256 = "a30eded351e419f97a2808d3e7bbe0ab683ba03f864b4dc717abc1798e33761a"
+licence = "Stability AI Community License"
+upstream = "https://huggingface.co/fernhoof/stable-audio-open-small/resolve/3278b34d2e551b21bc36787f3331106220c08559/vae_decoder.onnx.data"
+
+# TinyMusician (CC-BY-NC-4.0, MusicGen-small weights): MusicGen at 15
+# layers, four codebooks, 32 kHz mono. The repository carries no licence
+# file, but its base model is facebook/musicgen-small, whose weights are
+# CC-BY-NC-4.0 - an export of those weights is bound by them - so this is
+# the licence however the repository is labelled. The BGM row; an
+# unattended run never spends it on a monetized cut.
+[[model]]
+id = "bgm-tokenizer"
+family = "cutout"
+file = "bgm-tokenizer.json"
+bytes = 2422169
+sha256 = "71c33c3bf57bf2e19b4f8ac686ad8d182a79f7cd1a4921889437c453420223f1"
+licence = "CC-BY-NC-4.0 (MusicGen-small weights)"
+upstream = "https://huggingface.co/itsmax/TinyMusician/resolve/792d2e061a079802d192b9ab82933ce5406103fd/onnx/tokenizer.json"
+
+[[model]]
+id = "bgm-config"
+family = "cutout"
+file = "bgm-config.json"
+bytes = 8264
+sha256 = "b2568a15382bf35ae5af135917f28ac5204d715da6b53e60b19a83c80a52d2ef"
+licence = "CC-BY-NC-4.0 (MusicGen-small weights)"
+upstream = "https://huggingface.co/itsmax/TinyMusician/resolve/792d2e061a079802d192b9ab82933ce5406103fd/onnx/config.json"
+
+[[model]]
+id = "bgm-text"
+family = "cutout"
+file = "bgm-text.onnx"
+bytes = 110076078
+sha256 = "5a7e4354596a15c47ed1669926f1ff8398b195e0a914f4e6a92b97618e7162d5"
+licence = "CC-BY-NC-4.0 (MusicGen-small weights)"
+upstream = "https://huggingface.co/itsmax/TinyMusician/resolve/792d2e061a079802d192b9ab82933ce5406103fd/onnx/text_encoder.onnx"
+
+[[model]]
+id = "bgm-codec"
+family = "cutout"
+file = "bgm-codec.onnx"
+bytes = 59796655
+sha256 = "4d87a6f86dd84fc967c9b45206acc96796aa93eb14cf7a9346fd06e04a3ad31e"
+licence = "CC-BY-NC-4.0 (MusicGen-small weights)"
+upstream = "https://huggingface.co/itsmax/TinyMusician/resolve/792d2e061a079802d192b9ab82933ce5406103fd/onnx/encodec_decode.onnx"
+
+[[model]]
+id = "bgm-decoder"
+family = "cutout"
+file = "bgm-decoder.onnx"
+bytes = 274356314
+sha256 = "e1a4481a24ec947c4c7cc6a7d742c0c03a9ccdf2a18c6589d4d2d157c8e60d70"
+licence = "CC-BY-NC-4.0 (MusicGen-small weights)"
+upstream = "https://huggingface.co/itsmax/TinyMusician/resolve/792d2e061a079802d192b9ab82933ce5406103fd/onnx/decoder_model_merged.onnx"

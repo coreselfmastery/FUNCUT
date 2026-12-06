@@ -85,7 +85,9 @@ export global Light {
     // against `panel` rather than by inverting the channels.
     out property <color> fg: #16161a;
     out property <color> fg-muted: #56565e;
-    out property <color> fg-dim: #86868c;
+    // Dropped from #86868c (2.41:1 on page) to 4.55:1: fg-dim paints
+    // small-caps headings and fs-xs hints, and AA small text wants 4.5.
+    out property <color> fg-dim: #5a5a61;
     // Away from a light ground is down, not up; see the dark palette.
     out property <color> fg-hot: #000000;
 
@@ -117,6 +119,10 @@ export global Light {
     ];
     out property <color> green: #248a3d;
     out property <color> on-green: #ffffff;
+    // The amber a flawed-but-finished outcome wears: the amber accent's
+    // own colour, with the ink every one of its accents carries.
+    out property <color> warning: #b4530a;
+    out property <color> on-warning: #ffffff;
 
     // The Rail's dragger. White rather than the dark palette's near-white,
     // and with a heavier edge: on a light panel a pale chip has nothing but
@@ -191,7 +197,7 @@ export global Light {
     /// The chip a clip wears when effects are live on it. Still a dark wash:
     /// it sits on the header's mark, next to `clip-ink`, not on the body.
     out property <color> clip-chip: #00000040;
-    /// The centre line under a drawn envelope.
+    /// The floor line a drawn envelope stands on.
     out property <color> wave-centre: #00000038;
     /// A fade: the wedge of what is being taken away, and the line of the
     /// envelope itself over it. Both dark now — on a tinted body the wedge is

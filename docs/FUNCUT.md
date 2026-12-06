@@ -12,20 +12,19 @@ changed against upstream, number by number, is in
 
 ## The sticker library
 
-The library's **Stickers** page puts 149,758 transparent PNGs beside the
+The library's **Stickers** page puts 1,285 rendered 3D emoji beside the
 stock clips and the music, none of them in the repository or the app:
-**MAGICK** - OneOverZero's dataset of 145,193 captioned AI-generated
-pictures with the backgrounds already taken away - and **OpenMoji**, the
-colour emoji set (4,565, CC-BY 4.0). The indexes download once, ~18 MB;
-a picture's PNG arrives only when it is picked, one plain GET, and a
+**Fluent Emoji** - Microsoft's fluentui-emoji set, MIT licence, free for
+commercial and personal use. The index downloads once, ~135 KB; a
+picture's PNG arrives only when it is picked, one plain GET, and a
 plus lays it *over* the video at the playhead, never beneath it. The
-search reads captions the way the sound library reads names - words
-ANDed, ranked by where and how rarely they matched - and the same
+search reads names and keywords the way the sound library reads names -
+words ANDed, ranked by where and how rarely they matched - and the same
 engine answers the window and the five `magick` MCP tools
 (`magick_status`, `magick_prepare`, `magick_search`, `magick_fetch`,
-`magick_add`) the AI agent drives. The honest words - the pictures are
-AI-generated, MAGICK is CC BY-NC 4.0 (personal and non-commercial use,
-not commercial) - are in [MAGICK.md](MAGICK.md).
+`magick_add`) the AI agent drives. Every result carries its `license`
+field, and the page carries the licence as a line rather than a gate;
+the honest words are in [MAGICK.md](MAGICK.md).
 
 ## The voiceover's pause removal
 
@@ -49,18 +48,47 @@ The quickest way, from a checkout of this repository:
 
 That downloads the newest published release for your architecture - an
 AppImage it drops into `~/.local/bin`, no root, no packages - and checks it
-against the release's checksum first. Other shapes:
+against the release's checksum first. Beside the app it also fetches the
+motion sidecar (Geneva v1.6.0, ~16 MB, checksum-checked, into
+`~/.local/bin`) that markup motion comps bake with - best effort: the
+editor runs without it, and a comp with no markup bakes on the native
+engine. Other shapes:
 
 ```sh
 ./install-linux.sh --deb      # through apt, asks for sudo
 ./install-linux.sh --rpm      # through dnf, asks for sudo
 ./install-linux.sh --list     # show what the releases hold, install nothing
+./install-linux.sh --bin-dir DIR   # the launcher into DIR, not ~/.local/bin
 ```
 
 The script looks for a release **on this fork first**, and falls back to
-Concat's own releases when the fork has none yet - the two are the same
-program, built by the same workflows. No checkout handy? Run it straight off
-the repository:
+Concat's own releases when the fork has none yet. The fallback is a working
+editor, but it is not this one: upstream carries none of FUNCUT's own work -
+no OpenVid, sticker or sound shelves, no Forge page, 42 MCP tools instead of
+the **121 tools** this build carries - so if the fork has a published
+release, that is the one you want. (A release the workflows build is
+published by the run itself - `draft: false` in release.yml - so it is
+visible to this script the moment the run goes green; see the note
+below.)
+
+> **A private fork needs a token.** This repository's releases are public,
+> so the anonymous GitHub API sees them; a private fork's releases it
+> cannot see at all - the script would read that as "none" and quietly
+> install upstream instead. Give it read access with a fine-grained
+> personal access token (no scopes beyond *Contents: read* on that fork):
+>
+> ```sh
+> GITHUB_TOKEN=github_pat_... ./install-linux.sh
+> ```
+>
+> The token is sent only to GitHub, only on the release listing and the
+> downloads of the repositories named in the script - never to the motion
+> sidecar's own download. A refused token stops the install with the reason
+> rather than falling back, so a wrong token cannot hand you the wrong
+> program.
+
+No checkout handy? Run it straight off the
+repository:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/coreselfmastery/FUNCUT/main/install-linux.sh | bash
@@ -71,9 +99,11 @@ on Linux, `Concat-<version>-linux-x86_64.deb` (or `aarch64`), the matching
 `.rpm`, and `Concat-<version>-x86_64.AppImage` - the AppImage needs nothing
 installed, just `chmod +x` and run.
 
-> **A release built by the workflows starts as a draft.** Nothing - not this
-> script, not the website, not a friend - can see a draft but you. Publish it
-> from the repository's Releases page after it finishes building. See
+> **A release built by the workflows publishes itself.** `release.yml`
+> creates it with `draft: false` - published by the run, not held for a
+> manual click - once CI has passed on the tag and every bundle has been
+> built and launched where it was built. Nothing waits on the Releases
+> page; watch the run instead. See
 > [Getting your own builds](#getting-your-own-builds).
 
 ### First run
@@ -89,6 +119,27 @@ sudo dnf install mesa-vulkan-drivers   # Fedora
 A machine with no GPU at all still runs: `mesa-vulkan-drivers` includes
 lavapipe, a software renderer - slower, but complete. On a laptop that
 already plays video, everything is usually already in place.
+
+#### Runtime libraries
+
+The AppImage bundles the editor, FFmpeg and the models' runtime, but not the
+system's sound and display libraries. On a full desktop install they are
+already there; on a **minimal** Debian, Ubuntu or Mint (a server image, a
+container, a bare netinst) the window dies before it opens with:
+
+```text
+error while loading shared libraries: libasound.so.2
+```
+
+```sh
+sudo apt install libasound2t64     # Debian 13+ and Ubuntu 24.04+
+sudo apt install libasound2        # Debian 12 and older
+sudo dnf install alsa-lib          # Fedora
+```
+
+Nothing else is needed beyond the Vulkan driver above. The `.deb` and `.rpm`
+packages declare their dependencies themselves, so `apt` and `dnf` bring
+these in for you - it is the no-root AppImage that cannot.
 
 ## What this fork changes
 
@@ -120,9 +171,51 @@ and does not help with, is in [FUNCUT-CHANGES.md](FUNCUT-CHANGES.md).
 Nothing is lost on a small machine, only held closer: a decoder closed is
 reopened at the price of one seek, a still not held is painted again, a
 cache that evicts sooner evicts to the same LRU it always did. The proxy
-system (a smaller working copy of any file larger than HD) and the preview
+system (a smaller working copy of any file as large as HD) and the preview
 quality tiers (half-size until you ask for more) are upstream's own
 potato-laptop machinery, and this fork keeps all of it.
+
+## The agent's surface, kept holdable
+
+The MCP server grew to 133 tools, and the tool list an agent meets grew
+with it - 320,624 characters of it, most of that description prose (75,611
+characters; 569 a tool) rather than the parameter schemas that carry the
+arguments. Three changes made the surface one an agent can actually hold:
+
+- **Every description is one line** (under 200 characters, a test holds
+  it): what a tool does and when to reach for it. The parameters, their
+  units and their traps live in the schema - where an agent reads them
+  when it calls - and the deep semantics live in the director skill's
+  `prompts/tool_reference.md`, where they always did.
+- **The consumption-layer readings are grouped behind eight family
+  tools** (`sense_discourse`, `sense_voice_quality`,
+  `sense_prosody_style`, `sense_audio_repair`, `sense_captions`, the
+  sound readers `sense_sound`, `sense_sound_model`, and the picture's
+  `sense_visual`), the
+  `action` argument naming the reading - 133 tools became **105**, and
+  not one reading was lost. The footage layer then grew the count to 114
+  (`openvid_rank_for_slot`, `footage_continuity`, `footage_plan_suggest`)
+  and the window's playhead arrived as `timeline_seek`; the sound
+  readers brought it to 116 (`sense_sound`, `sense_sound_model`), and
+  the picture's thirty-nine arrived as the last family, `sense_visual`
+  (motion, camera, shot scale, sync, scene cuts, quality, palette,
+  saliency, composition, blur, tracks, the batch `measure_clips` read
+  and its `bench`, the `models` listing and the shelf's twenty-one ONNX
+  door actions - thirty model entries - behind them), for **121 tools**.
+- **The default surface is the director's** - 113 of the 121, the creative
+  loop the skill documents plus its remedies; `tools/list` now serves
+  what the allowlist serves (a tool off the list is neither listed nor
+  callable). The eight left off are the ones a director never calls by
+  surprise; `CONCAT_MCP_ALLOW=all` (or `--full-tools`, or `--mcp-allow
+  all`) serves the whole catalogue. `motion_probe` is served, not left
+  off: it is what proves an export is a readable file.
+
+And the reading is now *used*: `voice_signals` answers with
+`signalConfidence` (how much to lean on each signal family, and why),
+`decisionPolicy` (which signals drive each decision) and the plan carries
+a `signalLog` - one entry per cut, caption, graphic, BGM and transition
+choice naming the signals behind it, which `plan_validate` checks: a plan
+with a voiceover and no signalLog is not creativeReady.
 
 ## Getting your own builds
 
@@ -140,11 +233,13 @@ FUNCUT's releases for you:
    git push origin v0.2.8-funcut.1
    ```
 
-3. **Wait, then publish.** The Release workflow runs the tests, builds
-   every platform and architecture, launches each bundle before it is
-   uploaded, and files everything under a **draft** release on the
-   Releases page. Look it over and publish it - until you do, only you can
-   see it.
+3. **Wait; it publishes itself.** The Release workflow runs the tests,
+   builds every platform and architecture, launches each bundle before it
+   is uploaded, and then publishes the release automatically - the
+   workflow's `gh-release` step runs with `draft: false`, so the release
+   is live the moment the run goes green, not filed under a draft only
+   you can see. A `-funcut.N` tag is published as a full release; any
+   other suffix (alpha, beta, rc) is published as a pre-release.
 
 Code signing is the only thing that needs secrets, and the workflows skip
 it when they are absent: a build from a fork is ad-hoc signed and opens
@@ -179,6 +274,17 @@ The `--jobs 2` keeps two `rustc`s from squabbling over your RAM; expect
 the first build to take an hour or three. Later builds are incremental
 and much faster.
 
+The everyday commands - `cargo build`, `cargo test`, `cargo clippy` -
+need none of that care. Their profiles carry line tables instead of full
+debug information (`[profile.dev]` in `src/Cargo.toml`), which is what
+keeps a `rustc` working over the wgpu tree inside four gigabytes: full
+DWARF on top of the optimised dependencies is what used to see the
+build, and the shell with it, killed outright. A failing test's
+backtrace still names its file and line. If you need to step through
+the engine in a debugger, put the debug information back for that one
+command - `CARGO_PROFILE_DEV_DEBUG=2 cargo test` - and give yourself
+the swap below first.
+
 **Give yourself swap first.** Even the quick profile has moments where one
 crate wants more memory than a 4 GB machine has free, and a compile that
 dies to the out-of-memory killer has to start over. Zram (compressed swap
@@ -197,7 +303,7 @@ and a great deal of patience. If you are only building for yourself,
 
 The editor meets you more than halfway if you meet it a little too:
 
-- **Let the proxies finish.** Any file larger than full HD gets a
+- **Let the proxies finish.** Any file as large as full HD gets a
   quarter-size working copy written in the background the first time you
   bring it in; playback reads the copy while the paused monitor and the
   export read the original. On a potato this is *the* feature - a 4K phone

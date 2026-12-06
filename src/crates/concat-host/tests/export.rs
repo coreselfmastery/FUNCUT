@@ -87,12 +87,14 @@ fn picture(path: &Path, rate: FrameRate, seconds: u32, codec: VideoCodec) {
     let options = EncodeOptions {
         codec,
         preset: "ultrafast".to_owned(),
+        keyint: None,
         crf: 16,
         rate_mode: RateMode::Vbr,
         bitrate_kbps: 0,
         ten_bit: false,
         color_range: concat_media::ColorRange::Limited,
         hardware: false,
+        vaapi_first: false,
         threads: 0,
     };
     let mut encoder =
@@ -119,12 +121,14 @@ fn quadrants(path: &Path) {
     let options = EncodeOptions {
         codec: VideoCodec::H264,
         preset: "ultrafast".to_owned(),
+        keyint: None,
         crf: 12,
         rate_mode: RateMode::Vbr,
         bitrate_kbps: 0,
         ten_bit: false,
         color_range: concat_media::ColorRange::Limited,
         hardware: false,
+        vaapi_first: false,
         threads: 0,
     };
     let mut encoder = Encoder::create(path, WIDTH, HEIGHT, FrameRate::THIRTY, &options)
@@ -195,7 +199,7 @@ fn clock_aac(wav: &Path, path: &Path, seconds: u32) {
         fade_out: 0.0,
         filter_chain: String::new(),
     };
-    sound::mix_to_file(&[clip], f64::from(seconds), path).expect("mixes the clock");
+    sound::mix_to_file(&[clip], f64::from(seconds), path, None).expect("mixes the clock");
 }
 
 /// A still: one solid colour no source second has.
@@ -238,14 +242,14 @@ impl Sources {
         let peek_picture = dir.join("peek-picture.mp4");
         picture(&peek_picture, FrameRate::SIXTY, 6, codec);
         let peek = dir.join("peek.mp4");
-        sound::mux(&peek_picture, &aac, &peek).expect("joins the screen recording");
+        sound::mux(&peek_picture, &aac, &peek, None).expect("joins the screen recording");
 
         let cam_picture = dir.join("cam-picture.mp4");
         picture(&cam_picture, FrameRate::THIRTY, 4, codec);
         let cam_sound = dir.join("cam.m4a");
         clock_aac(&wav, &cam_sound, 4);
         let cam = dir.join("cam.mp4");
-        sound::mux(&cam_picture, &cam_sound, &cam).expect("joins the camera clip");
+        sound::mux(&cam_picture, &cam_sound, &cam, None).expect("joins the camera clip");
 
         let silent = dir.join("silent.mp4");
         picture(&silent, FrameRate::FILM, 3, codec);
@@ -578,12 +582,15 @@ impl Studio {
                 .into_owned(),
             crf: 18,
             preset: "ultrafast".to_owned(),
+            keyint: None,
             codec: VideoCodec::H264,
             ten_bit: false,
             rate_mode: RateMode::Vbr,
             bitrate_kbps: 0,
             color_range: self.range,
             hdr: false,
+            hardware: true,
+            vaapi: false,
         };
         let titles = self
             .titles
@@ -660,6 +667,55 @@ fn video(width: u32, height: u32, rate_num: i64, rate_den: i64) -> VideoSettings
 
 // ── the tests ──
 
+/// The export's length is the TIMELINE's length: mute and the eye-off
+/// flag change what the span holds, never the span itself - the same
+/// rule every editor's sequence follows. The 127-second tail an agent's
+/// edit once grew was never this rule breaking; it was placement
+/// rippling the lane's remainder right, clip by overlapping drop (pinned
+/// next to `ripple_room_for` now). Pinned here so the two stay apart:
+/// a muted sound lane past the last picture keeps the file's length.
+#[test]
+fn a_muted_sound_lane_keeps_the_timelines_length() {
+    let scratch = Scratch::new("tail");
+    let sources = Sources::make(scratch.path());
+    let mut studio = Studio::new(scratch.path(), "Tail", video(WIDTH, HEIGHT, 30, 1));
+
+    // Three seconds of silent picture, and a wav that runs six, on a
+    // lane of its own above it.
+    let silent = studio.import(&sources.silent);
+    studio.apply(Command::AddClipAtFirstFree {
+        media_id: silent,
+        start: 0.0,
+        above: false,
+    });
+    let wav = studio.import(&sources.wav);
+    let sound_track = studio
+        .apply(Command::AddTrack { bottom: false })
+        .expect("a new track has an id");
+    studio.apply(Command::AddClip {
+        media_id: wav,
+        track_id: sound_track.clone(),
+        start: 0.0,
+        ripple: false,
+    });
+
+    // Unmuted, the sound carries the file to its own end.
+    let exported = studio.export("sound past the picture");
+    exported.expect_length(6.0);
+    exported.expect_sound(6.0);
+
+    // Muted, the sound is gone from the mix but its span still holds:
+    // six seconds, three of picture and three of silence.
+    studio.apply(Command::SetTrackFlag {
+        track_id: sound_track,
+        flag: TrackFlag::Muted,
+        value: true,
+    });
+    let exported = studio.export("muted sound keeps the span");
+    exported.expect_length(6.0);
+    exported.expect_no_sound();
+}
+
 /// Issue #112: a 60 fps export froze at three-quarters of its length and
 /// held one frame under the rest of the sound. Every rate a person can
 /// pick renders every frame, with the picture and the sound both reaching
@@ -729,12 +785,15 @@ fn an_export_draws_on_a_lent_compositor() {
             .into_owned(),
         crf: 18,
         preset: "ultrafast".to_owned(),
+        keyint: None,
         codec: VideoCodec::H264,
         ten_bit: false,
         rate_mode: RateMode::Vbr,
         bitrate_kbps: 0,
         color_range: concat_media::ColorRange::Limited,
         hdr: false,
+        hardware: true,
+        vaapi: false,
     };
     let request = export::request(&studio.session, &spec, Vec::new());
     let written = export::run_on(
@@ -921,10 +980,16 @@ fn a_background_fills_the_bars_in_the_export_and_the_monitor() {
                         (f64::from(height) * y) as u32,
                     )
                     .expect("inside the frame");
+                // The agreement margin holds room for the file's own
+                // encode round trip and lanczos's negative lobes: the
+                // file carries a 4:2:0 encode-decode pass and the same
+                // honest scale the monitor spent, and a chroma edge can
+                // read a stair of codes apart either side of it while
+                // the fill itself still agrees.
                 assert!(
                     file.iter()
                         .zip([r, g, b])
-                        .all(|(file, shown)| file.abs_diff(shown) <= 24),
+                        .all(|(file, shown)| file.abs_diff(shown) <= 40),
                     "{label}: at ({x}, {y}) the file is {file:?} and the monitor {:?}",
                     [r, g, b]
                 );
@@ -1019,12 +1084,14 @@ fn solid(path: &Path, colour: [u8; 3]) {
     let options = EncodeOptions {
         codec: VideoCodec::H264,
         preset: "ultrafast".to_owned(),
+        keyint: None,
         crf: 12,
         rate_mode: RateMode::Vbr,
         bitrate_kbps: 0,
         ten_bit: false,
         color_range: concat_media::ColorRange::Limited,
         hardware: false,
+        vaapi_first: false,
         threads: 0,
     };
     let mut encoder = Encoder::create(path, WIDTH, HEIGHT, FrameRate::THIRTY, &options)
@@ -1151,12 +1218,14 @@ fn an_hlg_clip_exports_through_the_gpu_conversion() {
         let options = EncodeOptions {
             codec: VideoCodec::Hevc,
             preset: "ultrafast".to_owned(),
+            keyint: None,
             crf: 12,
             rate_mode: RateMode::Vbr,
             bitrate_kbps: 0,
             ten_bit: true,
             color_range: concat_media::ColorRange::Limited,
             hardware: false,
+            vaapi_first: false,
             threads: 0,
         };
         let mut encoder = Encoder::create_mislabelled_hdr(
@@ -1211,12 +1280,14 @@ fn an_hlg_timeline_exports_as_hdr_or_sdr() {
     let options = EncodeOptions {
         codec: VideoCodec::Hevc,
         preset: "ultrafast".to_owned(),
+        keyint: None,
         crf: 12,
         rate_mode: RateMode::Vbr,
         bitrate_kbps: 0,
         ten_bit: true,
         color_range: concat_media::ColorRange::Limited,
         hardware: false,
+        vaapi_first: false,
         threads: 0,
     };
     {
@@ -1268,12 +1339,15 @@ fn an_hlg_timeline_exports_as_hdr_or_sdr() {
                 .into_owned(),
             crf: 12,
             preset: "ultrafast".to_owned(),
+            keyint: None,
             codec,
             ten_bit: false,
             rate_mode: RateMode::Vbr,
             bitrate_kbps: 0,
             color_range: concat_media::ColorRange::Limited,
             hdr,
+            hardware: true,
+            vaapi: false,
         };
         let request = export::request(&studio.session, &spec, Vec::new());
         export::run(&request, &AtomicBool::new(false), |_| {})

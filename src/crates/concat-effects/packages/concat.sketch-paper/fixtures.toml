@@ -1,0 +1,40 @@
+# The paper's grain is banded - one hashed value every four pixels,
+# smoothly mixed between, a plate that steps to a new placement once a
+# frame, never a fresh random number at every pixel (A5-2). At the
+# probe's middle pixel, (4, 4), at the start of a clip, the field reads
+# 0.631475 - a little over the middle - so there it lifts the paper.
+# Pinned from a model of the shader in doubles.
+
+[[probe]]
+name = "default, a warm tone"
+input = [0.8, 0.5, 0.3, 1]
+expect = [0.734995, 0.577748, 0.459772, 1]
+
+[[probe]]
+name = "default, a grey and a highlight"
+input = [0.18, 0.18, 0.18, 1]
+expect = [0.367137, 0.360959, 0.345513, 1]
+
+[[probe]]
+name = "min, a warm tone"
+at = "min"
+input = [0.8, 0.5, 0.3, 1]
+expect = [0.7998046875, 0.5, 0.300048828125, 1]
+
+[[probe]]
+name = "min, a grey and a highlight"
+at = "min"
+input = [0.18, 0.18, 0.18, 1]
+expect = [0.1800537109375, 0.1800537109375, 0.1800537109375, 1]
+
+[[probe]]
+name = "max, a warm tone"
+at = "max"
+input = [0.8, 0.5, 0.3, 1]
+expect = [0.730007, 0.680605, 0.622815, 1]
+
+[[probe]]
+name = "max, a grey and a highlight"
+at = "max"
+input = [0.18, 0.18, 0.18, 1]
+expect = [0.519186, 0.508458, 0.48164, 1]

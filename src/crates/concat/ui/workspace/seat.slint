@@ -164,6 +164,8 @@ export component Seat inherits Rectangle {
             pane-removable: Editor.seats.length > 1;
             pane-removed => { root.removed(); }
 
+            previewing: Editor.library-audition != "";
+            preview-ended => { Editor.library-audition-filter(Editor.library-audition); }
             output-width: Editor.output-width;
             output-height: Editor.output-height;
             frame-rate: Editor.frame-rate;
@@ -299,6 +301,9 @@ export component Seat inherits Rectangle {
             transition-choices: Editor.transition-choices;
             clip-set(field, value) => { Editor.clip-set(field, value); }
             clip-set-text(field, value) => { Editor.clip-set-text(field, value); }
+            clip-set-words(text, caret) => { Editor.clip-set-words(text, caret); }
+            clip-select-words(anchor, cursor) => { Editor.clip-select-words(anchor, cursor); }
+            clip-reset-words => { Editor.clip-reset-words(); }
             clip-set-colour(field, value) => { Editor.clip-set-colour(field, value); }
             clip-commit => { Editor.clip-commit(); }
             font-families: Editor.font-families;
@@ -377,6 +382,7 @@ export component Seat inherits Rectangle {
             tool: Editor.tool;
             snap: Editor.snap;
             magnetic: Editor.magnetic;
+            linkage: Editor.linkage;
             pan-mode: Editor.pan-mode;
             trim-follow: Editor.trim-follow;
             meters-shown: Editor.meters-shown;
@@ -400,6 +406,7 @@ export component Seat inherits Rectangle {
             scroll-left: Editor.scroll-left;
             seconds-per-pixel: Editor.seconds-per-pixel;
             duration-seconds: Editor.duration-seconds;
+            track-scroll: Editor.track-scroll;
 
             tab-selected(index) => { Editor.tab-selected(index); }
             tab-renamed(index, name) => { Editor.tab-renamed(index, name); }
@@ -409,6 +416,7 @@ export component Seat inherits Rectangle {
             tool-changed(tool) => { Editor.tool-changed(tool); }
             snap-changed(snap) => { Editor.snap-changed(snap); }
             magnetic-changed(on) => { Editor.magnetic-changed(on); }
+            linkage-changed(on) => { Editor.linkage-changed(on); }
             pan-changed(on) => { Editor.pan-changed(on); }
             trim-follow-changed(on) => { Editor.trim-follow-changed(on); }
             meters-shown-changed(on) => { Editor.meters-shown-changed(on); }
@@ -429,6 +437,7 @@ export component Seat inherits Rectangle {
             zoom-to-fit(width) => { Editor.zoom-to-fit(width); }
             zoom(factor, anchor) => { Editor.zoom(factor, anchor); }
             lanes-resized(width) => { Editor.lanes-resized(width); }
+            track-scroll-changed(value) => { Editor.track-scroll-changed(value); }
             floor-pressed => { Editor.blur(); }
             key-mark-moved(from, to) => { Editor.key-mark-moved(from, to); }
             key-mark-opened => { Editor.key-mark-opened(); }

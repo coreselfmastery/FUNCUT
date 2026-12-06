@@ -1,0 +1,109 @@
+{
+  "format": 1,
+  "id": "funcut.lower-third.glass",
+  "name": "Editorial lower third",
+  "width": 1920,
+  "height": 1080,
+  "fps": 30.0,
+  "duration": 6.0,
+  "background": {
+    "r": 0.0,
+    "g": 0.0,
+    "b": 0.0,
+    "a": 0.0
+  },
+  "assets": {},
+  "curves": {},
+  "nodes": [
+    {
+      "id": "card",
+      "start": 0.0,
+      "duration": 0.0,
+      "transform": {
+        "scale": 1.0,
+        "rotation": 0.0
+      },
+      "opacity": 1.0,
+      "blend": "normal",
+      "tracks": {
+        "opacity": [
+          {
+            "at": 0.0,
+            "value": {
+              "kind": "number",
+              "value": 0.0
+            },
+            "curve": {
+              "kind": "bezier",
+              "x1": 0.0,
+              "y1": 0.0,
+              "x2": 0.58,
+              "y2": 1.0
+            }
+          },
+          {
+            "at": 0.3,
+            "value": {
+              "kind": "number",
+              "value": 1.0
+            }
+          }
+        ],
+        "position": [
+          {
+            "at": 0.0,
+            "value": {
+              "kind": "point",
+              "x": 960.0,
+              "y": 554.0
+            },
+            "curve": {
+              "kind": "bezier",
+              "x1": 0.0,
+              "y1": 0.0,
+              "x2": 0.58,
+              "y2": 1.0
+            }
+          },
+          {
+            "at": 0.45,
+            "value": {
+              "kind": "point",
+              "x": 960.0,
+              "y": 540.0
+            }
+          }
+        ]
+      },
+      "kind": "html",
+      "markup": "\n<div class=\"card\">\n  <div class=\"bar\"></div>\n  <div class=\"body\">\n    <div class=\"kicker\">WHY MONEY COMPOUNDS</div>\n    <div class=\"name\">Ada Lovelace</div>\n    <div class=\"role\">Analytical Engine · London, 1843</div>\n  </div>\n</div>\n",
+      "css": "\n.card {\n  position: absolute; left: 120px; top: 776px;\n  display: flex; flex-direction: row; align-items: stretch;\n  background: rgba(12,13,16,0.92);\n  border: 1px solid rgba(244,241,234,0.12); border-radius: 14px;\n  box-shadow: 0 10px 28px rgba(0,0,0,0.35);\n  overflow: hidden;\n}\n.bar { width: 7px; background: #d9a441; transform-origin: top center;\n  animation: wipe 0.55s cubic-bezier(0.16,1,0.3,1) 0.05s both; }\n.body { display: flex; flex-direction: column; justify-content: center;\n  gap: 7px; padding: 26px 44px 28px 30px; }\n.kicker { font-family: JetBrains Mono, DejaVu Sans Mono, monospace; font-size: 15px; font-weight: 600;\n  letter-spacing: 0.28em; color: #d9a441;\n  animation: rise 0.5s cubic-bezier(0.16,1,0.3,1) 0.18s both; }\n.name { font-family: Archivo, Inter, DejaVu Sans; font-size: 52px; font-weight: 800;\n  letter-spacing: -0.02em; color: #f4f1ea; line-height: 1;\n  animation: rise 0.5s cubic-bezier(0.16,1,0.3,1) 0.26s both; }\n.role { font-family: Inter, DejaVu Sans; font-size: 23px; font-weight: 400;\n  color: #9a978e; line-height: 1;\n  animation: rise 0.5s cubic-bezier(0.16,1,0.3,1) 0.34s both; }\n@keyframes wipe { from { transform: scaleY(0) } to { transform: scaleY(1) } }\n@keyframes rise { from { opacity: 0; transform: translateY(10px) } to { opacity: 1; transform: translateY(0) } }\n",
+      "width": {
+        "px": 1920.0
+      },
+      "height": {
+        "px": 1080.0
+      }
+    }
+  ],
+  "slots": [
+    {
+      "node": "card",
+      "field": "text",
+      "sample": "Ada Lovelace",
+      "label": "Name"
+    },
+    {
+      "node": "card",
+      "field": "text",
+      "sample": "Analytical Engine · London, 1843",
+      "label": "Role"
+    },
+    {
+      "node": "card",
+      "field": "text",
+      "sample": "WHY MONEY COMPOUNDS",
+      "label": "Kicker"
+    }
+  ]
+}

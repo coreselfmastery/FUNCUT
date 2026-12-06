@@ -14,14 +14,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{
     AppliedFilter, AudioTrack, Background, Clip, ClipKind, ClipMask, ColorRange, ColorSpace, Crop,
-    CustomFont, Cutout, CutoutMode, Enhanced, Framing, KeyEase, KeyProperty, MediaItem, MediaKind,
-    MediaOrigin, Project, ShapeStyle, SpeedPoint, Stabilize, Stroke, TextStyle, Timeline, Track,
-    Transition, VideoSettings,
+    CustomFont, Cutout, CutoutMode, Enhanced, Framing, KeyEase, KeyProperty, Marker, MediaItem,
+    MediaKind, MediaOrigin, MotionClip, Project, RunStyle, ShapeStyle, SpeedPoint, Stabilize,
+    StockSource, Stroke, TextStyle, Timeline, Track, Transition, VideoSettings,
 };
 
 mod audio;
 mod clips;
-pub use clips::{PlayheadSide, consolidation_clips, delete_to_playhead, why_not_merge};
+pub use clips::{
+    PlayheadSide, consolidation_clips, delete_to_playhead, roll_trim, slide_clip, slip_clip,
+    trim_clips, why_not_merge,
+};
+mod companions;
 mod media;
 mod properties;
 mod timelines;
@@ -37,10 +41,29 @@ const DEFAULT_TEXT_DURATION: f64 = 4.0;
 const DEFAULT_LAYER_DURATION: f64 = 5.0;
 /// Default hold for a freeze frame when the caller omits duration.
 const DEFAULT_FREEZE_DURATION: f64 = 1.0;
+/// How far a title's placement may sit from the centre of the frame, as a
+/// frame-height fraction. The renderer moves a title's whole block by this
+/// fraction of the frame height from the middle, so past half a frame the
+/// block has no ink left inside the frame and shows nothing - silently, in
+/// preview and export alike. 0.4 is the ceiling of the placement band the
+/// director prompts document (0.30-0.40): a one-line title at the
+/// recommended sizes (font 0.04-0.06) stays wholly inside the frame there,
+/// and even the largest recommended two-line block keeps its anchor on
+/// screen. Keyframes and [`Command::SetClipTransform`] are not held to it:
+/// a title that flies in from off-frame is an animation, not a placement.
+pub const MAX_TITLE_PLACEMENT: f64 = 0.4;
 pub(crate) use crate::model::ranges::{
-    MAX_OFFSET, MAX_SCALE, MAX_SPEED, MAX_STRETCH, MIN_CLIP_DURATION, MIN_SCALE, MIN_SPEED,
-    MIN_STRETCH, wrap_rotation,
+    MAX_OFFSET, MAX_SCALE, MAX_SPEED, MAX_STRETCH, MAX_TIME, MIN_CLIP_DURATION, MIN_SCALE,
+    MIN_SPEED, MIN_STRETCH, wrap_rotation,
 };
+
+/// Every start an edit takes, held to the same line the document reader
+/// holds a hand-edited file to: not negative, not past the hundred hours
+/// of MAX_TIME. A start past it was finite and therefore passed
+/// has_non_finite, and its frame number overflowed the export's arithmetic.
+pub(super) fn within_timeline(start: f64) -> f64 {
+    start.clamp(0.0, MAX_TIME)
+}
 
 /// Which end of a clip a trim drags. The two are not symmetric: see
 /// [`Command::TrimClip`].
@@ -180,6 +203,30 @@ pub struct ClipPatch {
     )]
     #[cfg_attr(feature = "schema", schemars(with = "Option<Background>"))]
     pub background: Option<Option<Background>>,
+    /// Re-points a motion clip at another comp: the document the motion
+    /// tools baked, its cache key and the engine that drew it, exactly as
+    /// `addMotionClip` names them. Absent leaves the clip's comp alone; a
+    /// value replaces it - the replace hand a chat that wants to change
+    /// one card's animation needs, so the card's place on the timeline,
+    /// its trim and its keyframes all survive the swap. Only a motion
+    /// clip takes it; any other kind ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<MotionClip>,
+}
+
+/// Whether a motion clip names a safe comp id and the 16-digit bake key
+/// written by `motion_bake`. Comp ids are path components, never paths.
+fn valid_motion_reference(comp: &str, hash: &str, engine: &str) -> bool {
+    let comp = comp.trim();
+    let hash = hash.trim();
+    !comp.is_empty()
+        && !matches!(comp, "." | "..")
+        && comp.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+        })
+        && hash.len() == 16
+        && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && matches!(engine, "geneva" | "native" | "lottie" | "chromium")
 }
 
 /// `Option<Option<T>>` over JSON: absent → None, null → Some(None).
@@ -246,6 +293,11 @@ pub struct NewMedia {
     /// to SDR.
     #[serde(default)]
     pub color_space: ColorSpace,
+    /// Where the file came from when the editor fetched it from a live
+    /// stock shelf; see `MediaItem::stock`. Defaulted, for a local import
+    /// and for a caller from before it.
+    #[serde(default)]
+    pub stock: Option<StockSource>,
 }
 
 /// Every edit, as the window sends it: a tagged `op` plus camelCase
@@ -316,13 +368,11 @@ pub enum Command {
         #[serde(default)]
         ripple: bool,
     },
-    /// [`Command::AddClip`] without naming a lane: lands on the lowest
-    /// track with nothing in the clip's span, falling back to the bottom
-    /// track (overlap and all) rather than refusing. With `above`, the
-    /// walk is the titles' instead - the first free lane *above* the
-    /// highest one occupied over the clip's span, a new one at the top
-    /// when every one above is taken - which is what anything meant to
-    /// sit *over* the picture wants: a sticker, a caption, a title.
+    /// [`Command::AddClip`] without naming a lane: the lowest track with
+    /// nothing in the clip's span, the bottom track rather than a refusal.
+    /// With `above`, the titles' walk instead - the first free lane over
+    /// the highest occupied one, a new one at the top - which is what
+    /// anything meant to sit over the picture wants.
     AddClipAtFirstFree {
         /// The bin item to cut from.
         media_id: String,
@@ -376,8 +426,9 @@ pub enum Command {
         /// per clip - a batch cannot trim a clip whose id it cannot know yet.
         #[serde(default)]
         duration: Option<f64>,
-        /// Vertical placement as a frame-height fraction, clamped like
-        /// SetClipTransform. Lower thirds are made of this.
+        /// Vertical placement as a frame-height fraction from the centre,
+        /// positive down, held to the title-safe band; 0.35 is the
+        /// lower third.
         #[serde(default)]
         offset_y: Option<f64>,
     },
@@ -401,6 +452,27 @@ pub enum Command {
         /// What the lane calls it: the figure's name in the interface's
         /// language, which the document cannot know.
         name: String,
+    },
+    /// Add a motion clip.
+    AddMotionClip {
+        /// Timeline seconds.
+        start: f64,
+        /// Comp id.
+        comp: String,
+        /// Bake key: 16 hex digits.
+        hash: String,
+        /// The engine the bake was drawn on, as `motion_bake`'s reply
+        /// says: `geneva`, `native` or `lottie`. Absent keeps `geneva`,
+        /// the engine a comp is authored for - the document records the
+        /// truth when the caller knows it, and stays compatible when it
+        /// predates the field.
+        #[serde(default)]
+        engine: Option<String>,
+        /// The clip's length on the timeline, in seconds. Absent keeps the
+        /// editorial default; a comp that knows its own duration passes it
+        /// so the card is not cut off or left holding a dead frame.
+        #[serde(default)]
+        duration: Option<f64>,
     },
     /// Places a layer: a look or an effect over a span of the timeline that
     /// treats everything beneath it. No media; the chain starts as the one
@@ -588,6 +660,20 @@ pub enum Command {
         #[serde(default)]
         ripple: bool,
     },
+    /// Points a placed clip at a different in-point without moving it on
+    /// the timeline or changing its length: the shot's first frame becomes
+    /// the source second named, so an entrance can land on the movement a
+    /// visual read found rather than on the clip's own zero. Clamped to the
+    /// media the clip actually plays, counted at its own speed - the source
+    /// the clip consumes, not its timeline span alone, so a slow clip
+    /// cannot run off the end of the file and a fast one is not refused a
+    /// tail the file has; a still has no source to move.
+    SetClipSource {
+        /// The clip to re-point.
+        clip_id: String,
+        /// The new in-point, in seconds, floored at 0 and at the media's end.
+        source_start: f64,
+    },
     /// Cuts each named clip in two at one playhead time. The head keeps the
     /// id and the transition; the tail is minted fresh and stays
     /// source-continuous. A clip the time misses (or grazes within the
@@ -598,16 +684,14 @@ pub enum Command {
         /// The cut point, in timeline seconds.
         time: f64,
     },
-    /// Cuts spans out of the middle of a clip, which is what pause removal
-    /// does to a take: each span is clamped into the clip, overlaps merge,
-    /// and what is left is re-cut into source-continuous pieces that each
-    /// carry the clip's looks, the first keeping the clip's id. The way in
-    /// belongs to the first piece and the way out to the last, as in a
-    /// split; a piece too short to keep is folded into the span beside it.
-    /// With `ripple` the lane closes up behind every cut, as a delete does;
-    /// without it the clip's pieces keep their places and the cuts leave
-    /// gaps. Spans that leave nothing to keep remove the clip. An unknown
-    /// clip, or spans that miss it, is a no-op.
+    /// Cuts spans out of the middle of a clip, as pause removal does:
+    /// spans are clamped into the clip, overlaps merge, and what is left
+    /// is re-cut into source-continuous pieces, the first keeping the
+    /// clip's id. Fades belong to the end pieces, as in a split; a piece
+    /// too short to keep folds into the span beside it. With `ripple` the
+    /// lane closes up behind every cut; without it the cuts leave gaps.
+    /// Spans that leave nothing remove the clip; an unknown clip or spans
+    /// that miss it are a no-op.
     RemoveSpans {
         /// The clip to cut.
         clip_id: String,
@@ -641,6 +725,11 @@ pub enum Command {
         /// one - ends the clip's Enhance, which was of the media now gone.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         enhanced: bool,
+        /// With `enhanced`, the seconds into the original the copy starts
+        /// at (see [`crate::model::Enhanced::offset`]); `source_start` is
+        /// then the clip's in-point in the copy.
+        #[serde(default)]
+        offset: f64,
     },
     /// Shows a clip's enhanced copy, or its original again. A no-op for a
     /// clip Enhance has not made a copy for.
@@ -707,6 +796,38 @@ pub enum Command {
         clip_id: String,
         /// Which properties change, and to what.
         patch: ClipPatch,
+    },
+    /// Gives some of a title's words a look of their own: each field of
+    /// `patch` is laid over the characters `start..end` of its words, and
+    /// each it leaves out stays as it was there - the title's own look, or
+    /// what an earlier run gave them. `start` and `end` count characters
+    /// (Unicode scalar values), not bytes, and are clamped to the words; an
+    /// empty range, an empty patch, a clip that is not a title or an
+    /// unknown clip is a no-op. The title's own style is untouched, so the
+    /// words left out keep following it. See `TextStyle::runs`.
+    StyleTextRange {
+        /// The title.
+        clip_id: String,
+        /// The first character to style.
+        start: usize,
+        /// One past the last.
+        end: usize,
+        /// The overrides to lay over them.
+        patch: RunStyle,
+    },
+    /// Gives a title's words back to its own look: every run is cut out of
+    /// the characters `start..end`, or out of all of them when either end
+    /// is absent. Counted and clamped as in `styleTextRange`; a clip that
+    /// is not a title or an unknown clip is a no-op.
+    ClearTextStyles {
+        /// The title.
+        clip_id: String,
+        /// The first character, absent for the start of the words.
+        #[serde(default)]
+        start: Option<usize>,
+        /// One past the last, absent for the end of the words.
+        #[serde(default)]
+        end: Option<usize>,
     },
     /// Changes playback rate while holding the amount of source covered
     /// constant - the clip's timeline duration is what stretches, which is
@@ -776,6 +897,45 @@ pub enum Command {
         /// The video clip - or its detached sound.
         clip_id: String,
     },
+    /// Links clips so they travel as one: a video and the sound detached
+    /// out of it, back together after [#265] made the detach a clean
+    /// separation. A linked pair moves as one ([`Command::MoveClips`], by
+    /// the window's selection) and trims as one - a trim of one side trims
+    /// the pair, on each side's own lane, until [`Command::UnlinkClips`]
+    /// takes them apart. Fewer than two clips that exist is a no-op.
+    /// Mints an "l" id the pair shares. J/L-cut vocabulary (Phase 6; audit
+    /// Deep Dive 4, sketch 5).
+    ///
+    /// [#265]: https://github.com/jub0t/Concat/pull/265
+    LinkClips {
+        /// The clips to link. Unknown ids are skipped.
+        clip_ids: Vec<String>,
+    },
+    /// Takes the link off clips. Unlinking some of a pair leaves the rest
+    /// linked while any two remain; a link left holding one clip is no
+    /// link, and is cleared too. Unknown ids are a no-op.
+    UnlinkClips {
+        /// The clips to unlink.
+        clip_ids: Vec<String>,
+    },
+    /// Groups the named clips so they travel as one: a press on any of them
+    /// selects the group (the window grows its selection through it, see
+    /// [`Timeline::expanded_selection`]) and a drag moves the group as one
+    /// shape ([`Command::MoveClips`]). Mints the next group number the
+    /// timeline's own groups have not used. Fewer than two clips that
+    /// exist is a no-op; a clip joining a new group leaves its old one
+    /// whole (Phase 6; audit Deep Dive 4, sketch 6).
+    GroupClips {
+        /// The clips to group. Unknown ids are skipped.
+        clip_ids: Vec<String>,
+    },
+    /// Takes the named clips out of their group. The rest keep what they
+    /// still share; a group left holding one clip is no group, and is
+    /// cleared too. Unknown ids are a no-op.
+    UngroupClips {
+        /// The clips to take out of their group.
+        clip_ids: Vec<String>,
+    },
     /// Adds a lane, minting a "t" id: on top of the stack, or with
     /// `bottom` under every other lane. Absent is the top, which is what
     /// the command did before it could do anything else.
@@ -797,6 +957,23 @@ pub enum Command {
         flag: TrackFlag,
         /// The new setting.
         value: bool,
+    },
+    /// Moves a lane to a new place in the stack - the reorder the document
+    /// could never do, the only way to move one having been moving its
+    /// clips one by one (Phase 6; audit Deep Dive 4, sketch 7). Clips stay
+    /// on their lane: they move with it. Only where each lane sits in the
+    /// stack changes, which is the order the lanes composite in - so this
+    /// is an edit, recorded and undone as one, not the view order a
+    /// [`Command::MoveTimeline`] tab is. An unknown id is a no-op.
+    MoveTrack {
+        /// The lane to move.
+        track_id: String,
+        /// Where it lands in the stack, 0-based, counted with the lane
+        /// already removed from its old slot, as [`Command::MoveTimeline`]
+        /// counts its tabs. 0 is the bottom of the stack - under every
+        /// other lane - and clamped to the top, where the last track is
+        /// the lane drawn on top (see [`Command::AddTrack`]).
+        index: usize,
     },
     /// Adds a fresh timeline - four new lanes, "Timeline N" after the
     /// highest in use - and makes it active. Mints a "tl" id.
@@ -825,6 +1002,15 @@ pub enum Command {
         /// The background.
         background: Background,
     },
+    /// Turns a timeline's linkage on or off: whether its other lanes follow
+    /// an edit that closes up or opens its main lane. See
+    /// `Timeline::linkage`.
+    SetTimelineLinkage {
+        /// The timeline. An unknown id is a no-op.
+        timeline_id: String,
+        /// On: the other lanes follow the main one.
+        on: bool,
+    },
     /// Renames a timeline tab. Whitespace-only names are ignored so a tab
     /// can never end up blank; unknown ids are tolerated.
     RenameTimeline {
@@ -847,6 +1033,35 @@ pub enum Command {
         /// Where it lands among its siblings, 0-based, counted with the
         /// timeline already removed from its old slot. Clamped to the end.
         index: usize,
+    },
+    /// Drops a marker on the ruler at `at`: a diamond the jump keys step to
+    /// and the snap targets pull to, named whatever the person cutting calls
+    /// the place. Mints an "mk" id, which [`Outcome::created_id`] returns
+    /// so the window can start its label edit.
+    AddMarker {
+        /// Where the diamond sits, in timeline seconds, held to the same
+        /// line every start is (not negative, not past `MAX_TIME`).
+        at: f64,
+        /// The label beside the diamond. Empty is still a marker.
+        #[serde(default)]
+        name: String,
+        /// The diamond's colour, as a hex string. Absent keeps the
+        /// timeline's own default.
+        #[serde(default)]
+        colour: Option<String>,
+    },
+    /// Takes a marker off the ruler. An unknown id is a no-op.
+    RemoveMarker {
+        /// The marker to take off.
+        marker_id: String,
+    },
+    /// Renames a marker - or clears its name, with empty. An unknown id is
+    /// a no-op.
+    RenameMarker {
+        /// The marker to rename.
+        marker_id: String,
+        /// The new label, trimmed before it lands; empty clears it.
+        name: String,
     },
     /// Registers a font file for titles. A path already registered is a
     /// no-op, so re-adding cannot duplicate.
@@ -941,6 +1156,15 @@ pub enum CommandError {
     /// one stored would poison every duration and key that touched it.
     #[error("A number in that edit is not finite.")]
     NotANumber,
+    /// A motion clip command named an invalid comp id, digest or engine.
+    #[error("That motion composition reference is invalid.")]
+    InvalidMotion,
+    /// [`Command::AddTextClip`], or an `updateClip` patching its `text`,
+    /// carried a style whose words are empty or whitespace. A title with
+    /// no words renders nothing yet reports itself placed; refused is
+    /// louder than silently blank.
+    #[error("That title has no words in it.")]
+    NoWords,
 }
 
 /// Mints ids. Owned by the editor so restored projects advance it past every
@@ -952,8 +1176,8 @@ pub struct IdMint {
 }
 
 impl IdMint {
-    /// The next fresh id: the prefix ("c", "t", "tl", "m") plus a counter
-    /// shared across all prefixes, so no two ids ever share a number.
+    /// The next fresh id: the prefix ("c", "t", "tl", "m", "mk") plus a
+    /// counter shared across all prefixes, so no two ids ever share a number.
     pub fn next(&mut self, prefix: &str) -> String {
         self.counter += 1;
         format!("{prefix}{}", self.counter)
@@ -975,7 +1199,8 @@ impl IdMint {
     }
 
     /// Adopts every id a restored project uses - media, timelines, tracks,
-    /// clips - so nothing minted afterwards can collide with the file.
+    /// clips, markers - so nothing minted afterwards can collide with the
+    /// file.
     pub fn adopt_project(&mut self, project: &Project) {
         for item in &project.media {
             self.adopt(&item.id);
@@ -987,6 +1212,9 @@ impl IdMint {
             }
             for clip in &timeline.clips {
                 self.adopt(&clip.id);
+            }
+            for marker in &timeline.markers {
+                self.adopt(&marker.id);
             }
         }
     }
@@ -1063,6 +1291,7 @@ impl Command {
             Command::AddClip { start, .. }
             | Command::AddClipAtFirstFree { start, .. }
             | Command::AddClipsInSequence { start, .. } => bad([*start]),
+            Command::SetClipSource { source_start, .. } => bad([*source_start]),
             Command::AddShapeClip {
                 start,
                 duration,
@@ -1091,6 +1320,9 @@ impl Command {
                             style.font_weight,
                             style.opacity,
                             style.stroke_width,
+                            style.background_radius,
+                            style.background_padding_x,
+                            style.background_padding_y,
                             style.line_height,
                             style.tracking,
                             style.max_width,
@@ -1101,10 +1333,22 @@ impl Command {
             Command::AddLayerClip {
                 start, duration, ..
             } => bad([*start]) || bad(*duration),
-            Command::SetClipSpeedCurve { curve, .. } => bad(curve
-                .iter()
-                .flatten()
-                .flat_map(|point| [point.at, point.speed])),
+            Command::AddMotionClip {
+                start, duration, ..
+            } => bad([*start]) || duration.is_some_and(|duration| bad([duration])),
+            Command::SetClipSpeedCurve { curve, .. } => {
+                bad(curve
+                    .iter()
+                    .flatten()
+                    .flat_map(|point| [point.at, point.speed]))
+                    || curve.iter().flatten().any(|point| {
+                        // A slope rides along with its point, and a non-finite one
+                        // would save as null: the curve's smooth flag reads
+                        // Some(null) as smooth-with-no-slope and the document stops
+                        // making sense. Refused like the numbers beside it.
+                        point.slope.is_some_and(|slope| !slope.is_finite())
+                    })
+            }
             Command::SetClipKey {
                 at, value, ease, ..
             }
@@ -1120,15 +1364,31 @@ impl Command {
                 .as_ref()
                 .is_some_and(|stabilize| bad([stabilize.smoothness, stabilize.max_zoom])),
             Command::MoveClips { moves } => bad(moves.iter().map(|wanted| wanted.start)),
+            // The whole `like` clip is adopted, so the whole clip is
+            // checked - every time, transform, key, chain and style field
+            // - by the model's own scan. The identity fields the command
+            // overwrites (id, track, start, ...) are re-set from the
+            // target clip and cannot carry anything through.
+            Command::MatchClip { like, .. } => like.has_non_finite(),
             Command::TrimClip { delta, .. } => bad([*delta]),
+            Command::AddMarker { at, .. } => bad([*at]),
             Command::SplitClips { time, .. } => bad([*time]),
             Command::RemoveSpans { spans, .. } => {
                 bad(spans.iter().flat_map(|&(from, to)| [from, to]))
             }
             Command::FreezeFrame { time, duration, .. } => bad([*time]) || bad(*duration),
             Command::ReplaceClipMedia {
-                item, source_start, ..
-            } => bad(item.duration) || bad(item.frame_rate) || bad(*source_start),
+                item,
+                source_start,
+                offset,
+                ..
+            } => {
+                bad(item.duration)
+                    || bad(item.frame_rate)
+                    || bad(*source_start)
+                    || bad([*offset])
+                    || *offset < 0.0
+            }
             Command::UpdateClip { patch, .. } => {
                 bad(patch.volume)
                     || bad(patch.fade_in)
@@ -1167,6 +1427,9 @@ impl Command {
                             style.font_weight,
                             style.opacity,
                             style.stroke_width,
+                            style.background_radius,
+                            style.background_padding_x,
+                            style.background_padding_y,
                             style.line_height,
                             style.tracking,
                             style.max_width,
@@ -1258,8 +1521,10 @@ pub fn apply(
         | Command::AddTextClip { .. }
         | Command::AddShapeClip { .. }
         | Command::AddLayerClip { .. }
+        | Command::AddMotionClip { .. }
         | Command::MoveClips { .. }
         | Command::TrimClip { .. }
+        | Command::SetClipSource { .. }
         | Command::SplitClips { .. }
         | Command::RemoveSpans { .. }
         | Command::FreezeFrame { .. }
@@ -1269,6 +1534,8 @@ pub fn apply(
         | Command::ConsolidateClips { .. }
         | Command::RemoveClips { .. }) => clips::apply(project, mint, command),
         command @ (Command::UpdateClip { .. }
+        | Command::StyleTextRange { .. }
+        | Command::ClearTextStyles { .. }
         | Command::MatchClip { .. }
         | Command::SetClipSpeed { .. }
         | Command::SetClipCutout { .. }
@@ -1286,15 +1553,24 @@ pub fn apply(
         command @ (Command::DetachAudio { .. } | Command::ReattachAudio { .. }) => {
             audio::apply(project, mint, command)
         }
+        command @ (Command::LinkClips { .. }
+        | Command::UnlinkClips { .. }
+        | Command::GroupClips { .. }
+        | Command::UngroupClips { .. }) => companions::apply(project, mint, command),
         command @ (Command::AddTrack { .. }
         | Command::RemoveTrack { .. }
-        | Command::SetTrackFlag { .. }) => tracks::apply(project, mint, command),
+        | Command::SetTrackFlag { .. }
+        | Command::MoveTrack { .. }) => tracks::apply(project, mint, command),
         command @ (Command::AddTimeline
         | Command::SetTimelineVideo { .. }
         | Command::SetTimelineBackground { .. }
+        | Command::SetTimelineLinkage { .. }
         | Command::RemoveTimeline { .. }
         | Command::RenameTimeline { .. }
         | Command::SelectTimeline { .. }
-        | Command::MoveTimeline { .. }) => timelines::apply(project, mint, command),
+        | Command::MoveTimeline { .. }
+        | Command::AddMarker { .. }
+        | Command::RemoveMarker { .. }
+        | Command::RenameMarker { .. }) => timelines::apply(project, mint, command),
     }
 }

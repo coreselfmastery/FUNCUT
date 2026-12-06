@@ -60,12 +60,17 @@ use crate::format::{
 };
 use crate::grading;
 use crate::host::{
-    CachedStrip, Host, MediaArt, WindowArt, cached_media_art, cached_window_art, image_at,
-    image_of, media_art, on_ui_in_project, spawn, spawn_art, spawn_in_project, spawn_strip,
-    strip_window, window_art, window_span, window_start,
+    CachedStrip, Host, MediaArt, MediaPoster, WindowArt, cached_media_art, cached_window_art,
+    image_at, image_of, media_peaks, media_poster, media_strip, on_ui_in_project, spawn, spawn_art,
+    spawn_in_project, spawn_poster, spawn_strip, spawn_wave, strip_window, window_art, window_span,
+    window_start,
 };
 use crate::i18n::{self, t, tf};
 use crate::keymap;
+use crate::panes::Msg;
+use crate::panes::bgm::MusicMsg;
+use crate::panes::magick::MagickMsg;
+use crate::panes::openvid::OpenvidMsg;
 use crate::panes::settings::installed;
 use crate::platform;
 use crate::prefs::Preferences;
@@ -80,12 +85,32 @@ use crate::ui::*;
 /// beat. See [`Studio::scrubbing`].
 const SCRUB_LINGER: std::time::Duration = std::time::Duration::from_millis(250);
 
-/// The monitor's output sizes, matching the picker's rows.
-pub const OUTPUTS: [(i32, i32); 6] = [
+/// The least time between two composites of one hover. Pointer events
+/// arrive far faster than any frame can follow them, and a hover that
+/// composited for every distinct pointer position - the original file at
+/// full quality, before the monitor's proxy half of the fix - spent a
+/// decode per event, dozens a second. ~30 a second is more than the eye
+/// follows under a moving pointer. See [`Studio::hover`] (A2-10).
+const HOVER_COMPOSITE_SPACING: std::time::Duration = std::time::Duration::from_millis(33);
+
+/// Whether a hover composite is owed, given when the last was asked for:
+/// the spacing above has passed since the last one, or none was asked for
+/// yet under this hover. The pointer's position is always written; this
+/// only holds the composite back (A2-10).
+fn hover_composite_due(last: Option<std::time::Instant>) -> bool {
+    last.is_none_or(|at| at.elapsed() >= HOVER_COMPOSITE_SPACING)
+}
+
+/// The monitor's output sizes, matching the picker's rows. 4:5 and 3:4
+/// are the upright frames an Instagram post is cut to: its feed and its
+/// grid. Typing 1080 x 1350 by hand was the only way to them.
+pub const OUTPUTS: [(i32, i32); 8] = [
     (1920, 1080),
     (3840, 2160),
     (1080, 1920),
     (1080, 1080),
+    (1080, 1350),
+    (1080, 1440),
     (1440, 1080),
     (2560, 1080),
 ];
@@ -222,9 +247,6 @@ pub const EXPORT_SHORT_SIDES: [u32; 4] = [2160, 1440, 1080, 720];
 /// compact dock: a phone, a tablet held upright, a desktop window squeezed
 /// to a corner. Four panes across less than this is four slivers.
 pub const COMPACT_WIDTH: f32 = 860.0;
-/// The quality an export's encoder falls back on were it given no
-/// bitrate: the export sheet always gives one.
-pub(crate) const EXPORT_CRF: u8 = 20;
 pub(crate) const AUDIO_BPS: f32 = 192_000.0;
 
 /// The frame shapes the launch screen offers, as the ratio behind each
@@ -235,11 +257,18 @@ pub(crate) const AUDIO_BPS: f32 = 192_000.0;
 /// cut at 4K was not a thing the form could ask for. Every pair of indices
 /// resolves through [`frame_size`], which is the one place that knows what
 /// a label means in pixels.
-pub const ASPECTS: [(&str, u32, u32); 4] = [
+///
+/// 4:5 and 3:4 are an Instagram post's feed and grid frames. 21:9 is the
+/// 64:27 every screen sold as 21:9 is, so it lands on the 2560 x 1080 the
+/// monitor's picker calls 21:9 rather than a 2520 of its own.
+pub const ASPECTS: [(&str, u32, u32); 7] = [
     ("16:9", 16, 9),
     ("9:16", 9, 16),
     ("1:1", 1, 1),
+    ("4:5", 4, 5),
+    ("3:4", 3, 4),
     ("4:3", 4, 3),
+    ("21:9", 64, 27),
 ];
 
 /// The sizes, as the *short* edge in pixels.
@@ -413,6 +442,7 @@ pub struct ToastState {
     pub token: i32,
     pub message: String,
     pub failed: bool,
+    pub warning: bool,
 }
 
 /// Which edge of a clip a trim has hold of.
@@ -699,12 +729,26 @@ pub struct Models {
     pub music_categories: Rc<VecModel<SharedString>>,
     /// The Stickers page's tiles.
     pub magick_results: Rc<VecModel<crate::ui::MagickCardData>>,
+    /// The Forge page's log.
+    pub forge_log: Rc<VecModel<SharedString>>,
+    /// The Forge page's auto-edit checklist: the stages the run itself
+    /// has named, one line each.
+    pub forge_stage_rows: Rc<VecModel<SharedString>>,
+    /// The Forge page's signal families, as its select is filled.
+    pub forge_signal_families: Rc<VecModel<SharedString>>,
+    /// The chosen family's signals, as the lab's buttons are filled.
+    pub forge_signal_rows: Rc<VecModel<SharedString>>,
+    pub motion_comps: Rc<VecModel<crate::ui::MotionCompData>>,
     pub voices_saved: Rc<VecModel<crate::ui::VoiceCardData>>,
     pub sounds_concat: Rc<VecModel<crate::ui::SoundCardData>>,
     pub voices_builtin: Rc<VecModel<crate::ui::VoiceCardData>>,
     pub voice_styles: Rc<VecModel<crate::ui::VoiceCardData>>,
     pub transcribers: Rc<VecModel<ModelData>>,
     pub voices: Rc<VecModel<ModelData>>,
+    /// The sound models - CLAP and YAMNet - as one row.
+    pub sound_models: Rc<VecModel<ModelData>>,
+    /// The picture reader's models as one row.
+    pub picture_models: Rc<VecModel<ModelData>>,
     /// The Version page's releases, and beside each its day or that it
     /// is this one.
     pub versions: Rc<VecModel<SharedString>>,
@@ -783,12 +827,19 @@ impl Models {
             music_results: Rc::new(VecModel::default()),
             music_categories: Rc::new(VecModel::default()),
             magick_results: Rc::new(VecModel::default()),
+            forge_log: Rc::new(VecModel::default()),
+            forge_stage_rows: Rc::new(VecModel::default()),
+            forge_signal_families: Rc::new(VecModel::default()),
+            forge_signal_rows: Rc::new(VecModel::default()),
+            motion_comps: Rc::new(VecModel::default()),
             voices_saved: Rc::new(VecModel::default()),
             sounds_concat: Rc::new(VecModel::default()),
             voices_builtin: Rc::new(VecModel::default()),
             voice_styles: Rc::new(VecModel::default()),
             transcribers: Rc::new(VecModel::default()),
             voices: Rc::new(VecModel::default()),
+            sound_models: Rc::new(VecModel::default()),
+            picture_models: Rc::new(VecModel::default()),
             versions: Rc::new(VecModel::default()),
             version_details: Rc::new(VecModel::default()),
             seats: Rc::new(VecModel::default()),
@@ -822,6 +873,10 @@ pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, next: Vec<T>) {
     }
 }
 
+/// Seconds of the original an enhanced copy covers beyond each end of the
+/// clip it was made for, so a small trim after does not run off the copy.
+const ENHANCE_MARGIN: f64 = 1.0;
+
 /// The window's state. See the module docs for what is whose.
 /// A count with its thousands separated: the way a stock library's size
 /// is said - "937,957 clips" - rather than the way a machine says it.
@@ -835,6 +890,54 @@ fn thousands(count: u64) -> String {
         grouped.push(digit);
     }
     grouped
+}
+
+/// The live AUTO EDIT follow: the sibling a run is editing, displayed on
+/// the timeline while the run works.
+///
+/// The window shows the run's project as a **display only** - a
+/// [`Session`] built from the folder, claimed by nobody, refreshed each
+/// time the run's own autosave rewrites the document - so the whole edit
+/// is visible as it happens: B-roll landing, captions appearing, motion
+/// cards placed, the bed ducking. The run edits through the server, whose
+/// claim on the folder stands for as long as the run runs; the window's
+/// own edits are refused (a display two writers would fight over is no
+/// display at all), and when the run ends the follow gives way to the
+/// real open: the server releases the folder, and the window opens it
+/// with a claim, an undo history and a place in the recents. A run that
+/// fails hands the window back the project it held before, saved.
+pub struct LiveFollow {
+    /// The sibling folder the run is editing, and the window displays.
+    pub project: String,
+    /// The project the window held when the follow began, saved and let
+    /// go: reopened when a run fails or is cancelled, so a stopped edit
+    /// never leaves the user without their project.
+    pub parked: Option<String>,
+    /// The document's last-seen fingerprint (mtime, size), so a refresh
+    /// re-reads only when the run wrote something.
+    pub stamp: Option<(std::time::SystemTime, u64)>,
+    /// Whether the read-only refusal has been said once: a gesture that
+    /// keeps trying must not say it per move.
+    pub said: bool,
+}
+
+impl LiveFollow {
+    /// A follow of `project`, with the window's own project `parked` for
+    /// the run that fails, and the document's fingerprint as it stands
+    /// now - the follow's first refresh re-reads only what the run writes
+    /// after this.
+    pub fn new(
+        project: String,
+        parked: Option<String>,
+        stamp: Option<(std::time::SystemTime, u64)>,
+    ) -> LiveFollow {
+        LiveFollow {
+            project,
+            parked,
+            stamp,
+            said: false,
+        }
+    }
 }
 
 pub struct Studio {
@@ -855,6 +958,17 @@ pub struct Studio {
     /// Unsaved changes, and the timer that writes them.
     dirty: bool,
     autosave: slint::Timer,
+    autosave_floor: slint::Timer,
+    /// Whether the autosave floor's standing tick has been started. It
+    /// starts once, on the first change ever scheduled, and is never
+    /// restarted: a restart on every change would push every tick past
+    /// the burst's end and the floor would never fire.
+    autosave_floor_started: bool,
+    /// When the document last reached disk, whatever scheduled the
+    /// write: the floor under the debounce - a sustained edit burst
+    /// without a 1.5 s pause used to defer the save indefinitely, and
+    /// a native crash then lost the whole burst.
+    last_autosave_write: Option<std::time::Instant>,
 
     // ── the bin ──
     pub media: crate::panes::media_bin::MediaBin,
@@ -890,6 +1004,8 @@ pub struct Studio {
     /// The timeline's view: scroll, zoom, tool, and what the lanes know
     /// about a track that the document does not.
     pub lanes: crate::panes::timeline::TimelinePane,
+    /// Saved pane state for timelines that are not currently active.
+    pub timeline_views: crate::panes::timeline::TimelineViews,
     pub selection: Vec<String>,
     pub playhead: f32,
     pub playing: bool,
@@ -912,6 +1028,13 @@ pub struct Studio {
     pub hover: Option<f32>,
     /// Stops the burst of sound a hover with audio plays.
     hover_hush: slint::Timer,
+    /// When the last hover composite was asked for, while the pointer
+    /// crosses the lanes: no other is owed until
+    /// [`HOVER_COMPOSITE_SPACING`] has passed, so a sweep of the pointer
+    /// costs at most ~30 composites a second instead of one per pointer
+    /// event (A2-10). None while no hover is running, so a fresh hover's
+    /// first position composites at once.
+    last_hover_instant: Option<std::time::Instant>,
     /// One clip, held for Paste.
     pub clipboard: Vec<Held>,
     /// The monitor: its frame, and the requests for the next.
@@ -923,6 +1046,11 @@ pub struct Studio {
     pub relink: crate::panes::relink::RelinkPane,
     /// What the confirmation sheet is asking about, while it is up.
     pub confirm: Option<Confirm>,
+    /// What the stock licence notice is saying, while it is up: the shelf
+    /// whose page turned under it, and whose licence is said before its
+    /// first use. Read through `Studio::notice_data`, which fills the
+    /// sheet; answered by `Studio::notice_acknowledged`.
+    pub notice: Option<StockShelf>,
     /// The clip whose incoming transition is selected, while no clip is:
     /// a transition is picked on its own, not as part of the clip it rides
     /// into. Read through [`Studio::selected_transition`], which holds it
@@ -1005,6 +1133,13 @@ pub struct Studio {
     /// The clips the echo was written for; see `commit_now`. Several when
     /// the inspector edits every selected title at once.
     commit_targets: Vec<String>,
+    /// The words of the selected title that the Text tab's styling
+    /// controls are aimed at - (clip, start, end) in characters of its
+    /// content - while some are selected in its text box. None styles the
+    /// whole title, as the tab always did. Kept when the box loses focus,
+    /// since reaching for the colour swatch is what blurs it; read only
+    /// while that clip is still the one selected.
+    words: Option<(String, usize, usize)>,
     commit_timer: slint::Timer,
     /// What the catalogue shelves were last built from; while nothing in
     /// it changes the shelves are not rebuilt.
@@ -1053,6 +1188,16 @@ pub struct Studio {
     pub speech: crate::panes::speech::SpeechPane,
     /// The library's Audio page: the user's own sounds.
     pub sounds: crate::panes::sounds::SoundsPane,
+    /// The library's Forge page: the AI director's chair.
+    pub forge: crate::panes::forge::ForgePane,
+    /// While an AUTO EDIT runs: the sibling its runner is editing, held
+    /// on the timeline as a live view - a display of a document the
+    /// window does not claim, refreshed as the run's own autosaves land,
+    /// read-only until the run ends and the edit opens for real. See
+    /// [`LiveFollow`].
+    pub live_follow: Option<LiveFollow>,
+    /// The library's Motion page: the project's comps, listed and placed.
+    pub motion: crate::panes::motion::MotionPane,
     pub openvid: crate::panes::openvid::OpenvidPane,
     /// The library's Music page: the background-music library.
     pub music: crate::panes::bgm::MusicPane,
@@ -1085,6 +1230,13 @@ pub struct Studio {
     /// The families and the query the search's matches were last
     /// published from, hashed.
     font_search_published: std::cell::Cell<Option<u64>>,
+    /// What the Keyframes panel's rows were last set from: the selected
+    /// clip, the document's revision, the playhead's frame and the words'
+    /// language. A row holds a model of its keys and cannot be compared
+    /// for a diff, so what the rows are built from is compared instead,
+    /// and a publish that changes none of it leaves the panel's model -
+    /// and the whole-model `set_vec` that replaces it - alone (A2-4).
+    key_editor_published: std::cell::Cell<Option<(Option<String>, u64, i64, Option<String>)>>,
 
     /// The languages Settings › General offers, in its order; see `i18n`.
     pub languages: Vec<i18n::Language>,
@@ -1153,6 +1305,31 @@ fn art_key(media_id: &str, stream: Option<u32>) -> String {
     }
 }
 
+/// The key a media item's card picture is pending or failed under.
+fn poster_key(media_id: &str) -> String {
+    format!("{media_id}#poster")
+}
+
+/// The key a media item's own filmstrip is pending or failed under.
+fn strip_key(media_id: &str) -> String {
+    format!("{media_id}#strip")
+}
+
+/// What of a media item's own art is still to be decoded; see
+/// `Studio::missing_art`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MissingArt {
+    poster: bool,
+    strip: bool,
+    peaks: bool,
+}
+
+impl MissingArt {
+    fn any(self) -> bool {
+        self.poster || self.strip || self.peaks
+    }
+}
+
 /// One audio track's row in the Audio panel's list: the name the file gave
 /// it or its number, and its channel layout.
 fn audio_track_label(track: &model::AudioTrack, position: usize) -> String {
@@ -1177,6 +1354,9 @@ fn kind_of(clip: &Clip) -> ClipKind {
         model::ClipKind::Text => ClipKind::Text,
         model::ClipKind::Layer => ClipKind::Filter,
         model::ClipKind::Shape => ClipKind::Shape,
+        // A comp is a picture on the timeline, so it wears the picture's
+        // chip until the window can bake one and wants a chip of its own.
+        model::ClipKind::Motion => ClipKind::Image,
     }
 }
 
@@ -1186,6 +1366,15 @@ fn align_of(align: TextAlign) -> TextAlignment {
         TextAlign::Center => TextAlignment::Center,
         TextAlign::Right => TextAlignment::Right,
     }
+}
+
+/// The character a byte offset falls at in `text`, as a text box counts
+/// its caret: bytes, where the document's runs count characters. An
+/// offset inside a character counts that character; one past the end or
+/// below zero is held to the text.
+fn char_at(text: &str, byte: i32) -> usize {
+    let byte = usize::try_from(byte).unwrap_or(0);
+    text.char_indices().take_while(|(at, _)| *at < byte).count()
 }
 
 /// A title as it is first placed: the embedded face, centred, white.
@@ -1199,6 +1388,7 @@ fn new_title_style(prefs: &crate::prefs::Preferences) -> TextStyle {
     });
     TextStyle {
         content: t("studio.newTitle"),
+        runs: Vec::new(),
         ..base
     }
 }
@@ -1254,12 +1444,25 @@ fn package_art(
 /// Whether two project paths name one folder: the same string, or the same
 /// folder once both are resolved, so a path spelled another way is not
 /// mistaken for another project.
-fn same_folder(a: &str, b: &str) -> bool {
+pub(crate) fn same_folder(a: &str, b: &str) -> bool {
     a == b
         || matches!(
             (std::fs::canonicalize(a), std::fs::canonicalize(b)),
             (Ok(a), Ok(b)) if a == b
         )
+}
+
+/// A project document's fingerprint - when it was written, and how big -
+/// so a live follow re-reads only when the run wrote something. A save
+/// lands by rename, so the pair changes only when a whole document is
+/// there; `None` for a folder with no document yet, which a follow reads
+/// as "nothing to show" until the run writes one.
+fn document_stamp(path: &str) -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(std::path::Path::new(path).join("concat.json")).ok()?;
+    Some((
+        meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH),
+        meta.len(),
+    ))
 }
 
 /// A look made from a table - an imported `.cube`, or any package that
@@ -2171,6 +2374,31 @@ pub enum Confirm {
     QuitWithoutSaving { error: String },
 }
 
+/// A stock shelf whose licence a blocking notice says before its first
+/// use. The licences lived only in `docs/STOCK_LICENSING.md`, where
+/// nobody reads them, while the shelves carry real obligations: a
+/// research dataset that is not a stock subscription, an overlay set
+/// that is not commercial use. The notice is raised when the shelf's
+/// page is first turned to, blocks it until it is acknowledged, and is
+/// remembered in the preferences - once answered, never asked again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StockShelf {
+    /// The OpenVid stock library: a text-video research dataset, served
+    /// as a local index; its clips carry no licence field, author, or
+    /// release record.
+    Openvid,
+}
+
+impl StockShelf {
+    /// The shelf's own name in the preferences: what an acknowledged
+    /// notice is remembered under.
+    fn id(self) -> &'static str {
+        match self {
+            StockShelf::Openvid => "openvid",
+        }
+    }
+}
+
 /// One clip on the clipboard: the clip as it was when copied, the row of
 /// the lane it sat on, and the file it plays. A lane's id belongs to its
 /// timeline, so a paste into another timeline goes by the row instead and
@@ -2321,6 +2549,13 @@ fn label_of(id: &str) -> String {
         .join(" ")
 }
 
+fn publish_stamp_changed<T: Clone + PartialEq>(
+    published: &std::cell::Cell<Option<T>>,
+    stamp: T,
+) -> bool {
+    published.replace(Some(stamp.clone())) != Some(stamp)
+}
+
 impl Studio {
     /// A window with nothing open: the launch screen, with the recents list
     /// read off disk.
@@ -2347,6 +2582,13 @@ impl Studio {
         let languages = i18n::languages(&host.dirs);
         let recents = projects::recents(&host.dirs.config);
         let text_presets = presets::all(&host.dirs);
+        // The dock is read before `prefs` moves into the window: the
+        // remembered layout is the window's own first word.
+        let dock = prefs
+            .dock
+            .as_deref()
+            .and_then(Dock::decode)
+            .unwrap_or_else(default_dock);
         let mut studio = Self {
             prefs,
             library: Default::default(),
@@ -2355,6 +2597,9 @@ impl Studio {
             empty: Project::new(),
             dirty: false,
             autosave: slint::Timer::default(),
+            autosave_floor: slint::Timer::default(),
+            autosave_floor_started: false,
+            last_autosave_write: None,
             media: crate::panes::media_bin::MediaBin::default(),
             peaks: HashMap::new(),
             strips: HashMap::new(),
@@ -2366,6 +2611,7 @@ impl Studio {
             window_pending: HashSet::new(),
             waves: RefCell::new(HashMap::new()),
             lanes: crate::panes::timeline::TimelinePane::default(),
+            timeline_views: crate::panes::timeline::TimelineViews::default(),
             selection: Vec::new(),
             playhead: 0.0,
             // ~20px a second: a ten-second cut fits a pane at its default width.
@@ -2377,12 +2623,14 @@ impl Studio {
             scrub_beat: slint::Timer::default(),
             hover: None,
             hover_hush: slint::Timer::default(),
+            last_hover_instant: None,
             clipboard: Vec::new(),
             monitor: crate::panes::monitor::MonitorPane::default(),
             export: Default::default(),
             settings: crate::panes::settings::SettingsPane::default(),
             relink: crate::panes::relink::RelinkPane::default(),
             confirm: None,
+            notice: None,
             transition_selected: None,
             open_menu: -1,
             menu_bar_token: 0,
@@ -2398,7 +2646,7 @@ impl Studio {
             posters_pending: HashSet::new(),
             lengths: HashMap::new(),
             project_name: t("common.untitledProject"),
-            dock: default_dock(),
+            dock,
             dock_aside: crate::dock::compact_dock(),
             compact: false,
             workspace: (0.0, 0.0),
@@ -2412,6 +2660,7 @@ impl Studio {
             flat: None,
             commit_pending: false,
             commit_targets: Vec::new(),
+            words: None,
             commit_timer: slint::Timer::default(),
             shelf_stamp: std::cell::RefCell::new(None),
             look_art: std::cell::RefCell::new(HashMap::new()),
@@ -2429,6 +2678,9 @@ impl Studio {
             captions: crate::panes::captions::CaptionsPane::default(),
             speech: crate::panes::speech::SpeechPane::with_saved(&host.dirs),
             sounds: crate::panes::sounds::SoundsPane::open(&host.dirs),
+            forge: crate::panes::forge::ForgePane::default(),
+            live_follow: None,
+            motion: crate::panes::motion::MotionPane::default(),
             openvid: crate::panes::openvid::OpenvidPane::open(&host.dirs),
             music: crate::panes::bgm::MusicPane::open(&host.dirs),
             magick: crate::panes::magick::MagickPane::open(&host.dirs),
@@ -2441,6 +2693,7 @@ impl Studio {
             fonts_published: std::cell::Cell::new(None),
             font_query: String::new(),
             font_search_published: std::cell::Cell::new(None),
+            key_editor_published: std::cell::Cell::new(None),
             languages,
             brush: 0,
             brush_size: 0.06,
@@ -2549,10 +2802,44 @@ impl Studio {
             }
             Some(Confirm::QuitWithoutSaving { .. }) => {
                 log::warn!("close: quitting without saving, as asked");
-                self.release_project();
+                self.release_project(true);
                 slint::quit_event_loop().ok();
             }
             None => {}
+        }
+    }
+
+    /// The stock licence notice's answer: the shelf's licence is
+    /// acknowledged, remembered in the preferences, and the notice comes
+    /// down. The page under it has been showing all along; this is what
+    /// lets it be used.
+    pub fn notice_acknowledged(&mut self) {
+        if let Some(shelf) = self.notice.take() {
+            self.prefs.acknowledge_stock_licence(shelf.id());
+            self.prefs.save(&self.host.dirs);
+        }
+    }
+
+    /// The stock licence notice backed out of - the scrim, Escape, the
+    /// sheet's own close. Nothing is acknowledged: the shelf asks again
+    /// on its next visit.
+    pub fn notice_deferred(&mut self) {
+        self.notice = None;
+    }
+
+    /// The stock licence notice, as Slint shows it.
+    fn notice_data(&self) -> crate::ui::NoticeData {
+        let Some(shelf) = &self.notice else {
+            return crate::ui::NoticeData::default();
+        };
+        let message = match shelf {
+            StockShelf::Openvid => t("stock.openvidLicence"),
+        };
+        crate::ui::NoticeData {
+            open: true,
+            title: t("stock.licenceTitle").into(),
+            message: message.into(),
+            action: t("stock.understood").into(),
         }
     }
 
@@ -2643,7 +2930,9 @@ impl Studio {
                     .iter()
                     .filter(|clip| clip.track_id == lane.id)
                     .map(|clip| match clip.kind {
-                        model::ClipKind::Video | model::ClipKind::Image => LANE_LARGE,
+                        model::ClipKind::Video
+                        | model::ClipKind::Image
+                        | model::ClipKind::Motion => LANE_LARGE,
                         model::ClipKind::Audio => LANE_MEDIUM,
                         // A title is its name strip alone; a layer has no
                         // picture at all; a shape's name says what it is.
@@ -2677,6 +2966,22 @@ impl Studio {
         self.timeline().clips.iter().fold(0.0_f64, |longest, clip| {
             longest.max(clip.start + clip.duration)
         }) as f32
+    }
+
+    /// The edit point next to the playhead - the nearest clip start or end
+    /// on any lane, the origin or the project's end - after it when
+    /// `forward`, before it otherwise; the playhead itself when there is
+    /// none that way. Counted in whole frames, so a playhead parked on a
+    /// cut is on it and the next press goes on to the one beyond, however
+    /// the seconds round. Up and Down, as Premiere and Resolve put them.
+    pub fn edit_point(&self, forward: bool) -> f32 {
+        let spans: Vec<(f64, f64)> = self
+            .timeline()
+            .clips
+            .iter()
+            .map(|clip| (clip.start, clip.duration))
+            .collect();
+        edit_point(&spans, self.playhead, self.frame_rate(), forward)
     }
 
     /// Clip edges, the playhead and zero all pull, and the nearest inside
@@ -2782,6 +3087,11 @@ impl Studio {
     }
 
     pub fn apply(&mut self, command: Command) -> Option<String> {
+        // The live follow's document is the run's to write: a display two
+        // writers would fight over is no display at all.
+        if self.refuse_live_edit() {
+            return None;
+        }
         // An edit ends whatever burst the view was in.
         self.end_burst();
         log::info!("edit: {}", command_name(&command));
@@ -2813,9 +3123,21 @@ impl Studio {
     /// bookkeeping, but the editor folds it into the gesture's undo step
     /// and the coalescing window stays open for the next move.
     fn apply_within(&mut self, gesture: &str, command: Command) -> Option<String> {
+        // The live follow's document is the run's to write, gestures
+        // included - the refusal was said by the first move of the
+        // gesture, and the rest are quiet.
+        if self.live_follow.is_some() {
+            return None;
+        }
         // A knob's gesture, folded into one step; said at Debug, since a
         // dial turned is many of these.
         log::debug!("edit: {} ({gesture})", command_name(&command));
+        // An edit still waiting to land on the inspector's own deferred
+        // commit lands first, exactly as `apply` lands it: this gesture
+        // takes over the echo and its targets, and without the flush the
+        // pending edit went with them - a knob released and a paste
+        // landed within the commit window used to lose the knob.
+        self.flush_commit();
         self.echo = None;
         let session = self.session.as_mut()?;
         let before = session.video().color_space;
@@ -2876,8 +3198,12 @@ impl Studio {
     }
 
     pub fn undo(&mut self) {
+        if self.refuse_live_edit() {
+            return;
+        }
         self.flush_commit();
         self.echo = None;
+        self.words = None;
         if let Some(session) = self.session.as_mut()
             && session.can_undo()
         {
@@ -2887,8 +3213,12 @@ impl Studio {
     }
 
     pub fn redo(&mut self) {
+        if self.refuse_live_edit() {
+            return;
+        }
         self.flush_commit();
         self.echo = None;
+        self.words = None;
         if let Some(session) = self.session.as_mut()
             && session.can_redo()
         {
@@ -2922,20 +3252,80 @@ impl Studio {
                 });
             },
         );
+        // The floor: an edit burst that never pauses - typing, a drag
+        // that keeps committing - restarts the debounce above on every
+        // change and would defer the save forever. Ten seconds after
+        // the last WRITE, the document reaches disk whether the burst
+        // paused or not, so a native crash costs seconds, not the
+        // whole sitting. The floor is a standing two-second tick
+        // started ONCE - on the first change ever scheduled - whose
+        // own callback decides whether a write is due: restarting it
+        // with the debounce would push every tick past the burst's end
+        // and the floor would never fire, which is the very burst it
+        // exists for.
+        if !self.autosave_floor_started {
+            self.autosave_floor_started = true;
+            self.autosave_floor.start(
+                slint::TimerMode::Repeated,
+                std::time::Duration::from_secs(2),
+                || {
+                    crate::host::Shell::with(|shell, app| {
+                        let mut studio = shell.studio.borrow_mut();
+                        let due = studio.dirty
+                            && studio.last_autosave_write.is_none_or(|at| {
+                                at.elapsed() >= std::time::Duration::from_secs(10)
+                            });
+                        if due {
+                            studio.save(false);
+                        }
+                        drop(studio);
+                        shell.studio.borrow().publish(&app, &shell.models);
+                    });
+                },
+            );
+        }
+    }
+
+    /// Writes the document on this thread, for the panic hook: the
+    /// process is about to abort, so a worker would never finish.
+    pub fn save_now(&mut self) -> Result<(), String> {
+        let Some(session) = self.session.as_mut() else {
+            return Ok(());
+        };
+        self.autosave.stop();
+        session.save(None)?;
+        self.dirty = false;
+        Ok(())
     }
 
     /// Writes the document, on a worker. `announce` says so on success;
     /// a failure is always said.
     pub fn save(&mut self, announce: bool) {
+        if self.refuse_live_edit() {
+            return;
+        }
         let Some(session) = self.session.as_mut() else {
             return;
         };
         self.autosave.stop();
-        let (path, document) = session.prepare_save(None);
+        // A document that cannot be encoded is a failed save like any
+        // other: said, and the project stays dirty for the next try.
+        let (path, document) = match session.prepare_save(None) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.dirty = true;
+                self.notify(&tf("studio.couldNotSave", &[&error]), true);
+                return;
+            }
+        };
         // Capture the write order with the snapshot, not later when a
-        // worker happens to pick it up.
+        // worker happens to pick it up. The floor's clock starts here
+        // too: the snapshot is what a crash can no longer lose, so the
+        // moment it is handed to the writer is the moment the floor
+        // stops being due.
         let ticket = projects::ticket();
         self.dirty = false;
+        self.last_autosave_write = Some(std::time::Instant::now());
         spawn_in_project(
             move || projects::save_ordered(&path, &document, ticket),
             move |studio, _, _, result| match result {
@@ -3153,6 +3543,13 @@ impl Studio {
             std::time::Duration::from_millis(8),
             move || {
                 crate::host::Shell::with(|shell, app| {
+                    // The take's end is the one tick that changes more
+                    // than the playhead - the button comes back up and
+                    // the readouts settle - so it alone pays the lanes'
+                    // full publish; every frame before it moves the
+                    // playhead and nothing else, and publishes it alone
+                    // (A2-3).
+                    let mut ended = false;
                     {
                         let mut studio = shell.studio.borrow_mut();
                         let end = studio.duration();
@@ -3183,13 +3580,33 @@ impl Studio {
                                     (studio.playhead - screen * 0.05).max(0.0);
                             }
                         }
-                        if position >= end {
+                        // The range the I and O keys marked, when both
+                        // name a span, is the loop the transport plays
+                        // (the pane's own contract): a playhead that runs
+                        // past the out point is set back to the in and
+                        // the cut runs on. A range that names nothing -
+                        // an out at or before the in - loops nothing,
+                        // and the marks stay as made for when they name
+                        // one again.
+                        if let Some((from, to)) = studio.lanes.in_out_range()
+                            && position >= to
+                        {
+                            studio.host.playback.play(f64::from(from));
+                            studio.playhead = from;
+                            shown = None;
+                            studio.request_preview();
+                        } else if position >= end {
                             studio.pause();
+                            ended = true;
                         } else {
                             studio.request_preview();
                         }
                     }
-                    shell.studio.borrow().publish_lanes(&app, &shell.models);
+                    if ended {
+                        shell.studio.borrow().publish_lanes(&app, &shell.models);
+                    } else {
+                        shell.studio.borrow().publish_playhead(&app);
+                    }
                 });
             },
         );
@@ -3373,6 +3790,17 @@ impl Studio {
         self.hover.unwrap_or(self.playhead)
     }
 
+    /// Whether the frame the monitor owes is the pointer's rather than the
+    /// playhead's: a hover over the lanes with the preview axis on, and no
+    /// library file on the monitor to take its place. A hover is a scrub
+    /// without the press, so the monitor reads the proxies for it for the
+    /// same reason it does for a drag - the frame has to follow the
+    /// pointer - and the end of the hover trades back the original
+    /// (A2-10).
+    pub fn hovering(&self) -> bool {
+        self.source.is_none() && self.hover.is_some()
+    }
+
     /// The pointer is over the lanes at `seconds`. Nothing while playing -
     /// the transport owns the monitor then - and nothing with the axis off.
     pub fn hover(&mut self, seconds: f32) {
@@ -3404,6 +3832,18 @@ impl Studio {
                 },
             );
         }
+        // The composite is owed at most once every HOVER_COMPOSITE_SPACING
+        // - ~30 a second, more than the eye follows under a moving
+        // pointer - while the position above is always written, so the
+        // audio's burst and the first composite after the spacing both
+        // read where the pointer is. Before this, and before the
+        // monitor's proxy half of the fix, every distinct pointer
+        // position composited the original file at full quality - a
+        // decode per event, dozens a second (A2-10).
+        if !hover_composite_due(self.last_hover_instant) {
+            return;
+        }
+        self.last_hover_instant = Some(std::time::Instant::now());
         self.request_preview();
     }
 
@@ -3411,6 +3851,10 @@ impl Studio {
     /// playhead's again.
     pub fn end_hover(&mut self) {
         if self.hover.take().is_some() {
+            // The spacing is a bound within one hover, not a debt the
+            // next one inherits: a fresh hover's first position
+            // composites at once (A2-10).
+            self.last_hover_instant = None;
             self.request_preview();
         }
     }
@@ -3475,10 +3919,11 @@ impl Studio {
             return;
         };
         let project_path = session.path().to_owned();
-        // With proxies on in Settings, a file larger than HD gets a proxy
-        // for playback and the filmstrips, written once on the scheduler's
-        // proxy lane; see concat_host::proxy. Asked once per file per
-        // project. Off, the default, nothing is written.
+        // With proxies on - the default on a desk, and off only where
+        // Settings said so or on a phone - a file as large as HD gets a
+        // proxy for playback and the filmstrips, written once on the
+        // scheduler's proxy lane; see concat_host::proxy. Asked once per
+        // file per project. Off, nothing is written.
         type Unproxied = (
             String,
             String,
@@ -3491,7 +3936,7 @@ impl Studio {
             .project()
             .media
             .iter()
-            .filter(|_| self.prefs.proxies)
+            .filter(|_| self.prefs.proxies())
             .filter(|item| item.kind == model::MediaKind::Video && !item.placeholder)
             .filter(|item| !self.proxied.contains(&item.id))
             .filter_map(|item| {
@@ -3516,18 +3961,35 @@ impl Studio {
                 hdr,
                 self.prefs.proxy_codec(),
             );
-            self.proxied.insert(id);
+            // A copy that is only queued can still fail to write, and a
+            // write that failed is worth asking for again: the id is
+            // held back until the copy is on disk, so the next pass
+            // re-asks for one that never landed. Asking again is cheap
+            // - a stat, a probe of the file's head, middle and tail, and
+            // a set lookup - while the write runs.
+            if concat_host::proxy::path_for(
+                std::path::Path::new(&project_path),
+                &path,
+                range,
+                hdr,
+                self.prefs.proxy_codec(),
+            )
+            .is_some_and(|target| target.is_file())
+            {
+                self.proxied.insert(id);
+            }
         }
-        /// One job: the art key it fills, and what to decode.
+        /// A media item whose own art is missing, or another of its audio
+        /// streams whose waveform a clip plays.
         struct Want {
-            key: String,
             id: String,
             path: String,
             kind: model::MediaKind,
             has_audio: bool,
             duration: Option<f64>,
+            /// The stream whose waveform alone is wanted, or `None` for
+            /// the item's own art: its picture, filmstrip and waveform.
             stream: Option<u32>,
-            pictures: bool,
             /// The levels the file is read as, so the filmstrip reads the
             /// proxy written for that reading.
             range: Option<concat_media::ColorRange>,
@@ -3537,31 +3999,19 @@ impl Studio {
             .media
             .iter()
             .filter(|item| !item.placeholder && !item.path.is_empty())
-            .filter(|item| {
-                !self.art_pending.contains(&item.id) && !self.art_failed.contains(&item.id)
-            })
-            .filter(|item| {
-                let needs_thumb = item.kind != model::MediaKind::Audio
-                    && (!self.media.thumbs.contains_key(&item.id)
-                        || !self.strips.contains_key(&item.id));
-                let needs_peaks = (item.kind == model::MediaKind::Audio || item.has_audio)
-                    && !self.peaks.contains_key(&item.id);
-                needs_thumb || needs_peaks
-            })
+            .filter(|item| self.missing_art(&item.id, item.kind, item.has_audio).any())
             .map(|item| Want {
-                key: item.id.clone(),
                 id: item.id.clone(),
                 path: item.path.clone(),
                 kind: item.kind,
                 has_audio: item.has_audio,
                 duration: item.duration,
                 stream: None,
-                pictures: item.kind != model::MediaKind::Audio,
                 range: item.color_range.map(concat_export::engine_range),
             })
             .collect();
         // The other streams clips have chosen, once each.
-        let mut asked: HashSet<String> = wanted.iter().map(|want| want.key.clone()).collect();
+        let mut asked: HashSet<String> = HashSet::new();
         for clip in project
             .timelines
             .iter()
@@ -3583,40 +4033,53 @@ impl Studio {
             if self.peaks.contains_key(&key)
                 || self.art_pending.contains(&key)
                 || self.art_failed.contains(&key)
-                || !asked.insert(key.clone())
+                || !asked.insert(key)
             {
                 continue;
             }
             wanted.push(Want {
-                key,
                 id: item.id.clone(),
                 path: item.path.clone(),
                 kind: item.kind,
                 has_audio: item.has_audio,
                 duration: item.duration,
                 stream: Some(stream),
-                pictures: false,
                 range: item.color_range.map(concat_export::engine_range),
             });
         }
+        // Each piece of art is a job of its own, on the scheduler's lane
+        // for it (see host.rs): the cards' pictures first and on every
+        // worker, then the waveforms, then the filmstrips, a few at a
+        // time. A card shows its picture the moment its one frame is
+        // decoded, never after a filmstrip - its own, or those of every
+        // file imported before it.
         for want in wanted {
             let Want {
-                key,
                 id,
                 path,
                 kind,
                 has_audio,
                 duration,
                 stream,
-                mut pictures,
                 range,
             } = want;
+            let project = project_path.clone();
+
+            if let Some(stream) = stream {
+                self.art_pending.insert(art_key(&id, Some(stream)));
+                spawn_wave(
+                    move || media_peaks(id, path, project, Some(stream)),
+                    Self::peaks_landed,
+                );
+                continue;
+            }
 
             // Restore pictures from the project's JPEG artwork cache before
             // starting a decoder. Peaks already have their own disk cache in
             // concat-media; thumbnails and filmstrips are what used to be
             // recreated on every project open.
-            if stream.is_none() && kind != model::MediaKind::Audio {
+            let mut missing = self.missing_art(&id, kind, has_audio);
+            if missing.poster || missing.strip {
                 let cached = cached_media_art(&project_path, &id, &path, kind);
                 if let Some(image) = cached.thumbnail {
                     self.media.thumbs.insert(id.clone(), image);
@@ -3624,50 +4087,100 @@ impl Studio {
                 if let Some(strip) = cached.strip {
                     self.strips.insert(id.clone(), strip.into());
                 }
-                pictures = !self.media.thumbs.contains_key(&id) || !self.strips.contains_key(&id);
+                missing = self.missing_art(&id, kind, has_audio);
             }
 
-            let needs_peaks =
-                (kind == model::MediaKind::Audio || has_audio) && !self.peaks.contains_key(&key);
-            if !pictures && !needs_peaks {
-                continue;
+            if missing.poster {
+                self.art_pending.insert(poster_key(&id));
+                let (id, path, project) = (id.clone(), path.clone(), project.clone());
+                spawn_poster(
+                    move || media_poster(id, path, kind, duration, project),
+                    |studio, _, _, poster: MediaPoster| {
+                        let key = poster_key(&poster.id);
+                        studio.art_pending.remove(&key);
+                        match poster.thumbnail {
+                            Some(frame) => {
+                                studio
+                                    .media
+                                    .thumbs
+                                    .insert(poster.id.clone(), image_of(&frame));
+                            }
+                            None => {
+                                studio.art_failed.insert(key);
+                            }
+                        }
+                        if let Some((frame, frames)) = poster.strip {
+                            studio.strips.insert(poster.id, Strip::of(&frame, frames));
+                        }
+                    },
+                );
             }
-
-            self.art_pending.insert(key);
-            let project = project_path.clone();
-            // On the artwork lane, a few at a time - see host.rs.
-            spawn_art(
-                move || {
-                    media_art(
-                        id, path, kind, has_audio, duration, project, stream, pictures, range,
-                    )
-                },
-                |studio, _, _, art: MediaArt| {
-                    let key = art_key(&art.id, art.stream);
-                    studio.art_pending.remove(&key);
-                    if art.thumbnail.is_none() && art.strip.is_none() && art.peaks.is_none() {
-                        studio.art_failed.insert(key.clone());
-                    }
-                    if let Some(frame) = art.thumbnail {
-                        studio.media.thumbs.insert(art.id.clone(), image_of(&frame));
-                    }
-                    if let Some((frame, frames)) = art.strip {
-                        studio
-                            .strips
-                            .insert(art.id.clone(), Strip::of(&frame, frames));
-                    }
-                    if let Some(peaks) = art.peaks {
-                        let prefix = format!("{key}|");
-                        studio.peaks.insert(key, peaks);
-                        studio
-                            .waves
-                            .borrow_mut()
-                            .retain(|key, _| !key.starts_with(&prefix));
-                    }
-                },
-            );
+            if missing.peaks {
+                self.art_pending.insert(art_key(&id, None));
+                let (id, path, project) = (id.clone(), path.clone(), project.clone());
+                spawn_wave(
+                    move || media_peaks(id, path, project, None),
+                    Self::peaks_landed,
+                );
+            }
+            if missing.strip {
+                self.art_pending.insert(strip_key(&id));
+                spawn_art(
+                    move || media_strip(id, path, project, range),
+                    |studio, _, _, art: MediaArt| {
+                        let key = strip_key(&art.id);
+                        studio.art_pending.remove(&key);
+                        match art.strip {
+                            Some((frame, frames)) => {
+                                studio.strips.insert(art.id, Strip::of(&frame, frames));
+                            }
+                            None => {
+                                studio.art_failed.insert(key);
+                            }
+                        }
+                    },
+                );
+            }
         }
         self.request_window_art();
+    }
+
+    /// What of media item `id`'s own art is neither held, nor being made,
+    /// nor known not to come: its card's picture (a still's is its
+    /// filmstrip too), its filmstrip, its first stream's waveform.
+    fn missing_art(&self, id: &str, kind: model::MediaKind, has_audio: bool) -> MissingArt {
+        let open = |key: &str| !self.art_pending.contains(key) && !self.art_failed.contains(key);
+        MissingArt {
+            poster: kind != model::MediaKind::Audio
+                && (!self.media.thumbs.contains_key(id)
+                    || (kind == model::MediaKind::Image && !self.strips.contains_key(id)))
+                && open(&poster_key(id)),
+            strip: kind == model::MediaKind::Video
+                && !self.strips.contains_key(id)
+                && open(&strip_key(id)),
+            peaks: (kind == model::MediaKind::Audio || has_audio)
+                && !self.peaks.contains_key(id)
+                && open(&art_key(id, None)),
+        }
+    }
+
+    /// A waveform decoded on a worker, in its place: the drawn envelopes
+    /// made from the one before it, if any, go with it.
+    fn peaks_landed(&mut self, _: &App, _: &Models, art: MediaArt) {
+        let key = art_key(&art.id, art.stream);
+        self.art_pending.remove(&key);
+        match art.peaks {
+            Some(peaks) => {
+                let prefix = format!("{key}|");
+                self.peaks.insert(key, peaks);
+                self.waves
+                    .borrow_mut()
+                    .retain(|key, _| !key.starts_with(&prefix));
+            }
+            None => {
+                self.art_failed.insert(key);
+            }
+        }
     }
 
     /// Decodes a cell strip for every picture clip on the current timeline
@@ -3844,6 +4357,16 @@ impl Studio {
         if duration <= 0.0 {
             return Default::default();
         }
+        // The peaks are read in the media's own seconds, which a sped clip
+        // covers `speed` times faster than it plays on the timeline - the
+        // same conversion `cut_of` and the playhead's source position make.
+        // Without it, a 2x clip showed the first half of its audio over
+        // the whole lane, a slowed one drew past its out-point.
+        let speed = if clip.speed.is_finite() && clip.speed > 0.0 {
+            clip.speed as f32
+        } else {
+            1.0
+        };
         let seconds_per_pixel = self.lanes.seconds_per_pixel;
         let stride = (WAVE_PITCH * seconds_per_pixel * 64.0).max(1.0 / WAVE_STEPS);
         let (from, to) = match self.lanes.published_span() {
@@ -3864,14 +4387,14 @@ impl Studio {
         let window = to - from;
         let columns = wave_columns(window, seconds_per_pixel);
         let placed = (from / duration, window / duration);
-        let key = format!("{art}|{source_start:.3}|{from:.3}|{window:.3}|{columns}");
+        let key = format!("{art}|{source_start:.3}|{from:.3}|{window:.3}|{columns}|{speed:.3}");
         if let Some(cached) = self.waves.borrow().get(&key) {
             return (cached.clone(), placed.0, placed.1);
         }
         let built = SharedString::from(wave_path(
             peaks,
-            source_start + from,
-            window,
+            source_start + from * speed,
+            window * speed,
             columns,
             WAVE_BAR,
         ));
@@ -3958,6 +4481,46 @@ impl Studio {
                 duration: LAYER_DURATION,
                 row: 0,
             }),
+            // An OpenVid clip dragged from the Stock page: not in the bin
+            // yet, so its card rides in `media` behind `openvid:`, and the
+            // drop fetches it and imports it before it lands.
+            "openvid" => {
+                let (name, seconds) = self.openvid.summary(id)?;
+                Some(DropPlan {
+                    kind: ClipKind::Video,
+                    label: name,
+                    media: format!("openvid:{id}"),
+                    start: 0.0,
+                    duration: (seconds as f32).max(MIN_DURATION),
+                    row: 0,
+                })
+            }
+            // A track dragged from the Music page: fetched and imported by
+            // the drop, the way a sound card is.
+            "bgm" => {
+                let (title, seconds) = self.music.summary(id)?;
+                Some(DropPlan {
+                    kind: ClipKind::Audio,
+                    label: title,
+                    media: format!("bgm:{id}"),
+                    start: 0.0,
+                    duration: (seconds as f32).max(MIN_DURATION),
+                    row: 0,
+                })
+            }
+            // A sticker dragged from the Stickers page: a still, laid over
+            // the picture when no lane was named.
+            "magick" => {
+                let (subject, _) = self.magick.summary(id)?;
+                Some(DropPlan {
+                    kind: ClipKind::Image,
+                    label: subject,
+                    media: format!("magick:{id}"),
+                    start: 0.0,
+                    duration: LAYER_DURATION,
+                    row: 0,
+                })
+            }
             _ => None,
         }
     }
@@ -4008,6 +4571,30 @@ impl Studio {
             self.place_card(card, Some(track_id), f64::from(plan.start));
             return;
         }
+        if let Some(card) = plan.media.strip_prefix("openvid:") {
+            self.handle(Msg::Openvid(OpenvidMsg::Place {
+                id: card.to_owned(),
+                track_id: Some(track_id),
+                start: f64::from(plan.start),
+            }));
+            return;
+        }
+        if let Some(card) = plan.media.strip_prefix("bgm:") {
+            self.handle(Msg::Music(MusicMsg::Place {
+                id: card.to_owned(),
+                track_id: Some(track_id),
+                start: f64::from(plan.start),
+            }));
+            return;
+        }
+        if let Some(card) = plan.media.strip_prefix("magick:") {
+            self.handle(Msg::Magick(MagickMsg::Place {
+                id: card.to_owned(),
+                track_id: Some(track_id),
+                start: f64::from(plan.start),
+            }));
+            return;
+        }
         let created = if plan.kind == ClipKind::Text {
             self.add_title(
                 Some(track_id),
@@ -4042,11 +4629,16 @@ impl Studio {
                 ripple: true,
             })
         } else {
+            // An audio file never ripples the lane it lands on, for the
+            // same reason a sound card does not: a sound is layered over
+            // the picture, not spliced into it, and shifting the lane's
+            // whole remainder desynced everything aligned on the other
+            // lanes. It takes the nearest gap that fits instead.
             self.apply(Command::AddClip {
                 media_id: plan.media.clone(),
                 track_id,
                 start: f64::from(plan.start),
-                ripple: true,
+                ripple: plan.kind != ClipKind::Audio,
             })
         };
         if let Some(id) = created {
@@ -4063,6 +4655,30 @@ impl Studio {
         let start = f64::from(self.playhead.max(0.0));
         if let Some(card) = plan.media.strip_prefix("sound:") {
             self.place_card(card, None, start);
+            return;
+        }
+        if let Some(card) = plan.media.strip_prefix("openvid:") {
+            self.handle(Msg::Openvid(OpenvidMsg::Place {
+                id: card.to_owned(),
+                track_id: None,
+                start,
+            }));
+            return;
+        }
+        if let Some(card) = plan.media.strip_prefix("bgm:") {
+            self.handle(Msg::Music(MusicMsg::Place {
+                id: card.to_owned(),
+                track_id: None,
+                start,
+            }));
+            return;
+        }
+        if let Some(card) = plan.media.strip_prefix("magick:") {
+            self.handle(Msg::Magick(MagickMsg::Place {
+                id: card.to_owned(),
+                track_id: None,
+                start,
+            }));
             return;
         }
         let created = if plan.kind == ClipKind::Text {
@@ -4207,6 +4823,16 @@ impl Studio {
         self.request_preview();
     }
 
+    /// Takes a look's showing off the picture, when one is up: what a
+    /// press on a clip, Esc and the monitor's cross do. A look left showing
+    /// after the hand had moved on read as one laid on the clip, with no
+    /// tab to take it off by.
+    pub fn end_audition(&mut self) {
+        if self.audition.take().is_some() {
+            self.request_preview();
+        }
+    }
+
     /// Lays a filter down as a layer at the playhead - what the Filters
     /// page's double-click and plus do - and ends the showing, the layer
     /// now being on the timeline to see.
@@ -4252,7 +4878,7 @@ impl Studio {
             return;
         }
         if !video && clip.kind == model::ClipKind::Image {
-            self.notify("A still has no sound to filter", true);
+            self.notify(&t("studio.stillNoSound"), true);
             return;
         }
         let entry = AppliedFilter::new(id);
@@ -4966,6 +5592,7 @@ impl Studio {
         // now lands before the selection moves: a commit flushed after the
         // change would look for it on the newly selected clip and lose it.
         self.flush_commit();
+        self.end_audition();
         // A press on a transition's seam or handles selects the transition,
         // not the clip it rides into; a drag there still sets its length.
         if edge == 2
@@ -5305,6 +5932,14 @@ impl Studio {
     /// One field of the selected clip, on the echo. `clip_commit` turns the
     /// accumulated edits into commands.
     pub fn clip_set(&mut self, field: ClipField, value: f32) {
+        // Some words selected in the text box: the typography they can
+        // wear goes on those words alone.
+        if let Some((id, start, end)) = self.styled_words()
+            && let Some(patch) = self.word_patch(&id, field, f64::from(value))
+        {
+            self.style_words(&id, start, end, &patch);
+            return;
+        }
         let mut ids = self.edit_targets();
         // A batch of sounds takes the level alone; see `batch_volume`.
         let batch_volume = ids.is_empty() && field == ClipField::Volume;
@@ -5521,6 +6156,16 @@ impl Studio {
                 ClipField::FontSize => text.font_size = value.clamp(0.01, 0.5),
                 ClipField::FontWeight => text.font_weight = value.clamp(100.0, 900.0),
                 ClipField::Italic => text.italic = value != 0.0,
+                ClipField::Underline => text.underline = value != 0.0,
+                ClipField::Strikethrough => text.strikethrough = value != 0.0,
+                ClipField::TextCase => {
+                    text.text_case = match value as i32 {
+                        1 => model::TextCase::Upper,
+                        2 => model::TextCase::Lower,
+                        3 => model::TextCase::Sentence,
+                        _ => model::TextCase::Original,
+                    };
+                }
                 ClipField::TextOpacity => text.opacity = value.clamp(0.0, 1.0),
                 ClipField::Align => {
                     text.align = match value as i32 {
@@ -5573,6 +6218,19 @@ impl Studio {
     }
 
     pub fn clip_set_text(&mut self, field: ClipTextField, value: &str) {
+        self.set_text_at(field, value, None);
+    }
+
+    /// The words typed into the Text tab's box, with where the caret ended
+    /// up - a byte into `value`, as the box counts - so a run beside the
+    /// edit knows whether the new letters are its own; see
+    /// `concat_project::runs`.
+    pub fn clip_set_words(&mut self, value: &str, caret: i32) {
+        let caret = (caret >= 0).then(|| char_at(value, caret));
+        self.set_text_at(ClipTextField::Content, value, caret);
+    }
+
+    fn set_text_at(&mut self, field: ClipTextField, value: &str, caret: Option<usize>) {
         let ids = self.edit_targets();
         if ids.is_empty() {
             return;
@@ -5600,7 +6258,8 @@ impl Studio {
             let text = clip.text.get_or_insert_with(TextStyle::default);
             match field {
                 ClipTextField::Content => {
-                    text.content = value.to_owned();
+                    // The runs ride along with the words they are on.
+                    text.set_content(value.to_owned(), caret);
                     let first = value.lines().next().unwrap_or("").trim().to_owned();
                     clip.name = if first.is_empty() {
                         "Title".into()
@@ -5741,6 +6400,16 @@ impl Studio {
     }
 
     pub fn clip_set_colour(&mut self, field: ClipTextField, value: slint::Color) {
+        if field == ClipTextField::Color
+            && let Some((id, start, end)) = self.styled_words()
+        {
+            let patch = model::RunStyle {
+                color: Some(hex_of(value)),
+                ..model::RunStyle::default()
+            };
+            self.style_words(&id, start, end, &patch);
+            return;
+        }
         let ids = self.edit_targets();
         if ids.is_empty() {
             return;
@@ -5764,6 +6433,97 @@ impl Studio {
         }
     }
 
+    // ── styled words ──
+    //
+    // A title is one look, and over it some of its words can wear their
+    // own: drag over them in the Text tab's box and the colour, B/I/U/S
+    // and size go on those words alone, the way After Effects recolours
+    // a dragged-over word. They are runs on the title's style, kept
+    // with the words as they are typed; see `concat_project::runs`.
+
+    /// The text box's selection, from the box: where its anchor and its
+    /// cursor are, as bytes into its words. A selection with nothing in it
+    /// - a caret - styles the whole title again.
+    pub fn select_words(&mut self, anchor: i32, cursor: i32) {
+        let Some(id) = self.sole_selection() else {
+            self.words = None;
+            return;
+        };
+        let Some(content) = self
+            .clip(&id)
+            .filter(|clip| clip.kind == model::ClipKind::Text)
+            .and_then(|clip| clip.text.as_ref())
+            .map(|text| text.content.clone())
+        else {
+            self.words = None;
+            return;
+        };
+        let (anchor, cursor) = (char_at(&content, anchor), char_at(&content, cursor));
+        let (start, end) = (anchor.min(cursor), anchor.max(cursor));
+        self.words = (start < end).then_some((id, start, end));
+    }
+
+    /// The selected words the styling controls are aimed at, while there
+    /// are some on the title still selected alone: (clip, start, end) in
+    /// characters, clamped to its words.
+    fn styled_words(&self) -> Option<(String, usize, usize)> {
+        let (id, start, end) = self.words.as_ref()?;
+        if self.sole_selection().as_deref() != Some(id.as_str()) {
+            return None;
+        }
+        let text = self
+            .clip(id)
+            .filter(|clip| clip.kind == model::ClipKind::Text)?
+            .text
+            .as_ref()?;
+        let count = text.char_count();
+        let (start, end) = ((*start).min(count), (*end).min(count));
+        (start < end).then(|| (id.clone(), start, end))
+    }
+
+    /// What a typography control means for some words: the override it
+    /// lays on them, or none for a control that is the whole title's -
+    /// its outline, its box, its alignment. A size is kept relative to the
+    /// title's, so the words stay bigger by as much when the title grows.
+    fn word_patch(&self, id: &str, field: ClipField, value: f64) -> Option<model::RunStyle> {
+        let mut patch = model::RunStyle::default();
+        match field {
+            ClipField::FontSize => {
+                let size = self.clip(id)?.text.as_ref()?.font_size.max(0.005);
+                patch.font_scale = Some(value.clamp(0.01, 0.5) / size);
+            }
+            ClipField::FontWeight => patch.font_weight = Some(value.clamp(100.0, 900.0)),
+            ClipField::Italic => patch.italic = Some(value != 0.0),
+            ClipField::Underline => patch.underline = Some(value != 0.0),
+            ClipField::Strikethrough => patch.strikethrough = Some(value != 0.0),
+            _ => return None,
+        }
+        Some(patch)
+    }
+
+    /// Lays `patch` over the characters `start..end` of a title, on the
+    /// echo, for the inspector's commit to land as one step.
+    fn style_words(&mut self, id: &str, start: usize, end: usize, patch: &model::RunStyle) {
+        self.commit_targets = vec![id.to_owned()];
+        self.begin_echo();
+        if let Some(text) = self.echo_clip_mut(id).and_then(|clip| clip.text.as_mut()) {
+            text.style_range(start, end, patch);
+        }
+    }
+
+    /// The selected words back in the title's own look.
+    pub fn reset_words(&mut self) {
+        let Some((id, start, end)) = self.styled_words() else {
+            return;
+        };
+        self.commit_targets = vec![id.clone()];
+        self.begin_echo();
+        if let Some(text) = self.echo_clip_mut(&id).and_then(|clip| clip.text.as_mut()) {
+            text.clear_range(start, end);
+        }
+        self.clip_commit();
+    }
+
     /// The selected title's look becomes the one new titles start from,
     /// and the one generated captions are set in: its family, weight,
     /// colours, stroke, shadow and background, never its words. Kept in
@@ -5779,7 +6539,10 @@ impl Studio {
         else {
             return;
         };
+        // The words are this title's own, and so are the looks of some of
+        // them: a run says nothing about another title's words.
         style.content.clear();
+        style.runs.clear();
         self.prefs.title_style = Some(style);
         self.prefs.save(&self.host.dirs);
         self.notify(&t("textPanel.newTitlesUseThisStyle"), false);
@@ -7042,7 +7805,7 @@ impl Studio {
             move || -> Result<concat_host::media::MediaSummary, String> {
                 std::fs::create_dir_all(&out_dir)
                     .map_err(|error| format!("could not create {}: {error}", out_dir.display()))?;
-                concat_media::audio::mix_to_file(&pieces, duration, &file)
+                concat_media::audio::mix_to_file(&pieces, duration, &file, None)
                     .map_err(|error| error.to_string())?;
                 concat_host::media::probe(&file.to_string_lossy())
             },
@@ -7222,10 +7985,13 @@ impl Studio {
             return;
         }
         let factor = self.enhance_factor(&media);
+        // The moment under the playhead in the original's seconds, which is
+        // the file the preview reads, the clip may be showing a copy of a
+        // span that starts partway into it.
         let seconds = if clip.kind == model::ClipKind::Image {
             0.0
         } else {
-            self.source_at_playhead(&clip)
+            self.source_at_playhead(&clip) + Self::original_start(&clip) - clip.source_start
         };
         let request = concat_host::enhance::PreviewRequest {
             media_path: media.path.clone(),
@@ -7325,8 +8091,18 @@ impl Studio {
         let factor = self.enhance_factor(&media);
         let strength = self.enhance_strength;
         let still = clip.kind == model::ClipKind::Image;
+        // The span the clip shows of the original, and a second either side
+        // so a small trim after is still inside the copy: the work is the
+        // clip's, not the whole file's.
+        let span = (!still).then(|| {
+            let start = Self::original_start(&clip);
+            let covered = clip.duration * clip.speed;
+            let from = (start - ENHANCE_MARGIN).max(0.0);
+            let to = (start + covered + ENHANCE_MARGIN).min(media.duration.unwrap_or(f64::MAX));
+            (from, (to - from).max(covered))
+        });
         let Some(target) =
-            concat_host::enhance::target_for(&project, &media.path, factor, strength, still)
+            concat_host::enhance::target_for(&project, &media.path, factor, strength, still, span)
         else {
             self.notify(&tf("studio.couldNotRead", &[&media.path]), true);
             return;
@@ -7337,6 +8113,7 @@ impl Studio {
             factor,
             strength,
             target,
+            span,
         };
         let percent = concat_host::enhance::strength_percent(strength);
         let clip_id = clip.id.clone();
@@ -7383,7 +8160,8 @@ impl Studio {
                 match result {
                     Ok(path) if ticked => {
                         studio.enhance_ticked.remove(&clip_id);
-                        studio.adopt_enhanced(&clip_id, &path, factor, percent);
+                        let offset = span.map_or(0.0, |(start, _)| start);
+                        studio.adopt_enhanced(&clip_id, &path, factor, percent, offset);
                     }
                     Ok(_) => {}
                     Err(error) if error.contains("cancelled") => {}
@@ -7507,14 +8285,43 @@ impl Studio {
             item,
             source_start: Some(0.0),
             enhanced: false,
+            offset: 0.0,
         });
         self.request_preview();
         self.notify(&t("studio.reversedClipNowShows"), false);
     }
 
+    /// Clip `clip`'s in-point in its original's seconds: its own, or, while
+    /// it shows an enhanced copy of a span, its own moved by where that
+    /// copy starts.
+    fn original_start(clip: &Clip) -> f64 {
+        match &clip.enhanced {
+            Some(link) if link.on => clip.source_start + link.offset,
+            _ => clip.source_start,
+        }
+    }
+
     /// Points clip `id` at the enhanced copy at `path`, probed the way an
     /// import is, and shows it.
-    fn adopt_enhanced(&mut self, id: &str, path: &std::path::Path, factor: u32, percent: u32) {
+    fn adopt_enhanced(
+        &mut self,
+        id: &str,
+        path: &std::path::Path,
+        factor: u32,
+        percent: u32,
+        offset: f64,
+    ) {
+        let Some(clip) = self.clip(id).cloned() else {
+            return;
+        };
+        // The clip's in-point in the copy, which starts `offset` into the
+        // original; a clip moved off the copy's span while it was made is
+        // left as it is rather than pointed past the copy's ends.
+        let start = Self::original_start(&clip) - offset;
+        if start < -1e-6 {
+            self.notify(&t("studio.clipChangedWhileBeing"), true);
+            return;
+        }
         let summary = match media::probe(&path.to_string_lossy()) {
             Ok(summary) => summary,
             Err(error) => {
@@ -7529,11 +8336,18 @@ impl Studio {
         if let Some(original) = self.clip(id).and_then(|clip| self.enhance_source(clip)) {
             item.name = format!("{} (enhanced {factor}x, {percent}%)", original.name);
         }
+        if let Some(length) = item.duration
+            && start + clip.duration * clip.speed > length + 1e-3
+        {
+            self.notify(&t("studio.clipChangedWhileBeing"), true);
+            return;
+        }
         self.apply(Command::ReplaceClipMedia {
             clip_id: id.to_owned(),
             item,
-            source_start: None,
+            source_start: Some(start.max(0.0)),
             enhanced: true,
+            offset,
         });
         self.request_preview();
         self.notify(&t("studio.enhancedClipNowShows"), false);
@@ -8338,6 +9152,7 @@ impl Studio {
                         audio_tracks: item.audio_tracks.clone(),
                         origin: item.origin,
                         color_space: item.color_space,
+                        stock: None,
                     },
                 },
             )?,
@@ -8553,6 +9368,8 @@ impl Studio {
                 self.project_name = info.name.clone();
                 self.export.name = projects::folder_name(&info.name);
                 self.selection.clear();
+                self.timeline_views.clear();
+                self.lanes = crate::panes::timeline::TimelinePane::default();
                 self.transition_selected = None;
                 self.media.selected.clear();
                 self.playhead = 0.0;
@@ -8722,8 +9539,16 @@ impl Studio {
     }
 
     /// [`Studio::close_project`] without the notice: the project saved, then
-    /// let go, or left open when the save fails.
+    /// let go, or left open when the save fails. During a live follow the
+    /// "project" is the run's display - nothing to save, and a claim not
+    /// the window's to give back - so the follow simply ends and the
+    /// caller's own open proceeds.
     fn save_and_release(&mut self) -> Result<(), String> {
+        if self.live_follow.is_some() {
+            log::info!("project: ending the live follow");
+            self.drop_live_display();
+            return Ok(());
+        }
         log::info!("project: closing {}", self.project_name);
         // Words still being typed land in the save, not on the floor.
         self.flush_commit();
@@ -8732,15 +9557,219 @@ impl Studio {
         // written is not a close, and the jobs it would have stopped are
         // not ours to throw away.
         if let Some(session) = self.session.as_mut() {
-            let (path, document) = session.prepare_save(None);
+            let (path, document) = match session.prepare_save(None) {
+                Ok(prepared) => prepared,
+                Err(error) => {
+                    log::warn!("project: could not be saved, not closing: {error}");
+                    return Err(error);
+                }
+            };
             let ticket = projects::ticket();
             if let Err(error) = projects::save_ordered(&path, &document, ticket) {
                 log::warn!("project: could not be saved, not closing: {error}");
                 return Err(error);
             }
         }
-        self.release_project();
+        self.release_project(true);
         Ok(())
+    }
+
+    /// Whether an edit is refused because a live AUTO EDIT owns the
+    /// timeline: the follow's document is the run's to write. The
+    /// refusal is said once per follow - a gesture that keeps trying
+    /// must not say it per move.
+    fn refuse_live_edit(&mut self) -> bool {
+        let said = match &mut self.live_follow {
+            None => return false,
+            Some(live) => std::mem::replace(&mut live.said, true),
+        };
+        if !said {
+            self.notify(&t("studio.liveFollowReadOnly"), true);
+        }
+        true
+    }
+
+    /// Begins following a run's edit live: the window's own project is
+    /// saved and let go (exactly as an open would), the run's sibling
+    /// takes the timeline as a display - claimed by nobody, written by
+    /// the run through the server - and the parked project is remembered
+    /// for the run that fails. The view resets the way an open does,
+    /// because the pane the user is looking at must not carry the last
+    /// project's lanes over a document it did not come from.
+    pub fn begin_live_follow(&mut self, path: &str) -> Result<(), String> {
+        if self
+            .live_follow
+            .as_ref()
+            .is_some_and(|live| live.project == path)
+        {
+            return Ok(());
+        }
+        // The project the window holds, if any, as an owned path: the
+        // save that lets it go borrows the studio, so nothing of the
+        // session outlives the read.
+        let held = self
+            .session
+            .as_ref()
+            .map(|session| session.path().to_owned());
+        if let Some(open) = held.as_deref() {
+            if same_folder(open, path) {
+                // The run edits what the window already shows: no parking
+                // to do, and the follow begins from the document as it
+                // stands.
+                self.live_follow =
+                    Some(LiveFollow::new(path.to_owned(), None, document_stamp(path)));
+                return Ok(());
+            }
+            self.save_and_release()
+                .map_err(|error| tf("studio.couldNotSave", &[&error]))?;
+        }
+        let info = projects::open(path)?;
+        let session = Session::open_info(&info)?;
+        self.install_live_display(session, &info);
+        self.live_follow = Some(LiveFollow::new(path.to_owned(), held, document_stamp(path)));
+        Ok(())
+    }
+
+    /// The display session installed, with every reset an open does except
+    /// the ones an open earns: no claim (the run's server holds the
+    /// folder), no place in the recents (the landing open gives it that),
+    /// no relink dialog (a run that cannot find its own media says so in
+    /// its log).
+    fn install_live_display(&mut self, session: Session, info: &ProjectInfo) {
+        self.pause();
+        self.session = Some(session);
+        self.relink = Default::default();
+        crate::host::next_project_epoch();
+        self.forget_art();
+        self.art_failed.clear();
+        self.art_stamp = None;
+        self.proxied.clear();
+        self.echo = None;
+        self.dirty = false;
+        self.project_name = info.name.clone();
+        self.export.name = projects::folder_name(&info.name);
+        self.selection.clear();
+        self.timeline_views.clear();
+        self.lanes = crate::panes::timeline::TimelinePane::default();
+        self.transition_selected = None;
+        self.media.selected.clear();
+        self.playhead = 0.0;
+        self.handle(crate::panes::Msg::Timeline(
+            crate::panes::timeline::TimelineMsg::Reset,
+        ));
+        self.on_start = false;
+        self.handle(crate::panes::Msg::Monitor(
+            crate::panes::monitor::MonitorMsg::Opened,
+        ));
+        self.host.monitor.clear();
+        self.audition = None;
+        self.revision += 1;
+        self.flat = None;
+        self.sync_audio();
+        self.request_media_art();
+        self.request_preview();
+        self.ensure_cutouts();
+        self.ensure_stabilizers();
+        self.ensure_regions();
+    }
+
+    /// Re-reads the followed document when the run wrote one, keeping the
+    /// playhead where it is (the point of watching is the edit moving
+    /// under a still hand). Returns whether the display changed.
+    pub fn refresh_live_follow(&mut self) -> bool {
+        let Some(path) = self.live_follow.as_ref().map(|live| live.project.clone()) else {
+            return false;
+        };
+        let stamp = document_stamp(&path);
+        if self
+            .live_follow
+            .as_ref()
+            .is_some_and(|live| live.stamp == stamp)
+        {
+            return false;
+        }
+        let Ok(info) = projects::open(&path) else {
+            return false;
+        };
+        let Ok(session) = Session::open_info(&info) else {
+            return false;
+        };
+        // The stamp is committed only on a re-read that succeeded, so a
+        // document that could not be read is tried again on the next
+        // tick rather than skipped as already seen.
+        if let Some(live) = &mut self.live_follow {
+            live.stamp = stamp;
+        }
+        // The playhead survives the swap, and so does the selection's
+        // hold on the clips the refreshed document still carries: the
+        // ids the new session holds keep their selection, the ones that
+        // left are dropped. Losing the whole selection on every autosave
+        // the run wrote was the watcher's hand slipping off the clip it
+        // was holding; the document's own ids - not the pane's memory -
+        // decide what stays.
+        let survivors: HashSet<String> = session
+            .project()
+            .timelines
+            .iter()
+            .flat_map(|timeline| timeline.clips.iter())
+            .map(|clip| clip.id.clone())
+            .collect();
+        self.selection.retain(|id| survivors.contains(id));
+        self.forget_art();
+        self.art_stamp = None;
+        self.session = Some(session);
+        self.revision += 1;
+        self.flat = None;
+        self.sync_audio();
+        self.request_media_art();
+        self.request_preview();
+        true
+    }
+
+    /// Ends the follow and drops the display, claiming nothing: the
+    /// run's server keeps the folder for the landing open to take over,
+    /// or for the retry to keep editing.
+    fn drop_live_display(&mut self) {
+        self.live_follow = None;
+        self.release_project(false);
+    }
+
+    /// The follow's end when the run LANDED: the display goes, and with
+    /// it everything that made the sibling read-only - but the parked
+    /// project does not come back, because the landing's next act is to
+    /// open the run's sibling for real. Without this, `open_project`'s
+    /// same-folder early return (the display session IS the sibling)
+    /// skipped the claim and left `live_follow` set, so the finished
+    /// edit sat in the window read-only with no way in but opening a
+    /// different project first.
+    pub fn land_live_follow(&mut self) {
+        if self.live_follow.is_none() {
+            return;
+        }
+        self.live_follow = None;
+        self.release_project(false);
+        self.session = None;
+    }
+
+    /// The follow's end when the run did not land: the window goes back
+    /// to the project it held before the run, saved as it was.
+    pub fn end_live_follow_back(&mut self) {
+        if self.live_follow.is_none() {
+            return;
+        }
+        let parked = self
+            .live_follow
+            .as_ref()
+            .and_then(|live| live.parked.clone());
+        self.drop_live_display();
+        let Some(path) = parked else {
+            return;
+        };
+        if let Ok(info) = projects::open(&path)
+            && let Err(error) = self.open_project(info)
+        {
+            self.notify(&tf("forge.openFailed", &[&error]), true);
+        }
     }
 
     /// Asks whether to quit though the project could not be saved: the
@@ -8751,7 +9780,10 @@ impl Studio {
 
     /// Lets the open project go, unsaved: what `close_project` does once
     /// the save has landed, and what quitting without saving does instead.
-    fn release_project(&mut self) {
+    /// `claim` says whether the folder's claim is the window's to give
+    /// back - a live follow's display holds none (the run's server does),
+    /// so releasing it there would drop a claim the window never had.
+    fn release_project(&mut self, claim: bool) {
         self.host.cutouts.cancel();
         self.host.stabilizers.cancel();
         self.host.enhancers.cancel();
@@ -8773,7 +9805,7 @@ impl Studio {
         if let Some(session) = self.session.as_ref() {
             self.lengths.remove(session.path());
         }
-        if let Some(session) = self.session.as_ref() {
+        if claim && let Some(session) = self.session.as_ref() {
             self.host.open_projects.release(session.path());
         }
         self.session = None;
@@ -8888,7 +9920,28 @@ impl Studio {
                 pane.update(msg, self);
                 self.sounds = pane;
             }
+            crate::panes::Msg::Forge(msg) => {
+                let mut pane = std::mem::take(&mut self.forge);
+                pane.update(msg, self);
+                self.forge = pane;
+            }
+            crate::panes::Msg::Motion(msg) => {
+                let mut pane = std::mem::take(&mut self.motion);
+                pane.update(msg, self);
+                self.motion = pane;
+            }
             crate::panes::Msg::Openvid(msg) => {
+                // The stock library's licence is said before its first use:
+                // the page still turns and its state still reads - the
+                // notice blocks it from above - and one acknowledgement,
+                // remembered in the preferences, ends the asking for good.
+                if matches!(msg, crate::panes::openvid::OpenvidMsg::Shown(true))
+                    && !self
+                        .prefs
+                        .stock_licence_acknowledged(StockShelf::Openvid.id())
+                {
+                    self.notice = Some(StockShelf::Openvid);
+                }
                 let mut pane = std::mem::take(&mut self.openvid);
                 pane.update(msg, self);
                 self.openvid = pane;
@@ -8899,6 +9952,10 @@ impl Studio {
                 self.music = pane;
             }
             crate::panes::Msg::Magick(msg) => {
+                // The sticker shelf is MIT - free for commercial and
+                // personal use - so the page is not gated: the licence
+                // is a line on the page itself, not a notice to get
+                // past.
                 let mut pane = std::mem::take(&mut self.magick);
                 pane.update(msg, self);
                 self.magick = pane;
@@ -9168,12 +10225,24 @@ impl Studio {
     }
 
     pub fn save_template(&mut self) {
-        let Some(session) = self.session.as_ref() else {
+        // The session's borrow ends before the failure is said, so the
+        // notice can take the studio.
+        let prepared = self.session.as_ref().map(|session| {
+            session
+                .document()
+                .map(|document| (document, session.settings(), session.path().to_owned()))
+        });
+        let Some(prepared) = prepared else {
             return;
         };
-        let document = session.document();
-        let settings = session.settings();
-        let path = session.path().to_owned();
+        let (document, settings, path) = match prepared {
+            // A project that cannot be encoded cannot be a template either.
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.notify(&tf("studio.couldNotSave", &[&error]), true);
+                return;
+            }
+        };
         let name = format!("{} template", self.project_name);
         let config = self.host.dirs.config.clone();
         spawn(
@@ -9186,15 +10255,17 @@ impl Studio {
     }
 
     /// Whether a sheet covers the editor - Export, Settings, the project
-    /// sheet, a relink or a question - so the editor's keys are not its
-    /// own. The tool cards are not sheets: the timeline is worked beside
-    /// them.
+    /// sheet, a relink, a question or the Voices shelf's New voice - so
+    /// the editor's keys are not its own. The tool cards are not sheets:
+    /// the timeline is worked beside them.
     pub fn sheet_open(&self) -> bool {
         self.export.open
             || self.settings.open
             || self.project_sheet.open
             || self.relink.open
             || self.confirm.is_some()
+            || self.notice.is_some()
+            || self.speech.new_voice.open
     }
 
     // ── notices ──
@@ -9207,6 +10278,17 @@ impl Studio {
         self.toast.token += 1;
         self.toast.message = message.into();
         self.toast.failed = failed;
+        self.toast.warning = false;
+    }
+
+    /// [`Studio::notify`], amber: the thing finished, with flaws written
+    /// down - a run that shipped with warnings. It holds as long as a
+    /// failure does, because it is read the same way.
+    pub fn notify_warning(&mut self, message: &str) {
+        self.toast.token += 1;
+        self.toast.message = message.into();
+        self.toast.failed = false;
+        self.toast.warning = true;
     }
 
     // ── publishing ──
@@ -9263,6 +10345,18 @@ impl Studio {
         self.lanes.recentre(playhead);
     }
 
+    /// Switches the live timeline pane to another timeline, preserving the
+    /// outgoing timeline's zoom, scroll, tools, snap and lane sizing.
+    pub fn switch_timeline_view(&mut self, from_id: &str, to_id: &str) {
+        self.timeline_views.switch(
+            from_id,
+            to_id,
+            &mut self.lanes,
+            &mut self.playhead,
+            &mut self.selection,
+        );
+    }
+
     /// Shows the compact dock, or the wide one, keeping whichever is put
     /// away whole; see `COMPACT_WIDTH`.
     pub fn set_compact(&mut self, compact: bool) {
@@ -9306,6 +10400,78 @@ impl Studio {
     pub fn publish_frame(&self, app: &App) {
         app.global::<Editor>()
             .set_preview_frame(self.monitor.image.clone());
+    }
+
+    /// The playhead and the view that holds it in sight: what the
+    /// transport's tick moves per frame while a take runs. The lanes
+    /// position everything from these two scalars - the playhead's line,
+    /// the ruler, the readouts, the view that pages to keep up - so a
+    /// frame of playback publishes them and nothing else, and the lanes'
+    /// models stay as the take found them until it ends or the document
+    /// changes. Rebuilding them per frame - every clip row, every wave
+    /// key, the keyframe panel, thirty times a second - was the playback
+    /// judder on the machines with no GPU to spare (A2-3).
+    pub fn publish_playhead(&self, app: &App) {
+        let editor = app.global::<Editor>();
+        editor.set_playhead(self.playhead);
+        editor.set_scroll_left(self.lanes.scroll_left);
+    }
+
+    /// The tray's and the brushes' readouts, and nothing else: what a
+    /// callback that turned one preference or view flag over changes.
+    /// Each of those paid the lanes' full publish - every clip row, every
+    /// wave key, the keyframe panel - for the sake of one scalar, and a
+    /// stream of them, like the lanes' vertical scroll, paid it per
+    /// pointer event (A2-5); these are the scalars they were paying
+    /// for.
+    pub fn publish_tray(&self, app: &App, _models: &Models) {
+        let editor = app.global::<Editor>();
+        editor.set_tool(self.lanes.tool);
+        editor.set_snap(self.lanes.snap);
+        editor.set_magnetic(self.prefs.magnetic());
+        editor.set_linkage(self.timeline().linkage);
+        editor.set_trim_follow(self.prefs.trim_follow);
+        editor.set_meters_shown(self.prefs.meters_shown());
+        editor.set_preview_axis(self.prefs.preview_axis);
+        editor.set_preview_axis_audio(self.prefs.preview_axis_audio);
+        editor.set_pan_mode(self.lanes.pan_mode);
+        editor.set_track_scroll(self.lanes.track_scroll);
+        editor.set_brush_tool(self.brush as i32);
+        editor.set_brush_size(self.brush_size as f32);
+    }
+
+    /// The font picker's families and the matches its search box holds:
+    /// what a letter typed into that box changes. The families and the
+    /// query are hashed into a stamp, so a publish that changes neither
+    /// leaves the picker's lists alone - and, with the search routed
+    /// here (A2-5), a keystroke no longer rebuilds the lanes and the
+    /// chrome to change one list.
+    pub fn publish_fonts(&self, _app: &App, models: &Models) {
+        let fonts = Some(self.fonts_fingerprint());
+        let searched = Some({
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            (fonts, &self.font_query).hash(&mut hasher);
+            hasher.finish()
+        });
+        if self.fonts_published.get() != fonts || self.font_search_published.get() != searched {
+            self.fonts_published.set(fonts);
+            self.font_search_published.set(searched);
+            let families = self.font_families();
+            let query = self.font_query.trim().to_lowercase();
+            sync(
+                &models.font_matches,
+                families
+                    .iter()
+                    .filter(|family| query.is_empty() || family.to_lowercase().contains(&query))
+                    .map(SharedString::from)
+                    .collect(),
+            );
+            sync(
+                &models.font_families,
+                families.into_iter().map(SharedString::from).collect(),
+            );
+        }
     }
 
     /// The timeline and the readouts that follow it: what runs on every
@@ -9486,8 +10652,23 @@ impl Studio {
         // in the inspector reads it, and none of them is threaded to.
         let keys = app.global::<Keyframes>();
         // The Keyframes panel: set whole, since a row holds a model of its
-        // keys and cannot be compared for a diff.
-        models.key_editor_rows.set_vec(self.key_editor_rows());
+        // keys and cannot be compared for a diff - but only when what the
+        // rows are made from changed: the selection, the document, the
+        // playhead's frame inside the clip, or the language the labels
+        // spell. A scrub that lands within the frame it is in, and the
+        // pointer events a drag fires between frames, rebuilt the whole
+        // panel - every mark model, every curve string - for nothing
+        // (A2-4).
+        let frame = (f64::from(self.playhead) * f64::from(self.frame_rate())).round() as i64;
+        let stamp = (
+            self.sole_selection(),
+            self.revision,
+            frame,
+            self.prefs.locale.clone(),
+        );
+        if publish_stamp_changed(&self.key_editor_published, stamp) {
+            models.key_editor_rows.set_vec(self.key_editor_rows());
+        }
         app.global::<KeyEditor>().set_at(
             self.sole_selection()
                 .and_then(|id| self.clip(&id))
@@ -9497,31 +10678,7 @@ impl Studio {
         let rows = self.key_rows();
         keys.set_available(!rows.is_empty());
         sync(&models.key_rows, rows);
-        let fonts = Some(self.fonts_fingerprint());
-        let searched = Some({
-            use std::hash::{Hash, Hasher};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            (fonts, &self.font_query).hash(&mut hasher);
-            hasher.finish()
-        });
-        if self.fonts_published.get() != fonts || self.font_search_published.get() != searched {
-            self.fonts_published.set(fonts);
-            self.font_search_published.set(searched);
-            let families = self.font_families();
-            let query = self.font_query.trim().to_lowercase();
-            sync(
-                &models.font_matches,
-                families
-                    .iter()
-                    .filter(|family| query.is_empty() || family.to_lowercase().contains(&query))
-                    .map(SharedString::from)
-                    .collect(),
-            );
-            sync(
-                &models.font_families,
-                families.into_iter().map(SharedString::from).collect(),
-            );
-        }
+        self.publish_fonts(app, models);
         editor.set_inspector_jump_token(self.inspector_jump.0);
         editor.set_library_audition(self.audition_of().unwrap_or("").into());
         editor.set_inspector_jump_tab(self.inspector_jump.1.into());
@@ -9535,12 +10692,14 @@ impl Studio {
         editor.set_playhead(self.playhead);
         sync(&models.key_marks, self.key_marks());
         editor.set_scroll_left(self.lanes.scroll_left);
+        editor.set_track_scroll(self.lanes.track_scroll);
         editor.set_seconds_per_pixel(self.lanes.seconds_per_pixel);
         editor.set_duration_seconds(self.duration());
         editor.set_frame_rate(self.frame_rate());
         editor.set_tool(self.lanes.tool);
         editor.set_snap(self.lanes.snap);
         editor.set_magnetic(self.prefs.magnetic());
+        editor.set_linkage(self.timeline().linkage);
         editor.set_trim_follow(self.prefs.trim_follow);
         editor.set_meters_shown(self.prefs.meters_shown());
         editor.set_preview_axis(self.prefs.preview_axis);
@@ -10796,7 +11955,23 @@ impl Studio {
             .font_families()
             .iter()
             .position(|family| family.eq_ignore_ascii_case(text.font_family.trim_matches('"')));
-        let fill = colour_of(&text.color);
+        // Some words selected in the text box: the typography controls
+        // style those words, so they show what the first of them wears -
+        // a run's override where it has one, the title's look elsewhere.
+        let words = self.styled_words().filter(|(id, _, _)| *id == clip.id);
+        let look = words
+            .as_ref()
+            .map(|(_, start, _)| text.run_style_at(*start))
+            .unwrap_or_default();
+        let words_styled = words.as_ref().is_some_and(|(_, start, end)| {
+            text.runs
+                .iter()
+                .any(|run| run.start < *end && *start < run.end)
+        });
+        let fill = look
+            .color
+            .as_deref()
+            .map_or_else(|| colour_of(&text.color), colour_of);
         let stroke = colour_of(&text.stroke_color);
         let plate = colour_of(&text.background);
         let analysis = clip.cutout.as_ref().and_then(|cutout| {
@@ -10881,9 +12056,19 @@ impl Studio {
             family_row: family_row.unwrap_or(0) as i32,
             font_missing: family_row.is_none()
                 && !text.font_family.trim_matches('"').trim().is_empty(),
-            font_size: text.font_size as f32,
-            font_weight: text.font_weight as f32,
-            italic: text.italic,
+            font_size: (text.font_size * look.font_scale.unwrap_or(1.0)) as f32,
+            font_weight: look.font_weight.unwrap_or(text.font_weight) as f32,
+            italic: look.italic.unwrap_or(text.italic),
+            underline: look.underline.unwrap_or(text.underline),
+            strikethrough: look.strikethrough.unwrap_or(text.strikethrough),
+            styling_words: words.is_some(),
+            words_styled,
+            text_case: match text.text_case {
+                model::TextCase::Original => 0,
+                model::TextCase::Upper => 1,
+                model::TextCase::Lower => 2,
+                model::TextCase::Sentence => 3,
+            },
             fill,
             fill_hex: hex_of(fill).into(),
             align: align_of(text.align),
@@ -11300,9 +12485,9 @@ impl Studio {
         app.set_project_name(self.project_name.as_str().into());
         app.set_project_status(
             if self.dirty {
-                "unsaved changes"
+                t("common.unsavedChanges")
             } else {
-                "saved"
+                t("common.saved")
             }
             .into(),
         );
@@ -11310,6 +12495,7 @@ impl Studio {
             token: self.toast.token,
             message: self.toast.message.as_str().into(),
             failed: self.toast.failed,
+            warning: self.toast.warning,
         });
         app.set_start(self.start.data());
         app.set_recents_total(self.recents.len() as i32);
@@ -11459,10 +12645,13 @@ impl Studio {
         app.set_settings(self.settings.data(self));
         sync(&models.transcribers, self.settings.transcriber_rows());
         sync(&models.voices, self.settings.voice_rows());
+        sync(&models.sound_models, self.settings.sound_rows());
+        sync(&models.picture_models, self.settings.visual_rows());
         sync(&models.versions, self.settings.version_rows());
         sync(&models.version_details, self.settings.version_details());
         app.set_relink(self.relink.data());
         app.set_confirm(self.confirm_data());
+        app.set_notice(self.notice_data());
 
         // The speech sheets, and the lists they choose from.
         let transcribers = installed(&self.settings.transcribers);
@@ -11499,6 +12688,7 @@ impl Studio {
             self.speech.sample_detail_rows(self),
         );
         app.set_speech(self.speech.data(self));
+        app.set_new_voice(self.speech.new_voice_data());
         // The Audio page.
         sync(&models.sounds_mine, self.sounds.mine());
         sync(&models.sounds_concat, self.sounds.concat_rows());
@@ -11516,6 +12706,72 @@ impl Studio {
         }
         app.global::<crate::ui::Sounds>()
             .set_importing(self.sounds.importing);
+        // The Forge page.
+        sync(&models.forge_log, self.forge.log_lines());
+        sync(&models.forge_stage_rows, self.forge.auto.stage_rows());
+        sync(
+            &models.forge_signal_families,
+            self.forge.signals.family_rows(),
+        );
+        sync(&models.forge_signal_rows, self.forge.signals.rows());
+        {
+            let page = app.global::<crate::ui::Forge>();
+            page.set_running(self.forge.running);
+            page.set_status(self.forge.status.clone().into());
+            page.set_connected(self.forge.connected.unwrap_or(false));
+            page.set_installed(self.forge.installed.unwrap_or(false));
+            let keys = &self.prefs.forge;
+            page.set_groq_key(keys.groq.clone().into());
+            page.set_gemini_key(keys.gemini.clone().into());
+            page.set_zai_key(keys.zai.clone().into());
+            page.set_openrouter_key(keys.openrouter.clone().into());
+            page.set_mistral_key(keys.mistral.clone().into());
+            page.set_cerebras_key(keys.cerebras.clone().into());
+            page.set_sambanova_key(keys.sambanova.clone().into());
+            page.set_nim_key(keys.nim.clone().into());
+            page.set_hf_key(keys.hf.clone().into());
+            // The AUTO EDIT's own standing: the run, the stage, the clock,
+            // the fraction - and whether the button has a voiceover to
+            // stand on at all.
+            let available = self.forge.auto_edit_available(self);
+            page.set_auto_edit_running(self.forge.auto.running);
+            page.set_auto_edit_stage(self.forge.auto.stage.clone().into());
+            page.set_auto_edit_stage_of(self.forge.auto.stage_of.clone().into());
+            page.set_auto_edit_elapsed(self.forge.auto.elapsed.clone().into());
+            page.set_auto_edit_progress(self.forge.auto.fraction);
+            page.set_auto_edit_visible(self.forge.auto.visible);
+            page.set_auto_edit_available(available);
+            page.set_auto_edit_outcome(self.forge.auto.outcome);
+            page.set_auto_edit_counter(self.forge.auto.count_text().into());
+            page.set_auto_edit_eta(self.forge.auto.eta_text().into());
+            // The voice-signal lab's own standing: the catalogue it is
+            // built from, the reading a button took, and whether one is
+            // being taken.
+            page.set_signal_available(!self.forge.signals.families.is_empty());
+            page.set_signal_busy(self.forge.signals.busy);
+            page.set_signal_title(self.forge.signals.title.clone().into());
+            page.set_signal_body(self.forge.signals.body.clone().into());
+        }
+        // The Motion page.
+        sync(
+            &models.motion_comps,
+            self.motion
+                .comps
+                .iter()
+                .map(|comp| crate::ui::MotionCompData {
+                    id: comp.id.as_str().into(),
+                    name: comp.name.as_str().into(),
+                    hash: comp.hash.as_str().into(),
+                    shape: format!("{} × {} · {:.1} s", comp.width, comp.height, comp.duration)
+                        .into(),
+                    baked: comp.baked,
+                })
+                .collect(),
+        );
+        {
+            let page = app.global::<crate::ui::Motion>();
+            page.set_has_project(self.session.is_some());
+        }
         // The OpenVid page.
         sync(&models.openvid_results, self.openvid.rows());
         {
@@ -11546,8 +12802,25 @@ impl Studio {
                 thousands(self.openvid.state_measured()).as_str(),
             ));
             page.set_searching(self.openvid.searching);
-            page.set_total(SharedString::from(thousands(self.openvid.total).as_str()));
-            page.set_more((self.openvid.results.len() as u64) < self.openvid.total);
+            // Whether the rows are the live shelves': the page's own
+            // asking and gating follow it.
+            page.set_live(self.openvid.live_mode());
+            // The counts follow the shelf in play: the live page counts
+            // its own hits against its own total, the local one the
+            // index's, so the page's More and its number say the shelf
+            // the rows are actually standing on.
+            let (total, shown) = if self.openvid.live_mode() {
+                (self.openvid.live_total, self.openvid.live.len() as u64)
+            } else {
+                (self.openvid.total, self.openvid.results.len() as u64)
+            };
+            page.set_total(SharedString::from(thousands(total).as_str()));
+            page.set_more(shown < total);
+            // The live shelves' keys, as the settings hold them: the
+            // page's own fields read them back, so a key typed once is a
+            // filled field wherever the page is opened from.
+            page.set_pexels_key(SharedString::from(self.prefs.stock.pexels.as_str()));
+            page.set_pixabay_key(SharedString::from(self.prefs.stock.pixabay.as_str()));
             // "Any camera" leads the list, so 0 is that and the rest are
             // the library's own motions, in the index's own order.
             let mut cameras = vec![SharedString::from(crate::i18n::t("openvid.anyCamera"))];
@@ -11622,37 +12895,26 @@ impl Studio {
         {
             let page = app.global::<crate::ui::Magick>();
             page.set_state(self.magick.combined());
-            let percent = [
-                concat_host::magick::Source::Magick,
-                concat_host::magick::Source::Openmoji,
-            ]
-            .into_iter()
-            .filter_map(|source| self.magick.library_status(source).percent_of_load())
-            .max()
-            .unwrap_or(0);
+            let percent = concat_host::magick::Source::ALL
+                .into_iter()
+                .filter_map(|source| self.magick.library_status(source).percent_of_load())
+                .max()
+                .unwrap_or(0);
             page.set_percent(percent as i32);
-            let error = [
-                (concat_host::magick::Source::Magick, "MAGICK"),
-                (concat_host::magick::Source::Openmoji, "OpenMoji"),
-            ]
-            .into_iter()
-            .filter_map(|(source, shelf)| match self.magick.library_status(source) {
-                concat_host::magick::Status::Failed(error) => Some(format!("{shelf}: {error}")),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("; ");
+            let error = concat_host::magick::Source::ALL
+                .into_iter()
+                .filter_map(|source| match self.magick.library_status(source) {
+                    concat_host::magick::Status::Failed(error) => {
+                        Some(format!("{}: {error}", t("magick.stickers")))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
             page.set_error(SharedString::from(error.as_str()));
             page.set_magick_rows(
                 self.magick
-                    .shelf_rows(concat_host::magick::Source::Magick)
-                    .map_or_else(SharedString::default, |rows| {
-                        SharedString::from(thousands(rows).as_str())
-                    }),
-            );
-            page.set_openmoji_rows(
-                self.magick
-                    .shelf_rows(concat_host::magick::Source::Openmoji)
+                    .shelf_rows(concat_host::magick::Source::Fluent)
                     .map_or_else(SharedString::default, |rows| {
                         SharedString::from(thousands(rows).as_str())
                     }),
@@ -11695,10 +12957,10 @@ impl Studio {
             self.revision,
             self.on_start,
             self.art_pending.len() + self.posters_pending.len(),
-            // Proxies switched on in Settings are seen to at once; so is
+            // Proxies switched off in Settings are missed at once; so is
             // a switch of the codec they are written in, which is as
             // fresh a copy as the switch that turned them on.
-            self.prefs.proxies,
+            self.prefs.proxies(),
             self.prefs.proxy_codec(),
         );
         if self.art_stamp == Some(stamp) {
@@ -12237,6 +13499,17 @@ impl Studio {
                     checkable: true,
                     checked: self.prefs.magnetic(),
                 },
+                MenuItemData {
+                    id: "linkage".into(),
+                    label: t("common.linkage").into(),
+                    kind: MenuRow::Action,
+                    glyph: Glyph::None,
+                    shortcut: "".into(),
+                    enabled: true,
+                    danger: false,
+                    checkable: true,
+                    checked: self.timeline().linkage,
+                },
             ],
             2 => vec![
                 row(
@@ -12251,6 +13524,13 @@ impl Studio {
                     t("common.zoomOut"),
                     Glyph::Minus,
                     &keymap::label(&self.prefs, "zoom-out"),
+                    true,
+                ),
+                row(
+                    "zoom-fit",
+                    t("shortcuts.zoomFit"),
+                    Glyph::Maximize,
+                    &keymap::label(&self.prefs, "zoom-fit"),
                     true,
                 ),
                 rule(),
@@ -12270,6 +13550,20 @@ impl Studio {
                     t("common.goToEnd"),
                     Glyph::SkipForward,
                     &keymap::label(&self.prefs, "end"),
+                    true,
+                ),
+                row(
+                    "prev-edit",
+                    t("shortcuts.prevEdit"),
+                    Glyph::None,
+                    &keymap::label(&self.prefs, "prev-edit"),
+                    true,
+                ),
+                row(
+                    "next-edit",
+                    t("shortcuts.nextEdit"),
+                    Glyph::None,
+                    &keymap::label(&self.prefs, "next-edit"),
                     true,
                 ),
             ],
@@ -12471,9 +13765,30 @@ impl Studio {
             // way a press on an empty lane leaves it.
             "deselect" => {
                 self.flush_commit();
+                self.end_audition();
                 self.selection.clear();
                 self.transition_selected = None;
             }
+            // I and O, the range the transport loops: the in and out
+            // points land at the playhead, each key its own message, and
+            // Shift+I takes both off - the whole cut is the span again.
+            // The pane owns the marks per timeline; the playhead is the
+            // studio's to send, the way the message's own doc says.
+            "mark-in" => {
+                let at = self.playhead;
+                self.handle(crate::panes::Msg::Timeline(
+                    crate::panes::timeline::TimelineMsg::InPointMarked(at),
+                ));
+            }
+            "mark-out" => {
+                let at = self.playhead;
+                self.handle(crate::panes::Msg::Timeline(
+                    crate::panes::timeline::TimelineMsg::OutPointMarked(at),
+                ));
+            }
+            "clear-in-out" => self.handle(crate::panes::Msg::Timeline(
+                crate::panes::timeline::TimelineMsg::InOutCleared,
+            )),
             // ⇧⌫, from the key table; plain ⌫ comes in as its own callback.
             "ripple-delete" => self.ripple_delete_selected(),
             // Copy takes the whole selection; see `copy_clips`.
@@ -12633,11 +13948,17 @@ impl Studio {
                 });
             }
             "mute" => {
-                let volume = if clip.volume <= 0.0 { 1.0 } else { 0.0 };
+                // The lane's own mute, not a volume of zero: a keyed
+                // volume clip ignores its constant - the ride is what
+                // plays - so a zero constant would leave the sound
+                // riding at its keys while the lane drew flat. `muted`
+                // silences the clip whole, the way DetachAudio silences
+                // the video's own audio, and the export honours it too.
+                let mute = clip.muted != Some(true);
                 self.apply(Command::UpdateClip {
                     clip_id: id.to_owned(),
                     patch: ClipPatch {
-                        volume: Some(volume),
+                        muted: Some(mute),
                         ..Default::default()
                     },
                 });
@@ -12785,13 +14106,100 @@ pub(crate) fn audio_specs(clips: &[concat_export::ExportClip]) -> Vec<ClipSpec> 
         .collect()
 }
 
+/// The edit point beside `playhead` among the `(start, duration)` spans,
+/// the origin and the last span's end: the nearest after it when
+/// `forward`, before it otherwise, and `playhead` itself when there is
+/// none that way. Counted in whole frames at `rate`, so a playhead parked
+/// on a cut is on it and the next press goes on to the one beyond,
+/// however the seconds round.
+fn edit_point(spans: &[(f64, f64)], playhead: f32, rate: f32, forward: bool) -> f32 {
+    let fps = f64::from(rate.round().max(1.0));
+    let frame = |seconds: f64| (seconds * fps).round() as i64;
+    let here = frame(f64::from(playhead));
+    let points = spans
+        .iter()
+        .flat_map(|&(start, duration)| [start, start + duration])
+        .chain([0.0])
+        .map(frame);
+    let next = if forward {
+        points.filter(|&point| point > here).min()
+    } else {
+        points.filter(|&point| point < here).max()
+    };
+    next.map_or(playhead, |point| (point as f64 / fps) as f32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         Command, Footprint, Studio, adjust_key_names, chain_colours, chain_rows, custom_frame,
-        custom_rate, fps_of, grading_rows, home_folder, key_commands, packed, place_in, shown,
-        wheel_partners, write_keyable,
+        custom_rate, fps_of, grading_rows, home_folder, key_commands, packed, place_in,
+        publish_stamp_changed, shown, wheel_partners, write_keyable,
     };
+
+    #[test]
+    fn key_editor_publish_stamp_compares_non_copy_values() {
+        let published = std::cell::Cell::new(None);
+        let first = (
+            Some("clip".to_owned()),
+            7_u64,
+            30_i64,
+            Some("en".to_owned()),
+        );
+        assert!(publish_stamp_changed(&published, first.clone()));
+        assert!(!publish_stamp_changed(&published, first));
+
+        let next_frame = (
+            Some("clip".to_owned()),
+            7_u64,
+            31_i64,
+            Some("en".to_owned()),
+        );
+        assert!(publish_stamp_changed(&published, next_frame));
+
+        let next_locale = (
+            Some("clip".to_owned()),
+            7_u64,
+            31_i64,
+            Some("bn".to_owned()),
+        );
+        assert!(publish_stamp_changed(&published, next_locale));
+    }
+
+    /// Up and Down walk the cuts on every lane in order, a playhead a
+    /// hair off a cut by rounding counts as on it, and past the last cut
+    /// (or before the first) the playhead stays where it is.
+    #[test]
+    fn the_edit_points_are_walked_in_order_across_lanes() {
+        // One lane: 0-2, 2-5. Another: 1-3.
+        let spans = [(0.0, 2.0), (2.0, 3.0), (1.0, 2.0)];
+        let walk = |from: f32, forward: bool| super::edit_point(&spans, from, 30.0, forward);
+        assert_eq!(walk(0.0, true), 1.0);
+        assert_eq!(walk(1.0, true), 2.0);
+        assert_eq!(walk(2.0, true), 3.0);
+        assert_eq!(walk(3.0, true), 5.0);
+        assert_eq!(walk(5.0, true), 5.0);
+        assert_eq!(walk(5.0, false), 3.0);
+        assert_eq!(walk(0.5, false), 0.0);
+        assert_eq!(walk(0.0, false), 0.0);
+        // A thousandth of a second past the cut at 2 is that cut's frame.
+        assert_eq!(walk(2.001, true), 3.0);
+        assert_eq!(walk(2.001, false), 1.0);
+    }
+
+    /// A text box's caret counts bytes and a run counts characters: an
+    /// accented letter is one character of two bytes, an offset inside a
+    /// character counts it, and one out of the text is held to it.
+    #[test]
+    fn a_caret_byte_is_the_character_it_falls_at() {
+        let text = "été ok";
+        assert_eq!(super::char_at(text, 0), 0);
+        assert_eq!(super::char_at(text, 2), 1, "after é");
+        assert_eq!(super::char_at(text, 1), 1, "inside é");
+        assert_eq!(super::char_at(text, text.len() as i32), 6);
+        assert_eq!(super::char_at(text, 1000), 6);
+        assert_eq!(super::char_at(text, -1), 0);
+    }
 
     /// Every built-in picture package ships a card, decodable at the size
     /// cards are drawn: one added without running scripts/bundle-cards.sh
@@ -12884,6 +14292,7 @@ mod tests {
                 audio_tracks: Vec::new(),
                 origin: None,
                 color_space: Default::default(),
+                stock: None,
             };
             let apply =
                 |editor: &mut Editor, command| editor.apply(command).expect("applies").created_id;
@@ -13358,6 +14767,7 @@ mod tests {
                     audio_tracks: Vec::new(),
                     origin: None,
                     color_space: Default::default(),
+                    stock: None,
                 },
             })
             .expect("adds")
@@ -13420,5 +14830,29 @@ mod tests {
                 "one undo puts {id} back"
             );
         }
+    }
+
+    /// A hover composites at most once every spacing: the first position
+    /// of a fresh hover is owed one at once, a position inside the spacing
+    /// after the last composite is not, and one past the spacing is again.
+    /// The pointer arrives far faster than any frame can follow it, and
+    /// before the spacing every distinct position was a composite of the
+    /// original file at full quality (A2-10).
+    #[test]
+    fn a_hover_composites_at_most_once_every_spacing() {
+        assert!(
+            super::hover_composite_due(None),
+            "a fresh hover's first position composites at once"
+        );
+        assert!(
+            !super::hover_composite_due(Some(std::time::Instant::now())),
+            "a composite just asked for owes no other yet"
+        );
+        assert!(
+            super::hover_composite_due(Some(
+                std::time::Instant::now() - super::HOVER_COMPOSITE_SPACING
+            )),
+            "the spacing passed: the next position is owed one"
+        );
     }
 }

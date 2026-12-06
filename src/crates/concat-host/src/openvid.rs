@@ -12,7 +12,7 @@
 //! a cold start, which is no way to browse.
 //!
 //! So the page's search runs against a **local index**: a single SQLite
-//! file (~470 MB, six hundredths of one percent of the dataset) holding
+//! file (~435 MB, six hundredths of one percent of the dataset) holding
 //! every clip's caption, scores, camera motion, duration and - this is
 //! what makes video fetching cheap - the byte range of each clip's MP4
 //! inside the dataset's data files. The index is downloaded once, with a
@@ -38,6 +38,16 @@
 //! The census never overrules a measurement: a clip the `dims` table has
 //! spoken for is exactly what the filter says it is, whatever its shelf
 //! sampled as.
+//!
+//! Beyond the words, the library can also know what its captions MEAN: an
+//! embeddings file beside the index - one mobileclip-class vector per clip,
+//! built offline once by the sense script's `embedbuild` - gives a search
+//! that brings its own query vector a second candidate pool, the nearest
+//! captions by cosine, unioned into the keyword page (A8-4). The union is
+//! the pool, not the order: the nearest lead it, the keyword page follows
+//! in its own order, and each unioned entry carries its CLIP score. The
+//! file is optional end to end - without it the search is exactly the
+//! keyword path, with a sticky note saying why, never a failure.
 //!
 //! Two doors lead here. The library pane's OpenVid page is the person's:
 //! a search field, the filters, cards with captions and scores, a click to
@@ -82,6 +92,22 @@ pub const INDEX_SHA256: &str = "9d3e83f190bcab9906910fa98b901d74ec9944674a891797
 /// the same number; a disagreement is a re-download, not a guess.
 pub const INDEX_VERSION: i64 = 1;
 
+/// The semantic caption embeddings' file, when someone has built one:
+/// `openvid-embeddings.bin`, beside the index, built offline once by the
+/// sense script's `embedbuild` - one mobileclip-class unit vector per clip,
+/// the caption through the pair's text tower and a fetched clip's keyframe
+/// through the vision tower, keyed by the index's own clip ids. Not shipped,
+/// not downloaded: an operator (or a later agent's MCP door) builds it where
+/// the MobileCLIP2-S0 pair and its wheels are, and a machine without it
+/// searches exactly as it always did.
+pub const EMBEDDINGS_NAME: &str = "openvid-embeddings.bin";
+
+/// What an embeddings file opens with, and the layout this build reads. A
+/// file that opens with anything else is not argued with: the search keeps
+/// today's BM25-only path and says so in its notes.
+const EMBEDDINGS_MAGIC: [u8; 8] = *b"OVIDEMB1";
+const EMBEDDINGS_VERSION: u32 = 1;
+
 /// The dataset every byte range in the index points into. Clips are read
 /// with one ranged GET each: `…/data/train.lance/data/<file>`, `Range:
 /// bytes=<pos>-<pos+size-1>`. The Hub answers 206 from its CDN, so a clip
@@ -110,6 +136,12 @@ const CENSUS: i64 = 16;
 /// other difference.
 const CENSUS_WIDTH: usize = 6;
 
+/// How many of the nearest captions join the pool: the same fifty the
+/// fetch-budgeted rerank shortlist looks at, so a unioned page feeds the
+/// rerank a pool it can actually look through rather than one it truncates
+/// before the semantic half ever shows.
+const SEMANTIC_POOL: usize = 50;
+
 /// Where the page's own files live: `<data>/openvid/`, the index beside the
 /// clips. `data` is large state by the app's convention, which is right for
 /// both.
@@ -120,6 +152,13 @@ pub fn dir(dirs: &AppDirs) -> PathBuf {
 /// Where the index is kept.
 fn index_path(dirs: &AppDirs) -> PathBuf {
     dir(dirs).join("openvid-index.sqlite")
+}
+
+/// Where the caption embeddings are kept, when someone has built them:
+/// beside the index, so the two travel together - a new index is a new
+/// embeddings file, and a stale one names ids the new index does not carry.
+fn embeddings_path(dirs: &AppDirs) -> PathBuf {
+    dir(dirs).join(EMBEDDINGS_NAME)
 }
 
 /// Where a clip is kept once fetched: `clips/<id>.mp4`. The id is the
@@ -163,6 +202,13 @@ pub struct Clip {
     /// before. `None` is "not looked yet", never "unknown forever".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dims: Option<(u32, u32)>,
+    /// The clip's semantic closeness to the query: the cosine of the
+    /// search's own query vector and this clip's caption embedding, when
+    /// the search brought a vector and the embeddings file was loaded. The
+    /// union page's entries carry their CLIP score; `None` is "not
+    /// scored", never 0 dressed as one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic: Option<f64>,
 }
 
 /// The shelves the dataset was cut from, read out of each file's name.
@@ -223,9 +269,11 @@ impl Source {
 /// about what a filter means.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Query {
-    /// Words to find in captions. Terms are ANDed and match prefixes:
-    /// `ocean sunset` finds captions holding both a word starting "ocean"
-    /// and one starting "sunset", ranked by relevance.
+    /// Words to find in captions. Stop words are dropped; surviving terms
+    /// are ANDed and match prefixes: `ocean sunset` finds captions holding
+    /// both a word starting "ocean" and one starting "sunset", ranked by
+    /// relevance. If that finds nothing, the library retries once with the
+    /// terms ORed and widened by the concept lexicon in `fts_relaxed`.
     pub text: Option<String>,
     /// Aesthetic score at least this.
     pub min_aesthetic: Option<f64>,
@@ -257,6 +305,119 @@ pub struct Query {
     pub limit: u32,
     /// Skip this many from the front, for the next page.
     pub offset: u32,
+    /// The clips a caller has already used in this edit, by id: none of
+    /// them come back, whatever they score. The footage planner's way of
+    /// not shopping the same clip twice, and the one filter that works
+    /// before the ranking does - an excluded id is not ordered lower, it
+    /// is not there.
+    pub exclude_ids: Vec<i64>,
+    /// The shelves a caller will not shop, whatever their captions score.
+    /// The likeness shelf (`celebv` - people, talking heads, faces) is
+    /// the one a published edit must not spend without its own release,
+    /// so the auto-edit's gather names it here rather than hoping the
+    /// ranking buries it. An excluded shelf is not ordered lower, it is
+    /// not there.
+    pub exclude_sources: Vec<Source>,
+    /// The query's meaning as one vector, in the mobileclip2-s0 space
+    /// `sense.py embed` writes: the nearest captions by cosine join the
+    /// FIRST page before the keyword matches, when the embeddings file
+    /// beside the index has been built (`sense.py embedbuild`). The
+    /// union is the pool, not the order - the nearest lead it, the
+    /// keyword page follows in its own order - and a search that brings
+    /// no vector is exactly the keyword path, never a failure.
+    pub semantic: Option<Vec<f32>>,
+}
+
+/// How many excluded ids one search may carry. The clause is a NOT IN
+/// with a bind an id, and SQLite's bind ceiling is far away but not
+/// infinite; five hundred is a plan's worth of used clips with room, and
+/// past it the search refuses rather than silently dropping ids.
+pub const MAX_EXCLUDE_IDS: usize = 500;
+
+/// The scalar filters a query asks for, as WHERE parts and their binds,
+/// in the fixed order the search builds them: aesthetic, the motion
+/// band, temporal, the seconds band, fps, camera, shelf, and the ids a
+/// caller has already used. Pure, so the clause a filter makes is
+/// testable without an index - and every value is bound, never spliced,
+/// so the ids are data like the words are. The shape filter is the
+/// caller's: it needs the census.
+///
+/// An exclusion list past [`MAX_EXCLUDE_IDS`] is an error, not a search
+/// that quietly forgets some of the ids it was told never to return.
+fn scalar_filters(query: &Query) -> Result<(Vec<String>, Vec<Bind>), String> {
+    let mut where_parts: Vec<String> = Vec::new();
+    let mut binds: Vec<Bind> = Vec::new();
+    if let Some(value) = query.min_aesthetic {
+        where_parts.push("clips.aesthetic >= ?".to_owned());
+        binds.push(Bind::Real(value));
+    }
+    if let Some(value) = query.min_motion {
+        where_parts.push("clips.motion >= ?".to_owned());
+        binds.push(Bind::Real(value));
+    }
+    if let Some(value) = query.max_motion {
+        where_parts.push("clips.motion <= ?".to_owned());
+        binds.push(Bind::Real(value));
+    }
+    if let Some(value) = query.min_temporal {
+        where_parts.push("clips.temporal >= ?".to_owned());
+        binds.push(Bind::Real(value));
+    }
+    if let Some(value) = query.min_seconds {
+        where_parts.push("clips.seconds >= ?".to_owned());
+        binds.push(Bind::Real(value));
+    }
+    if let Some(value) = query.max_seconds {
+        where_parts.push("clips.seconds <= ?".to_owned());
+        binds.push(Bind::Real(value));
+    }
+    if let Some(value) = query.min_fps {
+        where_parts.push("clips.fps >= ?".to_owned());
+        binds.push(Bind::Real(value));
+    }
+    if let Some(value) = query.camera.as_deref() {
+        where_parts.push("clips.camera = ?".to_owned());
+        binds.push(Bind::Text(value.to_owned()));
+    }
+    if let Some(source) = query.source {
+        where_parts.push("clips.source = ?".to_owned());
+        binds.push(Bind::Integer(source.number()));
+    }
+    if !query.exclude_ids.is_empty() {
+        if query.exclude_ids.len() > MAX_EXCLUDE_IDS {
+            return Err(format!(
+                "at most {MAX_EXCLUDE_IDS} excluded ids a search, not {}",
+                query.exclude_ids.len()
+            ));
+        }
+        let placeholders = query
+            .exclude_ids
+            .iter()
+            .map(|_| "?")
+            .collect::<Vec<_>>()
+            .join(", ");
+        where_parts.push(format!("clips.id NOT IN ({placeholders})"));
+        binds.extend(query.exclude_ids.iter().map(|id| Bind::Integer(*id)));
+    }
+    // The shelf exclusion sits beside the id exclusion, and for the same
+    // reason: a likeness shelf is not a score's opinion, it is a door
+    // shut before the ranking ever runs.
+    if !query.exclude_sources.is_empty() {
+        let placeholders = query
+            .exclude_sources
+            .iter()
+            .map(|_| "?")
+            .collect::<Vec<_>>()
+            .join(", ");
+        where_parts.push(format!("clips.source NOT IN ({placeholders})"));
+        binds.extend(
+            query
+                .exclude_sources
+                .iter()
+                .map(|source| Bind::Integer(source.number())),
+        );
+    }
+    Ok((where_parts, binds))
 }
 
 /// A frame's shape, as the orientation filter asks for it.
@@ -341,6 +502,11 @@ pub struct Found {
     pub clips: Vec<Clip>,
     /// How many match in all, this page aside.
     pub total: u64,
+    /// The reply's sticky notes: how the semantic pool joined this page,
+    /// or why it did not - no embeddings file, a query vector of another
+    /// width, a first page it does not join. A search that never asked
+    /// for one carries no notes at all: exactly today's reply.
+    pub notes: Vec<String>,
 }
 
 /// The whole library in one place: its state, its index connection and the
@@ -356,6 +522,11 @@ pub struct Library {
     /// on disk. Opened once and kept: opening a connection per search would
     /// re-read the schema and the FTS dictionaries every keystroke.
     db: OnceLock<Mutex<Index>>,
+    /// The caption embeddings, once someone has built them: beside the
+    /// index, read once, kept for the process. `None` inside means no
+    /// file or a refused one - a search that asks for meaning says so in
+    /// its notes rather than failing, and the keyword page answers.
+    embeddings: OnceLock<Option<Embeddings>>,
     /// Where the index download stands, as a per-cent 0-100. An atomic
     /// rather than the state mutex, so the download's worker can tick it
     /// without taking a lock the page is reading.
@@ -427,15 +598,32 @@ impl Library {
     /// running in this process is not an error, just nothing to do.
     pub fn prepare(&self, cancel: &AtomicBool) -> Result<(), String> {
         if index_path(&self.dirs).is_file() {
-            // Present, but perhaps not openable; the caller's status will
-            // say which, and there is nothing to download either way.
-            return self.open_index();
+            // Present, but perhaps not openable. A version this build
+            // cannot read is re-downloaded rather than argued with -
+            // the module's own promise - so an index left behind by an
+            // older build heals itself instead of failing forever over
+            // a file nothing will ever open. Anything else that will
+            // not open is the caller's status to say.
+            match self.open_index() {
+                Ok(()) => return Ok(()),
+                Err(why) if why.contains("this build reads") => {
+                    let _ = std::fs::remove_file(index_path(&self.dirs));
+                }
+                Err(why) => return Err(why),
+            }
         }
         if self.running.swap(true, Ordering::SeqCst) {
             return Ok(()); // One is already running; its progress is the
             // one to watch.
         }
+        // RES-03: the download is 435 MB of writes - the disk's whole
+        // business for a while - so it holds the startup I/O gate for
+        // its duration: proxy generation parks behind it (see
+        // `startup_io`), and the first open below takes the gate again
+        // on its own, for the 435 MB of reads.
+        let warm = crate::startup_io::begin_index_warm();
         let outcome = self.download_index(cancel);
+        drop(warm);
         self.running.store(false, Ordering::SeqCst);
         self.progress.store(0, Ordering::Relaxed);
         outcome
@@ -467,7 +655,11 @@ impl Library {
             };
             progress.store(percent.min(100), Ordering::Relaxed);
         };
-        let outcome = (|| {
+        // A cancelled or interrupted download leaves its partial in place:
+        // the next attempt in this process picks up from it by range, the
+        // way `models::download` is built to. Only bytes that fail the
+        // digest - deleted inside - are not worth resuming.
+        (|| {
             crate::models::download(
                 INDEX_URL,
                 &partial,
@@ -477,15 +669,44 @@ impl Library {
                 &mut report,
             )
             .map_err(|error| format!("the OpenVid index could not be fetched: {error}"))?;
-            crate::models::verify(&partial, INDEX_SHA256)
-                .map_err(|error| format!("the OpenVid index did not verify: {error}"))?;
+            match crate::models::verify(&partial, INDEX_SHA256) {
+                Ok(()) => {}
+                Err(error) => {
+                    // Bytes that fail the digest are not a partial worth
+                    // resuming: they are deleted, not kept for a retry
+                    // that would only fail the same way.
+                    let _ = std::fs::remove_file(&partial);
+                    return Err(format!("the OpenVid index did not verify: {error}"));
+                }
+            }
             std::fs::rename(&partial, &target)
                 .map_err(|error| format!("could not keep {}: {error}", target.display()))
-        })();
-        if outcome.is_err() {
-            let _ = std::fs::remove_file(&partial);
-        }
-        outcome
+        })()
+    }
+
+    /// The memory the whole app may count on for index work, as the
+    /// kernel's own `MemAvailable` line tells it: what is free plus what
+    /// could be reclaimed without a fight, which is the honest ceiling on
+    /// a machine that is also running a desktop and a browser. Anything
+    /// unreadable - no procfs, a file that will not open, a line that
+    /// will not parse - falls back to 4 GiB, the comfortable-desktop
+    /// answer, so the clamps that shape it land on their upper shelves
+    /// instead of on zero. Read once: /proc/meminfo does not change its
+    /// mind cheaply enough to matter between two pragmas.
+    fn memory_budget() -> u64 {
+        static AVAILABLE: OnceLock<u64> = OnceLock::new();
+        *AVAILABLE.get_or_init(|| {
+            let read = std::fs::read_to_string("/proc/meminfo")
+                .ok()
+                .and_then(|info| {
+                    let line = info
+                        .lines()
+                        .find(|line| line.starts_with("MemAvailable:"))?;
+                    let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+                    Some(kib.saturating_mul(1024))
+                });
+            read.unwrap_or(4 * 1024 * 1024 * 1024)
+        })
     }
 
     /// Opens the index, or says why not. The connection is kept in WAL mode
@@ -496,11 +717,36 @@ impl Library {
         if self.db.get().is_some() {
             return Ok(());
         }
+        // RES-03: the first open is the index's own warm - 435 MB of
+        // SQLite, its pragmas and its caption dictionary, read off the
+        // disk in one sustained pass - so it holds the startup I/O gate
+        // for its duration and proxy generation parks behind it. The
+        // guard is RAII: a warm that fails or panics still releases,
+        // and every warm path funnels through here, lazy or asked-for.
+        let _warm = crate::startup_io::begin_index_warm();
         let open = |what: &str| format!("the OpenVid index would not open: {what}");
         let connection =
             Connection::open(index_path(&self.dirs)).map_err(|error| open(&error.to_string()))?;
         connection
             .pragma_update(None, "journal_mode", "WAL")
+            .map_err(|error| open(&error.to_string()))?;
+        // The index is 435 MB of FTS that a query touches a page at a
+        // time, and what it deserves to keep hot is the machine's to
+        // give, not ours: a quarter of MemAvailable for the mmap window
+        // and a sixteenth for the page cache, each clamped to a shelf
+        // (32-256 MB and 8-64 MB). A 4 GB laptop must not be handed the
+        // full 256 MB window plus the 64 MB cache a workstation takes
+        // for granted - that is swap, not speed - while a big box still
+        // reaches the top shelf. Set before anything reads, so the first
+        // query is served under the same terms as the rest.
+        let available = Self::memory_budget();
+        let mmap = (available / 4).clamp(32 * 1024 * 1024, 256 * 1024 * 1024);
+        let cache_kib = (available / 16 / 1024).clamp(8_000, 64_000);
+        connection
+            .pragma_update(None, "mmap_size", mmap as i64)
+            .map_err(|error| open(&error.to_string()))?;
+        connection
+            .pragma_update(None, "cache_size", -(cache_kib as i64))
             .map_err(|error| open(&error.to_string()))?;
         let meta = |key: &str| -> Result<Vec<u8>, String> {
             connection
@@ -554,6 +800,26 @@ impl Library {
     /// bound is a parameter, never interpolated: the words a person types
     /// are data to the search, not SQL.
     pub fn search(&self, query: &Query) -> Result<Found, String> {
+        self.search_attempt(query, false)
+    }
+
+    /// The same search, knowing whether this is the second attempt. A
+    /// caption search that found nothing on its exact terms is asked once
+    /// more with those terms ORed together and widened by the visual-concept
+    /// lexicon below: FTS5 alone cannot guess that "burnout" is a shot of
+    /// someone exhausted at a desk at night. BM25 rank still puts exact
+    /// matches first, so relaxing only ever adds candidates - the agent
+    /// still looks at them with `stock_contact_sheet` before choosing.
+    ///
+    /// The retry is made only after the attempt's lock has been let go -
+    /// by the scope below, not by this function's own frame - because
+    /// std's Mutex does not re-enter: until 30 November 2026 the retry
+    /// recursed while the first attempt still held the index, so the
+    /// first caption search whose exact terms matched nothing waited
+    /// forever on a lock its own caller owned, and took the API server,
+    /// the window's publish and the whole run with it. That was the
+    /// gather-stage deadlock both GUI AUTO EDIT runs froze on.
+    fn search_attempt(&self, query: &Query, relaxed: bool) -> Result<Found, String> {
         self.open_index()?;
 
         // A shape filter asks something the index does not publish - a
@@ -573,18 +839,222 @@ impl Library {
             .orientation
             .map_or_else(Vec::new, |shape| self.censused(shape));
 
+        // The attempt's queries run under the lock in their own scope, so
+        // the lock is released before the relaxed retry below can ask for
+        // it again - the discipline `censused` already keeps, and the
+        // retry broke until the 30 November 2026 fix. `None` from the
+        // scope is not an empty answer; it is the ask for one relaxed
+        // pass, granted only out here where the lock is free.
+        let found = {
+            let held = self
+                .db
+                .get()
+                .and_then(|db| db.lock().ok())
+                .ok_or_else(|| "the OpenVid index is busy".to_owned())?;
+            Self::search_under(query, relaxed, &censused, &held)?
+        };
+        match found {
+            Some(mut found) => {
+                self.join_semantic_pool(query, &mut found);
+                Ok(found)
+            }
+            None => self.search_attempt(query, true),
+        }
+    }
+
+    /// The semantic pool, when the query brought a vector: the nearest
+    /// captions by cosine, fetched by id and joined ahead of the keyword
+    /// page. Every way it cannot happen is a sticky note on the reply,
+    /// never a failed search - the keyword page answers whatever the
+    /// embeddings file said. The pool joins the FIRST page only: a later
+    /// page that re-joined it would repeat its clips under every offset.
+    fn join_semantic_pool(&self, query: &Query, found: &mut Found) {
+        let Some(vector) = query.semantic.as_ref() else {
+            return;
+        };
+        let path = embeddings_path(&self.dirs);
+        if !path.is_file() {
+            found.notes.push(
+                "no embeddings file beside the index - the keyword page alone; \
+                 sense.py embedbuild writes one"
+                    .to_owned(),
+            );
+            return;
+        }
+        // Read once, kept for the process: a refused file is cached as
+        // `None` by the load itself, so the second search says the same
+        // thing the first did, without re-reading it.
+        let embeddings = self
+            .embeddings
+            .get_or_init(|| Embeddings::load(&path).ok())
+            .as_ref();
+        let Some(embeddings) = embeddings else {
+            found
+                .notes
+                .push("the embeddings file could not be read - the keyword page alone".to_owned());
+            return;
+        };
+        if vector.len() != embeddings.dimension {
+            found.notes.push(format!(
+                "the query vector is {} wide; the embeddings file is {} - \
+                 the keyword page alone",
+                vector.len(),
+                embeddings.dimension
+            ));
+            return;
+        }
+        let nearest = embeddings.scan(vector, SEMANTIC_POOL);
+        if nearest.is_empty() {
+            found
+                .notes
+                .push("the query vector is all zeroes - the keyword page alone".to_owned());
+            return;
+        }
+        // The used clips never come back, the pool's own floor: not
+        // ordered lower, not there.
+        let used: std::collections::HashSet<i64> = query.exclude_ids.iter().copied().collect();
+        let ids: Vec<i64> = nearest
+            .iter()
+            .map(|(id, _)| *id)
+            .filter(|id| !used.contains(id))
+            .collect();
+        if ids.is_empty() {
+            found.notes.push(
+                "every nearest caption is a clip this edit already used - \
+                 the keyword page alone"
+                    .to_owned(),
+            );
+            return;
+        }
+        // The pool joined the first page only; a later page that still
+        // carried its clips would repeat them under every offset -
+        // nothing twice. A later page is the union's own continuation
+        // instead: the pool's remaining members first, in the nearest
+        // order the scan named, then the keyword page with the pool's
+        // members left out, so the same clip never answers twice.
+        if query.offset != 0 {
+            let start = query.offset as usize;
+            let end = start + query.limit.max(1) as usize;
+            let from_pool: Vec<i64> = if start < ids.len() {
+                ids[start..end.min(ids.len())].to_vec()
+            } else {
+                Vec::new()
+            };
+            let pool_here: std::collections::HashSet<i64> = ids.iter().copied().collect();
+            let from_keyword: Vec<i64> = found
+                .clips
+                .iter()
+                .map(|clip| clip.id)
+                .filter(|id| !pool_here.contains(id))
+                .collect();
+            let page: Vec<i64> = from_pool.into_iter().chain(from_keyword).collect();
+            if let Ok(fetched) = self.clips_by_id(&page) {
+                let scores: std::collections::HashMap<i64, f64> = nearest.iter().copied().collect();
+                let mut by_id: std::collections::HashMap<i64, Clip> =
+                    fetched.into_iter().map(|clip| (clip.id, clip)).collect();
+                let mut ordered: Vec<Clip> = Vec::with_capacity(page.len());
+                for id in &page {
+                    if let Some(mut clip) = by_id.remove(id) {
+                        clip.semantic = scores.get(id).copied();
+                        ordered.push(clip);
+                    }
+                }
+                found.clips = ordered;
+            }
+            found.notes.push(
+                "the semantic pool joins only the first page; this page is the union's own continuation"
+                    .to_owned(),
+            );
+            return;
+        }
+        let Ok(fetched) = self.clips_by_id(&ids) else {
+            found.notes.push(
+                "the nearest captions could not be read from the index - \
+                 the keyword page alone"
+                    .to_owned(),
+            );
+            return;
+        };
+        // The scan's order is the pool's order: the fetched rows land in
+        // the nearest-first order the scan named, and the scores ride
+        // them - a keyword clip the scan also scored carries its score
+        // wherever the page puts it, an unscored one carries `None`.
+        let scores: std::collections::HashMap<i64, f64> = nearest.iter().copied().collect();
+        let mut by_id: std::collections::HashMap<i64, Clip> =
+            fetched.into_iter().map(|clip| (clip.id, clip)).collect();
+        let mut pool: Vec<Clip> = Vec::with_capacity(ids.len());
+        for id in &ids {
+            if let Some(mut clip) = by_id.remove(id) {
+                clip.semantic = scores.get(id).copied();
+                pool.push(clip);
+            }
+        }
+        let joined = pool.len();
+        let keyword = std::mem::take(&mut found.clips);
+        found.clips = merged_semantic_page(pool, keyword, query.limit);
+        found.notes.push(format!(
+            "{joined} nearest captions joined the page by cosine"
+        ));
+    }
+
+    /// The clips the ids name, straight from the index in one query, in
+    /// the caller's own order - the pool's order is the nearest-first
+    /// order, and the page keeps it.
+    fn clips_by_id(&self, ids: &[i64]) -> Result<Vec<Clip>, String> {
+        self.open_index()?;
         let held = self
             .db
             .get()
             .and_then(|db| db.lock().ok())
             .ok_or_else(|| "the OpenVid index is busy".to_owned())?;
-        let index = &*held;
+        let index: &Index = &held;
+        let db = &index.db;
+        let binds: Vec<Bind> = ids.iter().map(|id| Bind::Integer(*id)).collect();
+        let placeholders = vec!["?"; ids.len()].join(", ");
+        let sql = format!(
+            "SELECT clips.id, clips.path, clips.caption, clips.aesthetic, clips.motion, \
+             clips.temporal, clips.camera, clips.fps, clips.seconds, clips.size, \
+             dims.w, dims.h \
+             FROM clips LEFT JOIN dims ON dims.id = clips.id \
+             WHERE clips.id IN ({placeholders})"
+        );
+        let mut statement = db
+            .prepare(&sql)
+            .map_err(|error| format!("the OpenVid index would not search: {error}"))?;
+        let clips = statement
+            .query_map(
+                rusqlite::params_from_iter(binds.iter().map(Bind::value)),
+                |row| clip_of_row(row, &index.dict),
+            )
+            .map_err(|error| format!("the OpenVid index would not search: {error}"))?
+            .collect::<Result<Vec<Clip>, _>>()
+            .map_err(|error| format!("the OpenVid index would not search: {error}"))?;
+        Ok(clips)
+    }
+
+    /// One attempt's count and page, run while the caller holds the index.
+    /// `Ok(None)` is not an empty answer - it is the ask for one relaxed
+    /// retry, which only [`Library::search_attempt`] can grant, because
+    /// only it stands where the lock has been let go.
+    fn search_under(
+        query: &Query,
+        relaxed: bool,
+        censused: &[i64],
+        held: &std::sync::MutexGuard<'_, Index>,
+    ) -> Result<Option<Found>, String> {
+        let index: &Index = held;
         let db = &index.db;
 
         let words = query
             .text
             .as_deref()
-            .map(fts_words)
+            .map(|text| {
+                if relaxed {
+                    fts_relaxed(text)
+                } else {
+                    fts_words(text)
+                }
+            })
             .filter(|words| !words.is_empty());
         let mut where_parts: Vec<String> = Vec::new();
         let mut binds: Vec<Bind> = Vec::new();
@@ -609,45 +1079,15 @@ impl Library {
         } else {
             from.to_owned()
         };
-        // Every scalar filter, in a fixed order, each a bound parameter.
-        if let Some(value) = query.min_aesthetic {
-            where_parts.push("clips.aesthetic >= ?".to_owned());
-            binds.push(Bind::Real(value));
-        }
-        if let Some(value) = query.min_motion {
-            where_parts.push("clips.motion >= ?".to_owned());
-            binds.push(Bind::Real(value));
-        }
-        if let Some(value) = query.max_motion {
-            where_parts.push("clips.motion <= ?".to_owned());
-            binds.push(Bind::Real(value));
-        }
-        if let Some(value) = query.min_temporal {
-            where_parts.push("clips.temporal >= ?".to_owned());
-            binds.push(Bind::Real(value));
-        }
-        if let Some(value) = query.min_seconds {
-            where_parts.push("clips.seconds >= ?".to_owned());
-            binds.push(Bind::Real(value));
-        }
-        if let Some(value) = query.max_seconds {
-            where_parts.push("clips.seconds <= ?".to_owned());
-            binds.push(Bind::Real(value));
-        }
-        if let Some(value) = query.min_fps {
-            where_parts.push("clips.fps >= ?".to_owned());
-            binds.push(Bind::Real(value));
-        }
-        if let Some(value) = query.camera.as_deref() {
-            where_parts.push("clips.camera = ?".to_owned());
-            binds.push(Bind::Text(value.to_owned()));
-        }
-        if let Some(source) = query.source {
-            where_parts.push("clips.source = ?".to_owned());
-            binds.push(Bind::Integer(source.number()));
-        }
+        // Every scalar filter, in a fixed order, each a bound parameter -
+        // built once by [`scalar_filters`], shared by the count and the
+        // page, and pure enough to test without an index.
+        let (filter_parts, filter_binds) = scalar_filters(query)
+            .map_err(|why| format!("the OpenVid index would not search: {why}"))?;
+        where_parts.extend(filter_parts);
+        binds.extend(filter_binds);
         if let Some(orientation) = query.orientation {
-            let (predicate, shelf_binds) = orientation_predicate(orientation, &censused);
+            let (predicate, shelf_binds) = orientation_predicate(orientation, censused);
             where_parts.push(predicate);
             binds.extend(shelf_binds);
         }
@@ -668,6 +1108,14 @@ impl Library {
             )
             .map_err(|error| format!("the OpenVid index would not search: {error}"))?
             as u64;
+
+        // Nothing matched the exact phrasing, and one relaxed pass is the
+        // caller's to ask for - with the lock let go first, which only the
+        // caller can do. With OR terms and concept expansions, BM25 still
+        // orders the page so the closest captions come first.
+        if total == 0 && !relaxed && words.is_some() {
+            return Ok(None);
+        }
 
         let order = match (query.sort, words.is_some()) {
             (Sort::Relevance, true) => " ORDER BY clips_fts.rank",
@@ -700,7 +1148,14 @@ impl Library {
             .map_err(|error| format!("the OpenVid index would not search: {error}"))?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| format!("the OpenVid index would not search: {error}"))?;
-        Ok(Found { clips, total })
+        // The notes start empty: `search_under` speaks only the keyword
+        // dialect, and the semantic pool, when the query brought a vector,
+        // joins above and writes its own notes there.
+        Ok(Some(Found {
+            clips,
+            total,
+            notes: Vec::new(),
+        }))
     }
 
     /// One clip by id, with its frame size if it is already measured.
@@ -758,11 +1213,14 @@ impl Library {
                 let Some((file, pos, size, source)) = range else {
                     return Ok(None);
                 };
-                let agent = crate::net::agent(
+                // Through the proxy when the machine names one - the Hub
+                // is one of the hosts it exists to reach.
+                let shelf = crate::net::Shelf::new(
+                    DATASET_URL,
                     std::time::Duration::from_secs(20),
                     std::time::Duration::from_secs(60),
                 );
-                self.read_dims(&file, pos, size, source, &agent)?
+                self.read_dims(&file, pos, size, source, &shelf)?
             }
         };
         match read {
@@ -951,10 +1409,12 @@ impl Library {
         let Some(first) = sample.first() else {
             return;
         };
-        // One agent, shared by the readers: the census is one burst of
+        // One shelf, shared by the readers: the census is one burst of
         // small reads, and a connection each is the difference between
-        // seconds and tens of them.
-        let agent = crate::net::agent(
+        // seconds and tens of them. Every read rides the proxy when the
+        // machine names one.
+        let shelf = crate::net::Shelf::new(
+            DATASET_URL,
             std::time::Duration::from_secs(20),
             std::time::Duration::from_secs(60),
         );
@@ -962,7 +1422,7 @@ impl Library {
         // there, and nothing else is worth trying. An error here is not
         // a verdict - no row is written, and the next search tries again.
         if self
-            .read_dims(&first.1, first.2, first.3, first.4, &agent)
+            .read_dims(&first.1, first.2, first.3, first.4, &shelf)
             .is_err()
         {
             return;
@@ -985,7 +1445,7 @@ impl Library {
                             }
                             let (id, file, pos, size, source) = &sample[at];
                             if let Ok(Some(dims)) =
-                                self.read_dims(file, *pos, *size, *source, &agent)
+                                self.read_dims(file, *pos, *size, *source, &shelf)
                             {
                                 found.push((*id, *source, dims));
                             }
@@ -1090,18 +1550,18 @@ impl Library {
         pos: u64,
         size: u64,
         source: Source,
-        agent: &ureq::Agent,
+        shelf: &crate::net::Shelf,
     ) -> Result<Option<(u32, u32)>, String> {
         let read = |start: u64| -> Result<Option<(u32, u32)>, String> {
             let length = size.min(TRAILER);
-            let bytes: Vec<u8> = ranged_with(agent, file, start, length)?;
+            let bytes: Vec<u8> = ranged_with(shelf, file, start, length)?;
             Ok(frame_size_of(&bytes))
         };
         // A clip smaller than the trailer window is one read from either
         // end: the head and the tail are the same bytes, so the second
         // read is skipped by the starts being equal.
         let head = pos;
-        let tail = pos + size - size.min(TRAILER);
+        let tail = tail_start(pos, size, TRAILER);
         let (first, second) = if source == Source::Other {
             (head, tail)
         } else {
@@ -1127,6 +1587,16 @@ impl Library {
         let Some((file, pos, size, _)) = self.clip_range(id)? else {
             return Err(format!("there is no clip {id} in the OpenVid library"));
         };
+        // The index is digest-checked on its way in, but the fetch still
+        // owes the row a sanity line: the clips are tens of megabytes, and
+        // a row naming gigabytes would ask for them and pre-allocate them
+        // on machines whose whole point is having none to spare.
+        const LARGEST_CLIP: u64 = 512 * 1024 * 1024;
+        if size == 0 || size > LARGEST_CLIP {
+            return Err(format!(
+                "clip {id} is named as {size} bytes, which is not a clip"
+            ));
+        }
         let target = clip_path(&self.dirs, id);
         let folder = target.parent().unwrap_or_else(|| Path::new("."));
         std::fs::create_dir_all(folder)
@@ -1134,16 +1604,23 @@ impl Library {
         let url = format!("{DATASET_URL}/{file}");
         // The clips are small - the largest is tens of megabytes - so one
         // ranged GET is the whole fetch; the models downloader's resume
-        // machinery is for the index, not for these.
-        let agent = crate::net::agent(
+        // machinery is for the index, not for these. Through the proxy
+        // when the machine names one: the clip bytes are the traffic the
+        // proxy is there to carry on a network that cannot reach the Hub
+        // directly, and until now they were the one download that went
+        // without it.
+        let shelf = crate::net::Shelf::new(
+            DATASET_URL,
             std::time::Duration::from_secs(20),
             std::time::Duration::from_secs(60),
         );
-        let response = agent
-            .get(&url)
-            .set("Range", &format!("bytes={pos}-{}", pos + size - 1))
-            .call()
-            .map_err(|error| format!("the Hub did not answer: {error}"))?;
+        let start = pos;
+        let end = pos + size - 1;
+        let response = shelf
+            .get(&url, &|request| {
+                request.set("Range", &format!("bytes={start}-{end}"))
+            })
+            .map_err(|failure| format!("the Hub did not answer: {failure}"))?;
         if response.status() != 206 {
             return Err(format!(
                 "the Hub would not serve a byte range (status {})",
@@ -1151,20 +1628,38 @@ impl Library {
             ));
         }
         let partial = target.with_extension("partial");
+        // The body streams straight into the part file through a bounded
+        // buffer with the cancel flag polled per chunk: a whole clip held
+        // in RAM could be half a gigabyte, and a cancel asked mid-download
+        // used to keep the single-flight slot busy until the body ended -
+        // minutes after the person asked to stop. Every failure removes
+        // the part, so nothing half-written is left behind.
         {
             use std::io::{Read, Write};
-            let mut body = Vec::with_capacity(size as usize);
-            response
-                .into_reader()
-                .take(size)
-                .read_to_end(&mut body)
-                .map_err(|error| format!("the clip did not arrive: {error}"))?;
-            if cancel.load(Ordering::Relaxed) {
-                return Err("cancelled".to_owned());
+            let streamed: Result<(), String> = (|| {
+                let mut file = std::fs::File::create(&partial)
+                    .map_err(|error| format!("could not write {}: {error}", partial.display()))?;
+                let mut reader = response.into_reader().take(size);
+                let mut buffer = [0u8; 64 * 1024];
+                loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err("cancelled".to_owned());
+                    }
+                    let read = reader
+                        .read(&mut buffer)
+                        .map_err(|error| format!("the clip did not arrive: {error}"))?;
+                    if read == 0 {
+                        return Ok(());
+                    }
+                    file.write_all(&buffer[..read]).map_err(|error| {
+                        format!("could not write {}: {error}", partial.display())
+                    })?;
+                }
+            })();
+            if let Err(error) = streamed {
+                let _ = std::fs::remove_file(&partial);
+                return Err(error);
             }
-            std::fs::File::create(&partial)
-                .and_then(|mut file| file.write_all(&body))
-                .map_err(|error| format!("could not write {}: {error}", partial.display()))?;
         }
         if std::fs::metadata(&partial).map_or(true, |meta| meta.len() != size) {
             let _ = std::fs::remove_file(&partial);
@@ -1224,6 +1719,9 @@ fn clip_of_row(row: &rusqlite::Row<'_>, dict: &[u8]) -> rusqlite::Result<Clip> {
             (Some(w), Some(h)) if w > 0 && h > 0 => Some((w as u32, h as u32)),
             _ => None,
         },
+        // A row of the index carries no query vector, so no CLIP score:
+        // `None` is "not scored", never 0 dressed as one.
+        semantic: None,
     })
 }
 
@@ -1280,6 +1778,132 @@ impl Bind {
     }
 }
 
+/// The caption embeddings, loaded once per process: the index's own clip
+/// ids beside one unit vector each, in the mobileclip2-s0 space the rerank
+/// pair already speaks. A query embedded by the same pair (`sense.py
+/// embed`) is a cosine away from every clip - and the 936,907 captions BM25
+/// never surfaces stop being invisible to CLIP.
+///
+/// The pool search is a linear scan, honestly: exact, cheap for a few
+/// thousand clips, and about half a second for the full 937k x 512 file in
+/// a release build, once per semantic search. The upgrade path - a real ANN
+/// index, an IVF or sqlite-vec over these same rows - swaps the scan, not
+/// the format, and needs no service and no new download.
+/// The test that reads a broken pool needs the Debug the derive gives;
+/// the vectors themselves never print.
+#[derive(Debug)]
+struct Embeddings {
+    /// The clip ids, ascending - the index's own, one per vector.
+    ids: Vec<i64>,
+    /// Every vector, flat: clip `at`'s is `[at * dimension .. (at + 1) *
+    /// dimension]`.
+    vectors: Vec<f32>,
+    /// How wide one vector is.
+    dimension: usize,
+}
+
+impl Embeddings {
+    /// The file's own layout, as `sense.py embedbuild` writes it: the magic,
+    /// a u32 version, a u32 dimension, a u32 count, then `count` rows of one
+    /// i64 clip id and `dimension` f32s, little-endian, the ids ascending.
+    /// Every number is checked against the bytes that carry it - a file
+    /// that lies is refused, not trusted.
+    fn load(path: &Path) -> Result<Embeddings, String> {
+        let bytes = std::fs::read(path)
+            .map_err(|error| format!("{} could not be read: {error}", path.display()))?;
+        let said = |what: &str| format!("{} is not an embeddings file: {what}", path.display());
+        if bytes.len() < 20 {
+            return Err(said("it is shorter than its own header"));
+        }
+        if bytes[..8] != EMBEDDINGS_MAGIC {
+            return Err(said("it opens with other bytes"));
+        }
+        let word = |at: usize| {
+            u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes in a row"))
+        };
+        if word(8) != EMBEDDINGS_VERSION {
+            return Err(said(&format!(
+                "it is version {}; this build reads {}",
+                word(8),
+                EMBEDDINGS_VERSION
+            )));
+        }
+        let dimension = word(12) as usize;
+        if dimension == 0 || dimension > 4096 {
+            return Err(said("its vectors claim a width nothing writes"));
+        }
+        let count = word(16) as usize;
+        let row = 8 + dimension * 4;
+        let Some(rows) = count.checked_mul(row) else {
+            return Err(said("its count overflows the file it claims to be"));
+        };
+        if bytes.len() - 20 != rows {
+            return Err(said("its count and its bytes disagree"));
+        }
+        let mut ids = Vec::with_capacity(count);
+        let mut vectors = Vec::with_capacity(count * dimension);
+        for at in 0..count {
+            let start = 20 + at * row;
+            ids.push(i64::from_le_bytes(
+                bytes[start..start + 8]
+                    .try_into()
+                    .expect("eight bytes in a row"),
+            ));
+            for value in (start + 8..start + row).step_by(4) {
+                vectors.push(f32::from_le_bytes(
+                    bytes[value..value + 4]
+                        .try_into()
+                        .expect("four bytes in a row"),
+                ));
+            }
+        }
+        Ok(Embeddings {
+            ids,
+            vectors,
+            dimension,
+        })
+    }
+
+    /// The `at_most` nearest clips to `query`, by cosine, nearest first. Both
+    /// sides are the pair's own unit vectors - the builder normalises what
+    /// it writes, and the query is normalised here - so the dot product is
+    /// the cosine, in f64 so a threshold at two decimals cannot feel the
+    /// f32 rounding. A zero query is no query: an honest empty pool, never
+    /// a division by zero. The id keeps ties deterministic.
+    fn scan(&self, query: &[f32], at_most: usize) -> Vec<(i64, f64)> {
+        if at_most == 0 || query.len() != self.dimension {
+            return Vec::new();
+        }
+        let scale = query
+            .iter()
+            .map(|value| f64::from(*value) * f64::from(*value))
+            .sum::<f64>()
+            .sqrt();
+        if scale <= f64::EPSILON {
+            return Vec::new();
+        }
+        let mut scored: Vec<(f64, i64)> = Vec::with_capacity(self.ids.len());
+        for (at, id) in self.ids.iter().enumerate() {
+            let vector = &self.vectors[at * self.dimension..(at + 1) * self.dimension];
+            let mut dot = 0.0_f64;
+            for (index, value) in vector.iter().enumerate() {
+                dot += f64::from(*value) * f64::from(query[index]);
+            }
+            scored.push((dot / scale, *id));
+        }
+        scored.sort_by(|(one, a), (two, b)| {
+            two.partial_cmp(one)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.cmp(b))
+        });
+        scored
+            .into_iter()
+            .take(at_most)
+            .map(|(score, id)| (id, score))
+            .collect()
+    }
+}
+
 /// The one library per process. Built the first time anything asks, from
 /// the app's own directories, because every asker - the pane, the API
 /// server in the window, an MCP server in this same process - means the
@@ -1289,6 +1913,7 @@ pub fn shared(dirs: &AppDirs) -> &'static Library {
     LIBRARY.get_or_init(|| Library {
         dirs: dirs.clone(),
         db: OnceLock::new(),
+        embeddings: OnceLock::new(),
         progress: AtomicU32::new(0),
         running: AtomicBool::new(false),
     })
@@ -1300,17 +1925,31 @@ pub fn shared(dirs: &AppDirs) -> &'static Library {
 /// 200 would mean the range was ignored and the whole 16 GB file was
 /// about to arrive, which is stopped here rather than read.
 fn ranged_with(
-    agent: &ureq::Agent,
+    shelf: &crate::net::Shelf,
     file: &str,
     start: u64,
     length: u64,
 ) -> Result<Vec<u8>, String> {
     let url = format!("{DATASET_URL}/{file}");
-    let response = agent
-        .get(&url)
-        .set("Range", &format!("bytes={start}-{}", start + length - 1))
-        .call()
-        .map_err(|error| format!("the Hub did not answer: {error}"))?;
+    // The end of the range is computed once and checked, never
+    // `start + length - 1` in the header's own text: a length of zero
+    // underflowed that to u64's ceiling, and a start and length whose
+    // sum passed the ceiling wrapped to a range the Hub would still
+    // answer - from somewhere else entirely. A range that cannot be
+    // said is refused in words instead.
+    let Some(end) = length
+        .checked_sub(1)
+        .and_then(|short| start.checked_add(short))
+    else {
+        return Err(format!(
+            "a read of {length} bytes at {start} is not a range anything can serve"
+        ));
+    };
+    let response = shelf
+        .get(&url, &|request| {
+            request.set("Range", &format!("bytes={start}-{end}"))
+        })
+        .map_err(|failure| format!("the Hub did not answer: {failure}"))?;
     if response.status() != 206 {
         return Err(format!(
             "the Hub would not serve a byte range (status {})",
@@ -1326,6 +1965,22 @@ fn ranged_with(
     Ok(bytes)
 }
 
+/// The start of the last `at_most` bytes of a byte range that begins at
+/// `pos` and runs `size` long: where a trailer read of the *end* of a
+/// clip begins. A clip smaller than the window reads from its own
+/// start, head and tail the same bytes. Built as a subtraction inside
+/// the guard and a saturating add, never as `pos + size - at_most`: a
+/// row whose numbers pass u64's ceiling wrapped that to an offset at
+/// the file's beginning, and a wrapped offset is a wrong answer the
+/// Hub still serves.
+fn tail_start(pos: u64, size: u64, at_most: u64) -> u64 {
+    if size > at_most {
+        pos.saturating_add(size - at_most)
+    } else {
+        pos
+    }
+}
+
 /// Turns a person's words into the query FTS5 is asked to match: each word
 /// quoted and starred - so it matches itself and anything it begins, and
 /// no punctuation of the person's is ever read as FTS5's own syntax - and
@@ -1333,22 +1988,134 @@ fn ranged_with(
 /// the caption carries them. Punctuation is a separator, as the tokenizer
 /// itself reads it, so `City(night)!` is two words and never one strange
 /// one. Empty in, empty out.
-fn fts_words(raw: &str) -> String {
-    let mut words = String::new();
-    for token in raw
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|token| !token.is_empty())
-        .take(12)
-    {
+/// Words that carry no picture. Requiring "on", "a" and "the" in a caption
+/// made a phrase like "rain on a window" match almost nothing even though
+/// the library has hundreds of rainy windows.
+const STOP_WORDS: &[&str] = &[
+    "a", "an", "the", "and", "or", "of", "in", "on", "at", "to", "for", "with", "is", "are", "was",
+    "were", "be", "it", "its", "this", "that", "from", "by", "as", "into", "about", "over",
+    "under", "very", "some",
+];
+
+/// Abstract ideas a director searches for, mapped to concrete things a
+/// caption is likely to say. This is a small, inspectable lexicon - not a
+/// claimed embedding - and it is only consulted after an exact search
+/// returned nothing. Words here are deliberately concrete and mildly
+/// specific: broad terms like "water" would match half the library.
+const CONCEPTS: &[(&str, &[&str])] = &[
+    (
+        "burnout",
+        &["exhausted", "tired", "overworked", "headache", "sleeping"],
+    ),
+    ("stress", &["anxious", "worried", "tense", "headache"]),
+    (
+        "focus",
+        &["concentrating", "studying", "reading", "writing"],
+    ),
+    (
+        "innovation",
+        &["invention", "lightbulb", "laboratory", "prototype"],
+    ),
+    ("growth", &["growing", "seedling", "sprout", "rising"]),
+    ("money", &["cash", "coins", "banknotes", "counting"]),
+    (
+        "success",
+        &["winner", "celebrating", "trophy", "achievement"],
+    ),
+    ("failure", &["broken", "falling", "crash", "mistake"]),
+    ("future", &["futuristic", "robot", "hologram", "neon"]),
+    (
+        "technology",
+        &["circuit", "computer", "server", "microchip"],
+    ),
+    ("nature", &["forest", "mountains", "river", "wildlife"]),
+    ("city", &["skyline", "street", "skyscraper", "traffic"]),
+    ("ocean", &["sea", "waves", "beach", "coast"]),
+    ("rain", &["raindrops", "wet", "storm", "window"]),
+    ("night", &["dark", "moon", "stars", "evening"]),
+    ("travel", &["airplane", "roadtrip", "luggage", "map"]),
+    ("health", &["exercise", "running", "yoga", "doctor"]),
+    ("food", &["cooking", "kitchen", "meal", "chef"]),
+    ("lonely", &["alone", "solitude", "empty", "silhouette"]),
+    ("freedom", &["open", "flying", "horizon", "running"]),
+    ("danger", &["fire", "warning", "storm", "cliff"]),
+    ("speed", &["racing", "fast", "motion", "rushing"]),
+    ("calm", &["peaceful", "meditation", "still", "sunrise"]),
+];
+
+/// The caption terms worth matching, cleaned, de-duplicated and bounded.
+fn fts_terms(raw: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for token in raw.split(|c: char| !c.is_alphanumeric()) {
         let clean = token.to_lowercase();
-        if !words.is_empty() {
-            words.push(' ');
+        if clean.len() < 2
+            || STOP_WORDS.contains(&clean.as_str())
+            || clean.chars().all(|c| c.is_ascii_digit())
+            || out.contains(&clean)
+        {
+            continue;
         }
-        words.push('"');
-        words.push_str(&clean);
-        words.push_str("\"*");
+        out.push(clean);
+        if out.len() >= 12 {
+            break;
+        }
     }
-    words
+    out
+}
+
+fn quoted(terms: &[String]) -> Vec<String> {
+    terms.iter().map(|term| format!("\"{term}\"*")).collect()
+}
+
+/// The pool's page: the nearest captions first, then the keyword page's
+/// own order behind them, a clip that already led never repeated, and
+/// the whole page held to the limit the search asked for. A pool larger
+/// than the limit wins the page - the keyword page's tail gives way,
+/// the same way any relevance order's tail does.
+fn merged_semantic_page(pool: Vec<Clip>, keyword: Vec<Clip>, limit: u32) -> Vec<Clip> {
+    let limit = limit.max(1) as usize;
+    let mut seen: std::collections::HashSet<i64> = pool.iter().map(|clip| clip.id).collect();
+    let mut page = pool;
+    for clip in keyword {
+        if page.len() >= limit {
+            break;
+        }
+        if seen.insert(clip.id) {
+            page.push(clip);
+        }
+    }
+    page.truncate(limit);
+    page
+}
+
+/// Exact search: every surviving term must match, as a prefix.
+fn fts_words(raw: &str) -> String {
+    quoted(&fts_terms(raw)).join(" ")
+}
+
+/// Relaxed search: any term may match, widened by the concept lexicon.
+/// Parenthesised so a filter's "AND" cannot accidentally bind to one arm.
+fn fts_relaxed(raw: &str) -> String {
+    let terms = fts_terms(raw);
+    let mut alternatives = quoted(&terms);
+    for (concept, visuals) in CONCEPTS {
+        if terms
+            .iter()
+            .any(|term| term == concept || term.starts_with(*concept))
+        {
+            for visual in *visuals {
+                if alternatives.len() >= 10 {
+                    break;
+                }
+                alternatives.push(format!("\"{visual}\"*"));
+            }
+        }
+    }
+    if alternatives.is_empty() {
+        String::new()
+    } else {
+        format!("({})", alternatives.join(" OR "))
+    }
 }
 
 /// The SQL a shape is asked of a search, and the shelves - as the numbers
@@ -1497,6 +2264,419 @@ fn fixed(bytes: &[u8]) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tail read's start, held to arithmetic that cannot wrap. A row
+    /// whose `pos` and `size` pass u64's ceiling used to wrap
+    /// `pos + size - TRAILER` back to the file's beginning, and a
+    /// wrapped offset is a wrong answer the Hub still serves.
+    #[test]
+    fn the_tail_of_a_clip_range_cannot_wrap() {
+        assert_eq!(tail_start(0, 10, 4), 6);
+        assert_eq!(tail_start(100, 64 * 1024, 64 * 1024), 100);
+        // A clip smaller than the window reads from its own start: the
+        // head and the tail are the same bytes.
+        assert_eq!(tail_start(5, 0, 4), 5);
+        assert_eq!(tail_start(5, 4, 4), 5);
+        // Saturates at the ceiling instead of wrapping to the beginning.
+        assert_eq!(tail_start(u64::MAX - 2, 10, 4), u64::MAX);
+    }
+
+    /// A caption search must not require the little words a person types.
+    /// "rain on a window" used to become four mandatory prefix terms and
+    /// matched almost nothing in a 937k-clip library.
+    #[test]
+    fn caption_terms_drop_stop_words_and_duplicates() {
+        assert_eq!(fts_words("Rain on a window"), "\"rain\"* \"window\"*");
+        assert_eq!(fts_words("ocean ocean WAVES"), "\"ocean\"* \"waves\"*");
+        assert_eq!(fts_words("a 42 the"), "");
+    }
+
+    /// The exclusion list becomes one NOT IN clause with a bind an id, the
+    /// motion floor one >=, and both together keep the fixed order: an
+    /// id's absence is not a score's opinion. Past the cap the search
+    /// refuses rather than quietly forgetting ids it was told never to
+    /// return.
+    #[test]
+    fn the_exclude_list_becomes_one_not_in_clause() {
+        let query = Query {
+            exclude_ids: vec![820_338_756_299, 69_067_789_059],
+            ..Query::default()
+        };
+        let (parts, binds) = scalar_filters(&query).expect("within the cap");
+        assert_eq!(parts, vec!["clips.id NOT IN (?, ?)".to_owned()]);
+        let values: Vec<rusqlite::types::Value> = binds.iter().map(Bind::value).collect();
+        assert_eq!(
+            values,
+            vec![
+                rusqlite::types::Value::Integer(820_338_756_299),
+                rusqlite::types::Value::Integer(69_067_789_059),
+            ]
+        );
+
+        // The motion floor is its own part, and both together keep the
+        // fixed order: floor first, exclusion last.
+        let query = Query {
+            min_motion: Some(1.5),
+            exclude_ids: vec![42],
+            ..Query::default()
+        };
+        let (parts, binds) = scalar_filters(&query).expect("within the cap");
+        assert_eq!(
+            parts,
+            vec![
+                "clips.motion >= ?".to_owned(),
+                "clips.id NOT IN (?)".to_owned()
+            ]
+        );
+        let values: Vec<rusqlite::types::Value> = binds.iter().map(Bind::value).collect();
+        assert_eq!(
+            values,
+            vec![
+                rusqlite::types::Value::Real(1.5),
+                rusqlite::types::Value::Integer(42),
+            ]
+        );
+
+        // No filters, no parts: an unfiltered search is the library as it
+        // comes.
+        let (parts, binds) = scalar_filters(&Query::default()).expect("nothing asked");
+        assert!(parts.is_empty() && binds.is_empty());
+
+        // Past the cap: refused, with the number said.
+        let query = Query {
+            exclude_ids: vec![0; MAX_EXCLUDE_IDS + 1],
+            ..Query::default()
+        };
+        let error = scalar_filters(&query).unwrap_err();
+        assert!(error.contains("at most 500"), "{error}");
+    }
+
+    /// The likeness shelf a caller will not shop is not a score's
+    /// opinion: it is one NOT IN clause, bound per shelf, before the
+    /// ranking ever runs.
+    #[test]
+    fn the_excluded_shelves_become_one_not_in_clause() {
+        let query = Query {
+            exclude_sources: vec![Source::CelebV],
+            ..Query::default()
+        };
+        let (parts, binds) = scalar_filters(&query).expect("the shelf named");
+        assert_eq!(parts, vec!["clips.source NOT IN (?)".to_owned()]);
+        let values: Vec<rusqlite::types::Value> = binds.iter().map(Bind::value).collect();
+        assert_eq!(values, vec![rusqlite::types::Value::Integer(2)]);
+
+        // Two shelves, two binds, still one clause.
+        let query = Query {
+            exclude_sources: vec![Source::CelebV, Source::Other],
+            ..Query::default()
+        };
+        let (parts, binds) = scalar_filters(&query).expect("the shelves named");
+        assert_eq!(parts, vec!["clips.source NOT IN (?, ?)".to_owned()]);
+        let values: Vec<rusqlite::types::Value> = binds.iter().map(Bind::value).collect();
+        assert_eq!(
+            values,
+            vec![
+                rusqlite::types::Value::Integer(2),
+                rusqlite::types::Value::Integer(3),
+            ]
+        );
+    }
+
+    /// When the exact phrasing matches nothing, the retry ORs the terms
+    /// and adds concrete visual words for an abstract concept - this is
+    /// what lets "burnout" find the shot of someone exhausted at a desk.
+    #[test]
+    fn relaxed_query_widens_concepts() {
+        let relaxed = fts_relaxed("burnout at night");
+        assert!(relaxed.starts_with('(') && relaxed.ends_with(')'));
+        assert!(relaxed.contains("\"exhausted\"*"));
+        assert!(relaxed.contains("\"moon\"*"));
+        assert!(relaxed.contains("\"burnout\"* OR"));
+        assert!(
+            relaxed.len() < 400,
+            "the retry stays a small FTS expression"
+        );
+        assert_eq!(fts_relaxed("a the"), "");
+    }
+
+    /// A caption search whose exact terms match nothing must answer with
+    /// an honest empty page, not wait forever: until 30 November 2026 the
+    /// relaxed retry re-entered `search_attempt` while the first attempt
+    /// still held the index mutex, so the first zero-hit text search
+    /// parked itself on a lock its own caller owned - the gather-stage
+    /// freeze both GUI AUTO EDIT runs hit, reproduced twice, which the
+    /// 30 November analysis first blamed on the sandbox kernel. This test
+    /// is the reproduction with the network taken out: a mini index whose
+    /// two captions cannot match, the search on its own thread under a
+    /// deadline, and a regression that fails the suite as a timeout
+    /// rather than freezing it.
+    #[test]
+    fn a_search_that_matches_nothing_answers_instead_of_waiting() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let folder = std::env::temp_dir().join(format!(
+            "concat-openvid-retry-{}-{stamp}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+        let dirs = AppDirs {
+            config: folder.clone(),
+            data: folder.clone(),
+        };
+        std::fs::create_dir_all(dir(&dirs)).expect("the scratch folder");
+        let mini = Connection::open(index_path(&dirs)).expect("the mini index opens");
+        mini.execute_batch(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB);
+             INSERT INTO meta VALUES ('version', x'31');
+             INSERT INTO meta VALUES ('captions-dict', x'');
+             CREATE TABLE clips (
+                 id INTEGER PRIMARY KEY, path TEXT, caption BLOB, aesthetic REAL,
+                 motion REAL, temporal REAL, camera TEXT, fps REAL, seconds REAL,
+                 size INTEGER, file INTEGER, source INTEGER, pos INTEGER);
+             CREATE VIRTUAL TABLE clips_fts USING fts5(caption);
+             INSERT INTO clips (id, path, caption, aesthetic, motion, temporal,
+                                camera, fps, seconds, size, file, source, pos)
+                 VALUES (1, 'ocean_000.mp4', x'00', 4.0, 1.0, 0.9, 'static',
+                         24.0, 5.0, 100000, 1, 3, 0),
+                        (2, 'city_000.mp4', x'00', 4.0, 1.0, 0.9, 'static',
+                         24.0, 5.0, 100000, 1, 3, 0);
+             INSERT INTO clips_fts (rowid, caption)
+                 VALUES (1, 'ocean waves at sunset'), (2, 'city street at night');",
+        )
+        .expect("the mini index is built");
+        drop(mini);
+
+        let library = Library {
+            dirs,
+            db: OnceLock::new(),
+            embeddings: OnceLock::new(),
+            progress: AtomicU32::new(0),
+            running: AtomicBool::new(false),
+        };
+
+        // The no-match search, off the test's own thread and under a
+        // deadline: the deadlock, were it back, parks this worker on the
+        // index mutex and never answers.
+        let (answered, waiting) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let found = library.search(&Query {
+                text: Some("qqzzxv blorpt".to_owned()),
+                limit: 5,
+                ..Query::default()
+            });
+            let _ = answered.send(found);
+        });
+        let found = waiting
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the search answers rather than waiting on its own lock")
+            .expect("the search runs");
+        assert_eq!(found.total, 0, "nothing matched, honestly said");
+        assert!(found.clips.is_empty(), "no page for no matches");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The semantic pool joins the first page (A8-4): the nearest captions
+    /// lead with their cosine scores, the keyword page follows in its own
+    /// order, a clip never twice, and every way the pool cannot happen - a
+    /// vector of another width, no file at all - is a sticky note on the
+    /// reply rather than a failed search.
+    #[test]
+    fn the_semantic_pool_leads_the_first_page() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let folder = std::env::temp_dir().join(format!(
+            "concat-openvid-semantic-{}-{stamp}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+        let dirs = AppDirs {
+            config: folder.clone(),
+            data: folder.clone(),
+        };
+        std::fs::create_dir_all(dir(&dirs)).expect("the scratch folder");
+        let mini = Connection::open(index_path(&dirs)).expect("the mini index opens");
+        mini.execute_batch(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB);
+             INSERT INTO meta VALUES ('version', x'31');
+             INSERT INTO meta VALUES ('captions-dict', x'');
+             CREATE TABLE clips (
+                 id INTEGER PRIMARY KEY, path TEXT, caption BLOB, aesthetic REAL,
+                 motion REAL, temporal REAL, camera TEXT, fps REAL, seconds REAL,
+                 size INTEGER, file INTEGER, source INTEGER, pos INTEGER);
+             CREATE TABLE dims (id INTEGER PRIMARY KEY, w INTEGER, h INTEGER);
+             CREATE VIRTUAL TABLE clips_fts USING fts5(caption);
+             INSERT INTO clips (id, path, caption, aesthetic, motion, temporal,
+                                camera, fps, seconds, size, file, source, pos)
+                 VALUES (1, 'ocean_000.mp4', x'00', 4.0, 1.0, 0.9, 'static',
+                         24.0, 5.0, 100000, 1, 3, 0),
+                        (2, 'city_000.mp4', x'00', 4.0, 1.0, 0.9, 'static',
+                         24.0, 5.0, 100000, 1, 3, 0);
+             INSERT INTO clips_fts (rowid, caption)
+                 VALUES (1, 'ocean waves at sunset'), (2, 'city street at night');",
+        )
+        .expect("the mini index is built");
+        drop(mini);
+        // The query [1, 0] is nearest clip 2, then clip 1.
+        let mut file = b"OVIDEMB1".to_vec();
+        file.extend_from_slice(&EMBEDDINGS_VERSION.to_le_bytes());
+        file.extend_from_slice(&2u32.to_le_bytes());
+        file.extend_from_slice(&2u32.to_le_bytes());
+        for (id, vector) in [(1i64, [0.0f32, 1.0]), (2, [1.0, 0.0])] {
+            file.extend_from_slice(&id.to_le_bytes());
+            for value in vector {
+                file.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        std::fs::write(embeddings_path(&dirs), &file).expect("the embeddings written");
+
+        let library = Library {
+            dirs: dirs.clone(),
+            db: OnceLock::new(),
+            embeddings: OnceLock::new(),
+            progress: AtomicU32::new(0),
+            running: AtomicBool::new(false),
+        };
+
+        // The union: the nearest lead with their scores, the keyword page
+        // (id order) behind, nothing twice.
+        let found = library
+            .search(&Query {
+                semantic: Some(vec![1.0, 0.0]),
+                limit: 5,
+                ..Query::default()
+            })
+            .expect("the search runs");
+        let ids: Vec<i64> = found.clips.iter().map(|clip| clip.id).collect();
+        assert_eq!(
+            ids,
+            vec![2, 1],
+            "the nearest leads, the keyword page follows"
+        );
+        assert_eq!(found.clips[0].semantic, Some(1.0), "the nearest is scored");
+        assert_eq!(
+            found.clips[1].semantic,
+            Some(0.0),
+            "the pool's tail is scored"
+        );
+        assert_eq!(
+            found.notes,
+            vec!["2 nearest captions joined the page by cosine".to_owned()]
+        );
+
+        // A limit that cannot hold the pool: the pool wins the page.
+        let found = library
+            .search(&Query {
+                semantic: Some(vec![1.0, 0.0]),
+                limit: 1,
+                ..Query::default()
+            })
+            .expect("the search runs");
+        assert_eq!(found.clips.len(), 1);
+        assert_eq!(
+            found.clips[0].id, 2,
+            "the nearest keeps the page's only seat"
+        );
+
+        // A clip the edit already used: the pool skips it, and the keyword
+        // page's own filter holds under it.
+        let found = library
+            .search(&Query {
+                semantic: Some(vec![1.0, 0.0]),
+                exclude_ids: vec![2],
+                limit: 5,
+                ..Query::default()
+            })
+            .expect("the search runs");
+        let ids: Vec<i64> = found.clips.iter().map(|clip| clip.id).collect();
+        assert_eq!(ids, vec![1], "a used clip is not there, pool or page");
+
+        // A vector of another width: a note, never a failure.
+        let found = library
+            .search(&Query {
+                semantic: Some(vec![1.0]),
+                limit: 5,
+                ..Query::default()
+            })
+            .expect("the search runs");
+        let ids: Vec<i64> = found.clips.iter().map(|clip| clip.id).collect();
+        assert_eq!(ids, vec![1, 2], "the keyword page answers in its own order");
+        assert_eq!(
+            found.notes.len(),
+            1,
+            "the width is said, once: {:?}",
+            found.notes
+        );
+        assert!(
+            found.notes[0].contains("is 1 wide"),
+            "the note names both widths: {}",
+            found.notes[0]
+        );
+        assert!(
+            found.clips[0].semantic.is_none(),
+            "no score is dressed as one"
+        );
+
+        // A later page: the pool leads the first page only; this page is
+        // the union's own continuation - the pool's remaining tail first,
+        // in the nearest order the scan named, carrying its own score.
+        let found = library
+            .search(&Query {
+                semantic: Some(vec![1.0, 0.0]),
+                limit: 1,
+                offset: 1,
+                ..Query::default()
+            })
+            .expect("the search runs");
+        assert_eq!(
+            found.clips.iter().map(|clip| clip.id).collect::<Vec<_>>(),
+            vec![1],
+            "the second page is the pool's own tail, nothing twice"
+        );
+        assert_eq!(
+            found.clips[0].semantic,
+            Some(0.0),
+            "the continuation carries the tail's own score"
+        );
+
+        // No embeddings file at all: the note names the cure, the keyword
+        // page answers whole.
+        let bare = folder.join("bare");
+        let bare_dirs = AppDirs {
+            config: bare.clone(),
+            data: bare.clone(),
+        };
+        std::fs::create_dir_all(dir(&bare_dirs)).expect("the bare folder");
+        std::fs::copy(index_path(&dirs), index_path(&bare_dirs)).expect("the index copied");
+        let library = Library {
+            dirs: bare_dirs,
+            db: OnceLock::new(),
+            embeddings: OnceLock::new(),
+            progress: AtomicU32::new(0),
+            running: AtomicBool::new(false),
+        };
+        let found = library
+            .search(&Query {
+                semantic: Some(vec![1.0, 0.0]),
+                limit: 5,
+                ..Query::default()
+            })
+            .expect("the search runs");
+        assert_eq!(found.clips.len(), 2, "the keyword page answers whole");
+        assert_eq!(
+            found.notes.len(),
+            1,
+            "the absence is said, once: {:?}",
+            found.notes
+        );
+        assert!(
+            found.notes[0].contains("no embeddings file"),
+            "the note names the cure: {}",
+            found.notes[0]
+        );
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 
     /// A `tkhd` box, version 0, with the width and height given. The
     /// layout is the one the MP4 specification writes: creation and
@@ -1706,5 +2886,109 @@ mod tests {
              (clips.source IN (?, ?, ?) AND dims.id IS NULL))"
         );
         assert_eq!(binds.len(), 3);
+    }
+
+    /// The file format `sense.py embedbuild` writes, read back whole: the
+    /// magic, the version, the dimension, the count, then one i64 id and
+    /// `dimension` f32s per row, little-endian. A wrong word anywhere in
+    /// the header is refused by name, never guessed around - a file that
+    /// lies is not a pool, it is a wrong answer wearing one's clothes.
+    #[test]
+    fn an_embeddings_file_that_lies_is_refused() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let folder = std::env::temp_dir().join(format!(
+            "concat-openvid-embeddings-{}-{stamp}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).expect("the scratch folder");
+        let mut file = b"OVIDEMB1".to_vec();
+        file.extend_from_slice(&EMBEDDINGS_VERSION.to_le_bytes());
+        file.extend_from_slice(&2u32.to_le_bytes());
+        file.extend_from_slice(&2u32.to_le_bytes());
+        for (id, vector) in [(7i64, [1.0f32, 0.0]), (9, [0.0, 1.0])] {
+            file.extend_from_slice(&id.to_le_bytes());
+            for value in vector {
+                file.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        let path = folder.join(EMBEDDINGS_NAME);
+        std::fs::write(&path, &file).expect("the file written");
+        let loaded = Embeddings::load(&path).expect("the file opens");
+        assert_eq!(loaded.ids, vec![7, 9]);
+        assert_eq!(loaded.dimension, 2);
+        assert_eq!(loaded.vectors, vec![1.0, 0.0, 0.0, 1.0]);
+
+        // The header's every lie, each refused in words: other opening
+        // bytes, another version, a width nothing writes, a count the
+        // bytes do not add up to, a file shorter than its own header.
+        let lies: [(&str, Vec<u8>); 5] = [
+            ("it opens with other bytes", {
+                let mut bytes = file.clone();
+                bytes[0] = b'X';
+                bytes
+            }),
+            ("this build reads", {
+                let mut bytes = file.clone();
+                bytes[8..12].copy_from_slice(&2u32.to_le_bytes());
+                bytes
+            }),
+            ("its vectors claim a width nothing writes", {
+                let mut bytes = file.clone();
+                bytes[12..16].copy_from_slice(&0u32.to_le_bytes());
+                bytes
+            }),
+            ("its count and its bytes disagree", {
+                let mut bytes = file.clone();
+                bytes[16..20].copy_from_slice(&3u32.to_le_bytes());
+                bytes
+            }),
+            ("it is shorter than its own header", file[..19].to_vec()),
+        ];
+        for (what, bytes) in lies {
+            std::fs::write(&path, &bytes).expect("the lie written");
+            let error = Embeddings::load(&path).unwrap_err();
+            assert!(error.contains("is not an embeddings file"), "{error}");
+            assert!(error.contains(what), "the refusal names the lie: {error}");
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The cosine ranking, on small fixture vectors: the nearest first, a
+    /// tie broken by id so the pool is deterministic, a longer query in
+    /// the same direction ranked the same, and a zero query or one of
+    /// another width no query at all - an honest empty pool, never a score
+    /// pretending to mean something. The fixture's numbers are all exact
+    /// in both float widths, so the ranking is compared as arithmetic, not
+    /// as tolerance.
+    #[test]
+    fn the_cosine_ranking_picks_the_nearest_first() {
+        // Two dimensions, five clips: one along the query, two at the same
+        // slant (the tie), one across, and one facing away.
+        let embeddings = Embeddings {
+            ids: vec![10, 11, 12, 13, 14],
+            vectors: vec![0.5, 0.5, -1.0, 0.0, 1.0, 0.0, 0.5, 0.5, 0.0, 1.0],
+            dimension: 2,
+        };
+        let query = [1.0f32, 0.0];
+        let near = embeddings.scan(&query, 50);
+        assert_eq!(
+            near,
+            vec![(12, 1.0), (10, 0.5), (13, 0.5), (14, 0.0), (11, -1.0)],
+            "nearest first, the tie by id"
+        );
+        // Only the nearest `at_most`, still in order.
+        assert_eq!(embeddings.scan(&query, 2), vec![(12, 1.0), (10, 0.5)]);
+        // A query twice as long points the same way: the cosine is a
+        // cosine, not a length.
+        assert_eq!(embeddings.scan(&[2.0, 0.0], 50), near);
+        // A zero query is no query, and neither is a wrong width.
+        assert!(embeddings.scan(&[0.0, 0.0], 50).is_empty());
+        assert!(embeddings.scan(&[1.0], 50).is_empty());
+        assert!(embeddings.scan(&[1.0, 2.0, 3.0], 50).is_empty());
+        // Nothing kept is nothing asked.
+        assert!(embeddings.scan(&query, 0).is_empty());
     }
 }

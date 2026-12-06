@@ -9,6 +9,18 @@
 //! [`SpeechMsg::Progress`], ending as [`SpeechMsg::Finished`] with the
 //! written file, which lands in the bin and on the timeline.
 //!
+//! A read outlives the sheet that began it, and a cancelled one takes a
+//! moment to wind down: the gate frees its slot when the worker ends, not
+//! when it is told to. Every report and result carries the number of the
+//! read that made it, and one from a read the sheet has since cancelled or
+//! replaced is dropped at the door - a late result otherwise landed with
+//! whichever read's `reading` and `landing` were to hand, putting a
+//! cancelled read's clip on the timeline over the run that replaced it,
+//! and a late refusal from a second read killed the live one's progress
+//! and took its `reading`, so the real file arrived to none and was
+//! dropped. The run number is bumped by a `Cancel` too, which is what
+//! retires a cancelled read's late answers.
+//!
 //! The model comes first and decides the rest: which voices are offered,
 //! and which dials. Kokoro reads with built-in speakers at a speed and
 //! with a pause of your choosing; Pocket reads in a recording, at a speed,
@@ -24,7 +36,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use concat_host::media::{self, MediaSummary};
-use concat_host::voices::{self, SavedVoice};
+use concat_host::voices::{self, Heard, SavedVoice};
 use concat_project::Command;
 use concat_project::commands::ClipPatch;
 use concat_project::model::{AppliedFilter, ClipKind, MediaItem, MediaOrigin};
@@ -42,7 +54,7 @@ use crate::panes::captions::CHARS_PER_SECOND;
 use crate::panes::pace::{Pace, Stage, Timings};
 use crate::panes::settings::installed;
 use crate::studio::Studio;
-use crate::ui::SpeechSheetData;
+use crate::ui::{NewVoiceData, SpeechSheetData};
 
 /// The default Kokoro speaker: `af_heart`.
 const DEFAULT_VOICE: i32 = 3;
@@ -136,6 +148,24 @@ pub enum SpeechMsg {
     VoiceSaved(Box<Result<SavedVoice, String>>),
     /// A saved voice deleted, by its id.
     ForgetVoice(String),
+    /// A recording picked by the Voices shelf's Import voice: the New
+    /// voice sheet on it.
+    ImportVoice(PathBuf),
+    /// The listen's worker is done: what it heard in that recording.
+    VoiceHeard(PathBuf, Box<Result<Heard, String>>),
+    /// The New voice sheet's name, its description, and the seconds into
+    /// the recording its sample starts at.
+    NewVoiceNameEdited(String),
+    NewVoiceDescriptionEdited(String),
+    NewVoiceStartChanged(f32),
+    /// A picture for the new voice, from the system's picker.
+    NewVoicePicturePicked(PathBuf),
+    /// Keep the new voice.
+    NewVoiceSave,
+    /// That save's worker is done.
+    NewVoiceSaved(Box<Result<SavedVoice, String>>),
+    /// The New voice sheet put away without a save.
+    NewVoiceClose,
     /// The style taken off: the speech lands plain.
     ClearStyle,
     Close,
@@ -157,11 +187,53 @@ pub enum SpeechMsg {
     /// Read the script.
     Begin,
     Cancel,
-    /// The synthesiser's worker reporting where it is, `0..=1`.
-    Progress(JobStage),
+    /// The synthesiser's worker reporting where it is, `0..=1`, for the
+    /// read `run` that reported it. A report from a read the sheet has
+    /// since cancelled or replaced is dropped in [`SpeechPane::update`]:
+    /// a stale one would move the bar of the read that is actually going.
+    Progress {
+        /// Which read is speaking; see [`SpeechPane::run`].
+        run: u64,
+        /// Where that read is.
+        stage: JobStage,
+    },
     /// The synthesiser's worker is done: the file it wrote, probed, or
-    /// why not.
-    Finished(Box<Result<MediaSummary, String>>),
+    /// why not, for the read `run` that made it. A result from a read the
+    /// sheet has since cancelled or replaced is dropped in
+    /// [`SpeechPane::update`]: a cancelled read's late result would
+    /// otherwise put its clip on the timeline over whatever has happened
+    /// since.
+    Finished {
+        /// Which read is answering; see [`SpeechPane::run`].
+        run: u64,
+        /// The file it wrote, probed, or why not.
+        result: Box<Result<MediaSummary, String>>,
+    },
+}
+
+/// The Voices shelf's New voice sheet: a recording from the system's
+/// files, to be kept as a voice under a name, with a picture and a line
+/// about it when given them (#518). It opens on the file's name and, once
+/// the recording has been listened to, on the stretch of it most given to
+/// speech; see `voices::listen`.
+#[derive(Default)]
+pub struct NewVoice {
+    pub open: bool,
+    /// The recording picked.
+    source: PathBuf,
+    name: String,
+    description: String,
+    picture: Option<PathBuf>,
+    /// The recording's length, once it has been listened to; zero before.
+    duration: f64,
+    /// Seconds into the recording the kept sample starts at, and where
+    /// listening to it put the start.
+    start: f64,
+    found: f64,
+    /// The recording being listened to: the start is not known yet.
+    listening: bool,
+    /// A save running.
+    saving: bool,
 }
 
 /// The speech sheet's state.
@@ -200,6 +272,14 @@ pub struct SpeechPane {
     /// The model and the length of the running read: what its timing is
     /// kept by.
     reading: Option<(String, f32)>,
+    /// The number of the read under way, and the only one whose reports
+    /// and result are heeded. Bumped when a read begins and when one is
+    /// cancelled, so a late answer from a read the sheet has retired is
+    /// told apart from the current one's and dropped; see the module's
+    /// head. `0` is never a live read's number: the first `Begin` moves
+    /// to 1, and a message carrying 0 - the pane before any read - is
+    /// stale.
+    run: u64,
     /// How long each model took this session, for the next read's bar.
     timings: Timings,
     pub message: String,
@@ -220,6 +300,9 @@ pub struct SpeechPane {
     pub save_picture: Option<PathBuf>,
     /// A save running.
     pub saving: bool,
+    /// The Voices shelf's New voice sheet, which keeps a voice of its own
+    /// beside this sheet's.
+    pub new_voice: NewVoice,
     /// Each saved voice's picture, read once, by its id: the rows are
     /// published on every frame of playback.
     pictures: std::cell::RefCell<std::collections::HashMap<String, slint::Image>>,
@@ -233,6 +316,13 @@ impl SpeechPane {
             // A reading in progress is shown as it is when the panel is
             // asked for again: closing it never stopped the reading.
             SpeechMsg::Open if self.running => self.open = true,
+            // A read is already going: it is the one to wait for, and a
+            // second `Begin` would only be refused by the synthesiser's
+            // one-at-a-time gate - a refusal whose late arrival would
+            // otherwise be mistaken for the live read's own ending. The
+            // sheet never offers the button while it runs; this is the
+            // message layer's guard for the same truth.
+            SpeechMsg::Begin if self.running => {}
             SpeechMsg::Open => {
                 let title = studio
                     .sole_selection()
@@ -263,6 +353,7 @@ impl SpeechPane {
                     speakers: std::mem::take(&mut self.speakers),
                     timings: std::mem::take(&mut self.timings),
                     saved: std::mem::take(&mut self.saved),
+                    new_voice: std::mem::take(&mut self.new_voice),
                     pictures: std::mem::take(&mut self.pictures),
                     ..SpeechPane::default()
                 };
@@ -313,6 +404,68 @@ impl SpeechPane {
                         studio.notify(&tf("voices.removed", &[&voice.name]), false);
                     }
                     Err(error) => studio.notify(&error, true),
+                }
+            }
+            SpeechMsg::ImportVoice(source) => self.import_voice(source),
+            SpeechMsg::VoiceHeard(source, heard) => {
+                // An answer about a recording the sheet has since let go
+                // of is not the sheet's.
+                let sheet = &mut self.new_voice;
+                if !sheet.open || sheet.source != source {
+                    return;
+                }
+                sheet.listening = false;
+                match *heard {
+                    Ok(heard) => {
+                        sheet.duration = heard.duration;
+                        sheet.start = heard.start;
+                        sheet.found = heard.start;
+                    }
+                    // Nothing to keep a voice from: the sheet goes, and
+                    // the notice says why.
+                    Err(error) => {
+                        self.new_voice = NewVoice::default();
+                        studio.notify(&error, true);
+                    }
+                }
+            }
+            SpeechMsg::NewVoiceNameEdited(name) => self.new_voice.name = name,
+            SpeechMsg::NewVoiceDescriptionEdited(text) => self.new_voice.description = text,
+            SpeechMsg::NewVoiceStartChanged(seconds) => {
+                let sheet = &mut self.new_voice;
+                // Held short of the end, as the speech sheet's start is,
+                // so there is always a second of sound left to keep.
+                sheet.start = if seconds.is_finite() {
+                    f64::from(seconds).clamp(0.0, (sheet.duration - 1.0).max(0.0))
+                } else {
+                    sheet.found
+                }
+            }
+            SpeechMsg::NewVoicePicturePicked(path) => self.new_voice.picture = Some(path),
+            SpeechMsg::NewVoiceSave => self.save_new_voice(studio),
+            SpeechMsg::NewVoiceSaved(result) => {
+                self.new_voice.saving = false;
+                match *result {
+                    Ok(voice) => {
+                        self.new_voice = NewVoice::default();
+                        // The new voice lands at the head of the list, so
+                        // the one this sheet reads in is found again by
+                        // its id rather than kept by its row.
+                        let chosen = self
+                            .saved_voice
+                            .and_then(|row| self.saved.get(row))
+                            .map(|held| held.id.clone());
+                        self.reload_saved(studio);
+                        self.saved_voice =
+                            chosen.and_then(|id| self.saved.iter().position(|held| held.id == id));
+                        studio.notify(&tf("voices.saved", &[&voice.name]), false);
+                    }
+                    Err(error) => studio.notify(&error, true),
+                }
+            }
+            SpeechMsg::NewVoiceClose => {
+                if !self.new_voice.saving {
+                    self.new_voice = NewVoice::default();
                 }
             }
             SpeechMsg::ClearStyle => self.style = None,
@@ -377,14 +530,33 @@ impl SpeechPane {
                 self.sample = index.max(0) as usize;
                 self.reference_start = 0.0;
             }
-            SpeechMsg::Begin => self.run(studio),
+            SpeechMsg::Begin => self.read(studio),
             SpeechMsg::Cancel => {
                 studio.host.speech.cancel();
+                // The read is retired now, not when its worker notices: its
+                // late reports and result arrive carrying a number the pane
+                // has moved past, and are dropped at the door. Without the
+                // bump, a result the cancel asked for a moment too late -
+                // past the engine's last abort check - still put its clip
+                // on the timeline over the edit the person went on making.
+                self.run += 1;
                 self.running = false;
                 self.open = false;
             }
-            SpeechMsg::Progress(stage) => self.pace.report(stage),
-            SpeechMsg::Finished(result) => {
+            SpeechMsg::Progress { run, stage } => {
+                if run == self.run {
+                    self.pace.report(stage);
+                }
+            }
+            SpeechMsg::Finished { run, result } => {
+                if run != self.run {
+                    // A read the sheet has retired is answering. Nothing it
+                    // says is about the pane now - not its file, which
+                    // belongs to a read the person cancelled or replaced,
+                    // and not its error, which the read that replaced it
+                    // may have already answered for.
+                    return;
+                }
                 self.running = false;
                 if let (Ok(_), Some((model, chars))) = (result.as_ref(), self.reading.take()) {
                     self.timings.keep(&model, self.pace.learned(chars));
@@ -450,7 +622,11 @@ impl SpeechPane {
 
     /// Reads the script on a worker: the WAV lands in the bin and on the
     /// timeline, at the title's start or at the playhead.
-    fn run(&mut self, studio: &mut Studio) {
+    ///
+    /// Named `read` and not `run`: the pane carries a field `run` for the
+    /// read under way, and `self.run(...)` would reach for the field before
+    /// the method.
+    fn read(&mut self, studio: &mut Studio) {
         let text = self.text.trim().to_owned();
         if text.is_empty() {
             self.message = t("speech.nothingToReadYet");
@@ -504,10 +680,7 @@ impl SpeechPane {
         } else {
             let Some(voice) = self.offered().get(self.voice).map(|speaker| speaker.id) else {
                 self.message = if self.family == Family::Chatterbox {
-                    t(
-                        "Chatterbox has no voice of its own: turn on Use sample voice, or \
-                         download Pocket TTS for its two recordings",
-                    )
+                    t("speech.chatterboxHasNoVoice")
                 } else {
                     t("speech.noVoiceRead")
                 };
@@ -571,19 +744,28 @@ impl SpeechPane {
         let speech = Arc::clone(&studio.host.speech);
         self.running = true;
         self.message.clear();
+        // This read's number, and the one every report and the result will
+        // carry back: see the field. `self.run` has moved by the time they
+        // arrive if the read was cancelled or replaced, and the pane drops
+        // them then.
+        self.run += 1;
+        let run = self.run;
         let epoch = crate::host::project_epoch();
         spawn_in_project(
             move || {
                 let spoken = speech.speak(&dirs, &request, move |stage| {
                     on_ui_in_project(epoch, move |studio, _, _| {
-                        studio.handle(Msg::Speech(SpeechMsg::Progress(stage)));
+                        studio.handle(Msg::Speech(SpeechMsg::Progress { run, stage }));
                     });
                 })?;
                 let summary = media::probe(&spoken.path)?;
                 Ok::<_, String>(summary)
             },
-            |studio, _, _, result| {
-                studio.handle(Msg::Speech(SpeechMsg::Finished(Box::new(result))))
+            move |studio, _, _, result| {
+                studio.handle(Msg::Speech(SpeechMsg::Finished {
+                    run,
+                    result: Box::new(result),
+                }))
             },
         );
     }
@@ -1020,12 +1202,101 @@ impl SpeechPane {
                     std::path::Path::new(&sample.path),
                     start,
                     picture.as_deref(),
+                    None,
                 )
             },
             |studio, _, _, result| {
                 studio.handle(Msg::Speech(SpeechMsg::VoiceSaved(Box::new(result))));
             },
         );
+    }
+
+    /// The New voice sheet on a recording just picked: named for its file,
+    /// and listened to on a worker for where its voice is, the start held
+    /// until that is known. A save under way keeps the sheet it is saving.
+    fn import_voice(&mut self, source: PathBuf) {
+        if self.new_voice.saving {
+            return;
+        }
+        let name = source
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.new_voice = NewVoice {
+            open: true,
+            source: source.clone(),
+            name,
+            listening: true,
+            ..NewVoice::default()
+        };
+        crate::host::spawn(
+            move || {
+                let heard = voices::listen(&source);
+                (source, heard)
+            },
+            |studio, _, _, (source, heard)| {
+                studio.handle(Msg::Speech(SpeechMsg::VoiceHeard(source, Box::new(heard))));
+            },
+        );
+    }
+
+    /// Keeps the New voice sheet's recording as a voice, on a worker: the
+    /// few seconds from where the sheet's start is, under its name, with
+    /// its picture and its description.
+    fn save_new_voice(&mut self, studio: &Studio) {
+        let sheet = &mut self.new_voice;
+        let name = sheet.name.trim().to_owned();
+        if name.is_empty() || sheet.listening || sheet.saving {
+            return;
+        }
+        let dir = voices::dir_in(&studio.host.dirs);
+        let source = sheet.source.clone();
+        let start = sheet.start;
+        let picture = sheet.picture.clone();
+        let description = sheet.description.clone();
+        sheet.saving = true;
+        crate::host::spawn(
+            move || {
+                voices::save(
+                    &dir,
+                    &name,
+                    &source,
+                    start,
+                    picture.as_deref(),
+                    Some(&description),
+                )
+            },
+            |studio, _, _, result| {
+                studio.handle(Msg::Speech(SpeechMsg::NewVoiceSaved(Box::new(result))));
+            },
+        );
+    }
+
+    /// The New voice sheet as Slint shows it.
+    pub fn new_voice_data(&self) -> NewVoiceData {
+        let sheet = &self.new_voice;
+        let file_name = |path: &std::path::Path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        NewVoiceData {
+            open: sheet.open,
+            source: file_name(&sheet.source).into(),
+            name: sheet.name.as_str().into(),
+            description: sheet.description.as_str().into(),
+            picture: sheet
+                .picture
+                .as_deref()
+                .map(file_name)
+                .unwrap_or_default()
+                .into(),
+            duration: sheet.duration as f32,
+            start: sheet.start as f32,
+            found: sheet.found as f32,
+            listening: sheet.listening,
+            saving: sheet.saving,
+        }
     }
 }
 

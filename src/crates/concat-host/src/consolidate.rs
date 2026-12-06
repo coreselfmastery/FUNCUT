@@ -119,6 +119,7 @@ impl Consolidation {
             rate_den: self.video.rate_den,
             crf: 16,
             preset: "fast".into(),
+            keyint: None,
             codec: if hdr {
                 crate::export::VideoCodec::Hevc
             } else {
@@ -129,6 +130,8 @@ impl Consolidation {
             bitrate_kbps: 0,
             color_range: Default::default(),
             color_space: self.video.color_space,
+            hardware: true,
+            vaapi_first: false,
             hdr,
             effect_time_offset: start,
             clips,

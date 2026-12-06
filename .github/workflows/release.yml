@@ -3,24 +3,31 @@ name: Release
 # Pushing a tag that starts with v (v0.3.0, v0.3.0-alpha.1, ...) builds the
 # app for every architecture, and
 # publishes a GitHub release under that tag with one bundle per target and
-# a checksum file. A tag
-# containing a hyphen is a pre-release. The tag must be the workspace's
+# a checksum file. This fork's own tags - v0.2.8-funcut.5, a re-cut of
+# 0.2.8 - are releases, not pre-releases: the installer, the updater and
+# GitHub's own "latest" pointer all skip a pre-release, and the fork's
+# only channel is its own tags, so marking one would publish it to
+# nobody. Any other suffix - alpha, beta, rc - still marks a pre-release.
+# The tag must be the workspace's
 # version, alone or with a pre-release suffix: a release whose files say
 # one number and whose tag says another is a release nobody can reason
 # about.
 #
 # The bundles are self-contained: the Linux packages
 # (.deb, .rpm, .AppImage, Arch) carry the
-# FFmpeg runtime libraries beside the binary. Nothing is built until CI
-# has passed on the tag, and nothing is published until every bundle has
-# been launched where it was built: build-app.yml starts each one
+# FFmpeg runtime libraries beside the binary. CI, Geneva's rendered example
+# and dependency checks, the Nix package build and the RustSec dependency audit
+# must all pass on the selected tag before anything is published. Each bundle
+# is also launched where it was built:
+# build-app.yml starts each one
 # (`--version`, `--smoke`, and on x86_64 under an emulated Ivy Bridge)
 # before it uploads it, and a bundle that does not start fails its job,
 # which `publish` needs.
 #
-# The release is created as a draft. A person looks it over - the notes,
-# the files - and publishes it from the Releases page; nothing reaches
-# the updater or the downloads page before then.
+# The release is published by the run itself: the tag is not built until
+# CI has passed on it, and every bundle is launched where it was built
+# before it uploads (build-app.yml). A person watches the run instead
+# of clicking Publish.
 on:
   push:
     tags: ["v*"]
@@ -31,8 +38,19 @@ on:
         required: true
 
 concurrency:
-  group: release-${{ github.ref }}
+  # Keyed on the tag itself, whether the run came in by pushing the tag
+  # or by naming it to the dispatch form: two routes to one release are
+  # one queue, not two, so a dispatch and a push of the same tag cannot
+  # both build it and race the publish step.
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
+  queue: max
+
+# The tag's own build needs no more of the token than the read that
+# checks it out; the publish job widens this to `contents: write` at its
+# own level, which is the only job in the file that writes anything.
+permissions:
+  contents: read
 
 jobs:
   check:
@@ -42,6 +60,7 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       version: ${{ steps.tag.outputs.version }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
     steps:
       # The tag a person typed is checked before anything uses it: as the
       # ref to check out, in a script, or in a file name.
@@ -79,6 +98,18 @@ jobs:
           # The bundles are named for the version, not the tag: v0.2.1 and
           # v0.2.1-alpha.22 both produce Concat-0.2.1-* files.
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          # The fork's own tags - v0.2.8-funcut.5 - are re-cuts of a
+          # released version, and a plain version tag - v0.3.0, no suffix
+          # at all - is a release the same way: neither is a pre-release,
+          # because the installer and the updater both skip pre-releases,
+          # and the fork's only channel is its own tags. Only a real
+          # suffix - alpha, beta, rc - still marks one, the way it
+          # always did.
+          if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-funcut\.[0-9]+)?$ ]]; then
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          fi
 
   # The engine's tests and lints, on the tagged commit: a tag on a red
   # tree is not a release. Named, because a run started by hand is on
@@ -90,6 +121,15 @@ jobs:
     with:
       ref: ${{ needs.check.outputs.tag }}
 
+  # The motion renderer is part of the shipped editor; the same tag must
+  # pass its real sidecar, rendered example, quality floors and dependency dance.
+  geneva:
+    name: Geneva
+    needs: [check, engine]
+    uses: ./.github/workflows/geneva.yml
+    with:
+      ref: ${{ needs.check.outputs.tag }}
+
   # Both builds are told the tag too. Left to themselves they build the
   # ref the run started on, and a run started by hand starts on main:
   # 0.2.6 shipped that way, 35 commits past the tag it was named for.
@@ -98,11 +138,27 @@ jobs:
     uses: ./.github/workflows/build-app.yml
     with:
       ref: ${{ needs.check.outputs.tag }}
-    secrets: inherit
+    # No `secrets: inherit`: nothing in build-app.yml reads a secret, and
+    # inheriting would only widen the release's secrets to a 700-line
+    # build job that never asked for them.
+
+  nix:
+    name: Nix package
+    needs: [check, engine]
+    uses: ./.github/workflows/nix.yml
+    with:
+      ref: ${{ needs.check.outputs.tag }}
+
+  security:
+    name: Dependency security audit
+    needs: [check, engine]
+    uses: ./.github/workflows/security-audit.yml
+    with:
+      ref: ${{ needs.check.outputs.tag }}
 
   publish:
     name: Publish release
-    needs: [check, build]
+    needs: [check, engine, build, nix, security, geneva]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -146,11 +202,43 @@ jobs:
           ls -l
           sha256sum -- * > SHA256SUMS
 
-      # The notes are the commits since the previous tag; see the script.
-      # For a release, the previous tag is the previous release: its own
-      # candidates (v0.2.7-rc.2 before v0.2.7) are ancestors too, and from
-      # the last of them the notes would be the handful of fixes it took to
-      # get the candidate through, not what changed since 0.2.6.
+      # The FUNCUT menu entry ships in every bundle's AppDir: build-app.yml
+      # copies packaging/funcut.desktop and the funcut icon into the AppDir
+      # root and the freedesktop paths
+      # (usr/share/applications/funcut.desktop,
+      # usr/share/icons/hicolor/256x256/apps/funcut.png) beside Concat's
+      # own entry, for every architecture it builds. This job cannot
+      # execute the aarch64 AppImage's runtime on this x86_64 runner, so
+      # it re-checks the one it can, and relies on build-app.yml's
+      # per-architecture copies for the other.
+      - name: The FUNCUT desktop entry is in the AppImage
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          checked=0
+          for img in bundles/Concat-*-x86_64.AppImage; do
+            chmod +x "$img"
+            dir=$(mktemp -d)
+            (cd "$dir" && "$OLDPWD/$img" --appimage-extract >/dev/null)
+            for f in funcut.desktop funcut.png \
+                     usr/share/applications/funcut.desktop \
+                     usr/share/icons/hicolor/256x256/apps/funcut.png; do
+              test -f "$dir/squashfs-root/$f" \
+                || { echo "::error::$img does not carry $f"; exit 1; }
+            done
+            grep -q '^Name=FUNCUT$' "$dir/squashfs-root/funcut.desktop"
+            rm -rf "$dir"
+            checked=$((checked + 1))
+            echo "$img carries the FUNCUT desktop entry and icon"
+          done
+          test "$checked" -ge 1 || { echo "::error::no AppImage was checked"; exit 1; }
+
+      # A hand-written letter for this tag wins; otherwise the notes are
+      # the commits since the previous tag, see the script. For a release,
+      # the previous tag is the previous release: its own candidates
+      # (v0.2.7-rc.2 before v0.2.7) are ancestors too, and from the last
+      # of them the notes would be the handful of fixes it took to get the
+      # candidate through, not what changed since 0.2.6.
       - name: Write the notes
         id: notes
         env:
@@ -164,16 +252,24 @@ jobs:
             *) candidates=(--exclude 'v*-*') ;;
           esac
           previous=$(git describe --tags --abbrev=0 --match 'v*' "${candidates[@]}" "$tag^" 2>/dev/null || git rev-list --max-parents=0 HEAD | tail -1)
-          .github/release-notes.sh "$previous" "$tag" "${tag#v}" > "$RUNNER_TEMP/notes.md"
+          letter="docs/RELEASE-LETTER-${tag#v}.md"
+          if [ -f "$letter" ]; then
+            cp "$letter" "$RUNNER_TEMP/notes.md"
+          else
+            .github/release-notes.sh "$previous" "$tag" "${tag#v}" > "$RUNNER_TEMP/notes.md"
+          fi
           cat "$RUNNER_TEMP/notes.md"
 
-      # A draft: a person publishes it. See the top of this file.
+      # Published by the run itself; every bundle was launched before it
+      # uploaded. See the top of this file.
       - uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           tag_name: ${{ needs.check.outputs.tag }}
           name: Concat ${{ needs.check.outputs.tag }}
-          draft: true
-          prerelease: ${{ contains(needs.check.outputs.tag, '-') }}
+          draft: false
+          # A `-funcut.N` tag is the fork's own release, not a pre-release;
+          # the check job said which this one is.
+          prerelease: ${{ needs.check.outputs.prerelease }}
           body_path: ${{ runner.temp }}/notes.md
           fail_on_unmatched_files: true
           files: bundles/*

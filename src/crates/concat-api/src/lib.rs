@@ -28,11 +28,16 @@
 //! once and the job reports through the [`EventSink`] the API was made
 //! with, from that thread, which is why the sink must be `Send + Sync`.
 
+mod analysis;
 mod job;
 pub mod message;
+#[cfg(feature = "speech")]
+pub mod prefetch;
 pub mod rpc;
+#[cfg(feature = "speech")]
+mod speech;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -40,7 +45,7 @@ use std::thread::JoinHandle;
 use base64::Engine as _;
 use concat_effects::Catalogue;
 use concat_effects::manifest::Kind;
-use concat_export::{ExportClip, ExportRequest};
+use concat_export::{ExportClip, ExportRequest, engine_range};
 pub use concat_host::AppDirs;
 use concat_host::bgm::{self as bgm_library, Query as BgmQuery, Sort as BgmSort};
 use concat_host::cutout::{self, AnalyseRequest, Cutouts};
@@ -51,17 +56,20 @@ use concat_host::preview::{FrameSpec, Monitor};
 use concat_host::session::EditorView;
 use concat_host::sounds;
 use concat_host::stabilize::{StabilizeRequest, Stabilizers};
+use concat_host::stock::{self as live_stock, Provider};
 use concat_host::templates::{self, SlotFill};
 use concat_host::{ProjectInfo, Session, Titles, lock, media, projects};
 use concat_project::Command;
 use concat_project::commands::TrimEdge;
-use concat_project::model::VideoSettings;
+use concat_project::model::{MediaKind, VideoSettings};
 
 pub use message::{
-    API_VERSION, ApiError, BgmFound, BgmImport, BgmState, BgmTrack, Dirs, Done, ErrorCode, Event,
-    ExportSpec, Fill, JobState, JobStatus, MagickAdd, MagickEntry, MagickFound, MagickState,
-    OpenvidClip, OpenvidFound, OpenvidImport, OpenvidState, PackageInfo, ParamInfo, Picture, Reply,
-    Request, Response, SoundEntry, SoundsAdded, SoundsFound, Started, VersionInfo, Written,
+    API_VERSION, ApiError, BgmFound, BgmImport, BgmLicense, BgmState, BgmTrack, Dirs, Done,
+    ErrorCode, Event, ExportSpec, Fill, JobState, JobStatus, MagickAdd, MagickEntry, MagickFound,
+    MagickState, OpenvidClip, OpenvidFound, OpenvidImport, OpenvidRerank, OpenvidState,
+    PackageInfo, ParamInfo, Picture, Reply, Request, Response, SoundEntry, SoundsAdded,
+    SoundsFound, Started, StockFetched, StockFound, StockHit, StockImported, VersionInfo,
+    WindowSought, Written,
 };
 
 /// The export sheet's middle quality, and what an export gets when the
@@ -69,6 +77,40 @@ pub use message::{
 const DEFAULT_CRF: u8 = 20;
 /// The x264 preset every export uses unless told otherwise.
 const DEFAULT_PRESET: &str = "medium";
+
+/// The window's playhead, when a window embeds this API.
+///
+/// The window installs one - see [`Api::share_playhead`] - so a caller
+/// over a socket can scrub the timeline the window is showing: the
+/// `window.seek` method hands the time here, and the control moves the
+/// playhead on the window's event loop and answers with the project it
+/// moved on. A control that cannot reach the window - it closed, its loop
+/// is gone - answers with the honest error, so a caller never believes a
+/// scrub that did not happen. Cheap to clone; every clone is the same
+/// control.
+#[derive(Clone)]
+pub struct PlayheadControl(PlayheadSeek);
+
+/// What [`PlayheadControl`] holds: the project folder the caller means,
+/// if it named one, and a time in seconds, to the window's answer - or
+/// the sentence that says why the playhead did not move.
+type PlayheadSeek = Arc<dyn Fn(Option<&str>, f64) -> Result<WindowSought, String> + Send + Sync>;
+
+impl PlayheadControl {
+    /// Makes a control around `seek`: given the project folder the caller
+    /// means, if it named one, and a time in seconds, move the playhead
+    /// and answer with where it is, or the sentence that says why not.
+    pub fn new(
+        seek: impl Fn(Option<&str>, f64) -> Result<WindowSought, String> + Send + Sync + 'static,
+    ) -> Self {
+        PlayheadControl(Arc::new(seek))
+    }
+
+    /// Moves the playhead, as the window was asked to.
+    pub fn seek(&self, path: Option<&str>, time: f64) -> Result<WindowSought, String> {
+        (self.0)(path, time)
+    }
+}
 
 /// What every build of the API serves, before what is decided by the
 /// build or the embedder is added; see [`VersionInfo::capabilities`].
@@ -231,6 +273,17 @@ pub struct Api {
     dirs: AppDirs,
     /// Open projects by canonical folder path.
     sessions: BTreeMap<String, Session>,
+    /// The answers [`Request::EditApply`] already gave, by the caller's
+    /// own idempotency key and the project it named (IDEM): a re-sent
+    /// key is answered without a second edit. Keyed by
+    /// `"{path}\n{key}"` so two projects' keys never collide. The
+    /// answers are bounded (F-05): every key keeps the hash of the view
+    /// its edit produced, only the most recent keep the view itself,
+    /// and the whole ring is capped - a long-running API's memory no
+    /// longer grows with every keyed edit. The keys themselves ride in
+    /// `<project>/.idempotency-ledger.json` (F-06), so a restart's
+    /// re-sent keys land once too.
+    applied: Idempotency,
     /// Where this API may write: a created project, an instantiated
     /// template, an export or a preview file lands under one of these.
     /// Empty means anywhere, for the process's own owner at a terminal.
@@ -238,6 +291,9 @@ pub struct Api {
     /// Which project folders are open on this machine, across this API
     /// and a window it is embedded in.
     open: OpenProjects,
+    /// The window's playhead, when a window embeds this API. `None` - a
+    /// headless API - makes `window.seek` refuse with the reason.
+    playhead: Option<PlayheadControl>,
     titles: Titles,
     cutouts: Arc<Cutouts>,
     stabilizers: Arc<Stabilizers>,
@@ -250,6 +306,13 @@ pub struct Api {
     book: Arc<job::Book>,
     /// [`VersionInfo::capabilities`], in the order they were added.
     capabilities: Vec<String>,
+    /// The ear this API shares with the window's captions, when this build
+    /// speaks.
+    #[cfg(feature = "speech")]
+    transcriber: Arc<concat_speech::Transcriber>,
+    /// The voice, when this build speaks.
+    #[cfg(feature = "speech")]
+    speech: Arc<concat_speech::Speech>,
 }
 
 /// A way to stop the jobs of one [`Api`] from any thread, without waiting
@@ -261,6 +324,116 @@ pub struct Stopper {
     cutouts: Arc<Cutouts>,
 }
 
+/// How many of the most recent idempotency keys keep the recorded view
+/// for the re-send answer (F-05). A resumed run re-asks the placements
+/// it just made; a run from long before re-asks keys whose view the
+/// ring no longer owes - the edit still lands once, answered with the
+/// project as it stands.
+const KEYED_VIEWS_KEPT: usize = 64;
+
+/// How many idempotency keys are remembered at all, in memory and in the
+/// project's ledger file (F-05, F-06). A key past the cap is forgotten
+/// - its re-send applies again - which is the documented degradation a
+///   bounded ledger owes, against the OOM an unbounded one promised.
+const LEDGER_KEYS_KEPT: usize = 4096;
+
+/// The durable ledger's name, inside the project it belongs to (F-06):
+/// `<project>/.idempotency-ledger.json`, read when the project opens,
+/// pruned when it is written.
+const IDEMPOTENCY_LEDGER: &str = ".idempotency-ledger.json";
+
+/// One answered idempotency key (F-05): the hash of the view the key's
+/// edit produced - small, and all the durable ledger owes - and, for
+/// the most recent keys, the recorded view itself, so a re-sent batch
+/// is answered with the reply it got.
+struct AppliedKey {
+    /// The applied view's own hash, of its serialized whole.
+    hash: u64,
+    /// The recorded view, while the ring still keeps it: `None` for
+    /// keys adopted from the durable ledger (a restart answered from
+    /// the project's current state) and for keys past the view cap.
+    view: Option<EditorView>,
+}
+
+/// The idempotency answers, bounded on both of its floors (F-05): a
+/// hash per key forever-ish, a view per key for the recent window, and
+/// a hard cap on the ring as a whole.
+#[derive(Default)]
+struct Idempotency {
+    /// The answers, by `"{path}\n{key}"`.
+    answers: std::collections::HashMap<String, AppliedKey>,
+    /// The same keys in record order, oldest first: the eviction order.
+    order: std::collections::VecDeque<String>,
+}
+
+impl Idempotency {
+    /// The answer a key already has, if any.
+    fn answer(&self, id: &str) -> Option<&AppliedKey> {
+        self.answers.get(id)
+    }
+
+    /// Records a key's answer: the hash always, the view while the ring
+    /// still keeps it.
+    fn record(&mut self, id: String, hash: u64, view: EditorView) {
+        if self.answers.remove(&id).is_some() {
+            self.order.retain(|seen| seen != &id);
+        }
+        self.order.push_back(id.clone());
+        self.answers.insert(
+            id,
+            AppliedKey {
+                hash,
+                view: Some(view),
+            },
+        );
+        self.trim();
+    }
+
+    /// Adopts a key the durable ledger carried (F-06): the hash, and no
+    /// view - a restarted API answers from the project's current state,
+    /// which already carries the applied edit.
+    fn adopt(&mut self, id: String, hash: u64) {
+        if self.answers.contains_key(&id) {
+            return;
+        }
+        self.order.push_back(id.clone());
+        self.answers.insert(id, AppliedKey { hash, view: None });
+        self.trim();
+    }
+
+    /// Keeps both floors: the ring no longer than [`LEDGER_KEYS_KEPT`],
+    /// and a view only on the most recent [`KEYED_VIEWS_KEPT`] of them.
+    fn trim(&mut self) {
+        while self.order.len() > LEDGER_KEYS_KEPT {
+            if let Some(oldest) = self.order.pop_front() {
+                self.answers.remove(&oldest);
+            }
+        }
+        let without_view = self.order.len().saturating_sub(KEYED_VIEWS_KEPT);
+        for id in self.order.iter().take(without_view) {
+            if let Some(answer) = self.answers.get_mut(id) {
+                answer.view = None;
+            }
+        }
+    }
+
+    /// One project's rows for its ledger file, most recent first: the
+    /// caller's own key and the hash of the view its edit produced.
+    fn rows_for(&self, path: &str) -> Vec<(String, u64)> {
+        let prefix = format!("{path}\n");
+        self.order
+            .iter()
+            .rev()
+            .filter_map(|id| {
+                let key = id.strip_prefix(&prefix)?;
+                let hash = self.answers.get(id)?.hash;
+                Some((key.to_owned(), hash))
+            })
+            .take(LEDGER_KEYS_KEPT)
+            .collect()
+    }
+}
+
 impl Stopper {
     /// Asks every job this API started to stop at its next frame - its
     /// own and no other, even where the export slot is shared with a
@@ -268,9 +441,11 @@ impl Stopper {
     /// were running.
     pub fn cancel_all(&self) -> usize {
         let running = self.book.cancel_all();
-        if running > 0 {
+        if self.book.exports_running() {
             // A job still finding masks is in the analysis, not the
-            // render; the analysis is this API's own.
+            // render; the analysis is this API's own - and only an
+            // export of this API's is running, so the pool is this
+            // API's to cancel.
             self.cutouts.cancel();
         }
         running
@@ -297,6 +472,7 @@ impl Api {
         };
         Api {
             book,
+            applied: Idempotency::default(),
             titles: Titles::new(&dirs),
             cutouts: Arc::new(Cutouts::new(&dirs.data)),
             stabilizers: Arc::new(Stabilizers::new()),
@@ -305,16 +481,57 @@ impl Api {
             sessions: BTreeMap::new(),
             roots: Vec::new(),
             open: OpenProjects::default(),
+            playhead: None,
             events,
             jobs: Jobs::default(),
             dirs,
             capabilities: CAPABILITIES.iter().map(|name| (*name).to_owned()).collect(),
+            #[cfg(feature = "speech")]
+            transcriber: Arc::new(concat_speech::Transcriber::new()),
+            #[cfg(feature = "speech")]
+            speech: Arc::new(concat_speech::Speech::new()),
         }
     }
 
     /// The directories this API works under.
     pub fn dirs(&self) -> &AppDirs {
         &self.dirs
+    }
+
+    /// Park the models a finished run left loaded, and name what it
+    /// dropped: a headless server that has answered its call is idle,
+    /// and the whisper and voice it loaded for the run are a gigabyte of
+    /// RAM an idle process does not need - on a machine with eight
+    /// gigabytes or less, which is the machine this park is for. A
+    /// bigger machine keeps its models warm between calls, which is what
+    /// the warmth is for. The files stay where they are; the next
+    /// transcription or read loads them again, exactly as a cold one
+    /// would. A model in use - a run still going - is not parked; the
+    /// call names only what it actually dropped.
+    pub fn park_models(&self) -> Vec<String> {
+        /// The machine size this park exists for: eight gigabytes, the
+        /// class of the InstaBox agent machine and the fork's own target
+        /// laptop, where an idle process holding a gigabyte of models
+        /// is the difference the next export's memory budget asks for.
+        const PARK_UNDER: u64 = 8 * 1024 * 1024 * 1024;
+        if concat_host::memory::total().is_none_or(|total| total > PARK_UNDER) {
+            return Vec::new();
+        }
+        // The `mut` is only spent by the speech feature's two unloads; a
+        // build without it parks nothing and must not warn for the
+        // emptiness that is its own answer.
+        #[cfg_attr(not(feature = "speech"), allow(unused_mut))]
+        let mut parked = Vec::new();
+        #[cfg(feature = "speech")]
+        {
+            if let Some(id) = self.transcriber.unload() {
+                parked.push(id);
+            }
+            if let Some(id) = self.speech.unload() {
+                parked.push(id);
+            }
+        }
+        parked
     }
 
     /// Adds a name to [`VersionInfo::capabilities`]: what the transport
@@ -346,6 +563,39 @@ impl Api {
         })
     }
 
+    /// [`Request::ExportStatus`] by what the job was started on: the
+    /// project folder for an export, the file for an analysis. The newest
+    /// job for `path` answers - a running one first, else the last one
+    /// that finished. For the caller that never held a name: an
+    /// unattended run whose program was written before the job was
+    /// minted.
+    pub fn job_status_for_path(&mut self, path: &str) -> Result<JobStatus, ApiError> {
+        self.jobs.reap(&self.book);
+        self.book.status_for_path(path).ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::NotFound,
+                format!("no job was started on {path}: it never ran, or ended long ago"),
+            )
+        })
+    }
+
+    /// [`Request::ExportStatus`] by what the job was started on, asking
+    /// for the transcript rather than the newest job of any kind: a
+    /// whole run measures more than words on one take, and the words a
+    /// verify compares are the transcriber's own.
+    pub fn transcript_status_for_path(&mut self, path: &str) -> Result<JobStatus, ApiError> {
+        self.jobs.reap(&self.book);
+        self.book.transcript_for_path(path).ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::NotFound,
+                format!(
+                    "no transcript of {path}: no transcribe job ever ran on it, \
+                     or it ended long ago"
+                ),
+            )
+        })
+    }
+
     /// The export slot, for an embedder that shares it with a window.
     pub fn exporter(&self) -> Exporter {
         self.exporter.clone()
@@ -355,6 +605,14 @@ impl Api {
     /// at a time" holds across a window and this API together.
     pub fn share_exporter(&mut self, exporter: Exporter) {
         self.exporter = exporter;
+    }
+
+    /// Takes an embedder's playhead in place of nothing: with it,
+    /// `window.seek` moves the playhead of the timeline the window is
+    /// showing, which is how an agent scrubs while it edits.
+    pub fn share_playhead(&mut self, playhead: PlayheadControl) {
+        self.playhead = Some(playhead);
+        self.add_capability("window.seek");
     }
 
     /// Takes an embedder's register of open projects in place of its own,
@@ -375,6 +633,27 @@ impl Api {
             .into_iter()
             .map(|root| root.canonicalize().unwrap_or(root))
             .collect();
+    }
+
+    /// Widens the roots writes are confined to: the union of what they
+    /// already are and `extra`, each canonicalized where it exists. A
+    /// process that shares one API across many callers - the headless
+    /// session and every lane its runs fan - cannot hand each caller
+    /// its own confinement, so a caller that names a project outside
+    /// the standing roots widens them for the process, the way the
+    /// CLI's auto edit always has for its own one API.
+    pub fn add_write_roots(&mut self, extra: Vec<PathBuf>) {
+        if extra.is_empty() {
+            return;
+        }
+        let mut roots = self.roots.clone();
+        for root in extra {
+            let root = root.canonicalize().unwrap_or(root);
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+        self.roots = roots;
     }
 
     /// The roots writes are confined to; empty when they are not.
@@ -452,19 +731,30 @@ impl Api {
             }
             Request::ProjectList => Ok(Reply::Projects(self.recents())),
             Request::ProjectGet { path } => view(self.session(&path)?.view()),
-            Request::ProjectDocument { path } => {
-                Ok(Reply::Document(self.session(&path)?.document()))
-            }
+            Request::ProjectDocument { path } => Ok(Reply::Document(
+                self.session(&path)?.document().map_err(ApiError::failed)?,
+            )),
             Request::ProjectSave { path, name } => {
                 self.save(&path, name.as_deref())?;
                 Ok(Reply::Done(Done {}))
             }
             Request::ProjectSetVideo { path, video } => {
-                view(self.session_mut(&path)?.set_video(video).map_err(refused)?)
+                let set = self.session_mut(&path)?.set_video(video).map_err(refused)?;
+                view(self.told_unsaved(&path, set))
             }
-            Request::EditApply { path, command } => view(self.apply(&path, *command)?),
-            Request::EditUndo { path } => view(self.session_mut(&path)?.undo()),
-            Request::EditRedo { path } => view(self.session_mut(&path)?.redo()),
+            Request::EditApply {
+                path,
+                command,
+                idempotency_key,
+            } => view(self.apply_keyed(&path, *command, idempotency_key)?),
+            Request::EditUndo { path } => {
+                let undone = self.session_mut(&path)?.undo();
+                view(self.told_unsaved(&path, undone))
+            }
+            Request::EditRedo { path } => {
+                let redone = self.session_mut(&path)?.redo();
+                view(self.told_unsaved(&path, redone))
+            }
             Request::MediaProbe { path } => {
                 Ok(Reply::Media(media::probe(&path).map_err(ApiError::failed)?))
             }
@@ -488,6 +778,9 @@ impl Api {
                 sort,
                 limit,
                 offset,
+                exclude_ids,
+                exclude_sources,
+                semantic,
             } => Ok(Reply::OpenvidFound(self.openvid_search(
                 query,
                 min_aesthetic,
@@ -503,6 +796,9 @@ impl Api {
                 sort,
                 limit,
                 offset,
+                exclude_ids,
+                exclude_sources,
+                semantic,
             )?)),
             Request::OpenvidGet { ids } => Ok(Reply::OpenvidClips(self.openvid_get(&ids)?)),
             Request::OpenvidFetch { id } => Ok(Reply::OpenvidClips(self.openvid_fetch(id)?)),
@@ -511,9 +807,47 @@ impl Api {
                 ids,
                 start,
                 track,
+                monetized,
             } => Ok(Reply::OpenvidImported(
-                self.openvid_import(&path, &ids, start, track)?,
+                self.openvid_import(&path, &ids, start, track, monetized)?,
             )),
+            Request::StockSearch {
+                provider,
+                query,
+                orientation,
+                limit,
+                page,
+                api_key,
+                kind,
+            } => Ok(Reply::StockFound(self.stock_search(
+                &provider,
+                query.as_deref(),
+                orientation.as_deref(),
+                limit.unwrap_or(20),
+                page.unwrap_or(1),
+                api_key.as_deref(),
+                kind.as_deref(),
+            )?)),
+            Request::StockFetch { provider, id, url } => {
+                Ok(Reply::StockFetched(self.stock_fetch(&provider, &id, &url)?))
+            }
+            Request::StockImport {
+                path,
+                provider,
+                id,
+                url,
+                author,
+                start,
+                track,
+            } => Ok(Reply::StockImported(self.stock_import(
+                &path,
+                &provider,
+                &id,
+                &url,
+                author.as_deref(),
+                start,
+                track,
+            )?)),
             Request::SoundsSearch {
                 query,
                 category,
@@ -530,12 +864,17 @@ impl Api {
                 id,
                 start,
                 track,
-            } => Ok(Reply::SoundsAdded(
-                self.sounds_add(&path, &id, start, track)?,
-            )),
+                file,
+            } => Ok(Reply::SoundsAdded(self.sounds_add(
+                &path,
+                id.as_deref(),
+                start,
+                track,
+                file.as_deref(),
+            )?)),
             Request::BgmStatus => Ok(Reply::Bgm(self.bgm_state())),
-            Request::BgmPrepare => {
-                self.bgm_prepare();
+            Request::BgmPrepare { source } => {
+                self.bgm_prepare(source.as_deref())?;
                 Ok(Reply::Bgm(self.bgm_state()))
             }
             Request::BgmSearch {
@@ -563,9 +902,16 @@ impl Api {
                 ids,
                 start,
                 track,
-            } => Ok(Reply::BgmImported(
-                self.bgm_import(&path, &ids, start, track)?,
-            )),
+                monetized,
+                file,
+            } => Ok(Reply::BgmImported(self.bgm_import(
+                &path,
+                &ids,
+                start,
+                track,
+                monetized,
+                file.as_deref(),
+            )?)),
             Request::MagickStatus => Ok(Reply::Magick(self.magick_state())),
             Request::MagickPrepare => {
                 self.magick_prepare();
@@ -626,7 +972,28 @@ impl Api {
                 self.cancel(&job)?;
                 Ok(Reply::Done(Done {}))
             }
-            Request::ExportStatus { job } => Ok(Reply::Job(self.job_status(&job)?)),
+            Request::ExportStatus {
+                job,
+                path,
+                transcript,
+            } => {
+                let status = match (&job, &path) {
+                    (Some(job), _) => self.job_status(job)?,
+                    (None, Some(path)) => {
+                        if transcript {
+                            self.transcript_status_for_path(path)?
+                        } else {
+                            self.job_status_for_path(path)?
+                        }
+                    }
+                    (None, None) => {
+                        return Err(ApiError::invalid(
+                            "export.status names a job or a path: one of the two",
+                        ));
+                    }
+                };
+                Ok(Reply::Job(status))
+            }
             Request::PreviewFrame {
                 path,
                 time,
@@ -640,6 +1007,106 @@ impl Api {
                     None => Ok(Reply::Picture(self.picture(&path, time, size)?)),
                 }
             }
+            Request::AnalysisScenes {
+                path,
+                threshold,
+                detector,
+                min_scene_len,
+            } => Ok(Reply::Started(self.analysis_scenes(
+                &path,
+                threshold,
+                detector,
+                min_scene_len,
+            )?)),
+            Request::AnalysisBeats { path } => Ok(Reply::Started(self.analysis_beats(&path)?)),
+            Request::AnalysisSilence {
+                path,
+                threshold_db,
+                min_silence_ms,
+            } => Ok(Reply::Started(self.analysis_silence(
+                &path,
+                threshold_db,
+                min_silence_ms,
+            )?)),
+            #[cfg(feature = "speech")]
+            Request::SpeechTranscribe {
+                path,
+                model,
+                language,
+                initial_prompt,
+            } => Ok(Reply::Started(self.speech_transcribe(
+                &path,
+                model,
+                language,
+                initial_prompt,
+            )?)),
+            #[cfg(not(feature = "speech"))]
+            Request::SpeechTranscribe { .. } => Err(ApiError::new(
+                ErrorCode::Refused,
+                "this build does not speak: it was built without the speech feature",
+            )),
+            #[cfg(feature = "speech")]
+            Request::SpeechGenerate {
+                project,
+                text,
+                voice,
+                speed,
+                model,
+                delivery,
+                pauses,
+                steps,
+            } => Ok(Reply::Started(self.speech_generate(
+                &project,
+                &text,
+                voice,
+                speed,
+                model,
+                delivery.as_deref(),
+                pauses,
+                steps,
+            )?)),
+            #[cfg(not(feature = "speech"))]
+            Request::SpeechGenerate { .. } => Err(ApiError::new(
+                ErrorCode::Refused,
+                "this build does not speak: it was built without the speech feature",
+            )),
+            #[cfg(feature = "speech")]
+            Request::ModelsList => Ok(Reply::Models(self.models_list()?)),
+            #[cfg(not(feature = "speech"))]
+            Request::ModelsList => Err(ApiError::new(
+                ErrorCode::Refused,
+                "this build does not speak: it was built without the speech feature",
+            )),
+            #[cfg(feature = "speech")]
+            Request::ModelsDownload { kind, id } => {
+                Ok(Reply::Started(self.models_download(&kind, &id)?))
+            }
+            #[cfg(not(feature = "speech"))]
+            Request::ModelsDownload { .. } => Err(ApiError::new(
+                ErrorCode::Refused,
+                "this build does not speak: it was built without the speech feature",
+            )),
+            Request::WindowSeek { time, path } => {
+                let control = self.playhead.as_ref().ok_or_else(|| {
+                    ApiError::new(
+                        ErrorCode::Failed,
+                        "no window is serving this API, so there is no playhead to move \
+                         - start the editor, turn Settings > Automation on, and connect \
+                         with --mcp window"
+                            .to_owned(),
+                    )
+                })?;
+                if !time.is_finite() {
+                    return Err(ApiError::new(
+                        ErrorCode::Failed,
+                        "time must be a finite number of seconds".to_owned(),
+                    ));
+                }
+                let sought = control
+                    .seek(path.as_deref(), time.max(0.0))
+                    .map_err(ApiError::failed)?;
+                Ok(Reply::WindowSeek(sought))
+            }
         }
     }
 
@@ -647,7 +1114,13 @@ impl Api {
     pub fn version(&self) -> VersionInfo {
         VersionInfo {
             api_version: API_VERSION.to_owned(),
-            concat: env!("CARGO_PKG_VERSION").to_owned(),
+            // The running build's own number, not the workspace's bare
+            // one: a release built from one of the fork's tags -
+            // v0.2.8-funcut.12 - carries its iteration through
+            // `FUNCUT_ITERATION`, and a `concat_version` that answered
+            // `0.2.8` would name upstream's release, not this fork's -
+            // an agent could not tell the two installs apart.
+            concat: concat_host::updates::Version::current().to_string(),
             dirs: Dirs::from(&self.dirs),
             capabilities: {
                 let mut capabilities = self.capabilities.clone();
@@ -722,6 +1195,17 @@ impl Api {
         let _ = projects::remember(&self.dirs.config, &info);
         let view = session.view();
         self.sessions.insert(key_of(&info.path), session);
+        // The project's durable idempotency answers, adopted on open
+        // (F-06): a key a prior API answered, re-sent after the restart,
+        // lands once here too.
+        self.load_idempotency_ledger(&info.path);
+        // The project's media is seen to at once, the way a window's
+        // open sees to it: the copies already written are adopted into
+        // the pool, the videos as large as HD without one get theirs
+        // queued, and the copies of media the project no longer holds
+        // go.
+        self.ensure_proxies(&info.path);
+        self.sweep_stale_proxies(&info.path);
         Ok(view)
     }
 
@@ -754,13 +1238,236 @@ impl Api {
 
     /// [`Request::EditApply`].
     pub fn apply(&mut self, path: &str, command: Command) -> Result<EditorView, ApiError> {
-        self.session_mut(path)?.apply(command).map_err(refused)
+        let applied = self.session_mut(path)?.apply(command).map_err(refused)?;
+        // F-07: the reply never says a success the disk did not see. The
+        // autosave still cannot un-apply an edit that already happened,
+        // so the call stays Ok - but its failure rides the view, and a
+        // caller that ignores it is ignoring it on the record, not
+        // discovering it three edits later as data loss.
+        let view = self.told_unsaved(path, applied);
+        // The edit may have brought media in - an import, an overlay, a
+        // template's fills - and media is the one thing whose working
+        // copy is worth having before anything reads it.
+        self.ensure_proxies(path);
+        Ok(view)
+    }
+
+    /// The view with the autosave's own failure marked on it, when there
+    /// was one (F-07): the dispatch paths that save as a side effect of
+    /// another call - `set_video`, `undo`, `redo`, `apply` - all answer
+    /// the same way, never reporting a success the disk did not see.
+    fn told_unsaved(&mut self, path: &str, mut view: EditorView) -> EditorView {
+        if let Err(error) = self.autosave(path) {
+            log::warn!("could not autosave {path}: {error}");
+            view.unsaved = Some(error);
+        }
+        view
+    }
+
+    /// [`Request::EditApply`] with the caller's idempotency key (IDEM):
+    /// a key this project already answered is answered again without a
+    /// second edit - the same batch, asked twice, lands once. A key
+    /// never seen (or absent) applies and is remembered under the key,
+    /// so the reply a caller re-asks for is the reply it got. The
+    /// caller's own key names the batch; two different batches under one
+    /// key is a caller bug the API answers by design - the first batch's
+    /// landing, not a merge. The answers are bounded (F-05) and durable
+    /// (F-06): the most recent keys answer with their recorded view,
+    /// older ones - a restart's, a long run's - with the project as it
+    /// stands, which already carries the applied edit.
+    pub fn apply_keyed(
+        &mut self,
+        path: &str,
+        command: Command,
+        key: Option<String>,
+    ) -> Result<EditorView, ApiError> {
+        let Some(key) = key else {
+            return self.apply(path, command);
+        };
+        if key.is_empty() {
+            return self.apply(path, command);
+        }
+        let id = format!("{path}\n{key}");
+        if let Some(answered) = self.applied.answer(&id) {
+            if let Some(view) = &answered.view {
+                return Ok(view.clone());
+            }
+            // The ring no longer holds this key's view - a restart's
+            // ledger key, or one pushed past the recent window (F-05 /
+            // F-06): the edit stands, it applied once, and the honest
+            // answer is the project as it is now - never a second
+            // application of the batch.
+            return Ok(self.session_mut(path)?.view());
+        }
+        let view = self.apply(path, command)?;
+        let hash = view_hash(&view);
+        self.applied.record(id, hash, view.clone());
+        self.write_idempotency_ledger(path);
+        Ok(view)
+    }
+
+    /// The window autosaves; a caller through the API had to remember
+    /// `project.save`, and a crash - or an agent that never called it -
+    /// orphaned every edit and imported file since the last one: the
+    /// media sat in the folder with no document naming it. A save after
+    /// every applied batch is cheap (the writer is ticketed and skips
+    /// superseded snapshots) and is the honest state for a reopen.
+    /// The edit already happened, so a save that cannot write cannot
+    /// fail the call - but it is no longer silent either (F-07): the
+    /// failure travels back to `apply`, which puts it on the view the
+    /// caller holds.
+    fn autosave(&mut self, path: &str) -> Result<(), String> {
+        let session = self.session_mut(path).map_err(|error| error.to_string())?;
+        session.save(None)
+    }
+
+    /// Writes the project's durable idempotency ledger (F-06):
+    /// `<project>/.idempotency-ledger.json`, this project's keys with
+    /// the hashes of the views their edits produced, the most recent
+    /// first and pruned to the ring's own cap. Best-effort: a ledger
+    /// that cannot be written costs the restart its re-send answer, not
+    /// the edit its landing.
+    fn write_idempotency_ledger(&self, path: &str) {
+        let rows = self.applied.rows_for(path);
+        let ledger = serde_json::json!({
+            "schema": "funcut.idempotency-ledger/1",
+            "schemaVersion": 1,
+            "entries": rows.iter().map(|(key, hash)| serde_json::json!({
+                "key": key, "hash": hash,
+            })).collect::<Vec<_>>(),
+        });
+        let file = std::path::Path::new(path).join(IDEMPOTENCY_LEDGER);
+        let staged = file.with_extension("json.saving");
+        let write = || -> Result<(), String> {
+            let bytes = serde_json::to_vec_pretty(&ledger).map_err(|error| error.to_string())?;
+            std::fs::write(&staged, bytes).map_err(|error| error.to_string())?;
+            std::fs::rename(&staged, &file).map_err(|error| error.to_string())
+        };
+        if let Err(error) = write() {
+            log::warn!("could not write {}: {error}", file.display());
+            let _ = std::fs::remove_file(&staged);
+        }
+    }
+
+    /// Reads the project's durable idempotency ledger (F-06), adopting
+    /// its keys: a restart's re-sent keys land once. A ledger that
+    /// cannot be read or parsed is a fresh start, never a refusal to
+    /// open the project.
+    fn load_idempotency_ledger(&mut self, path: &str) {
+        let file = std::path::Path::new(path).join(IDEMPOTENCY_LEDGER);
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            return;
+        };
+        let parsed: Result<serde_json::Value, _> = serde_json::from_str(&text);
+        let entries = match parsed {
+            Ok(ledger) => ledger
+                .get("entries")
+                .and_then(|entries| entries.as_array())
+                .cloned(),
+            Err(error) => {
+                log::warn!("could not read {}: {error}", file.display());
+                None
+            }
+        };
+        let Some(entries) = entries else {
+            return;
+        };
+        // Adopted oldest first, the ring's own order: `rows_for` writes
+        // the ledger newest first, so adopting the file's own order
+        // would fill the ring backwards - and the first eviction after a
+        // restart would drop the newest keys, exactly the ones a resumed
+        // run re-sends, while the oldest ones stayed answered.
+        for entry in entries.iter().rev() {
+            let Some(key) = entry.get("key").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            let hash = entry
+                .get("hash")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            self.applied.adopt(format!("{path}\n{key}"), hash);
+        }
     }
 
     /// [`Request::MediaImport`]: the probe and the add, as one.
     pub fn import(&mut self, path: &str, file: &str) -> Result<EditorView, ApiError> {
         let item = media::probe(file).map_err(ApiError::failed)?.to_new_media();
         self.apply(path, Command::AddMedia { item })
+    }
+
+    /// Sees to it that every video in an open project as large as HD
+    /// has a proxy, and that the ones already written are what the
+    /// reader pool reads: the same `concat_host::proxy::ensure` the
+    /// window's art pass asks, for the editor without a window. An
+    /// agent's import gets its working copy the moment it lands -
+    /// written once, on the scheduler's proxy lane, while the edit goes
+    /// on - and the frames small enough for a copy to serve whole come
+    /// back from it; see [`Api::pixels`]. The codec is the default,
+    /// MJPEG - every frame a keyframe, the scrubbiest there is (F-14:
+    /// this comment said H.264, the default before the codec was a
+    /// choice): the choice in Settings is the window's, and a caller
+    /// here has none. Asking is idempotent - a file that has its copy,
+    /// or is writing one, is a stat away - so `apply` may ask after
+    /// every command, the way the window's art pass asks after every
+    /// message.
+    ///
+    /// RES-03, the startup ordering: while the OpenVid index warms -
+    /// this server's own start warmed it on its own thread - the host's
+    /// startup I/O gate parks these asks instead of starting them, so
+    /// an agent's first `project.open` never competes with the warm's
+    /// 435 MB for the disk; the parked copies are submitted the moment
+    /// the warm finishes, in arrival order, and a proxy already encoding
+    /// when a warm begins is never interrupted. Nothing here asks,
+    /// waits or knows: `proxy::ensure` answers the gate on its own.
+    fn ensure_proxies(&self, path: &str) {
+        let Ok(session) = self.session(path) else {
+            return;
+        };
+        let project = Path::new(session.path());
+        for item in session.project().media.iter() {
+            if item.kind != MediaKind::Video || item.placeholder {
+                continue;
+            }
+            let (Some(width), Some(height)) = (item.width, item.height) else {
+                continue;
+            };
+            concat_host::proxy::ensure(
+                project,
+                &item.path,
+                width,
+                height,
+                item.color_range.map(engine_range),
+                item.color_space.is_hdr(),
+                concat_host::proxy::ProxyCodec::default(),
+            );
+        }
+    }
+
+    /// Removes the proxies under an open project of media it no longer
+    /// holds, or holds read as a range it no longer is: the same sweep a
+    /// window makes when a project opens, for the editor without one -
+    /// nothing else sweeps this folder. A copy being written is left for
+    /// its writer.
+    fn sweep_stale_proxies(&self, path: &str) {
+        let Ok(session) = self.session(path) else {
+            return;
+        };
+        let project = Path::new(session.path());
+        let keep: HashSet<PathBuf> = session
+            .project()
+            .media
+            .iter()
+            .filter_map(|item| {
+                concat_host::proxy::path_for(
+                    project,
+                    &item.path,
+                    item.color_range.map(engine_range),
+                    item.color_space.is_hdr(),
+                    concat_host::proxy::ProxyCodec::default(),
+                )
+            })
+            .collect();
+        concat_host::proxy::sweep(project, &keep);
     }
 
     // ── the OpenVid stock library ─────────────────────────────────────────
@@ -771,7 +1478,6 @@ impl Api {
     fn library(&self) -> &'static openvid::Library {
         openvid::shared(&self.dirs)
     }
-
     /// [`Request::OpenvidStatus`].
     pub fn openvid_state(&self) -> OpenvidState {
         let library = self.library();
@@ -786,6 +1492,7 @@ impl Api {
             percent,
             rows: library.rows(),
             measured: library.measured(),
+            rerank: rerank_state(&self.dirs),
             error,
         }
     }
@@ -803,15 +1510,43 @@ impl Api {
         ) {
             return;
         }
+        // The download used to run on a detached thread, so the caller was
+        // answered `missing` and the thread died with the process that
+        // started it. Under MCP every call is its own process: prepare
+        // returned, the process exited, the 435 MB index was never
+        // written, and no run could ever shop the shelf. Run it here, on
+        // the caller's thread, so the index is on disk when the reply
+        // lands. The tool call's own timeout is the bound.
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        // The outcome lands in the status the next caller reads:
+        // `Failed`, with these words, rather than a log line this crate
+        // has no facade for.
+        let _ = library.prepare(&cancel);
+    }
+
+    /// The cold-load's own cure, on a background thread: open the OpenVid
+    /// index now, so the first search does not pay for it. A
+    /// session-serving caller - the headless MCP server, at its start -
+    /// asks for this once; the open is a 435 MB SQLite connection, its
+    /// pragmas and its caption dictionary, and paying it inside an
+    /// agent's first `openvid.search` is seconds that read as a hang.
+    /// Every outcome is discarded, on purpose: a missing index stays
+    /// missing until `openvid.prepare` downloads it (this warms, it never
+    /// downloads), a broken one stays broken for `openvid.status` to
+    /// say, and a race with the first real asker is settled by the
+    /// library's own `OnceLock` - one connection wins, the loser is
+    /// dropped - so the thread is best-effort the whole way down.
+    ///
+    /// RES-03, the startup ordering: this warm and the proxy generation
+    /// an import starts are serialized by the host's startup I/O gate -
+    /// the warm holds it for its whole duration, and `proxy::ensure`
+    /// parks behind it - so the two never compete for the disk. The
+    /// window's OpenVid page and its download hold the same gate, so the
+    /// ordering holds wherever the warm starts from.
+    pub fn warm_openvid(&self) {
+        let library = self.library();
         std::thread::spawn(move || {
-            // This flag is never set: the download runs to its end. A
-            // cancel is the process going away, which takes the thread
-            // with it; the partial file is resumed by the next start.
-            let cancel = std::sync::atomic::AtomicBool::new(false);
-            // The outcome lands in the status the next caller reads:
-            // `Failed`, with these words, rather than a log line this
-            // crate has no facade for.
-            let _ = library.prepare(&cancel);
+            let _ = library.status();
         });
     }
 
@@ -834,6 +1569,9 @@ impl Api {
         sort: Option<String>,
         limit: Option<u32>,
         offset: Option<u32>,
+        exclude_ids: Vec<i64>,
+        exclude_sources: Vec<String>,
+        semantic: Option<Vec<f32>>,
     ) -> Result<OpenvidFound, ApiError> {
         self.openvid_ready()?;
         let source = source
@@ -847,6 +1585,21 @@ impl Api {
                 ))),
             })
             .transpose()?;
+        // The shelves the caller will not shop, each parsed the same way
+        // the positive filter is, so a misspelled shelf is refused by
+        // name rather than silently shopping everything.
+        let exclude_sources = exclude_sources
+            .iter()
+            .map(|name| match name.to_ascii_lowercase().as_str() {
+                "pixabay" => Ok(Source::Pixabay),
+                "pexels" => Ok(Source::Pexels),
+                "celebv" => Ok(Source::CelebV),
+                "other" => Ok(Source::Other),
+                other => Err(ApiError::failed(format!(
+                    "the excluded source must be pixabay, pexels, celebv or other, not {other:?}"
+                ))),
+            })
+            .collect::<Result<Vec<Source>, ApiError>>()?;
         let orientation = orientation
             .map(|name| match name.to_ascii_lowercase().as_str() {
                 "vertical" => Ok(Orientation::Vertical),
@@ -857,6 +1610,23 @@ impl Api {
                 ))),
             })
             .transpose()?;
+        // The query's meaning, as one vector: bounded in width and honest
+        // in its numbers - the pair writes 512-wide vectors, so 4096 is
+        // generous, and a NaN or an infinity is not a meaning anything
+        // can score.
+        if let Some(vector) = &semantic {
+            if vector.len() > 4096 {
+                return Err(ApiError::failed(format!(
+                    "the query vector may carry at most 4096 numbers, not {}",
+                    vector.len()
+                )));
+            }
+            if vector.iter().any(|value| !value.is_finite()) {
+                return Err(ApiError::failed(
+                    "the query vector must be finite numbers, not NaN or infinity".to_owned(),
+                ));
+            }
+        }
         let sort = match sort.as_deref().map(str::to_ascii_lowercase).as_deref() {
             None | Some("relevance") => Sort::Relevance,
             Some("aesthetic") => Sort::Aesthetic,
@@ -887,6 +1657,9 @@ impl Api {
             sort,
             limit: limit.unwrap_or(20).clamp(1, 100),
             offset: offset.unwrap_or(0),
+            exclude_ids,
+            exclude_sources,
+            semantic,
         };
         let found = self.library().search(&search).map_err(ApiError::failed)?;
         Ok(OpenvidFound {
@@ -896,6 +1669,7 @@ impl Api {
                 .map(|clip| OpenvidClip::of(clip, clip.dims, None))
                 .collect(),
             total: found.total,
+            notes: found.notes,
         })
     }
 
@@ -921,12 +1695,85 @@ impl Api {
         Ok(clips)
     }
 
+    /// Whether a fetched clip's head reads like an MP4 (DEG-08): the
+    /// download refuses a short body already, but a file whose head is not
+    /// a box structure - a proxy's error page padded to size, a cache
+    /// entry a crash truncated at the front - is not a clip however many
+    /// bytes long it is. The check is the container's own signature, read
+    /// in one small syscall: the dataset's clips are faststart MP4s and
+    /// carry their `ftyp` in the first bytes. A digest would be stronger,
+    /// but the index rows carry no per-clip hash to check against - name,
+    /// offset and size are all they say - so the honest validation is
+    /// size (already refused short) plus the container's shape, here.
+    fn mp4_head_ok(path: &Path) -> bool {
+        use std::io::Read;
+        let Ok(mut file) = std::fs::File::open(path) else {
+            return false;
+        };
+        let mut head = [0_u8; 512];
+        let Ok(read) = file.read(&mut head) else {
+            return false;
+        };
+        head[..read].windows(4).any(|window| window == b"ftyp")
+    }
+
+    /// A still's own head check, the same honesty for the photo aisle: a
+    /// JPEG opens with its marker, a PNG with its signature, and a WebP
+    /// with its RIFF tag and the four bytes that name it - anything else
+    /// is not the photograph the shelf said it sent.
+    fn still_head_ok(path: &Path) -> bool {
+        use std::io::Read;
+        let Ok(mut file) = std::fs::File::open(path) else {
+            return false;
+        };
+        let mut head = [0_u8; 16];
+        let Ok(read) = file.read(&mut head) else {
+            return false;
+        };
+        let head = &head[..read];
+        head.starts_with(&[0xFF, 0xD8, 0xFF])
+            || head.starts_with(&[0x89, b'P', b'N', b'G'])
+            || (head.starts_with(b"RIFF") && head.len() >= 12 && &head[8..12] == b"WEBP")
+    }
+
+    /// The aisle a download URL names: the still extensions name the
+    /// photo aisle, everything else the video one. The search page's
+    /// stills carry their own extensions on the URL it hands back, so the
+    /// caller's word travels with the file it names.
+    fn url_is_still(url: &str) -> bool {
+        url.rsplit('/')
+            .next()
+            .and_then(|last| last.rsplit_once('.'))
+            .map(|(_, ext)| {
+                matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "jpg" | "jpeg" | "png" | "webp"
+                )
+            })
+            .unwrap_or(false)
+    }
+
+    /// A fetched clip, proven before use (DEG-08): fetch, then the head
+    /// check, and a file that fails it leaves the cache so the next ask
+    /// re-downloads instead of serving the corruption forever.
+    fn fetched_clip_checked(library: &openvid::Library, id: i64) -> Result<PathBuf, ApiError> {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let path = library.fetch(id, &cancel).map_err(ApiError::failed)?;
+        if !Self::mp4_head_ok(&path) {
+            let _ = std::fs::remove_file(&path);
+            return Err(ApiError::failed(format!(
+                "clip {id} arrived but does not read as MP4 media; the bad copy was dropped \
+                 from the cache - ask again to re-download it"
+            )));
+        }
+        Ok(path)
+    }
+
     /// [`Request::OpenvidFetch`].
     pub fn openvid_fetch(&self, id: i64) -> Result<Vec<OpenvidClip>, ApiError> {
         self.openvid_ready()?;
         let library = self.library();
-        let cancel = std::sync::atomic::AtomicBool::new(false);
-        let path = library.fetch(id, &cancel).map_err(ApiError::failed)?;
+        let path = Self::fetched_clip_checked(library, id)?;
         let Some(clip) = library.clip(id).map_err(ApiError::failed)? else {
             return Err(ApiError::failed(format!("there is no clip {id}")));
         };
@@ -936,12 +1783,20 @@ impl Api {
     /// [`Request::OpenvidImport`]: fetch, copy into the project's own
     /// folder, and add to the bin - one undoable step, or two when the
     /// clips are also laid on a lane.
+    ///
+    /// RISK-01: a monetised edit cannot stand on OpenVid stock. The
+    /// index stores no licence field, no author and no release
+    /// information (docs/STOCK_LICENSING.md) - no clip has a verified
+    /// licence record to import against - so the `monetized` path
+    /// refuses outright, before any fetch. The day the index grows a
+    /// licence column, this is the gate that consults it.
     pub fn openvid_import(
         &mut self,
         path: &str,
         ids: &[i64],
         start: Option<f64>,
         track: Option<String>,
+        monetized: bool,
     ) -> Result<OpenvidImport, ApiError> {
         if ids.is_empty() {
             return Err(ApiError::failed("no clip ids given".to_owned()));
@@ -949,6 +1804,16 @@ impl Api {
         if ids.len() > 20 {
             return Err(ApiError::failed(
                 "at most 20 clips a call; page through them".to_owned(),
+            ));
+        }
+        let effective_monetized = monetized || self.project_is_monetized(path)?;
+        if effective_monetized {
+            return Err(ApiError::failed(
+                "the edit is monetized and OpenVid clips carry no verified licence \
+                 record: the index holds no licence column, no author and no release \
+                 information (docs/STOCK_LICENSING.md). Clear the clip yourself and \
+                 import it with media.import, or plan the edit non-monetized"
+                    .to_owned(),
             ));
         }
         self.openvid_ready()?;
@@ -962,13 +1827,12 @@ impl Api {
             folder
         };
         let library = self.library();
-        let cancel = std::sync::atomic::AtomicBool::new(false);
-        // Everything is fetched and copied before anything is added, so a
-        // clip that will not arrive refuses the whole request rather than
-        // leaving half a set behind.
+        // Everything is fetched and checked before anything is added, so a
+        // clip that will not arrive - or arrives unreadable - refuses the
+        // whole request rather than leaving half a set behind.
         let mut copies = Vec::new();
         for id in ids {
-            let cached = library.fetch(*id, &cancel).map_err(ApiError::failed)?;
+            let cached = Self::fetched_clip_checked(library, *id)?;
             let Some(clip) = library.clip(*id).map_err(ApiError::failed)? else {
                 return Err(ApiError::failed(format!("there is no clip {id}")));
             };
@@ -1021,6 +1885,263 @@ impl Api {
         }
         Ok(OpenvidImport {
             media_ids,
+            view: Box::new(view),
+        })
+    }
+
+    // ── the live stock APIs ────────────────────────────────────────────────
+
+    /// The live shelves' own library, the one [`stock::shared`] holds for
+    /// this process.
+    fn live_library(&self) -> &'static live_stock::Library {
+        live_stock::Library::shared(&self.dirs)
+    }
+
+    /// The live provider a caller named, or the refusal that names both.
+    fn live_provider(name: &str) -> Result<Provider, ApiError> {
+        live_stock::Provider::of(name).ok_or_else(|| {
+            ApiError::failed(format!(
+                "the provider must be pexels or pixabay, not {:?}",
+                name.trim()
+            ))
+        })
+    }
+
+    /// [`Request::StockSearch`]: one live shelf, searched with this
+    /// machine's own key (or the one the caller handed), the hits
+    /// normalized out of the provider's dialect.
+    pub fn stock_search(
+        &self,
+        provider: &str,
+        query: Option<&str>,
+        orientation: Option<&str>,
+        limit: u32,
+        page: u32,
+        api_key: Option<&str>,
+        kind: Option<&str>,
+    ) -> Result<StockFound, ApiError> {
+        let provider = Self::live_provider(provider)?;
+        let kind = live_stock::StockKind::of(kind.unwrap_or_default());
+        if let Some(orientation) = orientation.filter(|orientation| {
+            !matches!(
+                orientation.trim().to_ascii_lowercase().as_str(),
+                "vertical" | "horizontal" | "square"
+            )
+        }) {
+            return Err(ApiError::failed(format!(
+                "the orientation must be vertical, horizontal or square, not {orientation:?}"
+            )));
+        }
+        let found = self
+            .live_library()
+            .search(
+                provider,
+                kind,
+                query.unwrap_or_default().trim(),
+                limit,
+                page.max(1),
+                orientation.map(str::trim),
+                api_key,
+            )
+            .map_err(ApiError::failed)?;
+        let library = self.live_library();
+        Ok(StockFound {
+            hits: found
+                .hits
+                .iter()
+                .map(|hit| {
+                    let cached = library.fetched_for_url(provider, &hit.id, &hit.url);
+                    StockHit {
+                        id: hit.id.clone(),
+                        provider: provider.name().to_owned(),
+                        caption: hit.caption.clone(),
+                        name: hit.name.clone(),
+                        seconds: hit.seconds,
+                        width: hit.width,
+                        height: hit.height,
+                        fps: hit.fps,
+                        url: hit.url.clone(),
+                        preview: hit.preview.clone(),
+                        author: hit.author.clone(),
+                        photo: hit.photo,
+                        license: hit.license.to_owned(),
+                        cached: cached.is_some(),
+                        local_path: cached.map(|path| path.to_string_lossy().into_owned()),
+                    }
+                })
+                .collect(),
+            total: found.total,
+            provider: provider.name().to_owned(),
+            license: live_stock::license_of(provider).to_owned(),
+        })
+    }
+
+    /// [`Request::StockFetch`]: the clip's bytes into the cache, checked
+    /// the way OpenVid's own fetch checks them - an unreadable copy is
+    /// dropped from the cache, so a second ask re-downloads it.
+    pub fn stock_fetch(
+        &self,
+        provider: &str,
+        id: &str,
+        url: &str,
+    ) -> Result<StockFetched, ApiError> {
+        let provider = Self::live_provider(provider)?;
+        let path = self.stock_fetch_checked(provider, id, url)?;
+        let bytes = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        Ok(StockFetched {
+            id: id.trim().to_owned(),
+            provider: provider.name().to_owned(),
+            path: path.to_string_lossy().into_owned(),
+            bytes,
+        })
+    }
+
+    /// The hosts each live shelf actually serves its clips from. A fetch
+    /// that takes any caller-named URL would download from anywhere and
+    /// stamp the bytes with the provider's licence - licence laundering
+    /// on exactly the provenance chain the receipt stands on, and an
+    /// internal-network fetch primitive beside it. The host must be one
+    /// of the shelf's own, over https.
+    fn stock_host_allowed(provider: Provider, url: &str) -> Result<(), ApiError> {
+        provider
+            .validate_download_url(url)
+            .map(|_| ())
+            .map_err(ApiError::failed)
+    }
+
+    /// The fetched-and-checked path of one live clip: cached as it lies,
+    /// fetched when it is not, and refused - with the bad copy dropped -
+    /// when the bytes that arrive do not read as MP4 media.
+    fn stock_fetch_checked(
+        &self,
+        provider: Provider,
+        id: &str,
+        url: &str,
+    ) -> Result<PathBuf, ApiError> {
+        Self::stock_host_allowed(provider, url)?;
+        let library = self.live_library();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let path = library
+            .fetch_url(provider, id.trim(), url, &cancel)
+            .map_err(ApiError::failed)?;
+        let still = Self::url_is_still(url);
+        let head_ok = if still {
+            Self::still_head_ok(&path)
+        } else {
+            Self::mp4_head_ok(&path)
+        };
+        if !head_ok {
+            let _ = std::fs::remove_file(&path);
+            return Err(ApiError::failed(format!(
+                "the {} {} {id} arrived but does not read as {} media; the bad copy was \
+                 dropped from the cache - ask again to re-download it",
+                provider.name(),
+                if still { "still" } else { "clip" },
+                if still { "an image" } else { "MP4" },
+            )));
+        }
+        Ok(path)
+    }
+
+    /// [`Request::StockImport`]: fetch if need be, copy into the project's
+    /// own `stock` folder, and add to the bin - one undoable step, or two
+    /// when the clip is also laid on a lane. The live shelves' licences
+    /// allow commercial use, so the monetized edit is served here, not
+    /// refused: the licence travels in the reply, the words the import
+    /// stands on.
+    pub fn stock_import(
+        &mut self,
+        path: &str,
+        provider: &str,
+        id: &str,
+        url: &str,
+        author: Option<&str>,
+        start: Option<f64>,
+        track: Option<String>,
+    ) -> Result<StockImported, ApiError> {
+        let provider = Self::live_provider(provider)?;
+        if id.trim().is_empty() || url.trim().is_empty() {
+            return Err(ApiError::failed(
+                "the live import needs the hit's id and the url the search page gave".to_owned(),
+            ));
+        }
+        self.writable(path)?;
+        // Everything is fetched and checked before anything is added, so
+        // a clip that will not arrive refuses the whole request rather
+        // than leaving half an import behind.
+        let cached = self.stock_fetch_checked(provider, id, url)?;
+        let folder = {
+            let session = self.session(path)?;
+            let folder = std::path::PathBuf::from(session.path()).join("stock");
+            std::fs::create_dir_all(&folder).map_err(|error| {
+                ApiError::failed(format!("could not create {}: {error}", folder.display()))
+            })?;
+            folder
+        };
+        // The provider's own name plus the id: unique for ever, and the
+        // same clip imported twice is the same file, copied over itself.
+        // The extension is the cached file's own - a still from the photo
+        // aisle lands as the .jpeg it is, a clip as the .mp4 it is, so
+        // the bin and the platform's own file dialogs read the truth.
+        let extension = cached
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.to_ascii_lowercase())
+            .unwrap_or_else(|| "mp4".to_owned());
+        let name = format!(
+            "{}-{}.{}",
+            provider.name(),
+            live_stock::safe_stem(id),
+            extension
+        );
+        let into = folder.join(&name);
+        std::fs::copy(&cached, &into).map_err(|error| {
+            ApiError::failed(format!("could not copy into the project: {error}"))
+        })?;
+        let mut item = media::probe(&into.to_string_lossy())
+            .map_err(ApiError::failed)?
+            .to_new_media();
+        // Where the clip came from, kept beside the file it landed as:
+        // once this reply is gone only the document can answer for the
+        // clip - the licence it stands on, the creator it credits.
+        let licence = live_stock::license_of(provider).to_owned();
+        item.stock = Some(concat_project::StockSource {
+            provider: provider.name().to_owned(),
+            id: id.to_owned(),
+            url: url.to_owned(),
+            licence: licence.clone(),
+            author: author.unwrap_or_default().trim().to_owned(),
+        });
+        let author = item
+            .stock
+            .as_ref()
+            .map(|stock| stock.author.clone())
+            .unwrap_or_default();
+        let mut view = self.apply(path, Command::AddMedia { item: item.clone() })?;
+        let media_id = view
+            .project
+            .media
+            .iter()
+            .find(|item| item.path == into.to_string_lossy())
+            .map(|item| item.id.clone())
+            .ok_or_else(|| {
+                ApiError::failed("the clip was imported but could not be found again".to_owned())
+            })?;
+        if let Some(start) = start {
+            view = self.apply(
+                path,
+                Command::AddClipsInSequence {
+                    media_ids: vec![media_id.clone()],
+                    track_id: track,
+                    start,
+                    ripple: false,
+                },
+            )?;
+        }
+        Ok(StockImported {
+            media_ids: vec![media_id],
+            license: live_stock::license_of(provider).to_owned(),
+            author,
             view: Box::new(view),
         })
     }
@@ -1094,6 +2215,24 @@ impl Api {
         }
     }
 
+    /// Copy a local audio file into one of a project's own folders.
+    /// The source keeps its name, so importing the same file twice is the
+    /// same file copied over itself rather than a second copy.
+    fn copy_local(file: &str, folder: &std::path::Path) -> Result<PathBuf, ApiError> {
+        let source = std::path::Path::new(file);
+        if !source.is_file() {
+            return Err(ApiError::failed(format!("there is no file {file}")));
+        }
+        let name = source
+            .file_name()
+            .ok_or_else(|| ApiError::failed(format!("{file} does not name a file")))?;
+        let into = folder.join(name);
+        std::fs::copy(source, &into).map_err(|error| {
+            ApiError::failed(format!("could not copy into the project: {error}"))
+        })?;
+        Ok(into)
+    }
+
     /// [`Request::SoundsAdd`]: download into the cache when it is not
     /// there yet, copy into the project's own `audio` folder, and add to
     /// the bin - laying it on a lane too when `start` is given, as one
@@ -1101,19 +2240,20 @@ impl Api {
     pub fn sounds_add(
         &mut self,
         path: &str,
-        id: &str,
+        id: Option<&str>,
         start: Option<f64>,
         track: Option<String>,
+        file: Option<&str>,
     ) -> Result<SoundsAdded, ApiError> {
-        let sound = self
-            .sounds_catalogue()?
-            .get(id)
-            .cloned()
-            .ok_or_else(|| ApiError::failed(format!("there is no sound {id}")))?;
         self.writable(path)?;
-        let cancel = std::sync::atomic::AtomicBool::new(false);
-        let cached = sounds::fetch_sound(&self.dirs, &sound, &cancel, &mut |_, _| {})
-            .map_err(ApiError::failed)?;
+        // A generated accent carries its licence beside it; a monetized
+        // edit is not handed a non-commercial one, whatever the tool that
+        // asked for it believed.
+        if let Some(file) = file
+            && let Some(refusal) = self.generated_licence_refusal(path, file)?
+        {
+            return Err(ApiError::failed(refusal));
+        }
         let folder = {
             let session = self.session(path)?;
             let folder = PathBuf::from(session.path()).join("audio");
@@ -1122,12 +2262,29 @@ impl Api {
             })?;
             folder
         };
-        // The library's own file name: unique for ever, and the same sound
-        // imported twice is the same file, copied over itself.
-        let into = folder.join(&sound.file);
-        std::fs::copy(&cached, &into).map_err(|error| {
-            ApiError::failed(format!("could not copy into the project: {error}"))
-        })?;
+        // A shelf sound arrives from the cache under the library's own
+        // file name; a local file (a generated accent, a take) arrives
+        // under its own. Either way the project owns the copy.
+        let into = if let Some(file) = file {
+            Self::copy_local(file, &folder)?
+        } else {
+            let id = id.ok_or_else(|| {
+                ApiError::failed("name `id` (a shelf sound) or `file` (a local one)".to_owned())
+            })?;
+            let sound = self
+                .sounds_catalogue()?
+                .get(id)
+                .cloned()
+                .ok_or_else(|| ApiError::failed(format!("there is no sound {id}")))?;
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let cached = sounds::fetch_sound(&self.dirs, &sound, &cancel, &mut |_, _| {})
+                .map_err(ApiError::failed)?;
+            let into = folder.join(&sound.file);
+            std::fs::copy(&cached, &into).map_err(|error| {
+                ApiError::failed(format!("could not copy into the project: {error}"))
+            })?;
+            into
+        };
         let item = media::probe(&into.to_string_lossy())
             .map_err(ApiError::failed)?
             .to_new_media();
@@ -1178,12 +2335,12 @@ impl Api {
         match self.library().status() {
             openvid::Status::Ready => Ok(()),
             openvid::Status::Downloading(percent) => Err(ApiError::failed(format!(
-                "the OpenVid index is still downloading ({percent}%); ask openvid.status \
-                 until it is ready"
+                "the OpenVid index is still downloading ({percent}%); poll openvid_status \
+                 (openvid.status) until it is ready"
             ))),
             openvid::Status::Missing => Err(ApiError::failed(
-                "the OpenVid index is not on this machine yet; call openvid.prepare once, \
-                 then ask openvid.status until it is ready"
+                "the OpenVid index is not on this machine yet; call openvid_prepare once, \
+                 then poll openvid_status until it is ready"
                     .to_owned(),
             )),
             openvid::Status::Failed(error) => Err(ApiError::failed(format!(
@@ -1247,10 +2404,23 @@ impl Api {
     /// Lo-Fi census after them takes seconds; a caller should not wait
     /// for them. Their progress is what `bgm.status` reports; a second
     /// call while they run is a no-op, and the window's own page starting
-    /// one is the same download.
-    pub fn bgm_prepare(&self) {
+    /// one is the same download. A `source` narrows the ask to that one
+    /// shelf, so a caller that only wants Lo-Fi never pays for FreePD's
+    /// Archive round trip.
+    pub fn bgm_prepare(&self, source: Option<&str>) -> Result<(), ApiError> {
+        let sources = match source.map(str::to_ascii_lowercase).as_deref() {
+            None => vec![bgm_library::Source::FreePd, bgm_library::Source::Lofi],
+            Some("freepd") => vec![bgm_library::Source::FreePd],
+            Some("lofi") => vec![bgm_library::Source::Lofi],
+            Some(other) => {
+                return Err(ApiError::new(
+                    ErrorCode::Invalid,
+                    format!("unknown source {other:?} - freepd or lofi"),
+                ));
+            }
+        };
         let library = self.music();
-        for source in [bgm_library::Source::FreePd, bgm_library::Source::Lofi] {
+        for source in sources {
             if matches!(
                 library.status(source),
                 bgm_library::Status::Ready | bgm_library::Status::Loading(_)
@@ -1269,6 +2439,7 @@ impl Api {
                 let _ = library.prepare(source, &cancel);
             });
         }
+        Ok(())
     }
 
     /// [`Request::BgmSearch`]: the filters as the request carries them,
@@ -1346,20 +2517,63 @@ impl Api {
     /// [`Request::BgmImport`]: fetch, copy into the project's own
     /// `bgm` folder, and add to the bin - one undoable step, or two when
     /// the tracks are also laid on a lane.
+    ///
+    /// RISK-02: the Lo-Fi shelf is Moby's MobyGratis - free for
+    /// non-commercial use only (docs/STOCK_LICENSING.md) - so a
+    /// monetised import refuses its tracks before any byte is fetched.
+    /// FreePD's CC0 passes.
     pub fn bgm_import(
         &mut self,
         path: &str,
         ids: &[String],
         start: Option<f64>,
         track: Option<String>,
+        monetized: bool,
+        file: Option<&str>,
     ) -> Result<BgmImport, ApiError> {
-        if ids.is_empty() {
+        if file.is_none() && ids.is_empty() {
             return Err(ApiError::failed("no track ids given".to_owned()));
         }
         if ids.len() > 20 {
             return Err(ApiError::failed(
                 "at most 20 tracks a call; page through them".to_owned(),
             ));
+        }
+        // A local file is the caller's own - a generated bed, a licensed
+        // track they fetched themselves - so the shelf's catalogue has
+        // nothing to say about it. What a generated file does say is
+        // written beside it: the generator leaves `<file>.licence.json`,
+        // and a bed whose record forbids commercial use is refused here
+        // in a monetized edit, the same line MobyGratis is held to.
+        if let Some(file) = file
+            && let Some(refusal) = self.generated_licence_refusal(path, file)?
+        {
+            return Err(ApiError::failed(refusal));
+        }
+        let effective_monetized =
+            file.is_none() && (monetized || self.project_is_monetized(path)?);
+        if effective_monetized {
+            // The catalogue's own word when it is loaded; the id's shelf
+            // prefix - the source's prefix and twelve hex, a contract
+            // that never changed (concat-host/src/bgm.rs) - when it is
+            // not. The fetch below remains the existence check either
+            // way.
+            let library = self.music();
+            for id in ids {
+                let license = match library.track(id) {
+                    Ok(Some(track)) => BgmLicense::of(track.source),
+                    _ if id.starts_with("lofi-") => BgmLicense::MobyGratisNonCommercial,
+                    _ => BgmLicense::Cc0,
+                };
+                if !license.permits_commercial_use() {
+                    return Err(ApiError::failed(format!(
+                        "the edit is monetized and track {id} is MobyGratis \
+                         (MobyGratis-NonCommercial): the shelf is free for non-commercial \
+                         use only. Shop the FreePD shelf instead - bgm.search with source \
+                         freepd - or import the cleared file with media.import"
+                    )));
+                }
+            }
         }
         self.writable(path)?;
         let folder = {
@@ -1376,7 +2590,10 @@ impl Api {
         // track that will not arrive refuses the whole request rather
         // than leaving half a set behind.
         let mut copies = Vec::new();
-        for id in ids {
+        if let Some(file) = file {
+            copies.push(Self::copy_local(file, &folder)?);
+        }
+        for id in ids.iter().filter(|_| file.is_none()) {
             let mut progress = |_, _| {};
             let cached = library
                 .fetch(id, &cancel, &mut progress)
@@ -1386,8 +2603,10 @@ impl Api {
             };
             // The title plus the id: unique for as long as the track is in
             // the catalog, and the same track imported twice is the same
-            // file, copied over itself.
-            let name = format!("{}-{}.mp3", clean_name(&found.title), &id[id.len() - 6..]);
+            // file, copied over itself. The tail is read through `get`, so
+            // a shorter or multi-byte id can never panic the slice.
+            let tail = id.get(id.len().saturating_sub(6)..).unwrap_or(id.as_str());
+            let name = format!("{}-{tail}.mp3", clean_name(&found.title));
             let into = folder.join(&name);
             std::fs::copy(&cached, &into).map_err(|error| {
                 ApiError::failed(format!("could not copy into the project: {error}"))
@@ -1447,7 +2666,7 @@ impl Api {
         sticker_library::shared(&self.dirs)
     }
 
-    /// [`Request::MagickStatus`]: both shelves, each in its own word.
+    /// [`Request::MagickStatus`]: the shelf, in its own word.
     pub fn magick_state(&self) -> MagickState {
         let library = self.stickers();
         let word = |source: sticker_library::Source| match library.status(source) {
@@ -1456,43 +2675,32 @@ impl Api {
             sticker_library::Status::Ready => "ready".to_owned(),
             sticker_library::Status::Failed(error) => format!("failed: {error}"),
         };
-        let magick = word(sticker_library::Source::Magick);
-        let openmoji = word(sticker_library::Source::Openmoji);
-        let percent = [
-            sticker_library::Source::Magick,
-            sticker_library::Source::Openmoji,
-        ]
-        .into_iter()
-        .filter_map(|source| match library.status(source) {
-            sticker_library::Status::Downloading(percent) => Some(percent),
-            _ => None,
-        })
-        .max()
-        .unwrap_or(0);
-        let error = [
-            (sticker_library::Source::Magick, &magick),
-            (sticker_library::Source::Openmoji, &openmoji),
-        ]
-        .into_iter()
-        .filter(|(_, word)| word.starts_with("failed"))
-        .map(|(source, word)| format!("{}: {}", source.name(), word.trim_start_matches("failed: ")))
-        .reduce(|both, one| format!("{both}; {one}"));
+        let magick = word(sticker_library::Source::Fluent);
+        let percent = sticker_library::Source::ALL
+            .into_iter()
+            .filter_map(|source| match library.status(source) {
+                sticker_library::Status::Downloading(percent) => Some(percent),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0);
+        let error = magick
+            .strip_prefix("failed: ")
+            .map(|words| format!("{}: {words}", sticker_library::Source::Fluent.name()));
         MagickState {
             magick,
-            openmoji,
             percent,
-            magick_rows: library.rows(sticker_library::Source::Magick),
-            openmoji_rows: library.rows(sticker_library::Source::Openmoji),
+            magick_rows: library.rows(sticker_library::Source::Fluent),
             error,
         }
     }
 
-    /// [`Request::MagickPrepare`]: both shelves' one-time index
-    /// downloads, started on their own threads because they are a few
-    /// MB and a parse follows them; a caller should not wait for them.
-    /// Their progress is what `magick.status` reports; a second call
-    /// while they run is a no-op, and the window's own page starting one
-    /// is the same download.
+    /// [`Request::MagickPrepare`]: the shelf's one-time index download,
+    /// started on its own thread because it is a few hundred KB and a
+    /// parse follows it; a caller should not wait for it. Its progress
+    /// is what `magick.status` reports; a second call while it runs is a
+    /// no-op, and the window's own page starting one is the same
+    /// download.
     pub fn magick_prepare(&self) {
         let library = self.stickers();
         for source in sticker_library::Source::ALL {
@@ -1532,7 +2740,8 @@ impl Api {
             Some(Some(source)) => Some(source),
             Some(None) => {
                 return Err(ApiError::invalid(
-                    "the source must be magick or openmoji, not whatever was given",
+                    "the source must be fluent (or one of the old names, magick or openmoji), \
+                     not whatever was given",
                 ));
             }
             None => None,
@@ -1754,9 +2963,10 @@ impl Api {
         let target = templates::templates_dir(&self.dirs.config).join(projects::folder_name(name));
         self.writable(&target.to_string_lossy())?;
         let session = self.session(path)?;
+        let document = session.document().map_err(ApiError::failed)?;
         templates::save(
             &self.dirs.config,
-            &session.document(),
+            &document,
             &session.settings(),
             session.path(),
             name,
@@ -1778,72 +2988,115 @@ impl Api {
                 "There is nothing on the timeline to export",
             ));
         }
-        let settings = session.settings();
-        let (width, height) = checked_size(
-            spec.width.unwrap_or(settings.width),
-            spec.height.unwrap_or(settings.height),
-        )?;
-        if let Some(crf) = spec.crf
-            && crf > MAX_CRF
-        {
-            return Err(ApiError::invalid(format!("crf {crf} is over {MAX_CRF}")));
-        }
-        let rate_num = spec.rate_num.unwrap_or(settings.rate_num);
-        let rate_den = spec.rate_den.unwrap_or(settings.rate_den);
-        checked_rate(rate_num, rate_den)?;
-        let hdr = session.video().color_space.is_hdr() && spec.hdr.unwrap_or(true);
-        let codec = match spec.codec.as_deref() {
-            None if hdr => export::VideoCodec::Hevc,
-            None => export::VideoCodec::H264,
-            Some(name) => export::VideoCodec::parse(name).ok_or_else(|| {
-                ApiError::invalid(format!("unknown codec {name:?}: h264, hevc or av1"))
-            })?,
-        };
-        if hdr && codec == export::VideoCodec::H264 {
-            return Err(ApiError::invalid(
-                "H.264 does not carry HDR: hevc or av1, or hdr false for SDR".to_owned(),
-            ));
-        }
-        let color_range = match spec.color_range.as_deref() {
-            None => export::ColorRange::Limited,
-            Some(name) => export::ColorRange::parse(name).ok_or_else(|| {
-                ApiError::invalid(format!("unknown colour range {name:?}: limited or full"))
-            })?,
-        };
-        let host_spec = export::ExportSpec {
-            output: spec.output.clone(),
-            crf: spec.crf.unwrap_or(DEFAULT_CRF),
-            preset: spec
-                .preset
-                .clone()
-                .unwrap_or_else(|| DEFAULT_PRESET.to_owned()),
-            codec,
-            ten_bit: spec.ten_bit.unwrap_or(false),
-            rate_mode: export::RateMode::Vbr,
-            bitrate_kbps: 0,
-            color_range,
-            hdr,
+        let (request, audio_only, masks, steadies) = if spec.audio_only.unwrap_or(false) {
+            // The audio-only arm: the loudness probe. Nothing of the
+            // picture's runs - no masks to analyse, no steadiness to
+            // measure, no titles to paint - and the picture's knobs have
+            // nothing to say to a mix, so a caller that sends one is told
+            // which, rather than left believing it was heard.
+            for (knob, set) in [
+                ("codec", spec.codec.is_some()),
+                ("preset", spec.preset.is_some()),
+                ("crf", spec.crf.is_some()),
+                ("tenBit", spec.ten_bit.is_some()),
+                ("hdr", spec.hdr.is_some()),
+                ("colorRange", spec.color_range.is_some()),
+                ("width", spec.width.is_some()),
+                ("height", spec.height.is_some()),
+            ] {
+                if set {
+                    return Err(ApiError::invalid(format!(
+                        "{knob} is a picture's knob and audioOnly writes the mix with no \
+                         picture; leave it off"
+                    )));
+                }
+            }
+            let mut request =
+                export::audio_request(session, &spec.output).map_err(ApiError::failed)?;
+            // The frame rate still sets the grid the mix is cut on - the
+            // same half-frame a picture's cut is quantised to.
+            let rate_num = spec.rate_num.unwrap_or(request.rate_num);
+            let rate_den = spec.rate_den.unwrap_or(request.rate_den);
+            checked_rate(rate_num, rate_den)?;
+            request.rate_num = rate_num;
+            request.rate_den = rate_den;
+            (request, true, Vec::new(), Vec::new())
+        } else {
+            let settings = session.settings();
+            let (width, height) = checked_size(
+                spec.width.unwrap_or(settings.width),
+                spec.height.unwrap_or(settings.height),
+            )?;
+            if let Some(crf) = spec.crf
+                && crf > MAX_CRF
+            {
+                return Err(ApiError::invalid(format!("crf {crf} is over {MAX_CRF}")));
+            }
+            let rate_num = spec.rate_num.unwrap_or(settings.rate_num);
+            let rate_den = spec.rate_den.unwrap_or(settings.rate_den);
+            checked_rate(rate_num, rate_den)?;
+            let hdr = session.video().color_space.is_hdr() && spec.hdr.unwrap_or(true);
+            let codec = match spec.codec.as_deref() {
+                None if hdr => export::VideoCodec::Hevc,
+                None => export::VideoCodec::H264,
+                Some(name) => export::VideoCodec::parse(name).ok_or_else(|| {
+                    ApiError::invalid(format!("unknown codec {name:?}: h264, hevc or av1"))
+                })?,
+            };
+            if hdr && codec == export::VideoCodec::H264 {
+                return Err(ApiError::invalid(
+                    "H.264 does not carry HDR: hevc or av1, or hdr false for SDR".to_owned(),
+                ));
+            }
+            let color_range = match spec.color_range.as_deref() {
+                None => export::ColorRange::Limited,
+                Some(name) => export::ColorRange::parse(name).ok_or_else(|| {
+                    ApiError::invalid(format!("unknown colour range {name:?}: limited or full"))
+                })?,
+            };
+            let host_spec = export::ExportSpec {
+                output: spec.output.clone(),
+                crf: spec.crf.unwrap_or(DEFAULT_CRF),
+                keyint: spec.keyint,
+                preset: spec
+                    .preset
+                    .clone()
+                    .unwrap_or_else(|| DEFAULT_PRESET.to_owned()),
+                codec,
+                ten_bit: spec.ten_bit.unwrap_or(false),
+                rate_mode: export::RateMode::Vbr,
+                bitrate_kbps: 0,
+                color_range,
+                hdr,
+                // The hardware encoders lead, as every export always has; the
+                // sheet's GPU-by-name choice is the window's own, and an API
+                // export has not said it.
+                hardware: true,
+                vaapi: false,
+            };
+
+            let project_path = session.path().to_owned();
+            let project_dir = PathBuf::from(&project_path);
+            let masks: Vec<(String, AnalyseRequest)> =
+                Cutouts::requests(session.project(), &project_dir)
+                    .into_iter()
+                    .filter(|(_, request)| Cutouts::outstanding(request) != 0)
+                    .collect();
+            let steadies: Vec<(String, StabilizeRequest)> =
+                Stabilizers::requests(session.project(), &project_dir)
+                    .into_iter()
+                    .filter(|(_, request)| !Stabilizers::outstanding(request).is_empty())
+                    .collect();
+            let titles = self.title_clips(session, width, height);
+            let mut request = export::request(session, &host_spec, titles);
+            request.width = width;
+            request.height = height;
+            request.rate_num = rate_num;
+            request.rate_den = rate_den;
+            (request, false, masks, steadies)
         };
 
         let project_path = session.path().to_owned();
-        let project_dir = PathBuf::from(&project_path);
-        let masks: Vec<(String, AnalyseRequest)> =
-            Cutouts::requests(session.project(), &project_dir)
-                .into_iter()
-                .filter(|(_, request)| Cutouts::outstanding(request) != 0)
-                .collect();
-        let steadies: Vec<(String, StabilizeRequest)> =
-            Stabilizers::requests(session.project(), &project_dir)
-                .into_iter()
-                .filter(|(_, request)| !Stabilizers::outstanding(request).is_empty())
-                .collect();
-        let titles = self.title_clips(session, width, height);
-        let mut request = export::request(session, &host_spec, titles);
-        request.width = width;
-        request.height = height;
-        request.rate_num = rate_num;
-        request.rate_den = rate_den;
-
         let slot = self
             .exporter
             .begin()
@@ -1854,13 +3107,15 @@ impl Api {
             output: spec.output.clone(),
         };
         self.book.start(
-            JobStatus::running(&started.job, &started.path, &started.output),
+            JobStatus::running_as(&started.job, &started.path, &started.output, "export"),
             slot.cancel_handle(),
+            job::Side::Export,
         );
         let job = ExportJob {
             name: started.job.clone(),
             path: started.path.clone(),
             request,
+            audio_only,
             masks,
             cutouts: Arc::clone(&self.cutouts),
             steadies,
@@ -1889,11 +3144,21 @@ impl Api {
                 format!("no job {job} is running"),
             ));
         }
-        // Whichever phase it is in: the analysis ahead of the render, or
-        // the render itself.
-        self.cutouts.cancel();
-        self.stabilizers.cancel();
-        self.exporter.cancel();
+        // The shared machinery is reached only when the named job is
+        // the export that holds it: the exporter slot is shared with
+        // the window, and an export the window started - or a cutout it
+        // is finding, or a render it is waiting on - has no name here to
+        // be cancelled by. An analysis or a voice is stopped by its own
+        // flag and nothing else's.
+        if self.book.is_export(job) {
+            // Whichever phase it is in: the analysis ahead of the
+            // render, or the render itself.
+            self.cutouts.cancel();
+            self.stabilizers.cancel();
+            self.exporter.cancel();
+        }
+        // And the jobs that are only this API's: an analysis or a voice.
+        self.book.cancel(job);
         Ok(())
     }
 
@@ -1908,7 +3173,10 @@ impl Api {
     }
 
     /// [`Request::PreviewFrame`] with an output: the paused monitor's true
-    /// frame, to a file.
+    /// frame, to a file. A frame asked for small - a thumbnail, a page
+    /// of an edit - is read through the proxies where the media has
+    /// them, whole, the same picture from the smaller file; a frame at
+    /// the timeline's own size stays on the originals.
     pub fn frame(
         &mut self,
         path: &str,
@@ -1926,7 +3194,8 @@ impl Api {
         })
     }
 
-    /// [`Request::PreviewFrame`] without one: the same frame, inline.
+    /// [`Request::PreviewFrame`] without one: the same frame, inline,
+    /// small frames included in the proxies' service.
     pub fn picture(
         &mut self,
         path: &str,
@@ -1957,6 +3226,15 @@ impl Api {
         let (width, height) = checked_size(width, height)?;
         let mut clips = session.flattened_clips();
         clips.extend(self.title_clips(session, width, height));
+        // A frame asked for small is read through the proxies where the
+        // media has them: every copy is at least 960 along its long
+        // side, so a frame no longer than that is served whole - the
+        // same picture, from the smaller file, which is what a caller
+        // paging through an edit wants. A frame at the timeline's own
+        // size stays on the originals: the paused monitor's frame is
+        // the true one, and a proxy drawn at full size is a blur.
+        let proxy =
+            size.is_some_and(|(width, height)| concat_host::proxy::serves_frame(width, height));
         let pixels = self
             .monitor
             .frame(
@@ -1967,12 +3245,88 @@ impl Api {
                     width,
                     height,
                     moving: false,
-                    proxy: false,
+                    proxy,
                     color_space: session.video().color_space,
                 },
             )
             .map_err(ApiError::failed)?;
         Ok((width, height, pixels))
+    }
+
+    /// Read the monetized flag from the opened project's persisted creative
+    /// brief. Import request flags are additional caller assertions, not
+    /// authority: a direct MCP/API caller must not bypass a monetized
+    /// project's licence gate by omitting or setting monetized to false.
+    /// A legacy project without a brief remains non-monetized; a malformed
+    /// brief is refused rather than treated as permission.
+    fn project_is_monetized(&self, path: &str) -> Result<bool, ApiError> {
+        let session = self.session(path)?;
+        let brief_path = std::path::PathBuf::from(session.path()).join("creative-brief.json");
+        let contents = match std::fs::read_to_string(&brief_path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => {
+                return Err(ApiError::failed(format!(
+                    "could not read the project's creative brief: {error}"
+                )));
+            }
+        };
+        let brief: serde_json::Value = serde_json::from_str(&contents).map_err(|error| {
+            ApiError::failed(format!(
+                "the project's creative brief is invalid JSON: {error}"
+            ))
+        })?;
+        match brief.get("monetized") {
+            None => Ok(false),
+            Some(serde_json::Value::Bool(value)) => Ok(*value),
+            Some(_) => Err(ApiError::failed(
+                "the project's creative brief monetized field must be a boolean".to_owned(),
+            )),
+        }
+    }
+
+    /// Why a generated file may not enter this edit, when it may not: the
+    /// licence record `sound_model.py generate` leaves beside its own
+    /// output, read against the project's monetized flag. A file with no
+    /// record is the caller's own and answers to nothing here.
+    fn generated_licence_refusal(
+        &self,
+        path: &str,
+        file: &str,
+    ) -> Result<Option<String>, ApiError> {
+        let record = std::path::PathBuf::from(format!("{file}.licence.json"));
+        let contents = match std::fs::read_to_string(&record) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Ok(None),
+        };
+        let record: serde_json::Value = match serde_json::from_str(&contents) {
+            Ok(record) => record,
+            Err(_) => return Ok(None),
+        };
+        if record
+            .get("commercial")
+            .and_then(serde_json::Value::as_bool)
+            != Some(false)
+        {
+            return Ok(None);
+        }
+        if !self.project_is_monetized(path)? {
+            return Ok(None);
+        }
+        let model = record
+            .get("model")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("a generated sound");
+        let licence = record
+            .get("licence")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("a non-commercial licence");
+        Ok(Some(format!(
+            "the edit is monetized and {model} writes under {licence}, which does not \
+             allow commercial use. Generate the bed with `sfx-large` (Stability AI \
+             Community Licence), shop the CC0 shelf, or mark the project non-monetized"
+        )))
     }
 
     fn session(&self, path: &str) -> Result<&Session, ApiError> {
@@ -2027,6 +3381,9 @@ struct ExportJob {
     name: String,
     path: String,
     request: ExportRequest,
+    /// The probe's mark: the request is rendered as its mix alone, no
+    /// picture drawn.
+    audio_only: bool,
     masks: Vec<(String, AnalyseRequest)>,
     cutouts: Arc<Cutouts>,
     steadies: Vec<(String, StabilizeRequest)>,
@@ -2042,15 +3399,22 @@ impl ExportJob {
             .masks(&slot)
             .and_then(|()| self.steadies(&slot))
             .and_then(|()| {
-                export::run(&self.request, slot.cancel_flag(), |progress| {
+                let mut report = |progress: export::Progress| {
                     (self.events)(Event::progress(&self.name, &self.path, progress));
-                })
+                };
+                if self.audio_only {
+                    export::run_audio_only(&self.request, slot.cancel_flag(), &mut report)
+                } else {
+                    export::run(&self.request, slot.cancel_flag(), &mut report)
+                }
             });
         let event = match outcome {
             Ok(output) => Event::ExportDone {
                 job: self.name.clone(),
                 path: self.path.clone(),
                 output,
+                // A probe's request carries no picture and its done event
+                // says so - 0×0 - rather than claiming the timeline's frame.
                 width: self.request.width,
                 height: self.request.height,
             },
@@ -2234,10 +3598,79 @@ fn resolved(path: &Path) -> PathBuf {
     }
 }
 
+/// The semantic rerank's state: whether the two MobileCLIP2-S0 ONNX
+/// files `analysis/rerank.py` looks for are on this machine. The same
+/// three places, in the same order, so what this reports is what the
+/// search will do - and the reply a director reads names the folder to
+/// put the files in rather than leaving the half silent.
+fn rerank_state(dirs: &concat_host::dirs::AppDirs) -> OpenvidRerank {
+    /// The two files, by the names the rerank looks for.
+    const FILES: [&str; 2] = ["mobileclip2_s0_vision.onnx", "mobileclip2_s0_text.onnx"];
+    /// Whether both files sit in `dir`.
+    fn holds_both(dir: &Path) -> bool {
+        FILES.iter().all(|file| dir.join(file).is_file())
+    }
+    let candidates: [(PathBuf, &str); 3] = [
+        (
+            std::env::var_os("FUNCUT_MOBILECLIP")
+                .map(PathBuf::from)
+                .unwrap_or_default(),
+            "$FUNCUT_MOBILECLIP",
+        ),
+        (
+            dirs.data.join("models").join("mobileclip2-s0"),
+            "the app data dir's models/mobileclip2-s0",
+        ),
+        (
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .map(|home| home.join(".cache").join("concat").join("mobileclip2-s0"))
+                .unwrap_or_default(),
+            "~/.cache/concat/mobileclip2-s0",
+        ),
+    ];
+    for (dir, _) in &candidates {
+        if holds_both(dir) {
+            return OpenvidRerank {
+                available: true,
+                dir: dir.to_string_lossy().into_owned(),
+                files: FILES,
+            };
+        }
+    }
+    // Not there: name the place to put them, the first real one.
+    let (dir, place) = candidates
+        .iter()
+        .find(|(dir, _)| !dir.as_os_str().is_empty())
+        .unwrap_or(&candidates[1]);
+    OpenvidRerank {
+        available: false,
+        dir: if dir.as_os_str().is_empty() {
+            (*place).to_owned()
+        } else {
+            dir.to_string_lossy().into_owned()
+        },
+        files: FILES,
+    }
+}
+
 fn key_of(path: &str) -> String {
     std::fs::canonicalize(path)
         .map(|canonical| canonical.to_string_lossy().into_owned())
         .unwrap_or_else(|_| path.to_owned())
+}
+
+/// The hash of an applied view's serialized whole (F-05): what the
+/// idempotency ledger keeps per key, small enough that remembering
+/// thousands of them costs nothing against the full `EditorView` each
+/// one used to hold.
+fn view_hash(view: &EditorView) -> u64 {
+    use std::hash::Hasher;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    if let Ok(whole) = serde_json::to_string(view) {
+        hasher.write(whole.as_bytes());
+    }
+    hasher.finish()
 }
 
 /// A sticker's placement on the timeline, as `magick.add` was asked for
@@ -2371,6 +3804,30 @@ mod tests {
         (api, scratch, events)
     }
 
+    #[test]
+    fn a_corrupt_cache_entry_is_dropped_not_served() {
+        // The head check: a real faststart MP4 head passes, a proxy error
+        // page with the size padded right does not (DEG-08).
+        let scratch = tempfile::tempdir().expect("scratch");
+        let good = scratch.path().join("good.mp4");
+        let mut mp4 = b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom".to_vec();
+        mp4.extend_from_slice(&[0_u8; 64]);
+        std::fs::write(&good, mp4).expect("writes");
+        assert!(
+            Api::mp4_head_ok(&good),
+            "an ftyp box at the front is an MP4"
+        );
+        let bad = scratch.path().join("bad.mp4");
+        std::fs::write(&bad, b"<html><body>502 Bad Gateway</body></html>").expect("writes");
+        assert!(
+            !Api::mp4_head_ok(&bad),
+            "an error page is not a clip however many bytes it claims"
+        );
+        let empty = scratch.path().join("empty.mp4");
+        std::fs::write(&empty, b"").expect("writes");
+        assert!(!Api::mp4_head_ok(&empty), "nothing is not a clip");
+    }
+
     fn ok(response: Response) -> Reply {
         match response {
             Response::Result(reply) => reply,
@@ -2383,6 +3840,82 @@ mod tests {
             Response::Result(_) => panic!("worked, unexpectedly"),
             Response::Error(error) => error,
         }
+    }
+
+    /// The footage filters accept the snake_case spellings the footage
+    /// brief uses, landing on exactly the fields their camelCase names
+    /// carry - a caller following the brief and a caller following the
+    /// schema send the same filter.
+    #[test]
+    fn the_footage_filters_accept_their_snake_case_aliases() {
+        let request: Request = serde_json::from_value(json!({
+            "method": "openvid.search",
+            "query": "ocean sunset",
+            "motion_min": 1.5,
+            "exclude_ids": [820_338_756_299i64, 42],
+        }))
+        .expect("the aliases deserialize");
+        let Request::OpenvidSearch {
+            min_motion,
+            exclude_ids,
+            ..
+        } = request
+        else {
+            panic!("the search request");
+        };
+        assert_eq!(min_motion, Some(1.5));
+        assert_eq!(exclude_ids, vec![820_338_756_299, 42]);
+
+        // And the camelCase names, unchanged.
+        let request: Request = serde_json::from_value(json!({
+            "method": "openvid.search",
+            "minMotion": 2.0,
+            "excludeIds": [7],
+        }))
+        .expect("the camelCase names deserialize");
+        let Request::OpenvidSearch {
+            min_motion,
+            exclude_ids,
+            ..
+        } = request
+        else {
+            panic!("the search request");
+        };
+        assert_eq!(min_motion, Some(2.0));
+        assert_eq!(exclude_ids, vec![7]);
+
+        // A search that names neither filter filters nothing: the field
+        // defaults are empty and absent, the library as it comes.
+        let request: Request = serde_json::from_value(json!({
+            "method": "openvid.search",
+            "query": "ocean",
+        }))
+        .expect("no filters at all");
+        let Request::OpenvidSearch {
+            min_motion,
+            exclude_ids,
+            semantic,
+            ..
+        } = request
+        else {
+            panic!("the search request");
+        };
+        assert_eq!(min_motion, None);
+        assert!(exclude_ids.is_empty());
+        assert!(semantic.is_none());
+
+        // The query's meaning rides along as it is: finite numbers, kept
+        // whole, the vector the library's pool will score against.
+        let request: Request = serde_json::from_value(json!({
+            "method": "openvid.search",
+            "query": "ocean",
+            "semantic": [0.25, -0.5, 1.0],
+        }))
+        .expect("the vector deserializes");
+        let Request::OpenvidSearch { semantic, .. } = request else {
+            panic!("the search request");
+        };
+        assert_eq!(semantic, Some(vec![0.25, -0.5, 1.0]));
     }
 
     fn view(reply: Reply) -> EditorView {
@@ -2408,6 +3941,7 @@ mod tests {
             audio_tracks: Vec::new(),
             origin: None,
             color_space: Default::default(),
+            stock: None,
         }
     }
 
@@ -2422,11 +3956,136 @@ mod tests {
         scratch.path().join(name).to_string_lossy().into_owned()
     }
 
+    /// An edit applied through the API survives a close that never saved:
+    /// the autosave after every applied batch is what stands between an
+    /// agent's edit and a crash, and what keeps an imported file from
+    /// sitting in the folder with no document naming it.
+    #[test]
+    fn an_applied_edit_survives_a_close_that_never_saved() {
+        let (mut api, scratch, _events) = api();
+        let path = project(&mut api, &scratch, "Autosaved");
+        let added = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddMedia {
+                item: still("/nowhere/still.png"),
+            }),
+            idempotency_key: None,
+        })));
+        let media_id = added.created_id.expect("minted");
+        ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClipAtFirstFree {
+                media_id,
+                start: 2.0,
+                above: false,
+            }),
+            idempotency_key: None,
+        }));
+        ok(api.dispatch(Request::ProjectClose {
+            path: path.clone(),
+            save: false,
+        }));
+        let reopened = view(ok(api.dispatch(Request::ProjectOpen { path })));
+        assert_eq!(
+            reopened.project.active().clips.len(),
+            1,
+            "the placed clip is on disk, not only in the session that was dropped"
+        );
+        assert_eq!(reopened.project.active().clips[0].start, 2.0);
+    }
+
+    /// A `width` by `height` video of plain frames, where a test needs a
+    /// file the probe reads back with the size it was written at.
+    fn video_at(scratch: &tempfile::TempDir, name: &str, width: u32, height: u32) -> String {
+        use concat_media::{EncodeOptions, Encoder, FrameSink, VideoCodec};
+        let path = scratch.path().join(name);
+        let mut encoder = Encoder::create(
+            &path,
+            width,
+            height,
+            concat_core::time::FrameRate::THIRTY,
+            &EncodeOptions {
+                codec: VideoCodec::H264,
+                preset: "ultrafast".to_owned(),
+                ..EncodeOptions::default()
+            },
+        )
+        .expect("encodes");
+        let frame = concat_core::frame::Frame::from_rgba(
+            width,
+            height,
+            vec![64u8; (width as usize) * (height as usize) * 4],
+        )
+        .expect("a frame");
+        for _ in 0..6 {
+            encoder.write_frame(&frame).expect("writes");
+        }
+        encoder.finish().expect("finishes");
+        path.to_string_lossy().into_owned()
+    }
+
+    /// An agent's import gets its proxy without a window to ask for one:
+    /// the copy is written on the proxy lane and adopted into the pool
+    /// the frames are read through, while a video below HD - under the
+    /// size a proxy starts at - never gets one. A project reopened
+    /// finds the copy again and sweeps nothing it holds.
+    #[test]
+    fn an_agents_import_gets_its_proxy() {
+        let (mut api, scratch, _events) = api();
+        let path = project(&mut api, &scratch, "Proxied");
+        let big = video_at(&scratch, "big.mp4", 2560, 1440);
+        let small = video_at(&scratch, "small.mp4", 1280, 720);
+        ok(api.dispatch(Request::MediaImport {
+            path: path.clone(),
+            file: big.clone(),
+        }));
+        ok(api.dispatch(Request::MediaImport {
+            path: path.clone(),
+            file: small.clone(),
+        }));
+        // The write is a job nobody waits on; the lanes drain before the
+        // copy is there to be found.
+        concat_host::scheduler().drain();
+        let project_dir = Path::new(&path);
+        assert!(
+            concat_host::proxy::existing(project_dir, &big, None).is_some(),
+            "the larger file's working copy was written"
+        );
+        assert!(
+            concat_host::proxy::existing(project_dir, &small, None).is_none(),
+            "a file below HD never gets one"
+        );
+        assert!(
+            concat_host::scheduler()
+                .pool()
+                .proxy_of(Path::new(&big))
+                .is_some(),
+            "the copy is what the pool reads for the file"
+        );
+        ok(api.dispatch(Request::ProjectClose {
+            path: path.clone(),
+            save: false,
+        }));
+        ok(api.dispatch(Request::ProjectOpen { path: path.clone() }));
+        assert!(
+            concat_host::proxy::existing(Path::new(&path), &big, None).is_some(),
+            "the copy survived the reopen, and was not swept as stale"
+        );
+    }
+
     #[test]
     fn version_names_what_the_build_serves() {
         let (mut api, _scratch, _events) = api();
         let base = api.version();
         assert_eq!(base.api_version, API_VERSION);
+        // The build's own number: bare outside a release tag, the tag's
+        // own iteration inside one - never upstream's bare number alone,
+        // which no agent could tell from an upstream install.
+        let expected = match option_env!("FUNCUT_ITERATION") {
+            Some(iteration) => format!("{}-funcut.{iteration}", env!("CARGO_PKG_VERSION")),
+            None => env!("CARGO_PKG_VERSION").to_owned(),
+        };
+        assert_eq!(base.concat, expected);
         assert_eq!(base.capabilities, vec!["events".to_owned()]);
         assert!(!base.capabilities.iter().any(|name| name == "gpu"));
 
@@ -2461,6 +4120,7 @@ mod tests {
                     duration: None,
                     offset_y: None,
                 }),
+                idempotency_key: None,
             }
         );
     }
@@ -2507,6 +4167,7 @@ mod tests {
             command: Box::new(Command::AddMedia {
                 item: still("/nowhere/still.png"),
             }),
+            idempotency_key: None,
         })));
         let media_id = added.created_id.expect("minted");
         let placed = view(ok(api.dispatch(Request::EditApply {
@@ -2516,6 +4177,7 @@ mod tests {
                 start: 2.0,
                 above: false,
             }),
+            idempotency_key: None,
         })));
         assert!(placed.can_undo);
         assert_eq!(placed.project.active().clips.len(), 1);
@@ -2554,6 +4216,7 @@ mod tests {
             command: Box::new(Command::AddMedia {
                 item: still("/nowhere/still.png"),
             }),
+            idempotency_key: None,
         })));
         let placed = view(ok(api.dispatch(Request::EditApply {
             path: path.clone(),
@@ -2562,6 +4225,7 @@ mod tests {
                 start: 0.0,
                 above: false,
             }),
+            idempotency_key: None,
         })));
         let clip_id = placed.project.active().clips[0].id.clone();
         for command in [
@@ -2601,9 +4265,289 @@ mod tests {
                 start: 0.0,
                 ripple: false,
             }),
+            idempotency_key: None,
         }));
         assert_eq!(refused.code, ErrorCode::Refused);
         assert_eq!(refused.message, "That media is no longer in the bin.");
+    }
+
+    #[test]
+    fn a_keyed_apply_lands_once_no_matter_how_often_it_is_re_sent() {
+        // IDEM: the same idempotency key, re-sent after the reply was
+        // lost or the run restarted, returns the recorded view and adds
+        // no second edit - the history holds one step, the undo steps
+        // back over one, and a second key (or none) edits as usual.
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Keyed");
+        let created = view(ok(api.dispatch(Request::ProjectGet { path: path.clone() })));
+        let track_id = created.project.active().tracks[0].id.clone();
+        let media = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddMedia {
+                item: still("/nowhere/still.png"),
+            }),
+            idempotency_key: None,
+        })));
+        let media_id = media.created_id.expect("minted");
+        let place = |key: Option<&str>| Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClip {
+                media_id: media_id.clone(),
+                track_id: track_id.clone(),
+                start: 0.0,
+                ripple: false,
+            }),
+            idempotency_key: key.map(str::to_owned),
+        };
+        let first = view(ok(api.dispatch(place(Some("run-1:timeline")))));
+        let before = first.project.active().clips.len();
+        let again = view(ok(api.dispatch(place(Some("run-1:timeline")))));
+        assert_eq!(
+            again.project.active().clips.len(),
+            before,
+            "a re-sent key adds no second clip"
+        );
+        assert_eq!(
+            again.project.active().clips[0].id,
+            first.project.active().clips[0].id,
+            "a re-sent key answers with the recorded view"
+        );
+        let other = view(ok(api.dispatch(place(Some("run-2:timeline")))));
+        assert_eq!(
+            other.project.active().clips.len(),
+            before + 1,
+            "a different key is a different edit"
+        );
+        let plain = view(ok(api.dispatch(place(None))));
+        assert_eq!(
+            plain.project.active().clips.len(),
+            before + 2,
+            "an unkeyed apply edits as it always did"
+        );
+    }
+
+    #[test]
+    fn a_keyed_apply_survives_a_restart_of_the_api() {
+        // F-06: the keys land in <project>/.idempotency-ledger.json, are
+        // read when the project opens again, and a re-sent key after the
+        // restart adds no second edit - the ledger is the durable half of
+        // idempotency, not just the memory's.
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Ledgered");
+        let created = view(ok(api.dispatch(Request::ProjectGet { path: path.clone() })));
+        let track_id = created.project.active().tracks[0].id.clone();
+        let media = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddMedia {
+                item: still("/nowhere/still.png"),
+            }),
+            idempotency_key: None,
+        })));
+        let media_id = media.created_id.expect("minted");
+        let place = || Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClip {
+                media_id: media_id.clone(),
+                track_id: track_id.clone(),
+                start: 0.0,
+                ripple: false,
+            }),
+            idempotency_key: Some("run-1:timeline".to_owned()),
+        };
+        let first = view(ok(api.dispatch(place())));
+        let once = first.project.active().clips.len();
+        drop(api); // the restart: a whole new API over the same dirs.
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&events);
+        let mut api = Api::with_dirs(
+            AppDirs {
+                config: scratch.path().join("config"),
+                data: scratch.path().join("data"),
+            },
+            Arc::new(move |event| sink.lock().expect("events").push(event)),
+        );
+        ok(api.dispatch(Request::ProjectOpen { path: path.clone() }));
+        let again = view(ok(api.dispatch(place())));
+        assert_eq!(
+            again.project.active().clips.len(),
+            once,
+            "a re-sent key after the restart adds no second clip"
+        );
+        let other = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClip {
+                media_id: media_id.clone(),
+                track_id: track_id.clone(),
+                start: 9.0,
+                ripple: false,
+            }),
+            idempotency_key: Some("run-2:timeline".to_owned()),
+        })));
+        assert_eq!(
+            other.project.active().clips.len(),
+            once + 1,
+            "a different key is still a different edit after the restart"
+        );
+        // The ledger itself, on the disk it promised: this project's key
+        // with a hash beside it.
+        let ledger =
+            std::fs::read_to_string(std::path::Path::new(&path).join(".idempotency-ledger.json"))
+                .expect("the ledger was written");
+        let ledger: serde_json::Value = serde_json::from_str(&ledger).unwrap();
+        assert_eq!(ledger["schema"], "funcut.idempotency-ledger/1");
+        let entries = ledger["entries"].as_array().unwrap();
+        assert!(
+            entries.iter().any(
+                |entry| entry["key"] == "run-1:timeline" && entry["hash"].as_u64().unwrap() > 0
+            ),
+            "the ledger carries the key with its hash: {entries:?}"
+        );
+    }
+
+    #[test]
+    fn the_durable_ledger_adopts_its_rows_oldest_first() {
+        // F-06: `rows_for` writes the ledger newest first, so the restart
+        // adopts it oldest first - the ring keeps its record order, and
+        // the first eviction past the cap drops the oldest keys, never
+        // the newest ones a resumed run is about to re-send. Adopting
+        // the file's own order filled the ring backwards and evicted
+        // exactly the keys the resume still owes.
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Adopted");
+        let created = view(ok(api.dispatch(Request::ProjectGet { path: path.clone() })));
+        let track_id = created.project.active().tracks[0].id.clone();
+        let media = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddMedia {
+                item: still("/nowhere/still.png"),
+            }),
+            idempotency_key: None,
+        })));
+        let media_id = media.created_id.expect("minted");
+        for number in 0..4 {
+            ok(api.dispatch(Request::EditApply {
+                path: path.clone(),
+                command: Box::new(Command::AddClip {
+                    media_id: media_id.clone(),
+                    track_id: track_id.clone(),
+                    start: number as f64 * 10.0,
+                    ripple: false,
+                }),
+                idempotency_key: Some(format!("run-1:cut-{number}")),
+            }));
+        }
+        drop(api); // the restart: a whole new API over the same dirs.
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&events);
+        let mut api = Api::with_dirs(
+            AppDirs {
+                config: scratch.path().join("config"),
+                data: scratch.path().join("data"),
+            },
+            Arc::new(move |event| sink.lock().expect("events").push(event)),
+        );
+        ok(api.dispatch(Request::ProjectOpen { path: path.clone() }));
+        let keys: Vec<&str> = api
+            .applied
+            .order
+            .iter()
+            .map(|id| id.rsplit('\n').next().unwrap())
+            .collect();
+        assert_eq!(
+            keys,
+            vec!["run-1:cut-0", "run-1:cut-1", "run-1:cut-2", "run-1:cut-3"],
+            "the restarted ring is oldest first, ready to evict the oldest"
+        );
+    }
+
+    #[test]
+    fn the_recorded_views_are_bounded_not_the_keys() {
+        // F-05: the ring keeps a view only for the most recent keys; an
+        // older key still answers - from the project as it stands, never
+        // a second edit - and its hash stays in the ledger. A long
+        // running API's memory no longer grows with every keyed edit.
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Bounded");
+        let created = view(ok(api.dispatch(Request::ProjectGet { path: path.clone() })));
+        let track_id = created.project.active().tracks[0].id.clone();
+        let media = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddMedia {
+                item: still("/nowhere/still.png"),
+            }),
+            idempotency_key: None,
+        })));
+        let media_id = media.created_id.expect("minted");
+        for number in 0..(super::KEYED_VIEWS_KEPT + 4) {
+            ok(api.dispatch(Request::EditApply {
+                path: path.clone(),
+                command: Box::new(Command::AddClip {
+                    media_id: media_id.clone(),
+                    track_id: track_id.clone(),
+                    start: number as f64 * 10.0,
+                    ripple: false,
+                }),
+                idempotency_key: Some(format!("run-1:cut-{number}")),
+            }));
+        }
+        let total = view(ok(api.dispatch(Request::ProjectGet { path: path.clone() })));
+        let total = total.project.active().clips.len();
+        // The oldest key is past the view window: its re-send is answered
+        // from the project as it stands - the edit lands once, and no
+        // view is held for it any more.
+        let replay = ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClip {
+                media_id: media_id.clone(),
+                track_id: track_id.clone(),
+                start: 0.0,
+                ripple: false,
+            }),
+            idempotency_key: Some("run-1:cut-0".to_owned()),
+        }));
+        let replay = view(replay);
+        assert_eq!(
+            replay.project.active().clips.len(),
+            total,
+            "a key past the view window still lands once"
+        );
+        assert!(
+            api.applied
+                .answer(&format!("{path}\nrun-1:cut-0"))
+                .is_some_and(|answer| answer.view.is_none()),
+            "the oldest key's view is dropped, its hash kept"
+        );
+    }
+
+    #[test]
+    fn an_edit_whose_autosave_failed_says_so_in_the_reply() {
+        // F-07: the call still lands - the edit already happened, and
+        // refusing it would only invite a retry that doubles it - but the
+        // reply carries the save's own failure on `unsaved`, so no caller
+        // believes a success the disk never saw.
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Unsaved");
+        // Block the manifest the save renames onto, the way the close
+        // test does: a directory where the file must land.
+        let manifest = concat_host::projects::manifest_path(std::path::Path::new(&path));
+        let _ = std::fs::remove_file(&manifest);
+        std::fs::create_dir_all(&manifest).expect("a blocking directory");
+        let applied = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddMedia {
+                item: still("/nowhere/still.png"),
+            }),
+            idempotency_key: None,
+        })));
+        assert!(applied.can_undo, "the edit itself landed");
+        let unsaved = applied.unsaved.expect("the reply says the save failed");
+        assert!(
+            unsaved.contains("could not")
+                || unsaved.contains(&manifest.to_string_lossy().to_string()),
+            "the unsaved note names the failure: {unsaved}"
+        );
+        let _ = std::fs::remove_dir_all(&manifest);
     }
 
     #[test]
@@ -2724,7 +4668,6 @@ mod tests {
             _ => panic!("the status is the status"),
         };
         assert_eq!(state.magick, "missing");
-        assert_eq!(state.openmoji, "missing");
         assert_eq!(state.percent, 0);
         assert!(state.error.is_none());
         let refused = err(api.dispatch(Request::MagickSearch {
@@ -2774,6 +4717,7 @@ mod tests {
                 duration: Some(3.0),
                 offset_y: None,
             }),
+            idempotency_key: None,
         }));
         let undone = view(ok(api.dispatch(Request::EditUndo { path: path.clone() })));
         assert!(undone.project.active().clips.is_empty());
@@ -2836,6 +4780,7 @@ mod tests {
             command: Box::new(Command::AddMedia {
                 item: still("/nowhere/still.png"),
             }),
+            idempotency_key: None,
         })));
         ok(api.dispatch(Request::EditApply {
             path: path.clone(),
@@ -2844,6 +4789,7 @@ mod tests {
                 start: 0.0,
                 above: false,
             }),
+            idempotency_key: None,
         }));
         let started = match ok(api.dispatch(Request::ExportRun {
             path: path.clone(),
@@ -2878,7 +4824,9 @@ mod tests {
         // Asked afterwards, by a caller who was not listening, the job
         // says the same.
         let status = match ok(api.dispatch(Request::ExportStatus {
-            job: "j1".to_owned(),
+            job: Some("j1".to_owned()),
+            path: None,
+            transcript: false,
         })) {
             Reply::Job(status) => status,
             _ => panic!("not a job's status"),
@@ -2890,10 +4838,147 @@ mod tests {
             Some(ErrorCode::Failed)
         );
         let unknown = err(api.dispatch(Request::ExportStatus {
-            job: "j9".to_owned(),
+            job: Some("j9".to_owned()),
+            path: None,
+            transcript: false,
         }));
         assert_eq!(unknown.code, ErrorCode::NotFound);
+        // Asked by what it was started on - the project folder - the same
+        // job answers, for a caller that never held the name.
+        let by_path = match ok(api.dispatch(Request::ExportStatus {
+            job: None,
+            path: Some(path.clone()),
+            transcript: false,
+        })) {
+            Reply::Job(status) => status,
+            _ => panic!("not a job's status"),
+        };
+        assert_eq!(by_path.job, status.job);
+        assert_eq!(by_path.state, JobState::Failed);
+        let no_path = err(api.dispatch(Request::ExportStatus {
+            job: None,
+            path: Some("/nowhere/at/all".to_owned()),
+            transcript: false,
+        }));
+        assert_eq!(no_path.code, ErrorCode::NotFound);
+        let nameless = err(api.dispatch(Request::ExportStatus {
+            job: None,
+            path: None,
+            transcript: false,
+        }));
+        assert_eq!(nameless.code, ErrorCode::Invalid);
+        // The transcript ask by path: an export is not a transcript, and a
+        // path whose only job was the export has no words to answer with -
+        // the same refusal a take's later measurements meet when they
+        // stand where its transcription should be.
+        let no_transcript = err(api.dispatch(Request::ExportStatus {
+            job: None,
+            path: Some(path.clone()),
+            transcript: true,
+        }));
+        assert_eq!(no_transcript.code, ErrorCode::NotFound);
         assert_eq!(api.stopper().cancel_all(), 0, "nothing left to stop");
+    }
+
+    /// The audio-only export is the probe a loudness check can afford: it
+    /// is its own job with none of the picture's work, the picture's
+    /// knobs are refused by name rather than quietly ignored, and a
+    /// timeline with no sound is refused by the mix itself, in the mix's
+    /// own words - so a caller knows it reached the probe and not the
+    /// render.
+    #[test]
+    fn an_audio_only_export_is_a_probe_job_that_refuses_the_pictures_knobs() {
+        let (mut api, scratch, events) = api();
+        let path = project(&mut api, &scratch, "Probe");
+        // A still that does not exist: the timeline has a clip, so the
+        // probe starts, and the mix finds no sound in it - the audio-only
+        // arm's own refusal, not the picture decoder's.
+        let added = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddMedia {
+                item: still("/nowhere/still.png"),
+            }),
+            idempotency_key: None,
+        })));
+        ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClipAtFirstFree {
+                media_id: added.created_id.expect("minted"),
+                start: 0.0,
+                above: false,
+            }),
+            idempotency_key: None,
+        }));
+        let output = scratch
+            .path()
+            .join("probe.m4a")
+            .to_string_lossy()
+            .into_owned();
+        // A probe with one picture knob set, or none at all for `knob`
+        // the mix does not know.
+        let probe = |knob: &str| Request::ExportRun {
+            path: path.clone(),
+            spec: {
+                let mut spec = ExportSpec {
+                    output: output.clone(),
+                    audio_only: Some(true),
+                    ..ExportSpec::default()
+                };
+                match knob {
+                    "codec" => spec.codec = Some("hevc".into()),
+                    "preset" => spec.preset = Some("fast".into()),
+                    "crf" => spec.crf = Some(18),
+                    "tenBit" => spec.ten_bit = Some(true),
+                    "hdr" => spec.hdr = Some(true),
+                    "colorRange" => spec.color_range = Some("full".into()),
+                    "width" => spec.width = Some(1920),
+                    "height" => spec.height = Some(1080),
+                    _ => {}
+                }
+                spec
+            },
+        };
+        for knob in [
+            "codec",
+            "preset",
+            "crf",
+            "tenBit",
+            "hdr",
+            "colorRange",
+            "width",
+            "height",
+        ] {
+            let refused = err(api.dispatch(probe(knob)));
+            assert_eq!(refused.code, ErrorCode::Invalid, "{knob}");
+            assert!(
+                refused.message.contains(knob),
+                "the refusal names the knob it was sent: {}",
+                refused.message
+            );
+        }
+
+        let started = match ok(api.dispatch(probe("none"))) {
+            Reply::Started(started) => started,
+            _ => panic!("not a job"),
+        };
+        assert_eq!(started.job, "j1");
+        assert_eq!(started.output, output);
+        api.finish();
+        let events = events.lock().expect("events");
+        let last = events.last().expect("the job said how it ended");
+        match last {
+            Event::ExportFailed { error, .. } => {
+                assert_eq!(error.code, ErrorCode::Failed);
+                assert!(
+                    error.message.contains("no sound"),
+                    "the mix's own refusal, not the picture's: {}",
+                    error.message
+                );
+            }
+            other => panic!("ended with {other:?}"),
+        }
+        drop(events);
+        assert_eq!(api.running(), 0);
     }
 
     #[test]
@@ -3088,5 +5173,371 @@ mod tests {
             "{}",
             refused.message
         );
+    }
+
+    /// RISK-02: every track the `bgm` methods hand back carries its
+    /// shelf's licence - FreePD as CC0-1.0, MobyGratis as
+    /// non-commercial-only - so a caller can decline a track before it
+    /// is ever fetched.
+    #[test]
+    fn bgm_tracks_carry_their_shelfs_licence() {
+        let shelf = |source: concat_host::bgm::Source| concat_host::bgm::Track {
+            id: format!(
+                "{}-0123456789ab",
+                match source {
+                    concat_host::bgm::Source::FreePd => "freepd",
+                    concat_host::bgm::Source::Lofi => "lofi",
+                }
+            ),
+            source,
+            title: "Night Pulse".to_owned(),
+            artist: "the artist".to_owned(),
+            category: "late-night".to_owned(),
+            duration: 180.0,
+            bytes: 4_000_000,
+            file: "120 Monster.mp3".to_owned(),
+        };
+        let freepd = BgmTrack::of(&shelf(concat_host::bgm::Source::FreePd), None);
+        assert_eq!(freepd.license, BgmLicense::Cc0);
+        assert!(freepd.license.permits_commercial_use());
+        let lofi = BgmTrack::of(&shelf(concat_host::bgm::Source::Lofi), None);
+        assert_eq!(lofi.license, BgmLicense::MobyGratisNonCommercial);
+        assert!(!lofi.license.permits_commercial_use());
+        let served = serde_json::to_value(&lofi).expect("JSON");
+        assert_eq!(served["license"], json!("MobyGratis-NonCommercial"));
+        let served = serde_json::to_value(&freepd).expect("JSON");
+        assert_eq!(served["license"], json!("CC0-1.0"));
+    }
+
+    /// RISK-01: a monetized import of OpenVid stock is refused before
+    /// anything is fetched - the index carries no per-clip licence
+    /// record - while the same call un-monetized fails for the index's
+    /// own reason instead, proving the gate is the flag's.
+    #[test]
+    fn a_monetized_openvid_import_is_refused() {
+        let (mut api, _scratch, _events) = api();
+        let refused = err(api.dispatch(Request::OpenvidImport {
+            path: "/nowhere".to_owned(),
+            ids: vec![7],
+            start: None,
+            track: None,
+            monetized: true,
+        }));
+        assert!(
+            refused.message.contains("no verified licence"),
+            "the refusal names the missing licence record: {refused}"
+        );
+        assert!(
+            refused.message.contains("monetized"),
+            "the refusal names the monetized flag: {refused}"
+        );
+        let other = err(api.dispatch(Request::OpenvidImport {
+            path: "/nowhere".to_owned(),
+            ids: vec![7],
+            start: None,
+            track: None,
+            monetized: false,
+        }));
+        assert!(
+            !other.message.contains("no verified licence"),
+            "without the flag the refusal is the index's own: {other}"
+        );
+    }
+
+    /// The omitted licence word answers the restrictive way: a bare
+    /// `openvid.import` - one that does not say `monetized` - refuses
+    /// before anything is fetched, exactly as an explicit `true` does.
+    /// Research stock is an opt-in, never the unattended default.
+    #[test]
+    fn a_bare_openvid_import_is_refused() {
+        let (mut api, _scratch, _events) = api();
+        let request: Request = serde_json::from_value(json!({
+            "method": "openvid.import",
+            "path": "/nowhere",
+            "ids": [7],
+        }))
+        .expect("a bare import parses");
+        let refused = err(api.dispatch(request));
+        assert!(
+            refused.message.contains("no verified licence"),
+            "the bare import is refused the licence way: {refused}"
+        );
+
+        // The opt-in answers the index's own reason instead, proving the
+        // refusal is the flag's, not the shape's.
+        let request: Request = serde_json::from_value(json!({
+            "method": "openvid.import",
+            "path": "/nowhere",
+            "ids": [7],
+            "monetized": false,
+        }))
+        .expect("the opt-in parses");
+        let other = err(api.dispatch(request));
+        assert!(
+            !other.message.contains("no verified licence"),
+            "the explicit opt-in is answered the index's own way: {other}"
+        );
+    }
+
+    /// The persisted project brief is authoritative: a direct import
+    /// cannot turn a monetized project into a non-monetized one by sending
+    /// monetized=false or omitting the request field.
+    #[test]
+    fn persisted_monetized_brief_cannot_be_overridden_by_import_flags() {
+        let (mut api, scratch, _events) = api();
+        let location = scratch.path().join("projects");
+        std::fs::create_dir_all(&location).expect("projects folder");
+        let name = "monetized-edit";
+        let path = location.join(name);
+        let path_text = path.to_string_lossy().into_owned();
+        ok(api.dispatch(Request::ProjectCreate {
+            location: location.to_string_lossy().into_owned(),
+            name: name.to_owned(),
+            video: None,
+        }));
+        std::fs::write(path.join("creative-brief.json"), r#"{"monetized":true}"#)
+            .expect("persisted brief");
+
+        let openvid = err(api.dispatch(Request::OpenvidImport {
+            path: path_text.clone(),
+            ids: vec![7],
+            start: None,
+            track: None,
+            monetized: false,
+        }));
+        assert!(
+            openvid.message.contains("monetized") && openvid.message.contains("verified licence"),
+            "the persisted brief must arm the OpenVid gate: {openvid}"
+        );
+
+        let bgm = err(api.dispatch(Request::BgmImport {
+            path: path_text,
+            ids: vec!["lofi-0123456789ab".to_owned()],
+            start: None,
+            track: None,
+            file: None,
+            monetized: false,
+        }));
+        assert!(
+            bgm.message.contains("MobyGratis"),
+            "the persisted brief must arm the MobyGratis gate: {bgm}"
+        );
+    }
+
+    /// RISK-02: a monetized import refuses MobyGratis (lofi) tracks
+    /// before any byte is fetched; FreePD passes the licence gate and
+    /// fails for the project's own reason instead.
+    #[test]
+    fn a_monetized_bgm_import_refuses_mobygratis() {
+        let (mut api, _scratch, _events) = api();
+        let refused = err(api.dispatch(Request::BgmImport {
+            path: "/nowhere".to_owned(),
+            ids: vec!["lofi-0123456789ab".to_owned()],
+            start: None,
+            track: None,
+            file: None,
+            monetized: true,
+        }));
+        assert!(
+            refused.message.contains("MobyGratis"),
+            "the refusal names the shelf's terms: {refused}"
+        );
+        assert!(
+            refused.message.contains("non-commercial"),
+            "the refusal says what the licence forbids: {refused}"
+        );
+        // The same lofi track, un-monetized, is not stopped by the
+        // licence gate: it proceeds to fail for the project's own
+        // reason, proving the gate is the flag's.
+        let unmonetized = err(api.dispatch(Request::BgmImport {
+            path: "/nowhere".to_owned(),
+            ids: vec!["lofi-0123456789ab".to_owned()],
+            start: None,
+            track: None,
+            file: None,
+            monetized: false,
+        }));
+        assert!(
+            !unmonetized.message.contains("MobyGratis"),
+            "without the flag the licence gate stays out of the way: {unmonetized}"
+        );
+        // FreePD is CC0: the monetized import passes the licence gate
+        // and proceeds towards the project, whatever it says about it.
+        let freepd = err(api.dispatch(Request::BgmImport {
+            path: "/nowhere".to_owned(),
+            ids: vec!["freepd-0123456789ab".to_owned()],
+            start: None,
+            track: None,
+            file: None,
+            monetized: true,
+        }));
+        assert!(
+            !freepd.message.contains("MobyGratis"),
+            "the CC0 shelf is not refused by the monetized gate: {freepd}"
+        );
+    }
+
+    /// A generated bed carries the licence it was written under beside it
+    /// (`sound_model.py generate` writes `<file>.licence.json`). A
+    /// monetized edit refuses a non-commercial one and takes a commercial
+    /// one; a file with no record is the caller's own and is not asked.
+    #[test]
+    fn a_generated_bed_is_held_to_the_licence_written_beside_it() {
+        let (mut api, scratch, _events) = api();
+        let location = scratch.path().join("projects");
+        std::fs::create_dir_all(&location).expect("projects folder");
+        let name = "generated-bed";
+        let path = location.join(name);
+        let path_text = path.to_string_lossy().into_owned();
+        ok(api.dispatch(Request::ProjectCreate {
+            location: location.to_string_lossy().into_owned(),
+            name: name.to_owned(),
+            video: None,
+        }));
+        std::fs::write(path.join("creative-brief.json"), r#"{"monetized":true}"#)
+            .expect("persisted brief");
+
+        let bed = scratch.path().join("bed.wav");
+        std::fs::write(&bed, b"RIFF").expect("a file to point at");
+        let bed_text = bed.to_string_lossy().into_owned();
+        std::fs::write(
+            format!("{bed_text}.licence.json"),
+            r#"{"model":"tinymusician","licence":"CC-BY-NC-4.0 (MusicGen-small weights)","commercial":false}"#,
+        )
+        .expect("the generator's record");
+
+        let refused = err(api.dispatch(Request::BgmImport {
+            path: path_text.clone(),
+            ids: Vec::new(),
+            start: None,
+            track: None,
+            file: Some(bed_text.clone()),
+            monetized: false,
+        }));
+        assert!(
+            refused.message.contains("CC-BY-NC") && refused.message.contains("monetized"),
+            "the record's licence arms the gate whatever the caller says: {refused}"
+        );
+
+        std::fs::write(
+            format!("{bed_text}.licence.json"),
+            r#"{"model":"stable-audio-open-small","licence":"Stability AI Community License","commercial":true}"#,
+        )
+        .expect("a commercial record");
+        let allowed = err(api.dispatch(Request::BgmImport {
+            path: path_text,
+            ids: Vec::new(),
+            start: None,
+            track: None,
+            file: Some(bed_text),
+            monetized: false,
+        }));
+        assert!(
+            !allowed.message.contains("CC-BY-NC") && !allowed.message.contains("Stability"),
+            "a commercial bed passes the licence gate: {allowed}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod seek_tests {
+    use super::*;
+    use crate::message::WindowSought;
+
+    fn api() -> (Api, tempfile::TempDir, Arc<Mutex<Vec<Event>>>) {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let dirs = AppDirs {
+            config: scratch.path().join("config"),
+            data: scratch.path().join("data"),
+        };
+        let events: Arc<Mutex<Vec<Event>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&events);
+        let api = Api::with_dirs(
+            dirs,
+            Arc::new(move |event| sink.lock().expect("events").push(event)),
+        );
+        (api, scratch, events)
+    }
+
+    /// A headless API - one with no window behind it - refuses the seek
+    /// with the reason, and never pretends a scrub happened.
+    #[test]
+    fn headless_refuses_the_seek() {
+        let (mut api, _scratch, _events) = api();
+        let reply = api.dispatch(Request::WindowSeek {
+            time: 12.5,
+            path: None,
+        });
+        let Response::Error(error) = reply else {
+            panic!("a headless seek must refuse");
+        };
+        assert!(
+            error.message.contains("no window"),
+            "the refusal says why: {}",
+            error.message
+        );
+    }
+
+    /// A windowed API seeks through the shared control: the control is
+    /// called with the clamped time, and the caller's `path` is handed
+    /// through so the window can refuse a project it does not hold. The
+    /// capability is named from the moment the control is shared.
+    #[test]
+    fn a_shared_playhead_seeks() {
+        let (mut api, _scratch, _events) = api();
+        let sought = std::sync::Arc::new(Mutex::new(Vec::<(Option<String>, f64)>::new()));
+        let seen = std::sync::Arc::clone(&sought);
+        api.share_playhead(PlayheadControl::new(move |path, time| {
+            seen.lock()
+                .expect("seen")
+                .push((path.map(str::to_owned), time));
+            Ok(WindowSought {
+                path: "/tmp/Cut".to_owned(),
+                time,
+            })
+        }));
+        assert!(
+            api.version()
+                .capabilities
+                .iter()
+                .any(|name| name == "window.seek"),
+            "sharing a playhead names the capability"
+        );
+        // A negative time is clamped to zero on the way in: a playhead
+        // before the start of the timeline is not a thing to ask a window
+        // to show.
+        let reply = api.dispatch(Request::WindowSeek {
+            time: -3.0,
+            path: Some("/tmp/Cut".to_owned()),
+        });
+        let Response::Result(Reply::WindowSeek(answered)) = reply else {
+            panic!("a windowed seek answers");
+        };
+        assert_eq!(answered.path, "/tmp/Cut");
+        assert_eq!(answered.time, 0.0);
+        assert_eq!(
+            sought.lock().expect("seen").as_slice(),
+            [(Some("/tmp/Cut".to_owned()), 0.0)],
+            "the control saw the clamped time and the named path"
+        );
+        // A time that is not a number at all is refused before the window
+        // is bothered.
+        let reply = api.dispatch(Request::WindowSeek {
+            time: f64::NAN,
+            path: None,
+        });
+        assert!(
+            matches!(reply, Response::Error(_)),
+            "a NaN time is refused, not scrubbed"
+        );
+        // A window that cannot be reached says so in its own words.
+        api.share_playhead(PlayheadControl::new(|_, _| {
+            Err("the window closed".to_owned())
+        }));
+        let reply = api.dispatch(Request::WindowSeek {
+            time: 1.0,
+            path: None,
+        });
+        assert!(matches!(reply, Response::Error(_)));
     }
 }

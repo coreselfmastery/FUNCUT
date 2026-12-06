@@ -15,17 +15,19 @@
 ffmpeg-linux64      https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-09-30-13-08/ffmpeg-n8.1.3-9-g29e619e767-linux64-gpl-shared-8.1.tar.xz      76649c19a7a4615b367251ba4a8adc643f65831278a00e7a0c38398f7f06484b
 ffmpeg-linuxarm64   https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-09-30-13-08/ffmpeg-n8.1.3-9-g29e619e767-linuxarm64-gpl-shared-8.1.tar.xz   d5b52fcb4f8d86d997bb75f6c4b383ca0be3f4cd9efd94ab3b4f27b22984f91c
 
-# ONNX Runtime, Microsoft's own builds. 1.28.0 is the version ort
-# 2.0.0-rc.13 is built against (ORT_VERSION in ci.yml and build-app.yml).
-onnxruntime-linux-x64       https://github.com/microsoft/onnxruntime/releases/download/v1.28.0/onnxruntime-linux-x64-1.28.0.tgz       a3e1b79d7bb1bf09696ce675f49e4064e6c81f6202b8225624fff0e93f8d6407
-onnxruntime-linux-aarch64   https://github.com/microsoft/onnxruntime/releases/download/v1.28.0/onnxruntime-linux-aarch64-1.28.0.tgz   e15ff8b5d85afe6c144d97c6fd432254bf76a219daaf17658087d6ecb3e8f0bb
+# ONNX Runtime 1.30.1 exposes the v1.28 C API requested by ort 2.0.0-rc.13.
+# The C API table is append-only; newer runtimes serve older GetApi versions.
+# Fetch the exact upstream assets from SourceForge's mirror and verify SHA-256.
+onnxruntime-linux-x64       https://sourceforge.net/projects/onnx-runtime.mirror/files/v1.30.1/onnxruntime-linux-x64-1.30.1.tgz/download       35a95c9c2b298bbd7dd2d63c73b333adb039b7a0faa04790fa69243dfddefdd3
+onnxruntime-linux-aarch64   https://sourceforge.net/projects/onnx-runtime.mirror/files/v1.30.1/onnxruntime-linux-aarch64-1.30.1.tgz/download   e6d203b8aaa99ef1cb405d81c42ef3d061c686d9f166ddd5e8fabeb49aa93646
 
 # sherpa-onnx's prebuilt libraries. The version is the one src/Cargo.lock
-# resolves for sherpa-onnx-sys; the workflows check the two agree.
-sherpa-onnx-linux-x64-static-lib            https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.7/sherpa-onnx-v1.13.7-linux-x64-static-lib.tar.bz2            d1be7a69ac2b30120058d8302e624239a3064085383cfa47994a14fdc44c32d6
-sherpa-onnx-linux-aarch64-static-lib        https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.7/sherpa-onnx-v1.13.7-linux-aarch64-static-lib.tar.bz2        743b4debabab2e9f654e393da7263bd9795aabed60ae80c83023054083415d14
+# resolves for sherpa-onnx-sys. Three places carry it - this file, that lock,
+# and flake.nix's sherpaVersion - and the workflows check all three agree.
+sherpa-onnx-linux-x64-static-lib            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.2/sherpa-onnx-v2.0.2-linux-x64-static-lib.tar.bz2            082743c80ec9d3fd739df174b9e46ab08ac77c9f57a1d2b09977a7fd5324727d
+sherpa-onnx-linux-aarch64-static-lib        https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.2/sherpa-onnx-v2.0.2-linux-aarch64-static-lib.tar.bz2        c2ff3464e4065b4e04a0cdbc00f43f4e44405d6c3ea4e4023f4a4e069645e3fb
 
-# The Linux packagers: nfpm (NFPM_VERSION in build-app.yml) for the .deb
+# The Linux packagers: nfpm, fetched by row name below, for the .deb
 # and .rpm, and appimagetool with the AppImage runtime it embeds, both a
 # named release rather than `continuous`. The runtime is handed to
 # appimagetool with --runtime-file, so it fetches nothing of its own.
@@ -40,3 +42,10 @@ appimage-runtime-aarch64     https://github.com/AppImage/type2-runtime/releases/
 # x86_64 bundle under posing as an Ivy Bridge (AVX, no AVX2): the CPU the
 # bundles promise to start on. See scripts/ci/smoke-linux.sh.
 sde-lin                      https://downloadmirror.intel.com/924984/sde-external-10.13.1-2026-07-28-lin.tar.xz                    94e97d623fec54385686e1e7ba65ebc9941748c05ee451423948334892bf2b50
+
+# The Geneva motion sidecar, which the geneva.yml lane renders the
+# multi-layer example with. The same release - and the same two digests -
+# that install-linux.sh pins for source and tarball installs; changing
+# one row here means changing the installer's GENEVA_SHA256 beside it.
+geneva-linux64      https://github.com/geneva-render/geneva/releases/download/v1.6.0/geneva-v1.6.0-x86_64-unknown-linux-gnu.tar.gz      c2c9d3b2f82621ba6e7cfd36b36a8a3df9d9ba2b7374d06245248e2fb4120e16
+geneva-linuxarm64   https://github.com/geneva-render/geneva/releases/download/v1.6.0/geneva-v1.6.0-aarch64-unknown-linux-gnu.tar.gz   8066d4ff388b5f2557678e168bca1e70c49d9624ee61cedad2bfcf0d008f1243

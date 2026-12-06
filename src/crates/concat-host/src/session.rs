@@ -47,6 +47,20 @@ pub struct EditorView {
     /// The id a creating command minted, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_id: Option<String>,
+    /// The project folder this view is of - the path every later call
+    /// takes. `project.create`'s own reply is where a caller learns it,
+    /// so a reply that named only the folder's settings left an agent
+    /// guessing the name the engine chose.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Set by the API layer when the edit this view answers applied but
+    /// its autosave did not land (F-07): the sentence is the save's own
+    /// failure, and the caller is told in the reply - never left
+    /// believing a success the disk never saw. Absent on every view the
+    /// session itself makes: the session's saves are the caller's to
+    /// ask about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unsaved: Option<String>,
 }
 
 /// The session's settings, as the window shows them.
@@ -190,6 +204,18 @@ impl Session {
         self.editor.project().active().video
     }
 
+    /// The frame and rate of a named timeline, or `None` when the id
+    /// does not belong to this project. Export callers use this rather than
+    /// switching the editor's active timeline as a side effect.
+    pub fn video_for_timeline(&self, timeline_id: &str) -> Option<VideoSettings> {
+        self.editor
+            .project()
+            .timelines
+            .iter()
+            .find(|timeline| timeline.id == timeline_id)
+            .map(|timeline| timeline.video)
+    }
+
     /// Sets the active timeline's frame and rate, as an edit - undoable,
     /// and this timeline's alone. Anything a frame could not be is ignored
     /// by the command, for the reason a zero dimension is in
@@ -233,6 +259,8 @@ impl Session {
                 rate_den: settings.rate_den,
             },
             created_id,
+            path: Some(self.path.clone()),
+            unsaved: None,
         }
     }
 
@@ -277,27 +305,53 @@ impl Session {
     /// Takes a new name, if there is one, and hands back what a save must
     /// write: the folder and the document. The frame is not a parameter any
     /// more - it is the active timeline's, set through [`Session::set_video`]
-    /// as an edit. The disk write is the caller's, so it can happen off the
-    /// thread that owns the session; [`Session::save`] does both.
-    pub fn prepare_save(&mut self, name: Option<&str>) -> (String, serde_json::Value) {
+    /// as an edit. Fallible for the reason `Editor::to_document` is: a
+    /// project holding a number that cannot be serialised cannot be saved,
+    /// and the save says so instead of panicking at its caller. The disk
+    /// write is the caller's, so it can happen off the thread that owns
+    /// the session; [`Session::save`] does both.
+    pub fn prepare_save(
+        &mut self,
+        name: Option<&str>,
+    ) -> Result<(String, serde_json::Value), String> {
         if let Some(name) = name {
             let trimmed = name.trim();
             if !trimmed.is_empty() {
                 self.settings.name = trimmed.to_owned();
             }
         }
-        (self.path.clone(), self.editor.to_document(&self.settings))
+        let document = self
+            .editor
+            .to_document(&self.settings)
+            .map_err(|error| format!("the project cannot be saved: {error}"))?;
+        Ok((self.path.clone(), document))
     }
 
     /// Writes the session's document to its project folder.
     pub fn save(&mut self, name: Option<&str>) -> Result<(), String> {
-        let (path, document) = self.prepare_save(name);
+        let (path, document) = self.prepare_save(name)?;
         projects::save(&path, &document)
     }
 
-    /// The document as it would be saved.
-    pub fn document(&self) -> serde_json::Value {
-        self.editor.to_document(&self.settings)
+    /// The named timeline flattened for rendering. An unknown id is
+    /// refused rather than silently exporting the first or active timeline.
+    pub fn flattened_clips_for_timeline(
+        &self,
+        timeline_id: &str,
+    ) -> Option<Vec<concat_export::ExportClip>> {
+        self.video_for_timeline(timeline_id)?;
+        Some(concat_export::flatten::flatten_timeline_in(
+            self.editor.project(),
+            Some(timeline_id),
+            Some(std::path::Path::new(&self.path)),
+        ))
+    }
+
+    /// The document as it would be saved, or the reason it cannot be.
+    pub fn document(&self) -> Result<serde_json::Value, String> {
+        self.editor
+            .to_document(&self.settings)
+            .map_err(|error| format!("the project cannot be saved: {error}"))
     }
 
     /// The active timeline flattened for rendering. This is what export and
@@ -372,6 +426,107 @@ mod tests {
         assert_eq!(
             reopened.project().active().tracks.len(),
             session.project().active().tracks.len()
+        );
+
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// A motion clip placed through the command path is an edit like any
+    /// other: it saves with the project, reopens with it, and undoes
+    /// away - the Motion page's Add button rides the same door.
+    #[test]
+    fn a_motion_clip_saves_reopens_and_undoes() {
+        let scratch =
+            std::env::temp_dir().join(format!("concat-session-motion-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).expect("scratch dir");
+        let info = projects::create(&scratch.to_string_lossy(), "Motion", 1920, 1080, 30, 1)
+            .expect("creates");
+        let mut session = Session::open_info(&info).expect("opens");
+        let hash = "a1b2c3d4e5f60718";
+        let view = session
+            .apply(Command::AddMotionClip {
+                start: 2.0,
+                comp: "lower-third".into(),
+                hash: hash.into(),
+                engine: None,
+                duration: None,
+            })
+            .expect("places a motion clip");
+        let created = view.created_id.expect("the new clip's id");
+
+        let clip = session
+            .project()
+            .active()
+            .clips
+            .iter()
+            .find(|clip| clip.id == created)
+            .expect("the clip is on the timeline");
+        assert_eq!(clip.kind, concat_project::model::ClipKind::Motion);
+        let motion = clip.motion.as_ref().expect("the clip's motion facts");
+        assert_eq!(motion.comp, "lower-third");
+        assert_eq!(motion.hash, hash);
+        session.save(None).expect("saves");
+
+        let reopened = Session::open(&info.path, settings()).expect("reopens");
+        let motion = reopened
+            .project()
+            .active()
+            .clips
+            .iter()
+            .find(|clip| clip.kind == concat_project::model::ClipKind::Motion)
+            .expect("the motion clip survived the save and reopen")
+            .motion
+            .as_ref()
+            .expect("its motion facts");
+        assert_eq!(
+            (motion.comp.as_str(), motion.hash.as_str()),
+            ("lower-third", hash)
+        );
+
+        // And it undoes away, like every command-placed clip.
+        let mut undoer = session;
+        undoer.undo();
+        assert!(
+            undoer
+                .project()
+                .active()
+                .clips
+                .iter()
+                .all(|clip| clip.kind != concat_project::model::ClipKind::Motion),
+            "the motion clip is gone with the undo"
+        );
+
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    #[test]
+    fn timeline_specific_export_inputs_require_a_real_timeline_id() {
+        let scratch = std::env::temp_dir().join(format!(
+            "concat-timeline-export-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).expect("scratch dir");
+        let info = projects::create(
+            &scratch.to_string_lossy(),
+            "Timeline export",
+            1920,
+            1080,
+            30,
+            1,
+        )
+        .expect("creates");
+        let session = Session::open_info(&info).expect("opens");
+        let timeline_id = session.project().active_timeline_id.clone();
+
+        assert!(session.video_for_timeline(&timeline_id).is_some());
+        assert!(session.flattened_clips_for_timeline(&timeline_id).is_some());
+        assert!(session.video_for_timeline("missing-timeline").is_none());
+        assert!(
+            session
+                .flattened_clips_for_timeline("missing-timeline")
+                .is_none()
         );
 
         let _ = std::fs::remove_dir_all(&scratch);

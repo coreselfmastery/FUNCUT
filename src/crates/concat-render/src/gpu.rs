@@ -300,7 +300,10 @@ pub const DEVICE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 /// frame into it (`fs_upload`), and a finished frame out of it into the
 /// eight bits a screen and an encoder take (`fs_resolve`). A triangle that
 /// covers the target, and a load at each fragment's own texel, so nothing
-/// is filtered on the way.
+/// is filtered on the way. The eight-bit resolves carry the ordered dither
+/// ([`BAYER`]) on their way out, spent before the unorm write rounds; the
+/// sixteen-bit HDR ones have steps a hundred and fifty times finer and
+/// spend nothing.
 ///
 /// The working space is linear light on Rec. 709 primaries, extended: a
 /// value may be negative (a colour outside Rec. 709, as a Rec. 2020 source
@@ -312,7 +315,9 @@ pub const DEVICE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 /// ten-thousandths into its neighbours, and the output's 1/2.4 power makes
 /// that a visible tint in the shadows. An eight-bit frame is gamma-encoded
 /// Rec. 709, taken as BT.1886's 2.4 gamma; the resolve undoes exactly what
-/// the upload did, so a picture with nothing on it comes out as it went in.
+/// the upload did, so a picture with nothing on it comes out as it went in,
+/// at most one step of the dither off a channel - the stair a bare round
+/// would band into, walked as a pattern the eye averages instead.
 const COPY_SHADER: &str = r#"
 @group(0) @binding(0) var picture: texture_2d<f32>;
 @group(0) @binding(1) var picture_sampler: sampler;
@@ -329,11 +334,24 @@ fn fs_upload(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
     return vec4<f32>(pow(max(colour.rgb, vec3<f32>(0.0)), vec3<f32>(2.4)), colour.a);
 }
 
+// The ordered-dither plate the eight-bit resolve shakes its quantize with
+// (A5-9): the classic 4x4 Bayer matrix, read one placement per pixel of
+// each four-by-four tile. A module-scope var because WGSL reads a runtime
+// index from a variable, not from a const.
+var<private> BAYER4: array<f32, 16> = array<f32, 16>(
+    0.0, 8.0, 2.0, 10.0,
+    12.0, 4.0, 14.0, 6.0,
+    3.0, 11.0, 1.0, 9.0,
+    15.0, 7.0, 13.0, 5.0,
+);
+
 @fragment
 fn fs_resolve(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
     let colour = textureLoad(picture, vec2<i32>(at.xy), 0);
     let clipped = clamp(colour.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-    return vec4<f32>(pow(clipped, vec3<f32>(1.0 / 2.4)), colour.a);
+    let encoded = pow(clipped, vec3<f32>(1.0 / 2.4));
+    // The ordered dither, ahead of the unorm write: see BAYER.
+    return vec4<f32>(encoded + vec3<f32>(dither_of(at)), colour.a);
 }
 
 // An HDR file: the light on Rec. 2020's primaries, encoded HLG or PQ, and
@@ -385,7 +403,9 @@ fn fs_resolve_tone_mapped(@builtin(position) at: vec4<f32>) -> @location(0) vec4
     let colour = textureLoad(picture, vec2<i32>(at.xy), 0);
     let light = to_sdr(colour.rgb * 203.0) / 203.0;
     let clipped = clamp(light, vec3<f32>(0.0), vec3<f32>(1.0));
-    return vec4<f32>(pow(clipped, vec3<f32>(1.0 / 2.4)), colour.a);
+    let encoded = pow(clipped, vec3<f32>(1.0 / 2.4));
+    // The ordered dither, ahead of the unorm write: see BAYER.
+    return vec4<f32>(encoded + vec3<f32>(dither_of(at)), colour.a);
 }
 "#;
 
@@ -434,6 +454,55 @@ fn to_sdr(nits: vec3<f32>) -> vec3<f32> {
     return nits * (mapped / peak);
 }
 "#;
+
+/// The ordered dither at the eight-bit resolve: the 8×8 Bayer matrix, one
+/// step of a staircase each pixel of the tile it covers is written with. Its
+/// entries are the thresholds' numerators `k = 0..64` over 64; every step
+/// sits exactly once in the tile and they sum to zero, so over a whole tile
+/// the codes average to the level a bare round would have flattened into
+/// one value - a band on a flat gradient becomes a pattern the eye averages
+/// out rather than a stair it sees. Fixed, not random: the same frame
+/// dithers the same way on every device and every run, as the repo's
+/// determinism asks (audit 5, #9).
+const BAYER: [[u8; 8]; 8] = [
+    [0, 32, 8, 40, 2, 34, 10, 42],
+    [48, 16, 56, 24, 50, 18, 58, 26],
+    [12, 44, 4, 36, 14, 46, 6, 38],
+    [60, 28, 52, 20, 62, 30, 54, 22],
+    [3, 35, 11, 43, 1, 33, 9, 41],
+    [51, 19, 59, 27, 49, 17, 57, 25],
+    [15, 47, 7, 39, 13, 45, 5, 37],
+    [63, 31, 55, 23, 61, 29, 53, 21],
+];
+
+/// [`BAYER`] as WGSL, appended to [`COPY_SHADER`] beside [`TONE_MAP`]: the
+/// matrix as a private var's fixed contents (a `const` cannot be read at a
+/// runtime index), each entry its threshold `(k + 0.5) / 64` in `0..1`, and
+/// `dither_of`, the step the eight-bit resolves add to an encoded colour
+/// before the unorm write rounds it. Assembled from the one matrix rather
+/// than written out twice, so the numbers the shaders write with and the
+/// ones the tests hold them to cannot drift apart.
+fn dither_wgsl() -> String {
+    let rows = BAYER
+        .iter()
+        .map(|row| {
+            let thresholds = row
+                .iter()
+                .map(|entry| format!("{:?}", (f32::from(*entry) + 0.5) / 64.0))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("array<f32, 8>({thresholds})")
+        })
+        .collect::<Vec<_>>()
+        .join(",\n    ");
+    format!(
+        "var<private> bayer: array<array<f32, 8>, 8> = array<array<f32, 8>, 8>(\n    \
+         {rows});\n\n\
+         fn dither_of(at: vec4<f32>) -> f32 {{\n    \
+         let threshold = bayer[i32(at.y) % 8][i32(at.x) % 8];\n    \
+         return (threshold - 0.5) / 255.0;\n}}\n"
+    )
+}
 
 /// A deep frame (sixteen bits a channel, Rec. 2020, its source's own signal)
 /// copied into the working space: the upload of an HDR or wide-gamut clip.
@@ -1218,7 +1287,9 @@ impl WgpuCompositor {
         // The two copies in and out of the working format; see COPY_SHADER.
         let copy_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("concat copy"),
-            source: wgpu::ShaderSource::Wgsl(format!("{COPY_SHADER}{TONE_MAP}").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                format!("{COPY_SHADER}{TONE_MAP}{}", dither_wgsl()).into(),
+            ),
         });
         let copy_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("concat copy"),

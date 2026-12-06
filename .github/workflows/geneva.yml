@@ -1,0 +1,432 @@
+name: Geneva
+
+# The motion lane. ci.yml proves the whole workspace on a runner that
+# never renders a frame; this workflow proves the other half - the
+# sidecar, the crates that speak to it, and the multi-layer example
+# rendered end to end on a clean machine, with the composite inspected
+# rather than assumed.
+#
+# Two jobs, two questions:
+#
+# - "the example": does the layers example render on a machine that has
+#   nothing but the pinned toolchain and the pinned sidecar? It needs no
+#   FFmpeg, no ONNX Runtime and no libclang - concat-motion is a document
+#   library - so this is the short lane, and it is the one that answers
+#   "the example renders inside CI".
+# - "the dance": does the full dependency recipe - the one a session
+#   once improvised live - live in a file, pinned, and go green on a
+#   runner that has never seen it? Every step is named, every version is
+#   pinned: the toolchain channel from src/rust-toolchain.toml, FFmpeg by
+#   digest in scripts/ci/deps.lock (BtbN's autobuild of a fixed commit),
+#   ONNX Runtime by digest, sherpa-onnx by digest and checked against
+#   Cargo.lock, libclang by major-version package (libclang-18-dev), the
+#   cmake wheel by exact version, and the LLVM resource includes handed
+#   to bindgen explicitly so an extracted libclang works the same way an
+#   apt-installed one does.
+#
+# Every action is pinned to a commit, as ci.yml's are; Dependabot
+# proposes the bumps. The prebuilt libraries are pinned by digest in
+# scripts/ci/deps.lock, which scripts/ci/fetch.sh refuses to mismatch.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # This file's jobs are not among the branch-protection required
+    # checks, so a suppressed run leaves nothing pending. A pull request
+    # pays for the sidecar lanes only when it can move a frame: the
+    # motion crate, the adapter under it, the golden scripts, the pinned
+    # sidecar and the manifests that select them. Everything else is
+    # rendered on the main commit its merge produces.
+    paths:
+      - ".github/workflows/geneva.yml"
+      - ".github/workflows/release.yml"
+      - "scripts/motion/**"
+      - "scripts/ci/deps.lock"
+      - "scripts/ci/fetch.sh"
+      - "src/crates/concat-motion/**"
+      - "src/crates/geneva-adapter/**"
+      - "src/crates/concat-core/**"
+      - "src/Cargo.toml"
+      - "src/Cargo.lock"
+      - "src/rust-toolchain.toml"
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Ref to test; the release workflow passes the selected tag.
+        required: false
+        type: string
+
+# No `concurrency` block on purpose: every run gets its own lane, so a
+# run never waits behind another run of the same ref and none is
+# cancelled to make room. The account's concurrent-job limit is the
+# only throttle.
+
+permissions:
+  contents: read
+
+jobs:
+  # The short lane: toolchain + sidecar + the example, nothing else.
+  example:
+    name: The multi-layer example, rendered and inspected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      # The same room the ci.yml engine lane pays for: this job compiles
+      # the ort-and-whisper-adjacent stack one job wide, and the runner
+      # class that died under that lane died at the link, not the
+      # compile. Sixteen gigabytes of swap beside the build, so the one
+      # process that does not fit RAM fits the machine.
+      - name: Room for the build
+        run: |
+          set -euo pipefail
+          echo "== memory =="; free -h
+          echo "== swap before =="; swapon --show || true
+          swap_kib() { awk 'NR>1 { sum += $3 } END { print sum + 0 }' /proc/swaps; }
+          had_kib=$(swap_kib)
+          if [ "$had_kib" -lt 16777216 ]; then
+            for where in /mnt /; do
+              if sudo fallocate -l 16G "$where/swapfile" 2>/dev/null; then
+                sudo chmod 600 "$where/swapfile"
+                sudo mkswap "$where/swapfile"
+                sudo swapon "$where/swapfile"
+                echo "swap on at $where/swapfile, beside the ${had_kib} KiB already there"
+                break
+              fi
+            done
+          fi
+          echo "== swap after =="; swapon --show || true
+      - name: The pinned toolchain
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' src/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master (v1), 2026-10-09
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      # The motion engine, staged from the tree itself: the chromium
+      # engine (chrome-headless-shell) that replaced the closed-source
+      # geneva sidecar, installed by its own installer and pointed at
+      # through CONCAT_GENEVA_BIN so nothing has to be on PATH. The
+      # --version handshake proves the shell actually runs on this
+      # machine before any render pays for it.
+      - name: The Chromium motion engine
+        run: |
+          set -euo pipefail
+          sh chromium-engine/install.sh
+          chromium-engine/geneva-chromium --version
+          echo "CONCAT_GENEVA_BIN=$PWD/chromium-engine/geneva-chromium" >> "$GITHUB_ENV"
+      # FFmpeg for the chromium engine's encoder: the closed-source
+      # sidecar encoded inside its own process, the chromium engine
+      # shells out to an ffmpeg binary, so the machine that renders
+      # through it must carry one (FUNCUT_FFMPEG overrides the path).
+      - name: FFmpeg for the chromium engine
+        run: |
+          if command -v ffmpeg >/dev/null; then
+            ffmpeg -version | head -n 1
+            exit 0
+          fi
+          bash scripts/ci/apt-retry.sh update
+          bash scripts/ci/apt-retry.sh install -y --no-install-recommends ffmpeg
+      # The example's pictures, written deterministically from the
+      # standard library: two gridded plates, a radial leak, an LCG grain
+      # tile and the three faces the comps name.
+      - name: The example's assets
+        run: python3 scripts/motion/layers-assets.py check
+      - name: The library's own tests
+        working-directory: src
+        run: cargo test -p concat-motion
+      # The example end to end: the timeline planned, the two inspection
+      # frames, then the whole reel. Each step asserts the sidecar's own
+      # report said ok, because a render nobody checks is a render that
+      # has not happened.
+      - name: The reel, rendered
+        run: |
+          set -euo pipefail
+          cd src
+          cargo run -q -p concat-motion --example layers -- --plan --assets ../check > ../check/plan.json
+          python3 - <<'PY'
+          import json
+          # The example prints the summary and then the plan, two JSON
+          # documents on one stream - the same shape the render report
+          # below is parsed with. json.load reads exactly one document
+          # and stops with "Extra data" at the second, so the stream is
+          # decoded a document at a time here too.
+          docs = []
+          text = open("../check/plan.json").read()
+          decoder = json.JSONDecoder()
+          at = 0
+          while at < len(text):
+              stripped = text[at:].lstrip()
+              if not stripped:
+                  break
+              at = len(text) - len(stripped)
+              obj, end = decoder.raw_decode(text, at)
+              docs.append(obj)
+              at = end
+          assert len(docs) == 2, f"expected the summary and the plan, got {len(docs)}"
+          summary, plan = docs[0], docs[1]
+          assert summary["ok"], summary
+          assert summary["scenes"] == 2, summary
+          assert summary["layers"] == 11, summary
+          assert not summary["warnings"], summary["warnings"]
+          print("planned:", summary["scenes"], "scenes,", summary["layers"], "layers, no warnings")
+          PY
+          cargo run -q -p concat-motion --example layers -- --frame 2.0 -o ../check/s1-t2.0.png --assets ../check --cache ../check/cache
+          cargo run -q -p concat-motion --example layers -- --frame 5.5 -o ../check/s2-t5.5.png --assets ../check --cache ../check/cache
+          cargo run -q -p concat-motion --example layers -- --frame 7.0 -o ../check/s2-t7.0.png --assets ../check --cache ../check/cache
+          cargo run -q -p concat-motion --example layers -- -o ../check/layers.mp4 --assets ../check --cache ../check/cache > ../check/render.json
+          python3 - <<'PY'
+          import json, os, sys
+          docs = []
+          text = open("../check/render.json").read()
+          decoder = json.JSONDecoder()
+          at = 0
+          while at < len(text):
+              stripped = text[at:].lstrip()
+              if not stripped:
+                  break
+              at = len(text) - len(stripped)
+              obj, end = decoder.raw_decode(text, at)
+              docs.append(obj)
+              at = end
+          report = docs[-1]
+          assert report.get("ok"), report
+          summary = report.get("summary", {})
+          assert summary.get("errors") == 0, summary
+          assert summary.get("warnings") == 0, summary
+          size = os.path.getsize("../check/layers.mp4")
+          assert size > 500_000, f"the reel is only {size} bytes"
+          print("rendered:", report["output"], f"{size} bytes,", summary)
+          PY
+      # Exercise the exact cold benchmark command that users will run on
+      # their own Linux machine. This hosted result is only a smoke test;
+      # it is never substituted for the user's hardware measurement.
+      - name: The target benchmark tool, exercised
+        run: |
+          set -euo pipefail
+          cargo build --release -p concat-motion --example layers
+          cd ..
+          python3 scripts/motion/benchmark-geneva.py --skip-build --output-dir check/geneva-benchmark
+          python3 - <<'PY'
+          import json, os
+          path = "check/geneva-benchmark/benchmark.json"
+          report = json.load(open(path))
+          assert report["workload"]["width"] == 1920, report
+          assert report["workload"]["height"] == 1080, report
+          assert report["workload"]["fps"] == 30, report
+          assert report["measurement"]["render_wall_seconds"] > 0, report
+          assert report["measurement"]["output_bytes"] > 0, report
+          assert report["render_report"].get("ok"), report["render_report"]
+          print("benchmark tool rendered:", report["measurement"])
+          PY
+        working-directory: src
+      # Measurement is not inspection: the pixel claims are asserted -
+      # the card on the scene, the screen blend over the plate - and one
+      # A/B frame (the same frame with the leak layer dropped) is
+      # rendered by the script itself to prove the blend against the
+      # engine rather than against a guess.
+      - name: The frames, inspected
+        run: python3 scripts/motion/inspect-frames.py check
+
+      # The style axis: the same stat-card layout as calm, punchy and
+      # editorial - three stills at the settled moment and three at the
+      # rising one, measured rather than eyeballed. The style example
+      # needs nothing the layers assets did not already make.
+      - name: The styles, rendered
+        run: |
+          set -euo pipefail
+          cd src
+          cargo run -q -p concat-motion --example style -- --still 1.5 -o ../check/style.png --assets ../check --cache ../check/cache-style > ../check/style-plan.json
+          cargo run -q -p concat-motion --example style -- --still 0.6 -o ../check/rise.png --assets ../check --cache ../check/cache-style > /dev/null
+      - name: The styles, inspected
+        run: python3 scripts/motion/inspect-styles.py check
+
+      # The scene-quality regression: ten reference scenes, each rendered
+      # through the same sidecar at sampled instants, measured with the
+      # sense layer's own pixel metrics, scored with the critic's own
+      # heuristic, and held to a floor recorded in the manifest. The one
+      # check that fails when a change makes the OUTPUT worse while the
+      # tests stay green - a font that stopped loading, an entrance that
+      # stopped entering, a colour that went grey. Re-measuring on
+      # purpose is --refresh, said in the commit.
+      - name: The scene quality, held to floors
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          (cd src && cargo build -q -p concat-motion --bin concat-motion-agent)
+          python3 scripts/motion/scene-quality.py --agent src/target/debug/concat-motion-agent
+
+      # The golden frames: the committed board, rendered at five fixed
+      # instants and compared against committed golden images with DSSIM -
+      # the visual regression suite that proves the engine's determinism
+      # the way the contract promises it (one frame is rendered twice and
+      # held to identical bytes on the spot). The whip frame is the
+      # temporal overlap made visible: both scenes on screen inside the
+      # cut's shared window. An intended change is --update, said in the
+      # commit that made the frames move.
+      - name: The golden frames, held with DSSIM
+        timeout-minutes: 15
+        run: python3 scripts/motion/golden.py --agent src/target/debug/concat-motion-agent
+
+  # The long lane: the whole dependency dance, on a clean runner, every
+  # version pinned. This is the recipe a session once improvised, made a
+  # file; a step that only works on the machine it was written on fails
+  # here, loudly.
+  dance:
+    name: The dependency dance, pinned and green
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      # The version the ort crate is built against; deps.lock pins the
+      # file. See ci.yml's engine job, which this mirrors.
+      ORT_VERSION: 1.30.1
+      # The cmake wheel, exactly: the version whisper.cpp's build was
+      # proven against, rather than whichever cmake the runner's apt
+      # has this quarter.
+      CMAKE_WHEEL: cmake==4.4.4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      # The same room the ci.yml engine lane pays for: this job compiles
+      # the ort-and-whisper-adjacent stack one job wide, and the runner
+      # class that died under that lane died at the link, not the
+      # compile. Sixteen gigabytes of swap beside the build, so the one
+      # process that does not fit RAM fits the machine.
+      - name: Room for the build
+        run: |
+          set -euo pipefail
+          echo "== memory =="; free -h
+          echo "== swap before =="; swapon --show || true
+          swap_kib() { awk 'NR>1 { sum += $3 } END { print sum + 0 }' /proc/swaps; }
+          had_kib=$(swap_kib)
+          if [ "$had_kib" -lt 16777216 ]; then
+            for where in /mnt /; do
+              if sudo fallocate -l 16G "$where/swapfile" 2>/dev/null; then
+                sudo chmod 600 "$where/swapfile"
+                sudo mkswap "$where/swapfile"
+                sudo swapon "$where/swapfile"
+                echo "swap on at $where/swapfile, beside the ${had_kib} KiB already there"
+                break
+              fi
+            done
+          fi
+          echo "== swap after =="; swapon --show || true
+      - name: The pinned toolchain
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' src/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master (v1), 2026-10-09
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: clippy
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: src
+          cache-on-failure: true
+
+      # The system libraries, by name where the archive keeps them
+      # stable and by major-version package where it does not:
+      # libclang-18-dev is the bindgen backend this recipe was written
+      # against, and mesa-vulkan-drivers brings lavapipe so nothing here
+      # depends on a hardware GPU being attached to a cloud machine.
+      # ALSA is libasound2-dev - the staging trick a no-root session
+      # needed is only for machines that cannot apt; here apt is honest.
+      - name: System libraries
+        run: |
+          bash scripts/ci/apt-retry.sh update
+          bash scripts/ci/apt-retry.sh install -y \
+            libclang-18-dev libasound2-dev libfontconfig1-dev libfreetype6-dev \
+            libxkbcommon-dev libgl1-mesa-dev libgtk-3-dev libvulkan1 mesa-vulkan-drivers
+      # The cmake wheel, pinned exactly, because whisper.cpp's build
+      # asks cmake for more than the runner's packaged one promises.
+      - name: The cmake wheel
+        run: pip install --break-system-packages "$CMAKE_WHEEL"
+      # bindgen needs clang's own resource headers (stddef.h and
+      # friends); an apt-installed libclang usually finds them, an
+      # extracted one never does, so the recipe hands them over
+      # explicitly - which works for both.
+      - name: The LLVM resource includes
+        run: |
+          set -euo pipefail
+          resource=$(find /usr/lib/llvm-18/lib/clang -maxdepth 3 -type d -name include | head -n 1)
+          test -n "$resource"
+          echo "BINDGEN_EXTRA_CLANG_ARGS=-I$resource" >> "$GITHUB_ENV"
+      # FFmpeg by digest: BtbN's GPL shared build of one fixed commit,
+      # named in deps.lock, not `latest`.
+      - name: FFmpeg development libraries
+        run: |
+          set -euo pipefail
+          scripts/ci/fetch.sh ffmpeg-linux64 ffmpeg.tar.xz
+          mkdir -p ffmpeg-dev
+          tar -xf ffmpeg.tar.xz -C ffmpeg-dev --strip-components=1
+          echo "FFMPEG_DIR=$PWD/ffmpeg-dev" >> "$GITHUB_ENV"
+      # ONNX Runtime shared, linked dynamically, as ci.yml links it.
+      - name: ONNX Runtime
+        run: |
+          set -euo pipefail
+          stem="onnxruntime-linux-x64-$ORT_VERSION"
+          scripts/ci/fetch.sh onnxruntime-linux-x64 onnxruntime.tgz
+          tar -xzf onnxruntime.tgz
+          test -f "$stem/lib/libonnxruntime.so.$ORT_VERSION"
+          ln -sf "libonnxruntime.so.$ORT_VERSION" "$stem/lib/libonnxruntime.so"
+          {
+            echo "ORT_LIB_LOCATION=$PWD/$stem/lib"
+            echo "ORT_PREFER_DYNAMIC_LINK=1"
+            echo "LD_LIBRARY_PATH=$PWD/ffmpeg-dev/lib:$PWD/$stem/lib"
+          } >> "$GITHUB_ENV"
+      # sherpa-onnx prebuilt, the version Cargo.lock resolves, checked
+      # against deps.lock as ci.yml checks it.
+      - name: sherpa-onnx libraries
+        run: |
+          set -euo pipefail
+          version=$(grep -A1 'name = "sherpa-onnx-sys"' src/Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          name=sherpa-onnx-linux-x64-static-lib
+          case "$(scripts/ci/fetch.sh --url "$name")" in
+            */v"$version"/*) ;;
+            *) echo "scripts/ci/deps.lock pins $name for another version than Cargo.lock's $version" >&2; exit 1 ;;
+          esac
+          stem="sherpa-onnx-v$version-linux-x64-static-lib"
+          scripts/ci/fetch.sh "$name" sherpa.tar.bz2
+          mkdir -p sherpa
+          tar -xjf sherpa.tar.bz2 -C sherpa
+          test -d "sherpa/$stem/lib"
+          echo "SHERPA_ONNX_LIB_DIR=$PWD/sherpa/$stem/lib" >> "$GITHUB_ENV"
+      # The motion engine again, for the example this job renders at the
+      # end: the same chromium staging the first job does.
+      - name: The Chromium motion engine
+        run: |
+          set -euo pipefail
+          sh chromium-engine/install.sh
+          chromium-engine/geneva-chromium --version
+          echo "CONCAT_GENEVA_BIN=$PWD/chromium-engine/geneva-chromium" >> "$GITHUB_ENV"
+
+      # The crates the motion work touches, built and tested against the
+      # dance: the document library, the timeline model and the MCP
+      # server that drives them all. One job wide, the same memory
+      # treatment ci.yml gives itself.
+      - name: The motion stack's tests
+        working-directory: src
+        timeout-minutes: 45
+        run: cargo test -p concat-motion -p concat-core -p concat-mcp -j 1
+      # And the example, under the full environment, asserted to exist.
+      # FFmpeg here too: this job's own example render goes through the
+      # same engine, and its encoder is the same shell-out.
+      - name: FFmpeg for the chromium engine
+        run: |
+          if command -v ffmpeg >/dev/null; then
+            ffmpeg -version | head -n 1
+            exit 0
+          fi
+          bash scripts/ci/apt-retry.sh update
+          bash scripts/ci/apt-retry.sh install -y --no-install-recommends ffmpeg
+      - name: The example, rendered under the full environment
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python3 scripts/motion/layers-assets.py check
+          cd src
+          cargo run -q -p concat-motion --example layers -- -o ../check/layers.mp4 --assets ../check --cache ../check/cache > ../check/render.json
+          test -s ../check/layers.mp4
+          echo "rendered $(stat -c%s ../check/layers.mp4) bytes"

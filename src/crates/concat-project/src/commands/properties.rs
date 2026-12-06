@@ -16,6 +16,14 @@ pub(super) fn apply(
 ) -> Result<Outcome, CommandError> {
     match command {
         Command::UpdateClip { clip_id, patch } => {
+            // A style patch whose words are gone is refused before anything
+            // lands, so the fields that precede it in the patch are not
+            // left half-applied by the refusal (see NoWords).
+            if let Some(Some(style)) = &patch.text
+                && style.content.trim().is_empty()
+            {
+                return Err(CommandError::NoWords);
+            }
             let timeline = project.active_mut();
             let Some(clip) = timeline.clip_mut(&clip_id) else {
                 return Ok(Outcome::default());
@@ -87,9 +95,84 @@ pub(super) fn apply(
             if let Some(background) = patch.background {
                 applied |= assign(&mut clip.background, background.map(Background::tidy));
             }
+            if let Some(motion) = patch.motion {
+                // The re-point lands only on a motion clip - any other
+                // kind ignores it the way it ignores the fields it does
+                // not carry - and the reference is checked exactly as the
+                // add that placed the card checked its own, so a patch
+                // cannot point a clip at a comp id that escapes the
+                // project's comps folder.
+                if clip.kind == ClipKind::Motion {
+                    let comp = motion.comp.trim().to_owned();
+                    let hash = motion.hash.trim().to_ascii_lowercase();
+                    let engine = if motion.engine.trim().is_empty() {
+                        "geneva".to_owned()
+                    } else {
+                        motion.engine.trim().to_owned()
+                    };
+                    if !valid_motion_reference(&comp, &hash, &engine) {
+                        return Err(CommandError::InvalidMotion);
+                    }
+                    let motion = MotionClip {
+                        comp,
+                        hash,
+                        engine,
+                        ..motion
+                    };
+                    applied |= assign(&mut clip.motion, Some(motion));
+                }
+            }
             Ok(Outcome {
                 created_id: None,
                 applied,
+            })
+        }
+
+        Command::StyleTextRange {
+            clip_id,
+            start,
+            end,
+            patch,
+        } => {
+            let Some(clip) = project.active_mut().clip_mut(&clip_id) else {
+                return Ok(Outcome::default());
+            };
+            if clip.kind != ClipKind::Text {
+                return Ok(Outcome::default());
+            }
+            let Some(text) = clip.text.as_mut() else {
+                return Ok(Outcome::default());
+            };
+            let before = text.runs.clone();
+            text.style_range(start, end, &patch);
+            Ok(Outcome {
+                created_id: None,
+                applied: text.runs != before,
+            })
+        }
+
+        Command::ClearTextStyles {
+            clip_id,
+            start,
+            end,
+        } => {
+            let Some(clip) = project.active_mut().clip_mut(&clip_id) else {
+                return Ok(Outcome::default());
+            };
+            if clip.kind != ClipKind::Text {
+                return Ok(Outcome::default());
+            }
+            let Some(text) = clip.text.as_mut() else {
+                return Ok(Outcome::default());
+            };
+            let before = text.runs.clone();
+            match (start, end) {
+                (Some(start), Some(end)) => text.clear_range(start, end),
+                _ => text.runs.clear(),
+            }
+            Ok(Outcome {
+                created_id: None,
+                applied: text.runs != before,
             })
         }
 
@@ -343,6 +426,10 @@ pub(super) fn apply(
             matched.speed = clip.speed;
             matched.speed_curve = clip.speed_curve.clone();
             matched.detached_from = clip.detached_from.clone();
+            // Whom a clip travels with is its own, not a look to match: the
+            // link and the group stay the target's.
+            matched.link = clip.link.clone();
+            matched.group = clip.group;
             matched.transition_in = clip.transition_in.clone();
             // A title's words and a shape's figure are what it is, and only
             // a clip of the same kind can wear them.
@@ -449,6 +536,7 @@ fn make_room(timeline: &mut Timeline, clip_id: &str, old_end: f64, ripple: bool)
     let moved = start + duration - old_end;
     let pushed = moved > 0.0 && !timeline.is_free(&track_id, start, duration, &[clip_id]);
     if (ripple && moved != 0.0) || pushed {
+        let main = timeline.background_lane().map(str::to_owned);
         for other in timeline.clips_where(|other| {
             other.id != clip_id
                 && other.track_id == track_id
@@ -456,5 +544,16 @@ fn make_room(timeline: &mut Timeline, clip_id: &str, old_end: f64, ripple: bool)
         }) {
             other.start = (other.start + moved).max(0.0);
         }
+        // Linkage: sped up, the clip gave back the end of its old span;
+        // slowed down, it put more in at its old end.
+        let ripple = if moved < 0.0 {
+            clips::Ripple::Removed(vec![(old_end + moved, old_end)])
+        } else {
+            clips::Ripple::Inserted {
+                at: old_end,
+                length: moved,
+            }
+        };
+        clips::follow_main(timeline, main.as_deref(), &track_id, ripple);
     }
 }

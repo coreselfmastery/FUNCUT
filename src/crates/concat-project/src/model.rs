@@ -11,7 +11,7 @@
 //!
 //! Serde names are camelCase: that is the document's spelling.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -46,6 +46,29 @@ pub enum MediaOrigin {
     Processed,
 }
 
+/// Where a live-stock clip came from, kept beside the file it landed as:
+/// the licence's one ask is that the creator is not passed off as
+/// someone else's, and once the import's reply is gone only the document
+/// itself can answer for the clip. Absent for a local import and for
+/// every document written before it was kept - which reads the same as
+/// a local import, the honest standing for an unrecorded one.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StockSource {
+    /// Which live shelf the clip came from: "pexels" or "pixabay".
+    pub provider: String,
+    /// The clip's id on that shelf, as `stock.search` gave it.
+    pub id: String,
+    /// The download URL the search gave for the chosen file.
+    pub url: String,
+    /// The licence the clip carries, spelled as the import stood on it.
+    pub licence: String,
+    /// Who shot it, when the provider named them - the credit the
+    /// licence asks to keep. Empty when the shelf said nothing.
+    pub author: String,
+}
+
 /// What a clip can be - wider than [`MediaKind`] because a text clip has no
 /// file behind it; it *is* its own content.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -68,12 +91,17 @@ pub enum ClipKind {
     /// media behind it; what it is and how it is painted lives in
     /// [`Clip::shape`], and it is placed and scaled like a still.
     Shape,
+    /// A motion comp: a nested scene graph baked to an RGBA frame sequence
+    /// and composited like a picture. No media behind it; the document it
+    /// shows lives in [`Clip::motion`], and the frames come from
+    /// `concat-motion`'s cache.
+    Motion,
 }
 
 impl ClipKind {
     /// True for the kinds that put pixels on screen.
     pub fn is_visual(self) -> bool {
-        matches!(self, ClipKind::Video | ClipKind::Image)
+        matches!(self, ClipKind::Video | ClipKind::Image | ClipKind::Motion)
     }
 }
 
@@ -190,6 +218,13 @@ pub struct MediaItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "wire::maybe")]
     pub origin: Option<MediaOrigin>,
+    /// Where the clip came from when it is a live-stock import; see
+    /// [`StockSource`]. Absent, and left out of the document, for a local
+    /// file and for documents written before it was kept - the clip is
+    /// still a clip, just one the document cannot answer for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "wire::maybe")]
+    pub stock: Option<StockSource>,
     /// Fields this build does not know, kept so a document written by a
     /// newer or a different build round-trips through this one intact.
     #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
@@ -206,6 +241,10 @@ fn is_unity(value: &f64) -> bool {
 
 fn is_false(value: &bool) -> bool {
     !value
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
 }
 
 /// A lane. Deliberately untyped: any media goes on any track.
@@ -1302,6 +1341,18 @@ pub struct Enhanced {
     pub copy: String,
     /// Whether the clip shows the copy.
     pub on: bool,
+    /// Seconds into the original the copy starts at: a copy of the span the
+    /// clip covers, rather than of the whole file, starts partway in. The
+    /// clip's in-point is in the copy's seconds while it shows the copy, so
+    /// switching between the two moves it by this much and the same moment
+    /// stays on screen. Zero, and left out of the document, for a copy of
+    /// the whole file.
+    #[serde(default, skip_serializing_if = "is_zero_seconds")]
+    pub offset: f64,
+}
+
+fn is_zero_seconds(seconds: &f64) -> bool {
+    *seconds == 0.0
 }
 
 /// A transition on the cut into a clip.
@@ -1453,6 +1504,101 @@ impl Default for ShapeStyle {
     }
 }
 
+/// Display casing, independent of the editable source text.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TextCase {
+    /// Display all cased letters in uppercase.
+    Upper,
+    /// Display all cased letters in lowercase.
+    Lower,
+    /// Lowercase the text and capitalize sentence initials.
+    Sentence,
+    /// Preserve the editable source's capitalization.
+    #[default]
+    #[serde(other)]
+    Original,
+}
+
+/// What a stretch of a title's words wears over the title's own look: each
+/// field is an override, and one left out is the title's. Every word of a
+/// title is the title's style until a run says otherwise, so a title with
+/// no runs is exactly the title it always was.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunStyle {
+    /// Fill colour as `#rrggbb`, over the title's `color`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// CSS-scale weight, 100..=900, over the title's `fontWeight`; bold is
+    /// 700, regular 400.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_weight: Option<f64>,
+    /// Italic or upright, over the title's `italic`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub italic: Option<bool>,
+    /// Underlined or not, over the title's `underline`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub underline: Option<bool>,
+    /// Struck through or not, over the title's `strikethrough`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strikethrough: Option<bool>,
+    /// Size as a multiple of the title's `fontSize`, 0.1..=10: 1.5 is half
+    /// as big again. Relative, not a size of its own, so a word made bigger
+    /// stays bigger by as much when the whole title is resized.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_scale: Option<f64>,
+    /// Outline colour, over the title's `strokeColor`; shows where the
+    /// title has an outline at all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_color: Option<String>,
+}
+
+impl RunStyle {
+    /// No override at all: the title's own look.
+    pub fn is_empty(&self) -> bool {
+        *self == RunStyle::default()
+    }
+
+    /// `over` laid on top of this one: what it says wins, what it leaves
+    /// out stays as this one has it.
+    pub fn and(&self, over: &RunStyle) -> RunStyle {
+        RunStyle {
+            color: over.color.clone().or_else(|| self.color.clone()),
+            font_weight: over.font_weight.or(self.font_weight),
+            italic: over.italic.or(self.italic),
+            underline: over.underline.or(self.underline),
+            strikethrough: over.strikethrough.or(self.strikethrough),
+            font_scale: over.font_scale.or(self.font_scale),
+            stroke_color: over
+                .stroke_color
+                .clone()
+                .or_else(|| self.stroke_color.clone()),
+        }
+    }
+}
+
+/// A stretch of a title's words with a look of its own: some words in
+/// another colour, one in bold. `start` and `end` count characters - Unicode
+/// scalar values, what `str::chars` yields - into the title's `content`,
+/// not bytes, so a caller in any language counts them the way it counts a
+/// string; `end` is one past the last. Kept sorted, apart and non-empty;
+/// see `TextStyle::style_range` and `TextStyle::edit_content`.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextRun {
+    /// The first character the look covers.
+    pub start: usize,
+    /// One past the last.
+    pub end: usize,
+    /// The look.
+    #[serde(flatten)]
+    pub style: RunStyle,
+}
+
 /// A title's styling. Sizes are fractions of the frame, so a title composed
 /// against 1080p lands correctly exported at 4K. A style arriving in a
 /// command needs only the fields it changes; the rest are the default's, so
@@ -1463,10 +1609,15 @@ impl Default for ShapeStyle {
 #[serde(rename_all = "camelCase", default)]
 pub struct TextStyle {
     /// The words themselves, newlines included. The clip's display name is
-    /// snapshotted from the first non-empty line.
+    /// snapshotted from the first non-empty line. Also reads `text`, the
+    /// name the rest of the interface gives the words: `timeline_read`
+    /// shows them as `text`, a caption entry carries a `text`, and an
+    /// agent writing `style: {"text": ...}` was silently handed an empty
+    /// title for it. Writing is always `content`.
+    #[serde(alias = "text")]
     pub content: String,
     /// CSS-style family name, quotes included where the name needs them,
-    /// e.g. `"Cabinet Grotesk"`. May name a [`CustomFont`] the user added.
+    /// e.g. `"Hanken Grotesk"`. May name a [`CustomFont`] the user added.
     pub font_family: String,
     /// Cap height as a fraction of frame height.
     pub font_size: f64,
@@ -1475,6 +1626,12 @@ pub struct TextStyle {
     pub font_weight: f64,
     /// Italic when true. A style flag, not a separate face.
     pub italic: bool,
+    /// Case is applied for painting; the editable source stays intact.
+    pub text_case: TextCase,
+    /// Draw an underline using the selected face's metrics.
+    pub underline: bool,
+    /// Draw a strike through the text using the selected face's metrics.
+    pub strikethrough: bool,
     /// Fill colour as a CSS hex string, e.g. "#ffffff".
     pub color: String,
     /// Line alignment within the block; see [`TextAlign`].
@@ -1526,9 +1683,24 @@ pub struct TextStyle {
     /// can be a band of a fixed size whatever is written on it.
     /// https://github.com/jub0t/Concat/issues/119
     pub max_height: f64,
+    /// Stretches of the words with a look of their own over the rest of
+    /// this style - a word in another colour, in bold, bigger. Empty for a
+    /// title in one look, and then not written at all, so a document
+    /// without runs is the document it always was and an older build reads
+    /// a document with them as the title in its own look.
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "wire::list")]
+    pub runs: Vec<TextRun>,
 }
 
 impl TextStyle {
+    /// The words as they are painted: the content in the style's case,
+    /// leaving the content itself - what is typed, saved and exported as
+    /// subtitles - as it was written. See [`TextStyle::display`] for the
+    /// runs that go with it.
+    pub fn display_content(&self) -> String {
+        self.display().0
+    }
+
     /// Every number pulled into the range a title can be drawn at: a
     /// hand-edited zero size would render an invisible title, and lines
     /// cannot collapse onto each other.
@@ -1550,6 +1722,7 @@ impl TextStyle {
             finite(self.background_padding_x, base.background_padding_x).max(0.0);
         self.background_padding_y =
             finite(self.background_padding_y, base.background_padding_y).max(0.0);
+        self.tidy_runs();
         self
     }
 }
@@ -1558,10 +1731,16 @@ impl Default for TextStyle {
     fn default() -> Self {
         Self {
             content: "Your text".to_owned(),
-            font_family: "\"Cabinet Grotesk\"".to_owned(),
+            // The face Concat ships (`concat_text::BUNDLED_FAMILY`), so a
+            // title made without one - by the API, a template, the agent -
+            // is drawn in it everywhere rather than in a fallback.
+            font_family: "Hanken Grotesk".to_owned(),
             font_size: 0.09,
             font_weight: 700.0,
             italic: false,
+            text_case: TextCase::Original,
+            underline: false,
+            strikethrough: false,
             color: "#ffffff".to_owned(),
             align: TextAlign::Center,
             opacity: 1.0,
@@ -1576,6 +1755,7 @@ impl Default for TextStyle {
             tracking: 0.0,
             max_width: 0.0,
             max_height: 0.0,
+            runs: Vec::new(),
         }
     }
 }
@@ -1861,6 +2041,25 @@ pub struct Clip {
     /// On a detached audio clip: the video clip the sound came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detached_from: Option<String>,
+    /// The pair this clip travels with, as one of two clips sharing a minted
+    /// id: a video and the sound detached out of it, linked back together
+    /// so a drag moves both and a trim of one trims the pair - J/L-cut
+    /// vocabulary - until [`Command::UnlinkClips`] takes them apart. The
+    /// detach itself leaves them separate (#265); the link is the joining
+    /// the person cutting asks for afterwards (Phase 6; audit Deep Dive 4,
+    /// sketch 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// The selection group this clip belongs to: a number minted by
+    /// [`Command::GroupClips`] and shared by every clip that was selected
+    /// with it. A group moves as one - the window's selection grows to the
+    /// group before it drags - and keeps its shape
+    /// ([`Timeline::resolve_moves`]); the number is the group's only
+    /// identity, and a clip that is in no group has none. A clip joining
+    /// another group leaves this one whole (Phase 6; audit Deep Dive 4,
+    /// sketch 6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<u32>,
     /// The transition on the cut into this clip, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "wire::maybe")]
@@ -1880,6 +2079,13 @@ pub struct Clip {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "wire::maybe")]
     pub shape: Option<ShapeStyle>,
+    /// The comp, when this is a motion clip: which document, which engine, and
+    /// which resolution it is baked at. The document itself is a file in the
+    /// project's `comps/` folder, addressed by content hash, so two clips
+    /// showing the same comp share one bake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "wire::maybe")]
+    pub motion: Option<MotionClip>,
     /// What fills the frame behind this clip's picture, over the
     /// timeline's [`Timeline::background`]: None follows the timeline's,
     /// and `Some(Background::None)` is black under a timeline that has one.
@@ -1892,6 +2098,47 @@ pub struct Clip {
     /// newer or a different build round-trips through this one intact.
     #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
     pub extra: Map<String, Value>,
+}
+
+/// The comp a motion clip shows; see [`ClipKind::Motion`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MotionClip {
+    /// The comp's id, as the document in `comps/` names itself.
+    pub comp: String,
+    /// The comp's 16-digit hexadecimal cache key, matching the bake
+    /// manifest and the leading part of its cache directory name.
+    pub hash: String,
+    /// The engine that bakes it: `geneva` (the default), `native`, or
+    /// `lottie`. Recorded per clip rather than per project so one comp can be
+    /// markup while the next is a Lottie import.
+    #[serde(default = "MotionClip::default_engine")]
+    pub engine: String,
+    /// The bake resolution's width. Zero bakes at the comp's own width.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub width: u32,
+    /// The bake resolution's height. Zero bakes at the comp's own height.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub height: u32,
+}
+
+impl MotionClip {
+    /// Geneva: the engine a comp is authored for, and the one that draws
+    /// markup. A project that wants the shipped compositor instead says
+    /// `native` on the clip.
+    pub fn default_engine() -> String {
+        "geneva".to_string()
+    }
+
+    /// Whether the bake is already at this clip's resolution.
+    pub fn bakes_at(&self, width: u32, height: u32) -> bool {
+        (self.width == 0 || self.width == width) && (self.height == 0 || self.height == height)
+    }
+}
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
 }
 
 /// One property's keys, as `(at, value, ease)` over `0..=1` of an old
@@ -1982,13 +2229,119 @@ impl Clip {
             audio_stream: None,
             muted: None,
             detached_from: None,
+            link: None,
+            group: None,
             transition_in: None,
             enhanced: None,
             text: None,
             shape: None,
+            motion: None,
             background: None,
             extra: Map::new(),
         }
+    }
+
+    /// Whether any number this clip holds is not a number. `MatchClip`
+    /// adopts a whole clip from its caller, so the caller's clip is held
+    /// to the same line `has_non_finite` holds every command to: one NaN
+    /// or infinity anywhere - a time, a transform, a key, a style field -
+    /// and the edit is refused rather than saved, because a non-finite
+    /// f64 serialises as null and makes the project unreadable.
+    pub fn has_non_finite(&self) -> bool {
+        fn bad(values: impl IntoIterator<Item = f64>) -> bool {
+            values.into_iter().any(|value| !value.is_finite())
+        }
+        fn bad_stroke(stroke: &Stroke) -> bool {
+            bad([stroke.size])
+                || stroke.at.is_some_and(|at| !at.is_finite())
+                || stroke.points.iter().any(|point| bad(*point))
+        }
+        fn bad_chain(chain: &[AppliedFilter]) -> bool {
+            chain.iter().any(|entry| {
+                bad(entry.params.values().copied())
+                    || entry
+                        .keys
+                        .values()
+                        .flatten()
+                        .any(|key| bad([key.at, key.value]) || bad(key.ease.0))
+            })
+        }
+        bad([
+            self.start,
+            self.duration,
+            self.source_start,
+            self.volume,
+            self.fade_in,
+            self.fade_out,
+            self.scale,
+            self.offset_x,
+            self.offset_y,
+            self.rotation,
+            self.stretch_x,
+            self.stretch_y,
+            self.opacity,
+            self.speed,
+        ])
+            // A curve point's slope rides along with its at and speed.
+            || self.speed_curve.as_deref().is_some_and(|points| {
+                points.iter().any(|point| {
+                    bad([point.at, point.speed])
+                        || point.slope.is_some_and(|slope| !slope.is_finite())
+                })
+            })
+            || self.keys.iter().any(|key| {
+                bad([key.at, key.value]) || bad(key.ease.0)
+            })
+            || self
+                .crop
+                .as_ref()
+                .is_some_and(|crop| bad([crop.left, crop.top, crop.right, crop.bottom]))
+            || self
+                .cutout
+                .as_ref()
+                .is_some_and(|cutout| bad([cutout.feather]) || cutout.strokes.iter().any(bad_stroke))
+            || self.mask.as_ref().is_some_and(|mask| {
+                bad([
+                    mask.x,
+                    mask.y,
+                    mask.width,
+                    mask.height,
+                    mask.rotation,
+                    mask.roundness,
+                    mask.feather,
+                ])
+            })
+            || self
+                .stabilize
+                .as_ref()
+                .is_some_and(|stabilize| bad([stabilize.smoothness, stabilize.max_zoom]))
+            || self.transition_in.as_ref().is_some_and(|transition| {
+                bad([transition.duration]) || bad(transition.params.values().copied())
+            })
+            || bad_chain(&self.filters)
+            || bad_chain(&self.video_effects)
+            || self.text.as_ref().is_some_and(|style| {
+                bad([
+                    style.font_size,
+                    style.font_weight,
+                    style.opacity,
+                    style.stroke_width,
+                    style.background_radius,
+                    style.background_padding_x,
+                    style.background_padding_y,
+                    style.line_height,
+                    style.tracking,
+                    style.max_width,
+                    style.max_height,
+                ])
+            })
+            || self.shape.as_ref().is_some_and(|style| {
+                bad([style.size, style.stroke_width])
+            })
+            || matches!(
+                self.background,
+                Some(Background::Blur { amount }) if !amount.is_finite()
+            )
     }
 
     /// Pulls every number back into the range a command would have held
@@ -2385,6 +2738,31 @@ impl Clip {
     }
 }
 
+/// A named place in the cut, for the person cutting it: a diamond on the
+/// ruler, a label beside it, and the time it sits at. Markers never touch a
+/// clip - they are notes on the cut, not edits of it - but they are the
+/// document's own notes: added, renamed and removed as edits, undone as
+/// edits, and saved with the timeline they mark.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Marker {
+    /// Minted by the editor ("mk1", ...); how every marker command names its
+    /// target.
+    pub id: String,
+    /// Where the diamond sits, in timeline seconds - a place a jump key or a
+    /// snap target can name.
+    pub at: f64,
+    /// The label beside the diamond. Empty is still a marker: the jump keys
+    /// work without words.
+    #[serde(default)]
+    pub name: String,
+    /// The diamond's colour, as a hex string a swatch can hand over. Empty
+    /// is the timeline's own default colour.
+    #[serde(default)]
+    pub colour: String,
+}
+
 /// One timeline: a name and its lanes and clips. Every operation takes the
 /// project and works on whichever timeline is active.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -2421,6 +2799,21 @@ pub struct Timeline {
     /// [`Timeline::clip_mut`]). Reading through the `Arc` is transparent.
     #[serde(deserialize_with = "wire::list")]
     pub clips: Vec<Arc<Clip>>,
+    /// Linkage: whether the other lanes follow an edit that closes up or
+    /// opens the main lane ([`Timeline::background_lane`]), so a caption,
+    /// a title, an overlay or a sound placed against the footage stays on
+    /// the frames it was placed against. CapCut's Linkage, Final Cut's
+    /// connected clips. On unless turned off, and left out of the document
+    /// while on.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub linkage: bool,
+    /// The cut's own marks: named places on the ruler for the person cutting
+    /// it, added and removed as edits (see [`Marker`]). Left out of the
+    /// document while empty, the way `linkage` is, so a timeline that never
+    /// had a marker reads and writes exactly as it did before them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "wire::list")]
+    pub markers: Vec<Marker>,
     /// Fields this build does not know, kept so they round-trip.
     #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
     pub extra: Map<String, Value>,
@@ -2435,6 +2828,8 @@ impl Default for Timeline {
             background: Background::None,
             tracks: Vec::new(),
             clips: Vec::new(),
+            linkage: true,
+            markers: Vec::new(),
             extra: Map::new(),
         }
     }
@@ -2516,6 +2911,43 @@ impl VideoSettings {
     /// The rate as a number, for anything that draws or counts frames.
     pub fn rate(self) -> f64 {
         self.rate_num as f64 / self.rate_den.max(1) as f64
+    }
+
+    /// How long one frame lasts, in seconds: the step a frame-keyed nudge
+    /// moves by - one whole frame at a time, counted at this rate, exact
+    /// where the frame arithmetic can be (Phase 6; audit Deep Dive 4,
+    /// sketches 2 and 8).
+    pub fn frame_step(self) -> f64 {
+        concat_core::time::FrameRate::checked(self.rate_num, self.rate_den)
+            .map_or(1.0 / self.rate(), |rate| rate.time_of_frame(1).as_f64())
+    }
+
+    /// `seconds` moved to the nearest whole-frame boundary at this rate:
+    /// where a frame-aligned cut sits. Exact through the frame arithmetic,
+    /// so a 29.97 timeline's grid lands on its own frames and not on the
+    /// float nearest to them; the rate's plain number stands in for a rate
+    /// whose terms the arithmetic refuses (Phase 6; audit Deep Dive 4,
+    /// sketch 8's `t.round_to_frame()`).
+    pub fn round_to_frame(self, seconds: f64) -> f64 {
+        if !seconds.is_finite() {
+            return 0.0;
+        }
+        let Some(rate) = concat_core::time::FrameRate::checked(self.rate_num, self.rate_den) else {
+            let fps = self.rate();
+            return (seconds * fps).round() / fps;
+        };
+        let Some(time) = concat_core::time::Rational::approximate(seconds) else {
+            return 0.0;
+        };
+        // The frame on screen at `seconds` and the one after it: whichever
+        // boundary is nearer. On a boundary, the one it is.
+        let below = rate.time_of_frame(rate.frame_at(time)).as_f64();
+        let above = rate.time_of_frame(rate.frame_at(time) + 1).as_f64();
+        if (above - seconds).abs() < (seconds - below).abs() {
+            above
+        } else {
+            below
+        }
     }
 
     /// This frame with every zero, negative or oversize field taken from
@@ -2654,6 +3086,8 @@ impl Project {
                     })
                     .collect(),
                 clips: Vec::new(),
+                linkage: true,
+                markers: Vec::new(),
                 extra: Map::new(),
             })],
             active_timeline_id: "TL1".to_owned(),
@@ -2820,5 +3254,104 @@ impl Timeline {
             .iter()
             .map(|clip| clip.start + clip.duration)
             .fold(0.0, f64::max)
+    }
+
+    /// Every marker's time, for the window's snap targets: one line beside
+    /// the clip edges and the playhead, so a dragged edge meets the marks
+    /// the way it meets the cut (audit Deep Dive 4, sketch 1).
+    pub fn marker_times(&self) -> Vec<f64> {
+        self.markers.iter().map(|marker| marker.at).collect()
+    }
+
+    /// How long one frame of this timeline lasts, in seconds - the step a
+    /// frame-keyed nudge moves by; see [`VideoSettings::frame_step`].
+    pub fn frame_step(&self) -> f64 {
+        self.video.frame_step()
+    }
+
+    /// `seconds` moved to the nearest whole-frame boundary of this
+    /// timeline's own rate - the grid a frame-snap preference pulls a
+    /// dropped clip onto and quantises a released trim to; see
+    /// [`VideoSettings::round_to_frame`].
+    pub fn round_to_frame(&self, seconds: f64) -> f64 {
+        self.video.round_to_frame(seconds)
+    }
+
+    /// The clips that travel with this one: the rest of its group, and the
+    /// other side of its A/V link - what a press on the clip selects with
+    /// it, so a group drags as a group and a linked pair moves as a pair
+    /// (Phase 6; audit Deep Dive 4, sketches 5-6). In timeline order,
+    /// without the clip itself; empty for a clip in no group and no pair.
+    pub fn companions(&self, clip_id: &str) -> Vec<String> {
+        let Some(clip) = self.clip(clip_id) else {
+            return Vec::new();
+        };
+        let group = clip.group;
+        let link = clip.link.as_deref();
+        self.clips
+            .iter()
+            .filter(|other| {
+                other.id != clip_id
+                    && (group.is_some_and(|group| other.group == Some(group))
+                        || link.is_some_and(|link| other.link.as_deref() == Some(link)))
+            })
+            .map(|other| other.id.clone())
+            .collect()
+    }
+
+    /// A selection grown to everything that travels with any of it: each
+    /// clip the selection names, or shares a group or a link with one it
+    /// names, in timeline order, each once. This is what pressing a clip
+    /// selects (Phase 6; audit Deep Dive 4, sketches 5-6) - a group moves
+    /// as one shape, and the linked sound goes with its picture.
+    pub fn expanded_selection(&self, selected: &[String]) -> Vec<String> {
+        let picked: HashSet<&str> = selected.iter().map(String::as_str).collect();
+        let groups: HashSet<u32> = self
+            .clips
+            .iter()
+            .filter(|clip| picked.contains(clip.id.as_str()))
+            .filter_map(|clip| clip.group)
+            .collect();
+        let links: HashSet<&str> = self
+            .clips
+            .iter()
+            .filter(|clip| picked.contains(clip.id.as_str()))
+            .filter_map(|clip| clip.link.as_deref())
+            .collect();
+        self.clips
+            .iter()
+            .filter(|clip| {
+                picked.contains(clip.id.as_str())
+                    || clip.group.is_some_and(|group| groups.contains(&group))
+                    || clip
+                        .link
+                        .as_deref()
+                        .is_some_and(|link| links.contains(link))
+            })
+            .map(|clip| clip.id.clone())
+            .collect()
+    }
+
+    /// The nearest marker strictly beyond `at` - forward or back - so a jump
+    /// key can step marker to marker the way the edit-point keys step cut to
+    /// cut. A marker sitting exactly at `at` is this one, not the next: the
+    /// jump from a marker lands on the next one. None when no marker lies
+    /// that way, which is how "no further that way" is told from "no
+    /// markers at all".
+    pub fn marker_after(&self, at: f64, forward: bool) -> Option<f64> {
+        self.markers
+            .iter()
+            .map(|marker| marker.at)
+            .filter(|&time| {
+                if forward {
+                    time > at + crate::placement::TOUCH
+                } else {
+                    time < at - crate::placement::TOUCH
+                }
+            })
+            .min_by(|a, b| {
+                let reach = |time: f64| (time - at).abs();
+                reach(*a).total_cmp(&reach(*b))
+            })
     }
 }

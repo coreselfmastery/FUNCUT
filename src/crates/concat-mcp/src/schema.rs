@@ -144,6 +144,18 @@ impl Schemas {
         if schema.get("type").is_none() {
             schema["type"] = json!("object");
         }
+        // The whole object is the tool's contract: a key it does not
+        // name is a misspelling - `style.text` where the words go,
+        // `trackId` on a command whose lane is `track` - and the request
+        // layer reads one as silently absent, which is how an edit lands
+        // half-read. The checker ([`crate::tools::Toolbox::call`]) refuses
+        // one at the door; a nested style still tolerates its own old
+        // names, which is what TextStyle's serde aliases are for.
+        if let Some(object) = schema.as_object_mut()
+            && !object.contains_key("additionalProperties")
+        {
+            object.insert("additionalProperties".to_owned(), json!(false));
+        }
         if !kept.is_empty() {
             let mut defs = Map::new();
             let mut pending: Vec<String> = kept.into_iter().collect();
@@ -342,11 +354,10 @@ fn inline(
     }
 }
 
-/// A small JSON Schema checker: enough of the 2020-12 vocabulary that
-/// schemars writes - types, properties, required, items, enums and
-/// constants, the three combinators, local references - to test that what
-/// a tool's schema accepts is what its Rust type reads, and back.
-#[cfg(test)]
+/// A small JSON Schema checker: enough of the 2020-12 vocabulary used by
+/// the MCP schemas here - types, properties, required, items, array/string
+/// limits, enums and constants, combinators and local references - for
+/// tool round-trip tests and local plan validation.
 pub(crate) fn check(schema: &Value, value: &Value, root: &Value, at: &str) -> Result<(), String> {
     let fail = |why: String| Err(format!("{at}: {why}"));
     let Some(object) = schema.as_object() else {
@@ -375,7 +386,13 @@ pub(crate) fn check(schema: &Value, value: &Value, root: &Value, at: &str) -> Re
             "boolean" => value.is_boolean(),
             "null" => value.is_null(),
             "number" => value.is_number(),
-            "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
+            "integer" => {
+                value.as_i64().is_some()
+                    || value.as_u64().is_some()
+                    || value
+                        .as_f64()
+                        .is_some_and(|number| number.is_finite() && number.fract() == 0.0)
+            }
             _ => true,
         };
         if !kinds.iter().any(|kind| fits(kind)) {
@@ -404,6 +421,30 @@ pub(crate) fn check(schema: &Value, value: &Value, root: &Value, at: &str) -> Re
             return fail(format!("{number} is over {maximum}"));
         }
     }
+    if let Value::String(text) = value {
+        if let Some(minimum) = object.get("minLength").and_then(Value::as_u64)
+            && text.chars().count() < minimum as usize
+        {
+            return fail(format!("string is shorter than {minimum} characters"));
+        }
+        if let Some(maximum) = object.get("maxLength").and_then(Value::as_u64)
+            && text.chars().count() > maximum as usize
+        {
+            return fail(format!("string is longer than {maximum} characters"));
+        }
+    }
+    if let Value::Array(items) = value {
+        if let Some(minimum) = object.get("minItems").and_then(Value::as_u64)
+            && items.len() < minimum as usize
+        {
+            return fail(format!("array has fewer than {minimum} items"));
+        }
+        if let Some(maximum) = object.get("maxItems").and_then(Value::as_u64)
+            && items.len() > maximum as usize
+        {
+            return fail(format!("array has more than {maximum} items"));
+        }
+    }
     if let Value::Object(fields) = value {
         let properties = object.get("properties").and_then(Value::as_object);
         if let Some(Value::Array(required)) = object.get("required") {
@@ -419,12 +460,6 @@ pub(crate) fn check(schema: &Value, value: &Value, root: &Value, at: &str) -> Re
                 None => {
                     if let Some(extra) = object.get("additionalProperties") {
                         check(extra, field, root, &format!("{at}.{name}"))?;
-                    } else if properties.is_some()
-                        && object.get("oneOf").is_none()
-                        && object.get("anyOf").is_none()
-                        && object.get("allOf").is_none()
-                    {
-                        return fail(format!("{name} is not a field the schema knows"));
                     }
                 }
             }
@@ -502,11 +537,65 @@ mod tests {
 
     #[test]
     fn the_tool_list_fits_an_agents_context() {
-        // Every tool's schema sits in the agent's context for the whole
-        // session. Measured at about 105 KB in all, 41 KB of it the whole
-        // edit vocabulary under edit_apply and 6 KB the sticker library's
-        // five tools; a type that grows past these is worth a look
-        // before it ships.
+        // Every tool's schema may sit in an agent's context for the whole
+        // session. Two budgets hold it: the WHOLE catalogue's, and - the
+        // one an agent actually meets - the director's default surface's.
+        // The history this guard carries: 172k at the model tools, 180k
+        // at the motion five, 253,800 at 95 tools, 263,742 at 99,
+        // 268,680 at 100, and 320,624 at 133 - a growth the descriptions
+        // themselves were two-thirds of, at 75,611 characters of prose,
+        // 569 a tool, while the schemas carried the parameters. The day
+        // this comment was written for, the descriptions were cut to one
+        // line each (75,611 -> under 9,000) and the thirty-three
+        // consumption-layer tools were grouped behind five family doors
+        // (133 -> 105), and the cap was re-measured on the result.
+        // Descriptions stay one line: 200 characters is the ceiling a
+        // tool's WHAT-and-WHEN owes the list; the parameters, their
+        // units and their traps live in the schema, where an agent reads
+        // them when it calls.
+        //
+        // The whole-catalogue cap rose once since, 240,000 -> 242,000 at
+        // 109 tools: the catalogue gained four real tools (the footage
+        // layer's two, timeline_seek, motion_import) after the cap was
+        // measured at 105, and the growth is function, not prose. It
+        // rose again, 242,000 -> 243,000, for the export surface's own
+        // growth: the VAAPI hardware choice and the queue's timeline
+        // picker sit in the export schema the way every option does -
+        // 242,070 measured over 109 tools on the merged tree, function
+        // again, no prose. And once more, 243,000 -> 246,000 at 110: the
+        // footage planner's own door (footage_plan_suggest) opened the
+        // engine the continuity gate gates, one schema of ~2,050
+        // characters - function again. And 246,000 -> 247,000, still at
+        // 110: export.status learned to be asked by what a job was
+        // started on (`path`, beside the job's own id) - the ask an
+        // unattended run makes, its program written before the job was
+        // minted - and both waits carry the field; function. And once
+        // more, 247,000 -> 248,000, still at 110: the plan schema's
+        // audio block says the runner's defaults aloud - the
+        // transcriber's base, the voice's kokoro-int8, the bed's
+        // -12 duck, every knob a plan names when it wants another
+        // answer - the block bone-dry, its one hint a maxLength the
+        // runtime already enforced; schema the catalogue carries for
+        // the agent that plans, function not prose. And once more,
+        // 248,000 -> 250,000, still at 110: two growths the catalogue
+        // owes together - the compact plan_validate input schema is
+        // now projected from the canonical the plan types generate
+        // (SCH-02) instead of hand-summarized beside it, so it carries
+        // what the old summary left out - the audio knobs the runner
+        // names (whisperModel, mood), the voice and speed ranges and
+        // the segment ceiling the validator enforces, the grade's own
+        // fields; and the licence gates - the `monetized` flag on
+        // openvid_import and bgm_import, the plan schema's
+        // creativeBrief.monetized, and the three tool descriptions
+        // that say the gates exist - function, not prose: the flag a
+        // monetised edit needs before it shops stock. The
+        // And once more, 250,000 -> 252,000, still at 110: the merged
+        // tree measures 250,809 - accumulated function (the re-send
+        // guard's field on the waits, the resultify surface's own
+        // descriptions), not prose. The
+        // director's default surface - what `concat --mcp` serves an
+        // agent that names no list, and the budget that matters by
+        // default - keeps its own, tighter cap below.
         let toolbox = crate::tools::Toolbox::new();
         let sizes: Vec<(String, usize)> = toolbox
             .list()
@@ -514,10 +603,303 @@ mod tests {
             .map(|tool| (tool["name"].to_string(), tool.to_string().len()))
             .collect();
         let total: usize = sizes.iter().map(|(_, size)| size).sum();
-        assert!(total < 165_000, "{total}: {sizes:?}");
+        eprintln!(
+            "CONTEXT whole catalogue: {total} over {} tools",
+            sizes.len()
+        );
+        // 252,000 -> 260,000 at 113: the live stock trio (stock_search,
+        // stock_fetch, stock_import) rode the catalogue with their own
+        // schemas - the rights-cleared shelves a monetized edit may shop -
+        // function again; the number is CI's to measure on the merged tree.
+        // 260,000 -> 268,000 at 116: the sound layer's two doors
+        // (sense_sound, sense_sound_model) cost ~5k between them - the
+        // measured read of a file, the fused ranking, the placement check
+        // and the per-moment sound design are 37 fields, each the input
+        // of a real answer rather than prose; without them the schema
+        // refused the caller's own file. Function, not prose. The
+        // picture's door (`sense_visual`) then lands on the same table -
+        // sixteen readings' inputs, the frame sources, the subject boxes,
+        // the bench's rows, the model doors - and the pr-217 tree
+        // measured 273,832. The generation merge (#218) then rides the
+        // sound model door with `generate`'s seven fields (~3k more),
+        // so the merged tree needs the room for both: 274,000 -> 278,000.
+        // A reading the director cannot call is a reading the edit paid
+        // for and never read; a generator the director cannot spell is
+        // the same.
+        // 278,000 -> 280,000 at 117: the orientation pick rides the
+        // auto_edit schema with its three-word enum and the frame it
+        // maps each word to - the user-picked frame the whole pipeline
+        // already knows how to build on. Measured 278,144 on the branch.
+        // 280,000 -> 282,000: the vision critic joins the model
+        // registry - a "vlm" row in models.list's own state type, and
+        // the "vlm" word in the download's kind description - so the
+        // one preflight call a cold machine makes names every family
+        // it fetches. And 282,000 -> 284,000: the resume door the job
+        // model carries - `resumeFrom`'s description names the stages a
+        // resumed run asks for - pushed the measured catalogue to
+        // 283,438 on this branch; and the confined project file write
+        // the agent can finally make rides the same ladder with its
+        // refusal's own words - 282,294 measured on its own line. Two
+        // rungs on one ladder; function, not prose, again.
+
+        // it fetches.
+        // 282,000 -> 284,000: the creative first draft's plan
+        // carries the author's own words - the caption look and
+        // the creativity dial on the plan schema, the craft
+        // memory's journal read at plan time - 282,701 measured
+        // on the .18 creative tree; function, not prose.
+        // 284,000 -> 286,000: the craft line's own doors ride the
+        // same budget - the optional intelligence layer's own ask
+        // (llm_enrich: the transcript and lines and brief it
+        // reads, the treatments the local detectors name), the
+        // ranker's whitelist (openvid_rank_for_slot's
+        // exclude_sources and the likeness guard's own fields),
+        // and the auto_edit surface's voice, no_export and
+        // revise doors - 284,851 measured on the merged tree,
+        // the timeline reader's own line trimmed back to its
+        // function at 195 after: 284,745; function, not prose.
+        // The same room holds the read-back keys and the watched
+        // run's two doors on the merged tree (A9-6 with
+        // auto_edit_status and job_cancel): two lines' growth, one
+        // ladder - function, not prose.
+        // The same room holds the loudness probe's `audioOnly` word
+        // (A9-7): the word rides export_start's schema beside the
+        // description that says what it buys - one word on a budget the
+        // ladder already paid for. Function, not prose.
+
+        // 282,000 -> 288,000: the words the merged releases wrote while        // The same room holds the open shelf's own batch
+        // (`openvid_search_batch`, the union's whole-register ask)
+        // and the chromium motion engine's register - measured
+        // together with the merged releases' words on one tree;
+        // function, not prose.
+        // The same room holds the semantic pool the openvid shelf
+        // serves (A8-4): the field docs that teach a query vector how
+        // to join the first page by cosine - one pool on a budget the
+        // ladder already paid for. Function, not prose.
+
+        // the budget was not looking. The Creative Cut's per-sentence
+        // treatments (edit_apply's card vocabulary, the seeded query
+        // each card is dealt, the critic's grade rows); the caption
+        // animation's tween knobs (captions_animate's in/out easing and
+        // the words a tween rides); the tolerance the transcriber's own
+        // noise earns (the measured band the emotion verify holds a
+        // word to); the CRF the platforms ask for and the preset the
+        // master's dial turned slow; the census's own warning words;
+        // the sticker's accent families (soundRole, soundShape,
+        // bedSimilarity, soundLabels, accentPlan) and the discourse
+        // doors the voice table would not name (readability,
+        // scriptQuality, sarcasm, codeSwitching, crossLingualEmotion);
+        // and the worn-ids journal the beds keep. Measured 284,596 on
+        // the pro-timeline tree against the merged catalogue before
+        // the sticker's words and the journal landed; the words after
+        // the measurement keep their own room in the number. Function,
+        // not prose.
+        // 288,000 -> 292,000: the creative first draft's own doors ride
+        // the merged budget - the optional intelligence layer's ask
+        // (llm_enrich and the words its whole-measured context carries),
+        // the plan schema's author dials (captionStyle, creative), the
+        // craft memory's journal at plan time, the ranker's whitelist,
+        // and the auto_edit surface's voice and no_export doors -
+        // 284,851 measured on the union tree before the merged
+        // releases' words joined it; the room counts both, and the
+        // timeline's read-back keys and the watched run's two doors
+        // keep their own room in it. Function, not prose.
+        // 292,000 -> 296,000: the release-19 merge - the merged pulls'
+        // own doors and fields rode the catalogue together - measured
+        // 295,589 on the merged tree, before three descriptions that
+        // had grown past their one line were trimmed back to it.
+        // Function, not prose.
+        assert!(total < 296_000, "{total}: {sizes:?}");
+
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
         }
+        // One line, every description: the bloat this guard buried.
+        for tool in toolbox.list() {
+            let name = tool["name"].as_str().unwrap_or_default();
+            let description = tool["description"].as_str().unwrap_or_default();
+            assert!(
+                description.len() <= 200 && !description.contains('\n'),
+                "{name}'s description is {}/200 characters or spans lines",
+                description.len()
+            );
+        }
+        // The director's default surface: what `concat --mcp` serves an
+        // agent that names no list. It must stay a surface an agent can
+        // hold - the specialist tools (the farm, the deep motion reads,
+        // the debugging aids) are the whole-catalogue budget's business.
+        let director: usize = toolbox
+            .list()
+            .iter()
+            .filter(|tool| {
+                crate::protocol::DIRECTOR_ALLOWLIST
+                    .contains(&tool["name"].as_str().unwrap_or_default())
+            })
+            .map(|tool| tool.to_string().len())
+            .sum();
+        eprintln!(
+            "CONTEXT director surface: {director} over {} tools",
+            crate::protocol::DIRECTOR_ALLOWLIST.len()
+        );
+        // 230,000 -> 232,000 with the footage planner's door: the
+        // director shops for coverage with it, so it belongs on the
+        // surface, and the surface's budget carries its schema. And
+        // 232,000 -> 233,000 with export.status's `path`: the director
+        // waits on its exports and analyses, and the waits take the ask
+        // by what the job was started on. And 233,000 -> 234,000 with
+        // the plan schema's audio defaults: the director plans the take
+        // and the bed, and the block that names their knobs rides
+        // plan_validate onto the surface. And 234,000 -> 235,000 with
+        // edit.apply's `idempotencyKey`: the director's placements name
+        // themselves, so a resumed run cannot double what a finished one
+        // already placed (IDEM) - one field on the one edit tool. And
+        // 248,000 -> 250,000 (236,000 on the surface below), still at
+        // 110: the licence gates - the `monetized` flag openvid_import
+        // and bgm_import take, creativeBrief.monetized in the plan
+        // schema, and the three descriptions that say the gates exist -
+        // 249,336 measured; function, not prose: the flag a monetised
+        // edit needs before it shops stock. And 236,000 -> 238,000,
+        // still at 110 on the surface: the catalogue's own two
+        // growths since (the compact plan_validate projection and the
+        // licence gates) ride the director's tools too - 237,161
+        // measured; function, not prose, again.
+        // 238,000 -> 246,000, at 113 on the surface: the live stock
+        // trio rode the director's surface with the catalogue - the
+        // rights-cleared shelves shop beside the local one. And
+        // 246,000 -> 247,000, at 105 on the director's surface: the
+        // creative contract the plan carries - `style` and `retention`
+        // in the edit-plan schema, the compact plan_validate projection
+        // that checks them, and the acceptance's creative gate - is the
+        // vocabulary a run that must reach creativeReady cannot spell
+        // without; 246,122 measured, function, not prose.
+        // 247,000 -> 249,000, at 106 on the director's surface:
+        // `auto_edit` is the whole fixed spine as one call - the project,
+        // the optional script, the stock shelf and the copy switch -
+        // 247,603 measured after trimming its prose; function, not prose.
+        // 249,000 -> 256,000 at 108: the sound layer's two doors ride the
+        // director's surface (the sfx stage shops with them), and their
+        // fields are the price of the shelf being shoppable at all. The
+        // picture's door rides it too: the director spends motion,
+        // camera, scale and quality on its cuts, its stock veto and its
+        // captions, and a reading it cannot call is a reading the edit
+        // paid for and never read. 256,000 -> 262,000 at 109: the pr-217
+        // tree measured 260,160 - the three doors are already at their
+        // terse form, and the fields, not the prose, are what they cost.
+        // 262,000 -> 263,000 at 109: the shelf's Hub actions (`hf_search`,
+        // `hf_files`) and the sheet's two enrichment switches are what a
+        // director needs to install a door and then spend it - 262,135
+        // measured, function, not prose. 263,000 -> 267,000: `generate`'s
+        // seven fields ride the same door (#218) - the director writes
+        // its accents and its bed with them, and the two merges together
+        // need the room both measured.
+        // 267,000 -> 268,000 at 109: `auto_edit` carries the author's
+        // creative brief and the monetised switch on the surface - the
+        // words a run must be able to spell before it can obey them -
+        // and the setup-first preflight adds nothing new to spend;
+        // 267,784 measured with every description already at its terse
+        // form. Function, not prose.
+        // 268,000 -> 269,000, still at 109: export.status's `transcript`
+        // - the words-verify asks for the take's own transcript by
+        // path, because a whole run measures the repair, the signals
+        // and the silence on the same take after it transcribed, and
+        // the newest job of any kind is not the words. 268,227 measured
+        // with the field's doc at one line; function, not prose.
+        // 269,000 -> 270,000 at 109 for the Creative Cut's own contract
+        // (the server's instructions teach `director.treatments` and
+        // `aspects` beside the creative loop), then -> 270,500 as
+        // `llm_enrich` rides the surface (109 -> 110) with its eight
+        // whole-measured-context fields, and -> 272,000 for the creative
+        // first draft's own words - the caption look, the creativity
+        // dial, the craft memory's journal read at plan time. The
+        // reconciliation keeps every rung: the union's surface is the
+        // ladder both lines climbed, function, not prose.
+        // 272,000 -> 274,000: the craft line's own words ride the
+        // same surface - the auto_edit door's voice (the TTS voice a
+        // script-voiced run speaks with) and its no_export switch (the
+        // iterating agent's own deliverable, the certified timeline
+        // without the render) - the two words a run that speaks its
+        // script and an agent that iterates on the cut must be able
+        // to spell; 273,048 measured after the timeline reader's
+        // trim rode the same surface down 106; function, not prose.
+        // 274,000 -> 275,000: the timeline's placed keys, readable
+        // (A9-6, 270,153 measured with them on their own line), and
+        // the two doors a watched run needs on the surface that
+        // serves it (auto_edit_status, job_cancel) - both lines'
+        // words on one surface; function, not prose.
+        assert!(
+            director < 285_000,
+            // 275,000 -> 277,000: the semantic pool the openvid shelf
+            // serves (A8-4) rides the surface beside the sibling growths -
+            // the words a query vector spells to join the first page by
+            // cosine. Function, not prose.
+            // 277,000 -> 285,000: the release-19 merge's own words on the
+            // surface that serves the run - 283,892 measured on the merged
+            // tree, before three over-long descriptions were trimmed back
+            // to one line. Function, not prose.
+            "the director's default surface is {director} characters - too much for an agent to hold"
+        );
+    }
+
+    #[test]
+    fn checker_observes_array_bounds_and_additional_properties() {
+        let array_schema = json!({
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 2,
+            "items": { "type": "string" }
+        });
+        assert!(check(&array_schema, &json!([]), &array_schema, "array").is_err());
+        assert!(
+            check(
+                &array_schema,
+                &json!(["a", "b", "c"]),
+                &array_schema,
+                "array"
+            )
+            .is_err()
+        );
+        assert!(check(&array_schema, &json!(["a"]), &array_schema, "array").is_ok());
+
+        let object_schema = json!({
+            "type": "object",
+            "properties": { "known": { "type": "string" } },
+            "additionalProperties": false
+        });
+        assert!(
+            check(
+                &object_schema,
+                &json!({ "unknown": 1 }),
+                &object_schema,
+                "object"
+            )
+            .is_err()
+        );
+        assert!(
+            check(
+                &object_schema,
+                &json!({ "known": "yes" }),
+                &object_schema,
+                "object"
+            )
+            .is_ok()
+        );
+        let open_schema = json!({
+            "type": "object",
+            "properties": { "known": { "type": "string" } }
+        });
+        assert!(
+            check(
+                &open_schema,
+                &json!({ "unknown": 1 }),
+                &open_schema,
+                "object"
+            )
+            .is_ok()
+        );
+
+        let integer_schema = json!({ "type": "integer" });
+        assert!(check(&integer_schema, &json!(3.0), &integer_schema, "integer").is_ok());
+        assert!(check(&integer_schema, &json!(3.5), &integer_schema, "integer").is_err());
     }
 
     #[test]

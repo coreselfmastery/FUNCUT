@@ -257,9 +257,10 @@ impl SoundsPane {
                 self.importing = false;
                 let mut added = 0;
                 let mut failure = None;
-                // Oldest first, so the last picked ends up at the top
-                // with the rest of them under it in the order picked.
-                for result in results.into_iter().rev() {
+                // In the order picked, so the last picked is added last
+                // and ends up at the top, with the rest of them under it
+                // in the order picked.
+                for result in results.into_iter() {
                     match result.and_then(|sound| self.library.add(sound)) {
                         Ok(()) => added += 1,
                         Err(error) => failure = Some(error),
@@ -489,7 +490,12 @@ impl Studio {
             .map(|voice| VoiceCardData {
                 id: format!("saved-{}", voice.id).into(),
                 name: voice.name.as_str().into(),
-                detail: t("speech.savedVoice").into(),
+                // The line the user wrote about it, or what it is.
+                detail: voice
+                    .description
+                    .clone()
+                    .unwrap_or_else(|| t("speech.savedVoice"))
+                    .into(),
                 avatar: self.speech.saved_avatar(voice),
                 removable: true,
             })
@@ -596,13 +602,20 @@ impl Studio {
             }
         };
         // Onto the timeline: the monitor and the speakers go back to it.
+        // A sound never ripples the lane it lands on: a drop over the
+        // middle of a packed lane takes the nearest gap, never splitting
+        // the lane and shifting its whole remainder right - which was a
+        // desync between the picture and everything beat-aligned on the
+        // other lanes, and a phantom tail once the shifted-out video
+        // stopped. Placement is `nearest_free_start`, the same as every
+        // drop that names no lane.
         self.close_source();
         let created = match track_id {
             Some(track_id) => self.apply(Command::AddClip {
                 media_id,
                 track_id,
                 start,
-                ripple: true,
+                ripple: false,
             }),
             None => self.apply(Command::AddClipAtFirstFree {
                 media_id,

@@ -14,6 +14,7 @@ On the start screen only `Ctrl` + `O`, `Ctrl` + `Q` and `Ctrl` + `W` work. `Esca
 | --- | --- |
 | `Space` | Play / pause |
 | `Home` / `End` | Go to start / end of timeline |
+| `↑` / `↓` | Go to the previous / next cut: the nearest clip start or end on any track |
 | `←` / `→` | Step one frame back / forward |
 | `Shift` + `←` / `→` | Step ten frames back / forward (follows whatever key steps one) |
 
@@ -50,6 +51,7 @@ On the start screen only `Ctrl` + `O`, `Ctrl` + `Q` and `Ctrl` + `W` work. `Esca
 | `Ctrl` + `,` | Settings |
 | `Ctrl` + `=` / `Ctrl` + `+` | Zoom timeline in |
 | `Ctrl` + `-` | Zoom timeline out |
+| `Shift` + `Z` | Zoom timeline to fit |
 
 ## Fixed keys
 
@@ -61,4 +63,4 @@ These belong to the window and can't be rebound; Settings > Shortcuts refuses th
 | `Ctrl` + `W` | Close project |
 | `Ctrl` + `Q` | Quit |
 | `F10`, `Alt` + `F` / `E` / `V` | Open app menus |
-| `Escape` | Close the sheet on top; cancel a rebind in Settings > Shortcuts |
+| `Escape` | Close the sheet on top; cancel a rebind in Settings > Shortcuts; with nothing open, clear the timeline's selection |

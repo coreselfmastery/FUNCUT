@@ -17,6 +17,8 @@ import { Sounds, SoundList, VoiceList } from "audio-page.slint";
 import { OpenVid, OpenVidList, OpenVidStatus } from "openvid-page.slint";
 import { Music, MusicList, MusicStatus } from "bgm-page.slint";
 import { Magick, MagickGrid, MagickStatus } from "magick-page.slint";
+import { Forge, ForgePage } from "forge-page.slint";
+import { Motion, MotionPage } from "motion-page.slint";
 
 export { SourcePreview }
 
@@ -1904,6 +1906,8 @@ export component MediaPane inherits Rectangle {
         OpenVid.shown(root.tab == 9);
         Music.shown(root.tab == 10);
         Magick.shown(root.tab == 11);
+        Forge.shown(root.tab == 12);
+        Motion.shown(root.tab == 13);
     }
     property <bool> openvid-shelves-open: true;
     property <bool> openvid-shapes-open: true;
@@ -2111,6 +2115,22 @@ export component MediaPane inherits Rectangle {
                             label: I18n.t("magick.stickers");
                             current: root.tab == 11;
                             clicked => { root.tab = 11; }
+                        }
+                        // Beside the sticker library: the AI director,
+                        // which is what the stock libraries are for.
+                        LibraryTab {
+                            glyph: Glyph.sparkle;
+                            label: I18n.t("forge.forge");
+                            current: root.tab == 12;
+                            clicked => { root.tab = 12; }
+                        }
+                        // Beside the AI director: the project's motion
+                        // comps, listed and placed on the timeline.
+                        LibraryTab {
+                            glyph: Glyph.shapes;
+                            label: I18n.t("motion.motion");
+                            current: root.tab == 13;
+                            clicked => { root.tab = 13; }
                         }
                         LibraryTab {
                             glyph: Glyph.text-mark;
@@ -2403,6 +2423,22 @@ export component MediaPane inherits Rectangle {
                             current: OpenVid.source == 3;
                             clicked => { OpenVid.source = 3; OpenVid.search(OpenVid.query, OpenVid.source, OpenVid.shape, OpenVid.duration, OpenVid.quality, OpenVid.camera, OpenVid.order); }
                         }
+                        // The live shelves: the providers' own APIs, whose
+                        // clips carry a licence a monetized edit stands on.
+                        // They need a key rather than an index, so they are
+                        // picks beside the dataset's own, not replacements.
+                        if root.openvid-shelves-open: CategoryRow {
+                            height: 24px;
+                            label: I18n.t("openvid.pexelsLive");
+                            current: OpenVid.source == 4;
+                            clicked => { OpenVid.source = 4; OpenVid.search(OpenVid.query, OpenVid.source, OpenVid.shape, OpenVid.duration, OpenVid.quality, OpenVid.camera, OpenVid.order); }
+                        }
+                        if root.openvid-shelves-open: CategoryRow {
+                            height: 24px;
+                            label: I18n.t("openvid.pixabayLive");
+                            current: OpenVid.source == 5;
+                            clicked => { OpenVid.source = 5; OpenVid.search(OpenVid.query, OpenVid.source, OpenVid.shape, OpenVid.duration, OpenVid.quality, OpenVid.camera, OpenVid.order); }
+                        }
                         CategoryHeading {
                             height: 26px;
                             title: I18n.t("openvid.shape");
@@ -2481,18 +2517,6 @@ export component MediaPane inherits Rectangle {
                             label: I18n.t("magick.allShelves");
                             current: Magick.source == 0 && !Magick.favourites;
                             clicked => { Magick.source = 0; Magick.favourites = false; Magick.search(Magick.query, Magick.source, Magick.favourites); }
-                        }
-                        if root.magick-shelves-open: CategoryRow {
-                            height: 24px;
-                            label: "MAGICK";
-                            current: Magick.source == 1 && !Magick.favourites;
-                            clicked => { Magick.source = 1; Magick.favourites = false; Magick.search(Magick.query, Magick.source, Magick.favourites); }
-                        }
-                        if root.magick-shelves-open: CategoryRow {
-                            height: 24px;
-                            label: "OpenMoji";
-                            current: Magick.source == 2 && !Magick.favourites;
-                            clicked => { Magick.source = 2; Magick.favourites = false; Magick.search(Magick.query, Magick.source, Magick.favourites); }
                         }
                         CategoryRow {
                             height: 24px;
@@ -2957,6 +2981,17 @@ export component MediaPane inherits Rectangle {
                     }
                     VoiceList {
                         styles: root.audio-category == 11;
+
+                        // A recording of the user's own kept as a voice,
+                        // brought in as Mine brings in a sound.
+                        if root.audio-category == 10: VerticalLayout {
+                            padding-top: 4px;
+                            padding-bottom: 6px;
+                            ImportButton {
+                                label: I18n.t("voices.importVoice");
+                                clicked => { Sounds.voice-import(); }
+                            }
+                        }
                     }
                 }
 
@@ -2984,11 +3019,40 @@ export component MediaPane inherits Rectangle {
                         // Enter is just a pause in the typing.
                     }
 
+                    // The live shelf's key: the one thing a live search
+                    // needs that the local one does not. Held in the
+                    // settings, saved as it is typed, and never echoed
+                    // anywhere but into the provider's own request.
+                    if OpenVid.live: VerticalLayout {
+                        spacing: 4px;
+
+                        SearchField {
+                            placeholder: I18n.t("openvid.keyPlaceholder");
+                            text: OpenVid.source == 4 ? OpenVid.pexels-key : OpenVid.pixabay-key;
+                            edited(text) => {
+                                OpenVid.stock-key(
+                                    OpenVid.source == 4 ? "pexels" : "pixabay",
+                                    text);
+                            }
+                        }
+
+                        Text {
+                            text: I18n.t("openvid.keyNote");
+                            color: Theme.fg-muted;
+                            font-size: Theme.fs-xs;
+                            wrap: word-wrap;
+                        }
+                    }
+
                     // The narrowing that is not words. Marked rather than
                     // worded where a word costs more room than it earns;
                     // the camera filter is worded because its words are
-                    // the library's own and cannot be a mark.
-                    HorizontalLayout {
+                    // the library's own and cannot be a mark. The live
+                    // shelves carry none of these signals - their clips
+                    // come without an aesthetic score, a length filter or
+                    // a camera motion - so the asking is words and frame
+                    // shape alone, said honestly by absence.
+                    if !OpenVid.live: HorizontalLayout {
                         spacing: 4px;
                         Select {
                             horizontal-stretch: 0;
@@ -3028,10 +3092,12 @@ export component MediaPane inherits Rectangle {
                     }
 
                     // What stands between the person and the library,
-                    // when something does.
-                    if OpenVid.state != 2: OpenVidStatus { }
+                    // when something does. The live shelves stand on their
+                    // own feet: the index download is the local one's ask,
+                    // not theirs.
+                    if OpenVid.state != 2 && !OpenVid.live: OpenVidStatus { }
 
-                    if OpenVid.state == 2: VerticalLayout {
+                    if OpenVid.state == 2 || OpenVid.live: VerticalLayout {
                         spacing: 8px;
 
                         // The honest word about the shape filter, shown
@@ -3039,8 +3105,10 @@ export component MediaPane inherits Rectangle {
                         // shelves are 512x512 and the WebVid shelf is
                         // 720p/1080p landscape, each said so by its own
                         // sampled headers, and a shape nobody has measured
-                        // is a shape nobody can filter by.
-                        if OpenVid.shape == 2 || OpenVid.shape == 3: Text {
+                        // is a shape nobody can filter by. The live shelves'
+                        // shape is the provider's own orientation, so their
+                        // note is not this one.
+                        if (OpenVid.shape == 2 || OpenVid.shape == 3) && !OpenVid.live: Text {
                             text: I18n.t("openvid.shapeNote");
                             color: Theme.fg-muted;
                             font-size: Theme.fs-sm;
@@ -3091,6 +3159,11 @@ export component MediaPane inherits Rectangle {
                         }
                     }
                 }
+
+                // Forge: the AI director. The script is the asking; the
+                // agent, run by the forge harness, is the answer.
+                if root.tab == 12: ForgePage { }
+                if root.tab == 13: MotionPage { }
 
                 // Music: the background-music library. Everything above
                 // the list is the asking; the list is the answer.
@@ -3354,6 +3427,12 @@ export component MediaPane inherits Rectangle {
                         // Effects apply directly on single-click to the selected clip —
                         // auditions:false means click = apply, no monitor overlay confusion.
                         auditions: false;
+                        // And a card DRAGGED to the lanes lands as an effect layer over
+                        // the span it was dropped on - the same layer clip a filter
+                        // leaves, with an effect's own package id. A click still applies
+                        // to the selection; the drag is for the span a selection cannot
+                        // name, and for a timeline with nothing selected.
+                        payload-kind: "filter";
                         applied(id, label) => {
                             if (root.audio-shelf) {
                                 root.apply-audio(id);

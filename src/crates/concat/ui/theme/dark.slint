@@ -114,7 +114,11 @@ export global Dark {
     // text
     out property <color> fg: #f5f5f7;
     out property <color> fg-muted: #a1a1a6;
-    out property <color> fg-dim: #6e6e73;
+    // Lifted from #6e6e73 (3.35:1 on panel) past AA small text: fg-dim
+    // paints small-caps headings and fs-xs hints, and much of that sits
+    // on panel (#212123), where 4.5 is the floor - #8a8a90 reads 4.68
+    // on panel and 5.1 on page, so the promise holds on both.
+    out property <color> fg-dim: #8a8a90;
     // One step past `fg`, away from the ground: pure white here, pure black
     // on the light palette. For the one button whose fill *is* the ink —
     // the launch screen's Create — where hover has to mean more contrast
@@ -145,6 +149,10 @@ export global Dark {
     ];
     out property <color> green: #30d158;
     out property <color> on-green: #06210f;
+    // The amber a flawed-but-finished outcome wears: the hot line's own
+    // amber, with the ink the amber accent pairs with it.
+    out property <color> warning: #ffb340;
+    out property <color> on-warning: #2d1a00;
 
     // The Rail's dragger — the raised chip you push along a hairline rail, as
     // distinct from the Fader's flat bar. It is a light chip and not the
@@ -257,7 +265,7 @@ export global Dark {
     out property <color> clip-body: #ffe4b2b8;
     /// The chip a clip wears when effects are live on it.
     out property <color> clip-chip: #00000040;
-    /// The centre line under a drawn envelope.
+    /// The floor line a drawn envelope stands on.
     out property <color> wave-centre: #ffffff2e;
     /// A fade: the wedge of what is being taken away, and the bright line of
     /// the envelope itself over it.

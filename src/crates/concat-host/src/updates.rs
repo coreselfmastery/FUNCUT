@@ -33,16 +33,26 @@ use std::sync::atomic::AtomicBool;
 use crate::dirs::AppDirs;
 use crate::models;
 
-/// The repository the releases are read from.
-pub const REPO: &str = "jub0t/Concat";
+/// The repository the releases are read from: this fork's own, with
+/// upstream Concat's as the fallback when the fork has published none -
+/// the same preference `install-linux.sh` gives a person at the command
+/// line. An in-app update offered from upstream would swap the fork's
+/// tuning for a build the fork never made.
+pub const REPO: &str = "coreselfmastery/FUNCUT";
+
+/// Upstream Concat, whose releases a fork with none of its own published
+/// falls back to.
+const UPSTREAM_REPO: &str = "jub0t/Concat";
 
 /// The first release with a Version page: the earliest one a person can
 /// come back from, so the earliest one offered.
 pub const FIRST_SWITCHABLE: Version = Version::new(0, 2, 5);
 
-/// GitHub's list of the repository's releases, newest first. A hundred
+/// GitHub's list of a repository's releases, newest first. A hundred
 /// covers years of releases at this pace.
-const RELEASES_URL: &str = "https://api.github.com/repos/jub0t/Concat/releases?per_page=100";
+fn releases_url(repo: &str) -> String {
+    format!("https://api.github.com/repos/{repo}/releases?per_page=100")
+}
 
 /// What a download that was stopped says.
 pub const CANCELLED: &str = "the download was cancelled";
@@ -56,6 +66,14 @@ pub struct Version {
     pub minor: u64,
     /// The third.
     pub patch: u64,
+    /// This fork's own iteration on that base, from a tag like
+    /// `v0.2.8-funcut.5`: the fork re-cuts a base release as `.1`,
+    /// `.2`, ... while the workspace's own version - the number the
+    /// bundles are named by - stays what it is. `None` for a plain
+    /// release, upstream's or this fork's. Ordered last, so a cut of a
+    /// base is newer than the base and older than the next base: an
+    /// install of `.5` is behind `.6` and ahead of `0.2.8` itself.
+    pub funcut: Option<u64>,
 }
 
 impl Version {
@@ -65,15 +83,27 @@ impl Version {
             major,
             minor,
             patch,
+            funcut: None,
         }
     }
 
-    /// `0.2.5` or `v0.2.5`. Anything else - a pre-release such as
-    /// `v0.3.0-beta.1`, the `nightly` tag, two numbers - is `None`: not a
-    /// release a person is offered.
+    /// `0.2.5`, `v0.2.5`, or this fork's own `v0.2.8-funcut.5`. Anything
+    /// else - a pre-release such as `v0.3.0-beta.1`, the `nightly` tag,
+    /// two numbers - is `None`: not a release a person is offered. The
+    /// fork's tags are the fork's *releases*, not pre-releases: a tag
+    /// this cannot read is a tag the updater cannot see, and a fork
+    /// whose every release reads as nothing falls back to upstream
+    /// Concat - the very thing a person chose this fork over.
     pub fn parse(text: &str) -> Option<Version> {
         let text = text.trim();
         let text = text.strip_prefix('v').unwrap_or(text);
+        // A `-funcut.N` suffix is the fork's own iteration on the base
+        // in front of it; every other suffix - beta, rc, a shelf's tag -
+        // stays what it was, not a release.
+        let (text, funcut) = match text.split_once('-') {
+            Some((base, suffix)) => (base, Some(suffix.strip_prefix("funcut.")?.parse().ok()?)),
+            None => (text, None),
+        };
         let mut parts = text.split('.');
         let major = parts.next()?.parse().ok()?;
         let minor = parts.next()?.parse().ok()?;
@@ -81,12 +111,28 @@ impl Version {
         if parts.next().is_some() {
             return None;
         }
-        Some(Version::new(major, minor, patch))
+        Some(Version {
+            major,
+            minor,
+            patch,
+            funcut,
+        })
     }
 
-    /// The version this binary was built as: the workspace's.
+    /// The version this binary was built as: the workspace's, and - when
+    /// the release workflow built this from one of the fork's own tags -
+    /// the iteration that tag carried, read out of `FUNCUT_ITERATION` at
+    /// compile time. Without it a build of `.5` would know itself only
+    /// as `0.2.8`, and sit forever behind the `.5` it already is.
     pub fn current() -> Version {
-        Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or(Version::new(0, 0, 0))
+        let version = Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or(Version::new(0, 0, 0));
+        match option_env!("FUNCUT_ITERATION") {
+            Some(iteration) => Version {
+                funcut: iteration.parse().ok(),
+                ..version
+            },
+            None => version,
+        }
     }
 
     /// The release's tag: `v0.2.5`.
@@ -97,7 +143,11 @@ impl Version {
 
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
+        if let Some(iteration) = self.funcut {
+            write!(f, "-funcut.{iteration}")?;
+        }
+        Ok(())
     }
 }
 
@@ -108,15 +158,22 @@ pub struct Release {
     pub version: Version,
     /// Its tag on GitHub, `v0.2.5`, which names its download folder.
     pub tag: String,
+    /// The repository the release lives in: this fork, or upstream
+    /// when the fork has published none and the list fell back to it.
+    /// A release's manifest is where its own repository keeps it.
+    pub repo: &'static str,
     /// The day it was published, `2026-09-24`; empty when GitHub did not
     /// say.
     pub published: String,
 }
 
 /// Reads GitHub's answer to the releases request: the stable releases from
-/// [`FIRST_SWITCHABLE`] on, newest first. Drafts and pre-releases are left
-/// out, as is anything whose tag is not a plain version.
-pub fn releases_from_json(json: &str) -> Result<Vec<Release>, String> {
+/// [`FIRST_SWITCHABLE`] on, newest first, belonging to `repo`, beside the
+/// count of the answer's *own* entries - a page is the last one only when
+/// GitHub sent fewer than asked for, not when the filters below kept some
+/// of a full page (drafts, pre-releases and shelf tags are dropped, so a
+/// filtered page can be short while another one follows).
+fn releases_with_count(json: &str, repo: &'static str) -> Result<(Vec<Release>, usize), String> {
     let value: serde_json::Value = serde_json::from_str(json)
         .map_err(|error| format!("the release list does not read as JSON: {error}"))?;
     let Some(entries) = value.as_array() else {
@@ -124,6 +181,7 @@ pub fn releases_from_json(json: &str) -> Result<Vec<Release>, String> {
         // rate limit, for the most part.
         return Err(format!("GitHub answered: {}", github_message(&value)));
     };
+    let answered = entries.len();
     let mut releases: Vec<Release> = entries
         .iter()
         .filter_map(|entry| {
@@ -151,13 +209,19 @@ pub fn releases_from_json(json: &str) -> Result<Vec<Release>, String> {
             Some(Release {
                 version,
                 tag: tag.to_owned(),
+                repo,
                 published,
             })
         })
         .collect();
     releases.sort_by(|a, b| b.version.cmp(&a.version));
     releases.dedup_by(|a, b| a.version == b.version);
-    Ok(releases)
+    Ok((releases, answered))
+}
+
+/// The releases alone, for the callers that do not page.
+fn releases_from_json(json: &str, repo: &'static str) -> Result<Vec<Release>, String> {
+    releases_with_count(json, repo).map(|(releases, _)| releases)
 }
 
 /// The `message` of a GitHub error body, or the body's first line.
@@ -171,9 +235,41 @@ fn github_message(value: &serde_json::Value) -> String {
         )
 }
 
-/// Asks GitHub for the releases; see [`releases_from_json`].
+/// Asks GitHub for the releases; see [`releases_from_json`]. This fork's
+/// own are preferred, and only a build without the fork's own iteration -
+/// upstream's own, or a plain workspace build - ever falls back to
+/// upstream Concat's list: a build tagged `-funcut.N` whose own list
+/// comes back empty (a rate limit, a private flip, a deleted release)
+/// is told so, because an in-app update offered from upstream would
+/// swap the fork's tuning for a build the fork never made.
 pub fn fetch_releases() -> Result<Vec<Release>, String> {
-    releases_from_json(&get_text(RELEASES_URL)?)
+    let own = own_releases();
+    match own {
+        Ok(releases) if !releases.is_empty() => Ok(releases),
+        _ if option_env!("FUNCUT_ITERATION").is_some() => Err(format!(
+            "no published releases of {REPO} answered; upstream Concat's are refused, \
+             they would replace this fork with a build it never made"
+        )),
+        _ => releases_from_json(&get_text(&releases_url(UPSTREAM_REPO))?, UPSTREAM_REPO),
+    }
+}
+
+/// The fork's own releases, paged: a hundred a page covers years of app
+/// releases, but the data shelves share the same release list, and a
+/// page that comes back short is the last one. Three pages is years of
+/// headroom over anything this repo has published so far.
+fn own_releases() -> Result<Vec<Release>, String> {
+    let mut all = Vec::new();
+    for page in 1..=3 {
+        let url = format!("https://api.github.com/repos/{REPO}/releases?per_page=100&page={page}");
+        let (page_releases, answered) = releases_with_count(&get_text(&url)?, REPO)?;
+        let short = answered < 100;
+        all.extend(page_releases);
+        if short {
+            break;
+        }
+    }
+    Ok(all)
 }
 
 /// Where this build sits among the releases.
@@ -358,15 +454,16 @@ pub fn package_from_manifest(
     })
 }
 
-/// Where a release's manifest is.
-pub fn manifest_url(tag: &str) -> String {
-    format!("https://github.com/{REPO}/releases/download/{tag}/manifest.json")
+/// Where a release's manifest is: in the repository the release came
+/// from, which is where its packages are too.
+pub fn manifest_url(repo: &str, tag: &str) -> String {
+    format!("https://github.com/{repo}/releases/download/{tag}/manifest.json")
 }
 
 /// The package of `kind` for this machine in `release`, from its manifest.
 pub fn fetch_package(release: &Release, kind: PackageKind) -> Result<Package, String> {
     package_from_manifest(
-        &get_text(&manifest_url(&release.tag))?,
+        &get_text(&manifest_url(release.repo, &release.tag))?,
         std::env::consts::OS,
         std::env::consts::ARCH,
         kind,
@@ -509,19 +606,216 @@ fn detach(command: &mut Command) -> Result<(), String> {
         .map_err(|error| format!("could not start {program}: {error}"))
 }
 
+// ── the automatic check ───────────────────────────────────────────────
+//
+// The check on the Version page is the one a person asks for. This is the
+// one the app asks for itself, no more often than every three days, and
+// the whole of it is honest about what it will not do: it never installs
+// anything a person did not choose (an AppImage release is downloaded and
+// left waiting in the updates folder, a package release is only said
+// about, because apt and dnf are the ones that install), it never falls
+// back to upstream (fetch_releases' own line, which a `-funcut.N` build
+// cannot cross), and it leaves a marker so a restart restarts nothing -
+// the three days are counted from the last check that ran, not from the
+// process that happens to be open.
+
+/// How long the app leaves between automatic checks: three days.
+pub const CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(72 * 60 * 60);
+
+/// The file under the data folder that remembers when a check last ran -
+/// automatic or the Version page's own, which both reset the same clock -
+/// so a launch does not ask again what a launch just asked.
+fn checked_marker(dirs: &AppDirs) -> PathBuf {
+    dirs.data.join("update-check")
+}
+
+/// When the last check ran, as the marker wrote it; `None` is never.
+pub fn last_checked(dirs: &AppDirs) -> Option<std::time::SystemTime> {
+    let seconds = std::fs::read_to_string(checked_marker(dirs))
+        .ok()?
+        .trim()
+        .parse::<u64>()
+        .ok()?;
+    std::time::SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(seconds))
+}
+
+/// Writes `when` as the time of the last check.
+pub fn record_checked(dirs: &AppDirs, when: std::time::SystemTime) {
+    if let Ok(seconds) = when.duration_since(std::time::SystemTime::UNIX_EPOCH) {
+        let _ = std::fs::create_dir_all(&dirs.data);
+        let _ = std::fs::write(checked_marker(dirs), seconds.as_secs().to_string());
+    }
+}
+
+/// Whether a check is due at `now`: never having run is due, and so is a
+/// last check older than [`CHECK_INTERVAL`]. A marker from a clock set
+/// backwards - a last check "in the future" - reads as due rather than
+/// holding the app off until that future arrives, because a machine whose
+/// clock was wrong is a machine whose marker is wrong too.
+pub fn check_due(last: Option<std::time::SystemTime>, now: std::time::SystemTime) -> bool {
+    match last {
+        None => true,
+        Some(last) => match now.duration_since(last) {
+            Ok(elapsed) => elapsed >= CHECK_INTERVAL,
+            Err(_) => true,
+        },
+    }
+}
+
+/// What the automatic check decides, in the order a log line or a toast
+/// can say it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AutoAction {
+    /// Nothing to do, with the reason.
+    Skip {
+        /// The reason, phrased for a log line.
+        why: String,
+    },
+    /// A newer release is out and this machine's package is one a person
+    /// installs (a .deb, an RPM, an Arch package): it is named, and the
+    /// installing is theirs.
+    Announce {
+        /// The release that is out.
+        version: Version,
+    },
+    /// A newer release is out; its AppImage is downloaded and
+    /// digest-checked, waiting at `file` for the Version page's switch.
+    Downloaded {
+        /// The release that was fetched.
+        version: Version,
+        /// Where the checked package landed.
+        file: PathBuf,
+    },
+    /// A newer release is out and its AppImage was the thing to fetch, but
+    /// the fetch or the digest failed: the reason is carried, the person
+    /// is not left guessing.
+    Failed {
+        /// The release that could not be fetched.
+        version: Version,
+        /// Why not.
+        why: String,
+    },
+}
+
+/// Which release the automatic check should act on, if any: the standing
+/// and the install are the whole decision, which is why they are the whole
+/// of this function and the network stays out of it.
+pub fn auto_standing(standing: Standing, installed: Result<PackageKind, Fixed>) -> Option<Version> {
+    let Standing::Behind(version) = standing else {
+        return None;
+    };
+    match installed {
+        // Flatpak updates itself; a build from the tree or a distro
+        // package is switched the way it was installed, not from here.
+        Err(_) => None,
+        Ok(_) => Some(version),
+    }
+}
+
+/// Runs one automatic check: reads the releases the way the Version page
+/// does, and acts on what this machine is. Nothing here installs - the
+/// nearest it comes is the AppImage's download, which lands in the
+/// updates folder and waits for a person's Switch Version.
+pub fn automatic_check(dirs: &AppDirs) -> AutoAction {
+    let current = Version::current();
+    let releases = match fetch_releases() {
+        Ok(releases) => releases,
+        // A private repository with no token, a rate limit, a network
+        // down: all said, none acted on, and never a fall back to
+        // upstream - that is fetch_releases' own line, held for the
+        // automatic check exactly as for the asked-for one.
+        Err(why) => {
+            return AutoAction::Skip {
+                why: format!("could not read the releases: {why}"),
+            };
+        }
+    };
+    let standing = standing(current, &releases);
+    let Some(newer) = auto_standing(standing, installed_as()) else {
+        return AutoAction::Skip {
+            why: match standing {
+                Standing::Latest => "this build is the newest release".to_owned(),
+                Standing::Ahead => {
+                    "this build is newer than any release - a build from the tree".to_owned()
+                }
+                Standing::NoReleases => "no releases to read".to_owned(),
+                Standing::Behind(_) => unreachable!("auto_standing named a Behind"),
+            },
+        };
+    };
+    match installed_as() {
+        Ok(PackageKind::AppImage) => {
+            // The release the standing named is one the list carries;
+            // a list that somehow does not is said, not unwrapped.
+            let release = releases.iter().find(|release| release.version == newer);
+            match release.and_then(|release| fetch_package(release, PackageKind::AppImage).ok()) {
+                Some(package) => {
+                    let quiet = &mut |_received: u64, _total: u64| {};
+                    let off = &AtomicBool::new(false);
+                    match download_package(&package, &folder(dirs), off, quiet) {
+                        Ok(file) => AutoAction::Downloaded {
+                            version: newer,
+                            file,
+                        },
+                        Err(why) => AutoAction::Failed {
+                            version: newer,
+                            why,
+                        },
+                    }
+                }
+                None => AutoAction::Failed {
+                    version: newer,
+                    why: format!(
+                        "the release {}'s manifest did not answer an AppImage for this machine",
+                        newer.tag()
+                    ),
+                },
+            }
+        }
+        Ok(_) => AutoAction::Announce { version: newer },
+        Err(_) => AutoAction::Skip {
+            why: "this build was not installed from a package".to_owned(),
+        },
+    }
+}
+
 /// One GET, read whole as text. GitHub wants a user agent and says so with
-/// a 403 otherwise.
+/// a 403 otherwise. A token in the environment (`GITHUB_TOKEN`, or
+/// `GH_TOKEN` - the same two names the installer takes) lifts the
+/// anonymous sixty-requests-an-hour ceiling a Version-page check can
+/// otherwise hit; it is sent to GitHub only, and only when present.
 fn get_text(url: &str) -> Result<String, String> {
-    let agent = crate::net::agent(
+    // The fork's own rule holds here: a token the environment carries is
+    // attached, because the fork's releases live beside its private
+    // mirrors when they do; upstream's fetch carries no token and never
+    // did. The request is dressed through net::get's own door, so the
+    // proxy and the failure reasons apply to it as to every download.
+    let user_agent = format!("Concat/{}", Version::current());
+    let token = std::env::var("GITHUB_TOKEN")
+        .or_else(|_| std::env::var("GH_TOKEN"))
+        .ok();
+    let response = crate::net::get(
+        url,
         std::time::Duration::from_secs(20),
         std::time::Duration::from_secs(30),
-    );
-    let response = agent
-        .get(url)
-        .set("User-Agent", &format!("Concat/{}", Version::current()))
-        .set("Accept", "application/vnd.github+json")
-        .call()
-        .map_err(|error| match error {
+        crate::net::Trust::Shipped,
+        &|request| {
+            let mut request = request
+                .set("User-Agent", &user_agent)
+                .set("Accept", "application/vnd.github+json");
+            if let Some(token) = &token {
+                request = request.set("Authorization", &format!("Bearer {token}"));
+            }
+            request
+        },
+    )
+    .map_err(|failure| {
+        let crate::net::Failure {
+            error,
+            cause,
+            proxy,
+        } = *failure;
+        match error {
             ureq::Error::Status(code, response) => {
                 let body = response.into_string().unwrap_or_default();
                 let said = serde_json::from_str::<serde_json::Value>(&body)
@@ -529,8 +823,17 @@ fn get_text(url: &str) -> Result<String, String> {
                     .unwrap_or_else(|_| body.chars().take(200).collect());
                 format!("{url} answered {code}: {said}")
             }
-            other => format!("{url} did not answer: {other}"),
-        })?;
+            other => {
+                let through = proxy
+                    .map(|proxy| format!(" (through the proxy {proxy})"))
+                    .unwrap_or_default();
+                format!(
+                    "{url} did not answer: {}{through}: {other}",
+                    cause.describe()
+                )
+            }
+        }
+    })?;
     response
         .into_string()
         .map_err(|error| format!("{url} was cut short: {error}"))
@@ -557,6 +860,85 @@ mod tests {
         assert!(Version::current() >= Version::new(0, 2, 4));
     }
 
+    #[test]
+    fn the_forks_own_tags_read_and_order_by_their_iteration() {
+        let cut = |n: u64| Version {
+            funcut: Some(n),
+            ..Version::new(0, 2, 8)
+        };
+        assert_eq!(Version::parse("v0.2.8-funcut.5"), Some(cut(5)));
+        assert_eq!(Version::parse(" 0.2.8-funcut.12 "), Some(cut(12)));
+        assert_eq!(cut(5).to_string(), "0.2.8-funcut.5");
+        assert_eq!(cut(5).tag(), "v0.2.8-funcut.5");
+        // A cut of a base is newer than the base and than an earlier cut,
+        // and older than the next base: the fork re-cuts 0.2.8 while
+        // upstream numbers on to 0.2.9.
+        assert!(cut(5) > cut(4));
+        assert!(cut(1) > Version::new(0, 2, 8));
+        assert!(Version::new(0, 2, 9) > cut(5));
+        // Nothing else with a hyphen opens: a pre-release, a shelf's own
+        // tag, a suffix spelled wrong, a cut without its number.
+        for not_a_release in [
+            "v0.3.0-beta.1",
+            "v0.2.8-funcut",
+            "v0.2.8-funcut.5.1",
+            "v0.2.8-FUNCUT.5",
+            "v0.2.8-funcut.five",
+            "audio-v1",
+            "openvid-index-v1",
+        ] {
+            assert_eq!(Version::parse(not_a_release), None, "{not_a_release:?}");
+        }
+    }
+
+    #[test]
+    fn the_forks_own_release_list_reads_with_its_shelves_left_out() {
+        let releases = releases_from_json(
+            r#"[
+            {"tag_name": "v0.2.8-funcut.5", "draft": false, "prerelease": false, "published_at": "2026-10-31T11:16:35Z"},
+            {"tag_name": "openvid-index-v1", "draft": false, "prerelease": false, "published_at": "2026-10-23T14:51:30Z"},
+            {"tag_name": "v0.2.8-funcut.4", "draft": false, "prerelease": false, "published_at": "2026-10-29T14:08:30Z"},
+            {"tag_name": "v0.2.8-funcut.6", "draft": true, "prerelease": false, "published_at": null}
+        ]"#,
+            REPO,
+        )
+        .expect("reads");
+        let tags: Vec<&str> = releases.iter().map(|r| r.tag.as_str()).collect();
+        // The shelf's index and the still-unpublished .6 are not
+        // releases a person is offered.
+        assert_eq!(tags, ["v0.2.8-funcut.5", "v0.2.8-funcut.4"]);
+        assert_eq!(releases[0].repo, REPO);
+    }
+
+    #[test]
+    fn a_build_from_the_forks_own_tag_stands_where_it_is() {
+        let releases = vec![Release {
+            version: Version::parse("v0.2.8-funcut.6").expect("reads"),
+            tag: "v0.2.8-funcut.6".to_owned(),
+            repo: REPO,
+            published: "2026-10-31".to_owned(),
+        }];
+        let on_it = Version {
+            funcut: Some(6),
+            ..Version::new(0, 2, 8)
+        };
+        assert_eq!(standing(on_it, &releases), Standing::Latest);
+        let one_behind = Version {
+            funcut: Some(5),
+            ..Version::new(0, 2, 8)
+        };
+        assert_eq!(
+            standing(one_behind, &releases),
+            Standing::Behind(releases[0].version)
+        );
+        // A build that knows no iteration - one from the tree - sits
+        // behind the fork's cut of the same base, which it is.
+        assert_eq!(
+            standing(Version::new(0, 2, 8), &releases),
+            Standing::Behind(releases[0].version)
+        );
+    }
+
     const RELEASES: &str = r#"[
         {"tag_name": "nightly", "draft": false, "prerelease": true, "published_at": "2026-10-03T01:00:00Z"},
         {"tag_name": "v0.2.7", "draft": true, "prerelease": false, "published_at": null},
@@ -569,7 +951,7 @@ mod tests {
 
     #[test]
     fn the_list_keeps_stable_releases_from_the_first_switchable_newest_first() {
-        let releases = releases_from_json(RELEASES).expect("reads");
+        let releases = releases_from_json(RELEASES, REPO).expect("reads");
         let versions: Vec<String> = releases
             .iter()
             .map(|release| release.version.to_string())
@@ -578,20 +960,23 @@ mod tests {
         assert_eq!(releases[0].tag, "v0.2.6");
         assert_eq!(releases[0].published, "2026-10-01");
         assert_eq!(releases[1].published, "2026-09-28");
-        assert!(releases_from_json("[]").expect("reads").is_empty());
+        assert!(releases_from_json("[]", REPO).expect("reads").is_empty());
     }
 
     #[test]
     fn a_refusal_from_github_is_read_out_in_its_own_words() {
-        let error = releases_from_json(r#"{"message": "API rate limit exceeded for 1.2.3.4."}"#)
-            .expect_err("refused");
+        let error = releases_from_json(
+            r#"{"message": "API rate limit exceeded for 1.2.3.4."}"#,
+            REPO,
+        )
+        .expect_err("refused");
         assert!(error.contains("rate limit"), "{error}");
-        assert!(releases_from_json("not json").is_err());
+        assert!(releases_from_json("not json", REPO).is_err());
     }
 
     #[test]
     fn standing_says_where_this_build_sits() {
-        let releases = releases_from_json(RELEASES).expect("reads");
+        let releases = releases_from_json(RELEASES, REPO).expect("reads");
         assert_eq!(
             standing(Version::new(0, 2, 5), &releases),
             Standing::Behind(Version::new(0, 2, 6))
@@ -673,7 +1058,11 @@ mod tests {
             assert!(!kind.key().is_empty());
         }
         assert_eq!(
-            manifest_url("v0.2.6"),
+            manifest_url(REPO, "v0.2.6"),
+            "https://github.com/coreselfmastery/FUNCUT/releases/download/v0.2.6/manifest.json"
+        );
+        assert_eq!(
+            manifest_url(UPSTREAM_REPO, "v0.2.6"),
             "https://github.com/jub0t/Concat/releases/download/v0.2.6/manifest.json"
         );
     }
@@ -682,5 +1071,76 @@ mod tests {
     fn the_updates_folder_hangs_off_the_data_directory() {
         let dirs = AppDirs::under(Path::new("/tmp/concat-updates-test"));
         assert_eq!(folder(&dirs), Path::new("/tmp/concat-updates-test/updates"));
+    }
+
+    #[test]
+    fn the_three_day_clock_reads_the_marker_not_the_process() {
+        let now = std::time::SystemTime::now();
+        let hours = |h: u64| std::time::Duration::from_secs(h * 60 * 60);
+        // Never checked: due.
+        assert!(check_due(None, now));
+        // Just checked: not due, and neither is 71 hours after.
+        assert!(!check_due(Some(now), now));
+        assert!(!check_due(Some(now - hours(71)), now));
+        // Three days to the second: due.
+        assert!(check_due(Some(now - CHECK_INTERVAL), now));
+        assert!(check_due(Some(now - hours(73)), now));
+        // A clock set backwards left the marker in the future: due, not
+        // stranded - a machine whose clock was wrong is a machine whose
+        // marker is wrong too.
+        assert!(check_due(Some(now + hours(1)), now));
+    }
+
+    #[test]
+    fn the_marker_round_trips_and_a_garbage_one_reads_as_never() {
+        let root = std::env::temp_dir().join("concat-update-marker-test");
+        let _ = std::fs::remove_dir_all(&root);
+        let dirs = AppDirs::under(&root);
+        assert_eq!(last_checked(&dirs), None, "no marker yet");
+        let when = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        record_checked(&dirs, when);
+        // The marker holds whole seconds - a check's moment to the second
+        // is the moment, and the nanoseconds are not worth the bytes.
+        let round = |time: std::time::SystemTime| {
+            time.duration_since(std::time::SystemTime::UNIX_EPOCH)
+                .map(|since| since.as_secs())
+                .unwrap_or(0)
+        };
+        assert_eq!(round(last_checked(&dirs).unwrap()), round(when));
+        // A hand-edited or truncated marker is never, not a crash.
+        std::fs::write(root.join("update-check"), "not a number").unwrap();
+        assert_eq!(last_checked(&dirs), None);
+        std::fs::write(root.join("update-check"), "").unwrap();
+        assert_eq!(last_checked(&dirs), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_automatic_check_only_acts_on_a_package_it_could_replace() {
+        let behind = |version: Version| Standing::Behind(version);
+        // Not behind: nothing to do, whatever the install.
+        for standing in [Standing::Latest, Standing::Ahead, Standing::NoReleases] {
+            assert_eq!(auto_standing(standing, Ok(PackageKind::AppImage)), None);
+            assert_eq!(auto_standing(standing, Err(Fixed::NotFromPackage)), None);
+        }
+        // Behind and replaceable: the newer version, whatever the package.
+        let newer = Version::new(0, 3, 0);
+        for kind in [
+            Ok(PackageKind::AppImage),
+            Ok(PackageKind::Deb),
+            Ok(PackageKind::Rpm),
+            Ok(PackageKind::Pacman),
+        ] {
+            assert_eq!(auto_standing(behind(newer), kind), Some(newer));
+        }
+        // Behind but fixed in place: a Flatpak updates itself, a build
+        // from the tree is not this app's to replace - and neither is
+        // ever told about a release, because there is nothing they could
+        // do with the telling.
+        assert_eq!(auto_standing(behind(newer), Err(Fixed::Flatpak)), None);
+        assert_eq!(
+            auto_standing(behind(newer), Err(Fixed::NotFromPackage)),
+            None
+        );
     }
 }

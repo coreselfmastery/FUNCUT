@@ -43,15 +43,15 @@
 
       # Must match the sherpa-onnx-sys version in src/Cargo.lock: the sys
       # crate names the archive after its own version and refuses any other.
-      sherpaVersion = "1.13.7";
+      sherpaVersion = "2.0.2";
       sherpaArchives = {
         x86_64-linux = {
           name = "sherpa-onnx-v${sherpaVersion}-linux-x64-static-lib.tar.bz2";
-          hash = "sha256-0b56aawrMBIAWNgwLmJCOaMGQIU4PPpHmUoU/cRMMtY=";
+          hash = "sha256-CCdDyA7J0/1znfF0ueRqsIrHfJ9XodKwmXen/VMkcn0=";
         };
         aarch64-linux = {
           name = "sherpa-onnx-v${sherpaVersion}-linux-aarch64-static-lib.tar.bz2";
-          hash = "sha256-dDtN66urLp9lTjk9pyY72Xlaq+1groDIMCMFQINBXRQ=";
+          hash = "sha256-wv80ZOQGW04EoM28APQ/TkRAXWw+pOQCP0pOBpZF4/s=";
         };
       };
       sherpaArchiveDir =
@@ -157,6 +157,11 @@
           cargoBuildFlags = [
             "-p"
             "concat"
+            # Belt to the env var's braces below: `--config` beats the
+            # manifest outright, so the join is off whether or not cargo
+            # would have taken the variable.
+            "--config"
+            "profile.release.lto=false"
           ];
 
           # The workspace's tests generate their own media through the
@@ -172,10 +177,83 @@
           # the window crate - mostly the Slint compiler's output, one
           # enormous module - then wants more memory than a sandboxed
           # builder has, and rustc is killed part way through ("rustc was
-          # terminated by a deadly signal"). Sixteen units keep every piece
-          # a size a builder can hold; the thin LTO still joins them.
+          # terminated by a deadly signal"). Sixteen units kept every piece
+          # a size a builder could hold while the window crate was the size
+          # it was; the director's power pass grew it again (Forge's own
+          # page, the adapters' door, the stock and music panes rebuilt),
+          # and at sixteen the single rustc was killed on its own - no
+          # neighbour to blame, one crate, one process, dead at the same
+          # line three times on this pull request. Thirty-two: every piece
+          # half the size, the same cure this knob gave when it was a
+          # builder's whole problem (jub0t/Concat#225); the thin LTO still
+          # joins them, and the joiner is a linker, not a rustc.
           # https://github.com/jub0t/Concat/issues/225
-          env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16";
+          # The export queue and the Motion page grew the window crate
+          # again (export.rs by five hundred lines, export.slint by nearly
+          # two hundred), and on the merge that carried them (4a65a7b0)
+          # the lone rustc was killed at thirty-two units and opt-level 1 -
+          # the same signature, no neighbour, one process, dead fifty
+          # minutes in. Sixty-four: every piece half the size again, the
+          # cure this knob has given every time the module outgrew it.
+          #
+          # A correction this row now carries: an env var here has never
+          # reached the window crate. Cargo lets a manifest's
+          # [profile.release.package.concat] override beat
+          # CARGO_PROFILE_RELEASE_CODEGEN_UNITS, so the units the window
+          # crate actually compiled at were always the manifest's, and
+          # this env var governed only the crates beside it. The ladder's
+          # sixteen-thirty-two-sixty-four rungs on the window crate live
+          # in src/Cargo.toml, which is where the next rung - one
+          # hundred and twenty-eight, after the data-graphics layer and
+          # the Geneva phases grew the module past sixty-four on the Nix
+          # builder (04d16d9, swap and all) - was added; and where the
+          # rung after that now lives too, two hundred and fifty-six,
+          # after the run at a29f44ad died at one hundred and twenty-eight
+          # on a machine whose swap cure had never landed (the guard
+          # mistook the runner's default three gigabytes for the eight it
+          # asked for; see .github/workflows/nix.yml for the correction
+          # and the death-time diagnostics beside it). This env var
+          # holds the rest of the workspace at sixty-four so no other
+          # crate's rustc is the one that outgrows the builder either.
+          env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "64";
+          # The join, not the compile, is what the builder could not hold.
+          # Thin LTO makes the linker load every codegen unit of every
+          # crate at once - sixty-four per crate beside the window crate's
+          # two hundred and fifty-six - and the three runs that ended
+          # "runner lost communication" with no step conclusion, their log
+          # truncated mid-build at 1h15m-1h18m, all died in the silence
+          # after the last compile line, where that join happens. The units
+          # above stay where the ladder put them, because they are what
+          # keeps the window crate's own rustc alive; the join goes, and
+          # the binary is built from the same objects without it. LTO is
+          # still exercised where the released binary is made:
+          # build-app.yml builds the shipping `app` profile, fat LTO and
+          # all, on the same runners.
+          env.CARGO_PROFILE_RELEASE_LTO = "false";
+          # And the crate beside its neighbours: at cargo's default width
+          # the window crate's rustc ran beside slint's, motion's and the
+          # mcp's at once, and after the interface grew three and a half
+          # thousand lines the four together were more than the builder
+          # held - the same kill the codegen units above once were, only
+          # across processes, and the same cure ci.yml gives its own lanes:
+          # one heavy thing at a time. The hook that runs the build passes
+          # its own `-j $NIX_BUILD_CORES` on the command line - an env var
+          # would be written over by it - but it runs this hook first, so
+          # the cores themselves are what is narrowed. Two held while the
+          # window crate was the size it was; the director's power pass
+          # grew it again (Forge's own page, the adapters' door, the stock
+          # and music panes rebuilt), and a pair of heavy rustcs was more
+          # than the builder held a second time - the concat crate's was
+          # killed beside a neighbour's ("rustc was terminated by a deadly
+          # signal", twice on the same pull request). One: the window
+          # crate's rustc now runs alone, and the wall time is the sum of
+          # the lanes, which the job's two hours still holds with room.
+          preBuild = ''
+            export NIX_BUILD_CORES=1
+            # Say what the build was actually told: the log is the only
+            # witness a run that loses its machine leaves behind.
+            echo "concat: cargo told lto=$CARGO_PROFILE_RELEASE_LTO codegen-units=$CARGO_PROFILE_RELEASE_CODEGEN_UNITS, and --config profile.release.lto=false"
+          '';
 
           nativeBuildInputs = (nativeInputs pkgs) ++ [
             pkgs.wrapGAppsHook3

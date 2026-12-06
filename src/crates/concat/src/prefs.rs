@@ -6,7 +6,7 @@
 //! models are chosen, which languages. A missing or unreadable file is the
 //! defaults, never an error.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use concat_host::AppDirs;
 use serde::{Deserialize, Serialize};
@@ -44,8 +44,16 @@ pub struct Preferences {
     /// place the moment the choice is made.
     /// https://github.com/jub0t/Concat/issues/320
     pub ui_scale: Option<u32>,
-    /// The chosen transcriber model id, e.g. "base.en".
+    /// The chosen transcriber model id, e.g. "base".
     pub transcriber_model: Option<String>,
+    /// The wide dock's arrangement, as the one line [`crate::dock`]'s own
+    /// codec writes it: direction and ratio per split, the pane's own
+    /// name per view. Absent is the default dock; unreadable is too (the
+    /// codec's decode is all-or-nothing, so a hand-edited line falls back
+    /// to the default rather than half a dock). The dock arrangement
+    /// picks it, and it is remembered here for the window a launch makes.
+    #[serde(default)]
+    pub dock: Option<String>,
     /// The chosen speech model id.
     pub tts_model: Option<String>,
     /// The chosen Kokoro speaker id.
@@ -61,13 +69,23 @@ pub struct Preferences {
     /// it is put. Off by default: a click past the last clip lands there, so
     /// a clip can be dropped at the playhead beyond everything else.
     pub playhead_stops_at_end: bool,
-    /// Proxies: a file larger than HD gets a smaller copy written in the
-    /// background, and playback at Half and Quarter reads that copy. Off
-    /// by default, as in CapCut: a proxy is a full re-encode of every large
-    /// file, on the CPU of a phone or through a hardware encoder a laptop
-    /// may not take (an HDR one opened NVENC first), and the person who
-    /// wants one for smoother playback turns it on in Settings.
-    pub proxies: bool,
+    /// The automatic update check, every three days in the background.
+    /// `None` - the default - is OFF: the privacy policy (CODE_SIGNING.md)
+    /// promises the network is reached only when asked, and a fresh
+    /// install asking GitHub about releases on its own broke that promise.
+    /// Turned on (`settings.json`: `"checkUpdatesAutomatically": true`),
+    /// the Version page's own three-day clock runs in the background; the
+    /// Version page's manual check works either way.
+    pub check_updates_automatically: Option<bool>,
+    /// Proxies: a file as large as HD gets a smaller copy written in the
+    /// background, and playback at Half and Quarter reads that copy.
+    /// `None` is on - the working copy is what keeps a big edit following
+    /// the pointer, and the one who would rather not spend the background
+    /// re-encode turns it off in Settings - except on a phone, whose CPU
+    /// a copy of every large file would hold for minutes on end (an HDR
+    /// one opened NVENC first, where the hardware takes it). Read through
+    /// [`Preferences::proxies`].
+    pub proxies: Option<bool>,
     /// Whether a scrub of the playhead reads the proxies too - the drag
     /// of a ruler, a clip's edge under trim-follow, the phone's lanes -
     /// rather than only playback doing so. `None` is on: whoever has
@@ -76,11 +94,9 @@ pub struct Preferences {
     /// [`Preferences::proxies_on_scrub`].
     pub proxy_scrub: Option<bool>,
     /// The codec the proxies are written in, by name - "h264" or
-    /// "mjpeg" - or `None` for H.264, the default and the smaller file:
-    /// quick enough to decode, and what every proxy was before the codec
-    /// was a choice. MJPEG is the other one - every frame a keyframe, at
-    /// several times the file, and the fastest scrub there is. Read
-    /// through [`Preferences::proxy_codec`].
+    /// "mjpeg" - or `None` for MJPEG, the responsive-scrubbing default.
+    /// H.264 remains available for a smaller disk footprint. Read through
+    /// [`Preferences::proxy_codec`].
     pub proxy_codec: Option<String>,
     /// Drawing in software: the window and the compositor on the
     /// platform's software rasteriser (WARP, lavapipe) instead of the GPU,
@@ -135,6 +151,18 @@ pub struct Preferences {
     /// The Concat API on a socket while the window is open.
     #[serde(default)]
     pub server: ServerPrefs,
+    /// The Forge page's provider keys: what the spawned harness is handed,
+    /// as its environment (Settings' own place would be the keyring forge
+    /// keeps itself; these are the ones the editor passes along).
+    #[serde(default)]
+    pub forge: ForgePrefs,
+    /// The stock page's live API keys: Pexels and Pixabay, the two shelves
+    /// whose clips carry a licence that allows commercial use. The key is
+    /// typed once here, handed to the pane's own searches, and exported to
+    /// the tool calls' environment for single-flight consistency; an
+    /// exported variable always wins over what the settings hold.
+    #[serde(default)]
+    pub stock: StockPrefs,
     /// The look new titles start from and generated captions are set in,
     /// kept from a title by the Text panel's "Use for new titles"; its
     /// words are empty. None starts titles in the bundled face.
@@ -152,6 +180,15 @@ pub struct Preferences {
     /// by Settings › Shortcuts; resolved in [`crate::keymap`].
     #[serde(default)]
     pub keybinds: BTreeMap<String, String>,
+    /// The stock shelves whose licence notice has been acknowledged, by
+    /// the shelf's own name: `openvid` for the stock library, `stickers`
+    /// for the sticker page. An entry is a "I understand" answered once
+    /// and for good; a shelf with none is asked on its next visit. The
+    /// licences themselves - OpenVid's research data, the stickers' NC
+    /// and CC-BY - lived only in docs/STOCK_LICENSING.md until the
+    /// notices existed, where nobody reads it.
+    #[serde(default)]
+    pub stock_licences: BTreeSet<String>,
 }
 
 /// The voiceover panel's choices, kept from one take to the next and one
@@ -187,18 +224,24 @@ impl Default for VoiceoverPrefs {
 }
 
 impl Preferences {
+    /// Whether large files get proxies; see `proxies`. On unless the sheet
+    /// was told otherwise; a phone that never said is off, its CPU being
+    /// the one machine a copy of every large file would hold for minutes
+    /// on end.
+    pub fn proxies(&self) -> bool {
+        self.proxies.unwrap_or(!crate::platform::phone())
+    }
+
     /// Whether a scrub of the playhead reads the proxies; see
     /// `proxy_scrub`. On unless the sheet was told otherwise.
     pub fn proxies_on_scrub(&self) -> bool {
         self.proxy_scrub.unwrap_or(true)
     }
 
-    /// The codec the proxies are written in; see `proxy_codec`. H.264
-    /// unless the sheet was told otherwise, and for a name nothing
-    /// stores - a codec a newer build chose and this one does not know -
-    /// back to H.264 rather than to whatever happens to sit at the old
-    /// position, the way a name the accent list no longer has falls back
-    /// to the default.
+    /// The codec the proxies are written in; see `proxy_codec`. MJPEG
+    /// unless the sheet was told otherwise, and for an unknown stored
+    /// codec name fall back to the default rather than to a positional
+    /// choice that may have changed between builds.
     pub fn proxy_codec(&self) -> concat_host::proxy::ProxyCodec {
         self.proxy_codec
             .as_deref()
@@ -291,6 +334,59 @@ impl Default for ServerPrefs {
     }
 }
 
+/// The Forge page's provider keys, one field a provider. They are kept
+/// beside the automation token - the same settings file, the same
+/// single-account, whole-file-or-nothing save - and injected into the
+/// spawned harness's environment as the provider's own `<NAME>_API_KEY`
+/// when a run starts, so the free tiers work without leaving the editor.
+/// `forge auth` (the OS keyring) stays the canonical home for keys used
+/// outside it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ForgePrefs {
+    /// Groq, the free tier the harness routes to first.
+    pub groq: String,
+    /// Google Gemini.
+    pub gemini: String,
+    /// Z.AI: the GLM models - and, with `zai` picked as the vision
+    /// critic's provider, the free `glm-4v-flash` eyes the craft
+    /// critique's strong tier runs on. The key is handed to the spawned
+    /// harness as `ZAI_API_KEY` and to the in-process AUTO EDIT's tool
+    /// calls alike.
+    pub zai: String,
+    /// OpenRouter: every model behind one key.
+    pub openrouter: String,
+    /// Mistral, La Plateforme.
+    pub mistral: String,
+    /// Cerebras, the generous free tier.
+    pub cerebras: String,
+    /// SambaNova.
+    pub sambanova: String,
+    /// NVIDIA NIM.
+    pub nim: String,
+    /// HuggingFace: not a chat provider but the emotion read's model host -
+    /// `tabularisai/multilingual-emotion-classification` on the Inference
+    /// API's free tier. Injected as both `FUNCUT_EMOTION_API_KEY` and
+    /// `HF_TOKEN`, the two spellings the sense sidecar reads, so the
+    /// director's `emotion` tool runs on the multilingual model instead of
+    /// the English-only lexicon.
+    pub hf: String,
+}
+
+/// The stock page's live API keys, one field a shelf. Free tiers both
+/// (pexels.com/api, pixabay.com), kept beside the Forge page's own keys
+/// and handed to the live searches the stock page runs - and to the
+/// in-process tool calls' environment, so the AUTO EDIT's gather stage
+/// shops the rights-cleared shelves with a key typed once, in the GUI.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct StockPrefs {
+    /// The Pexels key; that API reads it as the Authorization header.
+    pub pexels: String,
+    /// The Pixabay key; that API reads it as the URL's `key=` parameter.
+    pub pixabay: String,
+}
+
 /// Where the window's server listens unless told otherwise: loopback, on
 /// the port `concat-cli serve` uses too.
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:7420";
@@ -318,6 +414,20 @@ impl Preferences {
     pub fn set_magnetic(&mut self, on: bool) {
         self.magnetic = on;
         self.magnetic_chosen = true;
+    }
+
+    /// Whether the stock shelf `shelf` - "openvid" for the stock library,
+    /// "stickers" for the sticker page - has had its licence notice
+    /// acknowledged. A shelf that has not is shown the notice on its next
+    /// visit; see `Studio::stock_notice`.
+    pub fn stock_licence_acknowledged(&self, shelf: &str) -> bool {
+        self.stock_licences.contains(shelf)
+    }
+
+    /// Acknowledges the stock shelf `shelf`'s licence notice, once and for
+    /// good: the shelf is never asked again on this machine.
+    pub fn acknowledge_stock_licence(&mut self, shelf: &str) {
+        self.stock_licences.insert(shelf.to_owned());
     }
 
     /// Whether this launch draws in software, by choice or after a crash.

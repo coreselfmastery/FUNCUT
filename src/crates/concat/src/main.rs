@@ -21,7 +21,16 @@ fn main() -> Result<(), slint::PlatformError> {
     // with no standard output - is not a reason to panic.
     if launch == Ok(Launch::Version) {
         use std::io::Write;
-        let _ = writeln!(std::io::stdout(), "concat {}", env!("CARGO_PKG_VERSION"));
+        // The running version, not the workspace's bare number: a release
+        // built from one of the fork's own tags - v0.2.8-funcut.6 - carries
+        // that iteration through `FUNCUT_ITERATION`, and a `--version` that
+        // printed only `0.2.8` would name upstream's release, not this
+        // fork's, and could not be told from an upstream install.
+        let _ = writeln!(
+            std::io::stdout(),
+            "concat {}",
+            concat_host::updates::Version::current()
+        );
         return Ok(());
     }
     // Before the log and the window too: what this proves is that whisper's
@@ -31,6 +40,23 @@ fn main() -> Result<(), slint::PlatformError> {
         let cpu = concat_speech::transcribe::cpu_backend().map_err(slint::PlatformError::Other)?;
         let _ = writeln!(std::io::stdout(), "whisper runs on {cpu}");
         return Ok(());
+    }
+    // `--help` answered the way every CLI answers it: printed, exit 0,
+    // before the log, the GPU or a window - before this, the flag started
+    // the app and failed as an unknown option, printing the usage as an
+    // error nobody had asked a question to get.
+    if launch == Ok(Launch::Help) {
+        use std::io::Write;
+        let _ = writeln!(std::io::stdout(), "{}", launch::HELP);
+        return Ok(());
+    }
+    // The everything download: no window, no GPU, and standard output is
+    // the progress a terminal (or the installer) reads. One line per
+    // landing and one per refusal, in the order the walk made them, so a
+    // first install's own log answers "what came down".
+    if launch == Ok(Launch::Prefetch) {
+        let _ = concat_host::logs::open_console(None);
+        return concat::prefetch().map_err(slint::PlatformError::Other);
     }
     // An agent's MCP server: no window, no GPU, and standard output kept
     // for the protocol alone. The engine's log goes to standard error,
@@ -61,6 +87,16 @@ fn main() -> Result<(), slint::PlatformError> {
         .inspect_err(concat::report_startup_failure)?;
     match launch {
         Launch::Normal(project) => {
+            // The named project is read before the window is built: a
+            // path that is not a project is an error dialog naming it
+            // and a non-zero exit, not an empty editor that reads as
+            // the project having been wiped. The read is the same
+            // loader as Open project; the window opens only on it.
+            let project = project
+                .map(|path| concat::open_launch_project(&path))
+                .transpose()
+                .map_err(slint::PlatformError::Other)
+                .inspect_err(concat::report_startup_failure)?;
             concat::run_with_project(project).inspect_err(concat::report_startup_failure)
         }
         Launch::Software => {
@@ -70,10 +106,25 @@ fn main() -> Result<(), slint::PlatformError> {
         // Logged and returned, never put up in a dialog: a smoke run is a
         // machine's, and a modal box with nobody to press OK would hang it
         // rather than fail it. Returning the error exits non-zero.
-        Launch::Smoke => concat::smoke().inspect_err(|error| {
-            log::error!("smoke: could not start: {error}");
-        }),
+        //
+        // A machine without a display at all cannot prove the window, and
+        // the full smoke died of the raw winit error there - exit 1, no
+        // check run. The headless path runs every check that needs no
+        // window instead, and the log names which smoke ran.
+        Launch::Smoke => {
+            if concat::headless() {
+                concat::smoke_headless().inspect_err(|error| {
+                    log::error!("smoke: could not start: {error}");
+                })
+            } else {
+                concat::smoke().inspect_err(|error| {
+                    log::error!("smoke: could not start: {error}");
+                })
+            }
+        }
         // Answered above, before the log was opened.
-        Launch::Version | Launch::WhisperCpu | Launch::Mcp(_) => Ok(()),
+        Launch::Version | Launch::WhisperCpu | Launch::Help | Launch::Prefetch | Launch::Mcp(_) => {
+            Ok(())
+        }
     }
 }

@@ -1,0 +1,479 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "plan": {
+      "description": "Canonical edit plan; validated at runtime.",
+      "properties": {
+        "aspect": {
+          "enum": [
+            "16:9",
+            "9:16",
+            "1:1",
+            "4:5"
+          ],
+          "type": "string"
+        },
+        "audio": {
+          "description": "Voiceover and bed. Defaults: multilingual whisperModel base (small for a non-English language), TTS model kokoro-int8, bgm.duckDb -12; the bed shops with query, falling back to mood.",
+          "properties": {
+            "bgm": {
+              "properties": {
+                "alignTo": {
+                  "enum": [
+                    "downbeats",
+                    "beats",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "duckDb": {
+                  "default": -12,
+                  "maximum": 0,
+                  "minimum": -60,
+                  "type": "number"
+                },
+                "mood": {
+                  "type": "string"
+                },
+                "query": {
+                  "type": "string"
+                },
+                "source": {
+                  "enum": [
+                    "freepd",
+                    "lofi"
+                  ],
+                  "type": "string"
+                },
+                "trackId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "sfxEnabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "voiceover": {
+              "properties": {
+                "glossary": {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                "language": {
+                  "type": "string"
+                },
+                "model": {
+                  "default": "kokoro-int8-multi-lang-v1_0",
+                  "type": "string"
+                },
+                "source": {
+                  "enum": [
+                    "tts",
+                    "file"
+                  ],
+                  "type": "string"
+                },
+                "speed": {
+                  "default": 1,
+                  "maximum": 2.0,
+                  "minimum": 0.5,
+                  "type": "number"
+                },
+                "voice": {
+                  "maximum": 52,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "whisperModel": {
+                  "type": "string"
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "audioClipId": {
+          "description": "Existing audio clip id to reuse; its timing must match the plan.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "creativeBrief": {
+          "description": "Brief: audience, platform, goal, thesis, curiosity gap, payoff, emotional arc, style, tone, brand kit, constraints, avoidances, monetized flag. Missing brief returns blockers. Monetized true arms the licence gates: OpenVid stock and MobyGratis beds are refused. The Creative Cut's own fields ride the same brief: director.treatments (per-sentence visual treatments the motion and gather stages spend) and aspects (companion frames the deliver stage's platform pack ships).",
+          "minProperties": 7,
+          "properties": {
+            "aspects": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "audience": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "avoid": {
+              "oneOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "brandKit": {
+              "oneOf": [
+                {
+                  "type": "object"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "constraints": {
+              "oneOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "curiosityGap": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "director": {
+              "type": "object"
+            },
+            "emotionalArc": {
+              "oneOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 3,
+                  "type": "array"
+                },
+                {
+                  "minLength": 3,
+                  "type": "string"
+                }
+              ]
+            },
+            "goal": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "monetized": {
+              "default": false,
+              "type": "boolean"
+            },
+            "payoff": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "platform": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "referenceStyle": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "signalEvidence": {
+              "type": "object"
+            },
+            "thesis": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "tone": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "grade": {
+          "properties": {
+            "apply": {
+              "default": "layer",
+              "enum": [
+                "layer",
+                "perClip"
+              ],
+              "type": "string"
+            },
+            "filter": {
+              "type": "string"
+            },
+            "intensity": {
+              "type": "number"
+            },
+            "intensityKey": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "filter",
+            "intensityKey",
+            "intensity"
+          ],
+          "type": "object"
+        },
+        "mode": {
+          "enum": [
+            "reel",
+            "longform"
+          ],
+          "type": "string"
+        },
+        "sections": {
+          "items": {
+            "properties": {
+              "end": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "role": {
+                "enum": [
+                  "hook",
+                  "intro",
+                  "curiosity",
+                  "progression",
+                  "body",
+                  "chapter",
+                  "rehook",
+                  "payoff",
+                  "cta",
+                  "ending",
+                  "outro"
+                ],
+                "type": "string"
+              },
+              "start": {
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "role",
+              "start",
+              "end"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "segments": {
+          "items": {
+            "properties": {
+              "end": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "start": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "visual": {
+                "properties": {
+                  "category": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "clipId": {
+                    "type": [
+                      "integer",
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "hero": {
+                    "type": "boolean"
+                  },
+                  "mediaId": {
+                    "type": "string"
+                  },
+                  "motionMin": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "queries": {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "query": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "shotScale": {
+                    "enum": [
+                      "wide",
+                      "medium",
+                      "close_up"
+                    ],
+                    "type": "string"
+                  },
+                  "storyboard": {
+                    "description": "Complete motion_reel storyboard for text/title segments.",
+                    "properties": {
+                      "assets": {
+                        "type": "object"
+                      },
+                      "audio": {
+                        "type": "array"
+                      },
+                      "curtain": {
+                        "type": "object"
+                      },
+                      "fps": {
+                        "minimum": 1,
+                        "type": "number"
+                      },
+                      "height": {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "scenes": {
+                        "items": {
+                          "type": "object"
+                        },
+                        "minItems": 1,
+                        "type": "array"
+                      },
+                      "width": {
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "scenes"
+                    ],
+                    "type": "object"
+                  },
+                  "type": {
+                    "enum": [
+                      "broll",
+                      "textCard",
+                      "titleCard",
+                      "existing"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "visual"
+            ],
+            "type": "object"
+          },
+          "maxItems": 500,
+          "minItems": 1,
+          "type": "array"
+        },
+        "signalLog": {
+          "description": "The decision log: for each cut, caption, graphic, BGM, transition, repair, mix, grade, SFX, motion and assemble choice, which signals drove it. An entry is {at: seconds, decision: cut|caption|graphic|bgm|transition|pacing|repair|mix|grade|sfx|motion|assemble, signals: [names from the profile's decisionPolicy], confidence: 0-1, note: the basis}. An entry with no confidence, confidence 0, or no note is refused; a cut entry must land on a segment boundary; and a plan with a voiceover and no signalLog is not creativeReady.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "confidence": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              "decision": {
+                "enum": [
+                  "cut",
+                  "caption",
+                  "graphic",
+                  "bgm",
+                  "transition",
+                  "pacing",
+                  "repair",
+                  "mix",
+                  "grade",
+                  "sfx",
+                  "motion",
+                  "assemble"
+                ],
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              },
+              "signals": {
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "at",
+              "decision",
+              "signals"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "aspect",
+        "mode",
+        "sections",
+        "segments",
+        "audio",
+        "grade"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "plan"
+  ],
+  "type": "object"
+}

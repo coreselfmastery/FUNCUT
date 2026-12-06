@@ -14,15 +14,32 @@ stage=${CONCAT_STAGE:?CONCAT_STAGE must point at the staged folder}
 
 package() {
   install -Dm755 "$stage/concat" "$pkgdir/opt/concat/concat"
+  install -Dm755 "$stage/geneva" "$pkgdir/opt/concat/geneva"
+  install -Dm755 "$stage/concat-motion-agent" "$pkgdir/opt/concat/concat-motion-agent"
+  install -Dm755 "$stage/voice-signals" "$pkgdir/opt/concat/voice-signals"
   install -d "$pkgdir/opt/concat/lib"
   cp -a "$stage"/lib/. "$pkgdir/opt/concat/lib/"
 
   install -d "$pkgdir/usr/bin"
   printf '#!/bin/sh\nexec /opt/concat/concat "$@"\n' > "$pkgdir/usr/bin/concat"
   chmod 755 "$pkgdir/usr/bin/concat"
+  printf '#!/bin/sh\nexec /opt/concat/concat-motion-agent "$@"\n' > "$pkgdir/usr/bin/concat-motion-agent"
+  chmod 755 "$pkgdir/usr/bin/concat-motion-agent"
+  printf '#!/bin/sh\nexec /opt/concat/voice-signals "$@"\n' > "$pkgdir/usr/bin/voice-signals"
+  chmod 755 "$pkgdir/usr/bin/voice-signals"
+  # The motion sidecar beside the executable, where Geneva::discover looks.
+  ln -s /opt/concat/geneva "$pkgdir/usr/bin/geneva"
   install -Dm644 "$stage/concat.desktop" "$pkgdir/usr/share/applications/concat.desktop"
   sed -i 's|^Exec=concat|Exec=/opt/concat/concat %U|' "$pkgdir/usr/share/applications/concat.desktop"
-  install -Dm644 "$stage/concat.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/concat.png"
+  # Every icon size the stage carries (assets/icons is the source), so a
+  # tray, a dock and a start menu each get the size they ask for.
+  for size in 16 32 64 128 256 512; do
+    install -Dm644 "$stage/icons/hicolor/${size}x${size}/apps/concat.png" \
+      "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/concat.png"
+  done
+  # The AppStream metainfo GNOME Software and Discover read.
+  install -Dm644 "$stage/metainfo/concat.metainfo.xml" \
+    "$pkgdir/usr/share/metainfo/concat.metainfo.xml"
 
   install -Dm644 "$stage/LICENSE" "$pkgdir/usr/share/licenses/concat/LICENSE"
   install -Dm644 "$stage/THIRD_PARTY_NOTICES.md" "$pkgdir/usr/share/licenses/concat/THIRD_PARTY_NOTICES.md"

@@ -31,7 +31,7 @@ use resolve::{
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use concat_core::SpeedCurve;
 use concat_core::animate::{Animation, Ease as AnimEase, Key as AnimKey, Track as AnimTrack};
@@ -53,7 +53,7 @@ use serde::Deserialize;
 
 /// What a flattened clip is. Typed, so a kind check the compiler has not
 /// seen cannot exist - the document says "video"/"audio"/"image".
-#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum ClipKind {
     /// Footage: pictures over time, possibly with its own sound.
@@ -76,7 +76,7 @@ impl ClipKind {
 }
 
 /// One clip, as the frontend's flattener describes it.
-#[derive(Deserialize, Clone, PartialEq)]
+#[derive(Deserialize, Clone, PartialEq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportClip {
     /// The media file this clip shows or plays.
@@ -200,6 +200,12 @@ pub struct ExportClip {
     /// The source's pixel height; see `media_width`.
     #[serde(default)]
     pub media_height: Option<u32>,
+    /// How many times the frame the source is, for a picture drawn for
+    /// the frame at one pixel to one rather than fitted into it: a title
+    /// whose canvas grew past the frame to hold its ink. One for every
+    /// other clip. See `concat_core::timeline::Clip::overscan`.
+    #[serde(default = "unity")]
+    pub overscan: f64,
     /// The source's length in seconds, when the UI knows it: how much
     /// footage lies past the clip's out-point for a transition to run the
     /// clip on into. Absent, a transition holds the clip's last frame
@@ -211,6 +217,13 @@ pub struct ExportClip {
     /// older caller still exports correctly - just slower to start.
     #[serde(default)]
     pub has_audio: Option<bool>,
+    /// The media keeps its alpha channel and the layers beneath must show
+    /// through it: a motion comp's RGBA PNG sequence, whose frames are
+    /// translucent where the comp was. The compositor blends RGBA either
+    /// way, so this is the model of record carrying what the flattener
+    /// resolved - and the mark that a clip's pixels are not opaque.
+    #[serde(default)]
+    pub preserve_alpha: bool,
     /// The background taken away by a mask, as the document holds it.
     /// Rendered only with `mask_dir`: a cutout whose masks are nowhere yet
     /// leaves the picture whole.
@@ -344,8 +357,10 @@ impl ExportClip {
             hold: false,
             media_width: None,
             media_height: None,
+            overscan: 1.0,
             media_duration: None,
             has_audio: None,
+            preserve_alpha: false,
             cutout: None,
             mask: None,
             mask_dir: String::new(),
@@ -385,7 +400,7 @@ fn linear_ease() -> [f64; 4] {
 }
 
 /// A transition on the cut into a clip.
-#[derive(Deserialize, Clone, PartialEq)]
+#[derive(Deserialize, Clone, PartialEq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct TransitionSpec {
     /// "cross-fade", "fade-black", "fade-white", "push", "zoom", "wipe-left"
@@ -409,7 +424,7 @@ fn unity() -> f64 {
 
 /// Everything a full export needs: the destination, the output format, and
 /// the flattened clip list.
-#[derive(Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportRequest {
     /// The file to write. Siblings named `.{stem}.concat-*` are used as
@@ -427,6 +442,11 @@ pub struct ExportRequest {
     pub crf: u8,
     /// The x264 speed/size preset name, e.g. "medium".
     pub preset: String,
+    /// The keyframe interval - the GOP length - in frames; two seconds of
+    /// the rate is what a platform and a seeking player ask for. The
+    /// encoder's own when a request does not say.
+    #[serde(default)]
+    pub keyint: Option<u32>,
     /// What to encode to, by name: "h264", "hevc" or "av1". H.264 when a
     /// request does not say.
     #[serde(default, deserialize_with = "codec_by_name")]
@@ -451,6 +471,18 @@ pub struct ExportRequest {
     /// What the timeline is output in. SDR when a request does not say.
     #[serde(default)]
     pub color_space: ColorSpace,
+    /// Let the platform's hardware encoder lead where there is one.
+    /// True when a request does not say, which is what every export the
+    /// sheet starts has always meant.
+    #[serde(default = "hardware_by_default")]
+    pub hardware: bool,
+    /// The machine's own video hardware by name: the hardware encoders -
+    /// VAAPI, NVENC, Quick Sync or AMF - lead every codec's list, with the
+    /// software encoder as the fallback for a chip that refuses this
+    /// export's size or depth. See
+    /// [`concat_media::hardware_encode_available`].
+    #[serde(default)]
+    pub vaapi_first: bool,
     /// An HDR timeline written as HDR - HEVC or AV1 in ten bits, BT.2020
     /// with its HLG or PQ - rather than tone-mapped to SDR as the monitor
     /// shows it. Nothing for an SDR timeline. False when a request does not
@@ -497,6 +529,12 @@ fn codec_by_name<'de, D: serde::Deserializer<'de>>(
     VideoCodec::parse(&name).ok_or_else(|| {
         serde::de::Error::custom(format!("unknown codec {name:?}: h264, hevc or av1"))
     })
+}
+
+/// The hardware encoders lead when a request does not say, which is
+/// what every export the sheet starts has always meant.
+fn hardware_by_default() -> bool {
+    true
 }
 
 /// A rate mode named the way [`RateMode::name`] names it, refusing a name
@@ -606,11 +644,16 @@ pub(crate) fn transitions_at(shapes: &[TransitionShape], frame: i64) -> Vec<Tran
 /// for the compositor to combine over; every other kind needs nothing more
 /// than what it already baked into the clips themselves.
 ///
-/// Track indices are doubled first, so an incoming clip gets an odd lane of
-/// its own directly above the pair it crosses over - stacking against every
-/// other track is preserved, and nothing else occupies odd lanes. Cuts are
-/// collected before anything mutates, so resolving one transition cannot
-/// unhook the adjacency test of the next.
+/// Track indices are spread apart first, so an incoming clip gets a lane of
+/// its own directly above the clip it crosses from - stacking against every
+/// other track is preserved, and nothing else occupies the lanes between
+/// two tracks. They are doubled unless transitions follow one another, when
+/// each incoming clip of the chain sits a lane above the last and the
+/// tracks are spread as far as the longest chain climbs (see
+/// [`lane_spacing`]). Cuts are collected before anything mutates, so
+/// resolving one transition cannot unhook the adjacency test of the next,
+/// and resolved in time order, so each clip of a chain has been lifted
+/// before the clip after it is lifted above it.
 ///
 /// Every kind but the fades to a colour is built on one overlap, centred on
 /// the cut the way the timeline draws it: the incoming clip extends
@@ -639,14 +682,13 @@ fn resolve_transitions_at(
     rate: FrameRate,
     origin: f64,
 ) -> Vec<TransitionSpan> {
-    for clip in clips.iter_mut() {
-        clip.track *= 2;
-    }
     let mut spans: Vec<TransitionSpan> = Vec::new();
 
     let fps = rate.fps().as_f64();
     let frame = 1.0 / fps;
 
+    // Lanes are only compared for equality here, so the cuts read the same
+    // before the tracks are spread as after.
     let mut cuts: Vec<Cut> = Vec::new();
     for (incoming, clip) in clips.iter().enumerate() {
         let Some(transition) = &clip.transition else {
@@ -674,6 +716,15 @@ fn resolve_transitions_at(
             }),
             _ => {}
         }
+    }
+    cuts.sort_by(|one, other| {
+        clips[one.incoming]
+            .start
+            .total_cmp(&clips[other.incoming].start)
+    });
+    let spacing = lane_spacing(clips.len(), &cuts);
+    for clip in clips.iter_mut() {
+        clip.track *= spacing;
     }
 
     for cut in cuts {
@@ -841,6 +892,24 @@ struct Cut {
     params: BTreeMap<String, f64>,
 }
 
+/// How many lanes each track is spread across before its cuts are
+/// resolved: its own, and one for each cut of the longest chain on any
+/// track. A transition lifts its incoming clip a lane above the outgoing
+/// one, and in a chain the outgoing clip was itself lifted for the cut
+/// before it, so a chain of n cuts climbs n lanes. With fewer lanes than
+/// that between two tracks, the chain climbs onto the next track's own
+/// lane, and of two pictures on one lane only one is drawn
+/// (`Timeline::clip_on_track_at`). Two, as it always was, where no
+/// transition follows another. `cuts` are in time order, so a clip's
+/// outgoing clip has its depth before the clip itself is reached.
+fn lane_spacing(clips: usize, cuts: &[Cut]) -> usize {
+    let mut depth = vec![0_usize; clips];
+    for cut in cuts {
+        depth[cut.incoming] = depth[cut.outgoing] + 1;
+    }
+    depth.into_iter().max().unwrap_or(0).max(1) + 1
+}
+
 /// What [`overlap`] built a transition on.
 struct Overlap {
     /// The incoming clip, moved to the lane above the outgoing one and
@@ -898,6 +967,14 @@ fn overlap(clips: &mut Vec<ExportClip>, cut: &Cut, frame: f64) -> Option<Overlap
         // Sound rides the picture: each side fades across the overlap
         // rather than arriving or leaving at full level.
         b.fade_in = b.fade_in.max(length);
+        // One lane above the outgoing, whatever lane the outgoing is on.
+        // In a chain the outgoing was itself lifted for the cut before, and
+        // the spacing has already reserved a lane for every lift the chain
+        // makes: the chain climbs one lane per cut, and stays below the
+        // next track's own lane, which the old parity rule - one straight
+        // above only when the outgoing sat even - could not promise, as a
+        // chained outgoing sits odd and the +2 it was given climbs onto
+        // the next track's own lane.
         b.track = a_track + 1;
     }
     if outgoing_runs {
@@ -1071,6 +1148,311 @@ fn ride(
     true
 }
 
+/// The exports this process has started, so no two of them share a temp
+/// name; see [`render_on`].
+static NEXT_EXPORT: AtomicU64 = AtomicU64::new(0);
+
+/// The run's silent picture, its mixed sound, and the two joined: the
+/// three hidden siblings of the output, each named for the run so no two
+/// runs ever write the same bytes.
+fn silent_of(directory: &Path, run: &str) -> PathBuf {
+    directory.join(format!("{run}.concat-video.mp4"))
+}
+
+/// See [`silent_of`].
+fn mixed_of(directory: &Path, run: &str) -> PathBuf {
+    directory.join(format!("{run}.concat-audio.m4a"))
+}
+
+/// See [`silent_of`].
+fn muxed_of(directory: &Path, run: &str) -> PathBuf {
+    directory.join(format!("{run}.concat-muxed.mp4"))
+}
+
+/// The probe's mixed sound, [`mixed_of`] with the destination's own
+/// extension: the mix writes PCM or AAC by the name it is given, so a
+/// `.wav` probe is mixed as the PCM a `.wav` is and not an AAC file
+/// renamed to one.
+fn probe_of(directory: &Path, run: &str, output: &Path) -> PathBuf {
+    let extension = output.extension().map_or_else(
+        || "m4a".to_owned(),
+        |extension| extension.to_string_lossy().into_owned(),
+    );
+    directory.join(format!("{run}.concat-audio.{extension}"))
+}
+
+/// How a stopped mix or mux is said: the same words the render's own
+/// cancellation is, so a person who cancels reads one message whatever
+/// stage the stop landed in.
+fn said_cancelled(error: concat_media::Error) -> String {
+    if matches!(error, concat_media::Error::Cancelled) {
+        "export cancelled".to_owned()
+    } else {
+        error.to_string()
+    }
+}
+
+/// The temporary files one export writes, and the lock that names them a
+/// live run's. Removed on every way out - the end of a render, its error,
+/// a panic unwinding through it - so nothing of this run is left for the
+/// next export of the same file to tidy; see [`sweep_temps`] for what a
+/// crash still leaves, and what clears it.
+struct Temps {
+    /// The hidden siblings of the output: the silent picture, the mixed
+    /// sound, the joined pair, whichever of them exist.
+    files: Vec<PathBuf>,
+    /// The run's lock file, and the handle holding it for as long as the
+    /// render runs. A later export's sweep asks for it, and a run that
+    /// answers is left alone.
+    lock: Option<(std::fs::File, PathBuf)>,
+}
+
+impl Temps {
+    /// Takes `directory`'s lock for `run`, best effort: a folder that will
+    /// not take one still gets its export, and its leftovers, when they
+    /// happen, are swept by age as the older builds' are.
+    fn claim(directory: &Path, run: &str) -> Temps {
+        let path = directory.join(format!("{run}.concat-export.lock"));
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .ok()
+            .and_then(|file| match file.try_lock() {
+                Ok(()) => Some((file, path)),
+                Err(_) => None,
+            });
+        Temps {
+            files: Vec::new(),
+            lock,
+        }
+    }
+
+    /// Whether the run's lock was taken: the one answer a caller needs
+    /// before deciding whether the names it holds are known to be its own.
+    fn is_locked(&self) -> bool {
+        self.lock.is_some()
+    }
+}
+
+impl Drop for Temps {
+    fn drop(&mut self) {
+        // The temps go while the lock is still held: a sweep that looks in
+        // between finds the lock taken and leaves everything alone.
+        for file in &self.files {
+            let _ = std::fs::remove_file(file);
+        }
+        if let Some((handle, path)) = self.lock.take() {
+            let _ = std::fs::remove_file(&path);
+            drop(handle);
+        }
+    }
+}
+
+/// How long a leftover of the older builds - whose temps carried no lock -
+/// outlives its crash before the next export of the same file tidies it:
+/// a day, so however long an export of a build that cannot be asked runs,
+/// the sweep never takes a live one's temp out from under it.
+const OLD_LEFTOVER: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// A crash's leftovers for `stem` in `directory`: the hidden temps an
+/// export killed part-way left beside an output that never got its
+/// rename. Cleared by the next export of the same file, the one moment
+/// their names are known again.
+///
+/// A leftover of this build sits beside its run's `.concat-export.lock`
+/// file: one a live export holds, and one a dead export's kernel let go
+/// of with it. The sweep asks for each - what it gets is dead and goes,
+/// what it does not belongs to a run still writing and stays. The older
+/// builds' temps carried no lock; those go by age alone, a day after
+/// whatever was killed left them.
+fn sweep_temps(directory: &Path, stem: &str) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    let prefix = format!(".{stem}.");
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.starts_with(&prefix) {
+            continue;
+        }
+        if let Some(run) = run_of(name, &prefix) {
+            // This build's shape: `.{stem}.{pid}.{nonce}.concat-…`. Dead
+            // when its lock can be taken - or is missing, for a run whose
+            // guard removed the lock and then could not remove a temp -
+            // and a dead run's temps go, however many there are: the
+            // three of a full render, the lock, and the mix's own one,
+            // whose extension is whatever its destination was - a name
+            // only the run that wrote it knew. They all carry the run's
+            // own name and the `.concat-` marker, which is what makes
+            // them this run's to take.
+            if !run_is_live(directory, &run) {
+                let _ = std::fs::remove_file(entry.path());
+                let _ = std::fs::remove_file(directory.join(format!("{run}.concat-export.lock")));
+            }
+        } else {
+            // The older builds' fixed names, held by no lock: gone only
+            // once they have plainly outlived any export of theirs.
+            let old = [
+                format!(".{stem}.concat-video.mp4"),
+                format!(".{stem}.concat-audio.m4a"),
+                format!(".{stem}.concat-muxed.mp4"),
+            ];
+            if old.iter().any(|fixed| fixed == name)
+                && entry
+                    .metadata()
+                    .and_then(|meta| meta.modified())
+                    .is_ok_and(|written| written.elapsed().is_ok_and(|age| age >= OLD_LEFTOVER))
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+/// The run a temp or lock of this build belongs to - `.{stem}.{pid}.
+/// {nonce}` - or `None` for a name of any other shape, the older builds'
+/// included.
+fn run_of(name: &str, prefix: &str) -> Option<String> {
+    let rest = name.strip_prefix(prefix)?;
+    let cut = rest.find(".concat-")?;
+    let head = &rest[..cut];
+    // The last two dot-separated words are the process id and the counter;
+    // a stem with dots of its own (`my.movie.mp4`) stands whole before
+    // them. Anything else - an older build's fixed name, a file someone
+    // made - is not this build's shape.
+    let mut parts = head.rsplit('.');
+    let nonce = parts.next()?.parse::<u64>().ok()?;
+    let pid = parts.next()?.parse::<u32>().ok()?;
+    let _ = (pid, nonce);
+    Some(format!("{prefix}{head}"))
+}
+
+/// Whether `run`'s lock is held by a live export: asked for, and answered
+/// `true` only when the asking itself was refused. A lock that cannot be
+/// opened is not one to act on.
+fn run_is_live(directory: &Path, run: &str) -> bool {
+    let path = directory.join(format!("{run}.concat-export.lock"));
+    let Ok(file) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+    else {
+        return true; // not ours to judge
+    };
+    match file.try_lock() {
+        Ok(()) => false, // nobody holds it: the run is dead
+        Err(_) => true,  // held, or a filesystem without locks: not ours to judge
+    }
+}
+
+/// What every render path holds a request to: an effect timeline offset
+/// that is a time, a clip to render, and a frame rate a video can have.
+/// The picture's own ceilings - the frame size, the frame count - are the
+/// picture's; the mix's path holds a request to none of them and reads
+/// nothing of them.
+fn checked_front(request: &ExportRequest) -> Result<FrameRate, String> {
+    if !request.effect_time_offset.is_finite()
+        || request.effect_time_offset.abs() > concat_project::model::ranges::MAX_TIME
+    {
+        return Err("the effect timeline offset is not a valid time".into());
+    }
+    if request.clips.is_empty() {
+        return Err("there is nothing on the timeline to export".to_owned());
+    }
+    FrameRate::checked(request.rate_num, request.rate_den).ok_or_else(|| {
+        format!(
+            "{}/{} is not a frame rate a video can have",
+            request.rate_num, request.rate_den
+        )
+    })
+}
+
+/// The clips that feed the mix, resolved as a render resolves them: every
+/// unmuted audio clip, and every unmuted video clip - a video clip carries
+/// its own sound, so an unmuted video track contributes to the mix as
+/// well as to the picture.
+///
+/// An unmuted clip can still have no audio stream - a screen recording, a
+/// silent render. FFmpeg refuses a filtergraph that names `[N:a]` on such
+/// an input rather than treating it as silence, so membership in the mix
+/// needs the file's truth. The document learnt it at import and the UI
+/// sends it along; a request that omits it falls back to probing, once
+/// per unique path.
+fn the_sound(resolved: &[ExportClip]) -> Vec<&ExportClip> {
+    let mut sound: Vec<&ExportClip> = resolved
+        .iter()
+        .filter(|clip| clip.kind == ClipKind::Audio && !clip.muted)
+        .collect();
+    sound.extend(
+        resolved
+            .iter()
+            .filter(|clip| clip.kind == ClipKind::Video && !clip.muted),
+    );
+    let mut probed: HashMap<&str, bool> = HashMap::new();
+    sound.retain(|clip| {
+        clip.has_audio.unwrap_or_else(|| {
+            *probed.entry(clip.path.as_str()).or_insert_with(|| {
+                concat_media::probe(&clip.path).is_ok_and(|info| info.audio.is_some())
+            })
+        })
+    });
+    sound
+}
+
+/// The output's folder, its leftovers swept and this run's name claimed
+/// under its lock: the front every render path shares, whatever temps it
+/// goes on to fill.
+///
+/// The folder the file goes in is made when it is not there - a phone's
+/// Movies folder under the app's own files does not exist until the first
+/// export, and every phone's first export stopped at "no such file or
+/// directory" before a frame was drawn (#280, #147). A crash's leftovers
+/// for the output's stem go before this run's first temp is made: an
+/// export killed part-way - power loss, kill -9 - leaves its hidden temps
+/// behind, and the next export of the same file into the same folder is
+/// the one that knows their names again (audit 2026-11-04, #14). See
+/// [`sweep_temps`].
+///
+/// The run's name - this process and a counter - is taken fresh until one
+/// is this run's own: a name is the run's only when its lock is, and the
+/// one name in a billion that is not (a process id reused after a reboot,
+/// with the same counter, into the same folder and stem) costs a retry
+/// and not an export. A folder that takes no lock at all still gets its
+/// export, its leftovers swept by age like the older builds'.
+fn claim_run(output: &Path) -> Result<(PathBuf, String, Temps), String> {
+    let stem = output
+        .file_stem()
+        .map_or_else(|| "concat".into(), |s| s.to_string_lossy());
+    let directory = output.parent().unwrap_or(Path::new(".")).to_path_buf();
+    if let Err(error) = std::fs::create_dir_all(&directory) {
+        return Err(format!(
+            "could not create the folder {}: {error}",
+            directory.display()
+        ));
+    }
+    sweep_temps(&directory, &stem);
+    let mut nonce = NEXT_EXPORT.fetch_add(1, Ordering::Relaxed);
+    let mut run = format!(".{stem}.{}.{nonce}", std::process::id());
+    let mut temps = Temps::claim(&directory, &run);
+    for _ in 0..3 {
+        if temps.is_locked() {
+            break;
+        }
+        nonce = NEXT_EXPORT.fetch_add(1, Ordering::Relaxed);
+        run = format!(".{stem}.{}.{nonce}", std::process::id());
+        temps = Temps::claim(&directory, &run);
+    }
+    Ok((directory, run, temps))
+}
+
 /// Renders `request` and returns the path written, drawing on a device of
 /// its own; [`render_on`] draws on one the caller lends.
 pub fn render(request: &ExportRequest, reporter: Reporter<'_>) -> Result<String, String> {
@@ -1094,21 +1476,7 @@ pub fn render_on(
     compositor: Option<WgpuCompositor>,
     mut reporter: Reporter<'_>,
 ) -> Result<String, String> {
-    if !request.effect_time_offset.is_finite()
-        || request.effect_time_offset.abs() > concat_project::model::ranges::MAX_TIME
-    {
-        return Err("the effect timeline offset is not a valid time".into());
-    }
-    if request.clips.is_empty() {
-        return Err("there is nothing on the timeline to export".to_owned());
-    }
-
-    let rate = FrameRate::checked(request.rate_num, request.rate_den).ok_or_else(|| {
-        format!(
-            "{}/{} is not a frame rate a video can have",
-            request.rate_num, request.rate_den
-        )
-    })?;
+    let rate = checked_front(request)?;
     // A frame past what one texture can hold would panic the GPU device at
     // its first allocation, on this thread; the document and the API hold
     // their callers to the same ceiling, and the command line reaches here
@@ -1136,69 +1504,45 @@ pub fn render_on(
         .iter()
         .filter(|clip| (clip.kind.is_visual() || clip.kind == ClipKind::Layer) && !clip.hidden)
         .collect();
-    let audible: Vec<&ExportClip> = resolved
-        .iter()
-        .filter(|clip| clip.kind == ClipKind::Audio && !clip.muted)
-        .collect();
+    let sound = the_sound(&resolved);
 
-    // A video clip carries its own sound, so an unmuted video track
-    // contributes to the mix as well as to the picture.
-    let mut sound: Vec<&ExportClip> = audible;
-    sound.extend(
-        resolved
-            .iter()
-            .filter(|clip| clip.kind == ClipKind::Video && !clip.muted),
-    );
-
-    // An unmuted clip can still have no audio stream - a screen recording, a
-    // silent render. FFmpeg refuses a filtergraph that names `[N:a]` on such
-    // an input rather than treating it as silence, so membership in the mix
-    // needs the file's truth. The document learnt it at import and the UI
-    // sends it along; a request that omits it falls back to probing, once
-    // per unique path.
-    let mut probed: HashMap<&str, bool> = HashMap::new();
-    sound.retain(|clip| {
-        clip.has_audio.unwrap_or_else(|| {
-            *probed.entry(clip.path.as_str()).or_insert_with(|| {
-                concat_media::probe(&clip.path).is_ok_and(|info| info.audio.is_some())
-            })
-        })
-    });
-
-    let timeline_end = resolved
-        .iter()
-        .map(|clip| clip.start + clip.duration)
-        .fold(0.0f64, f64::max);
-    let total_frames = (timeline_end * rate.fps().as_f64()).round() as i64;
+    let (timeline_end, total_frames) = timeline_extent(&resolved, rate, request.effect_time_offset);
     if total_frames <= 0 {
         return Err("the timeline is empty".to_owned());
     }
-
-    // Render into siblings of the output so the move at the end stays on one
-    // filesystem, then clean up whatever we made.
-    let stem = output
-        .file_stem()
-        .map_or_else(|| "concat".into(), |s| s.to_string_lossy());
-    let directory = output.parent().unwrap_or(Path::new("."));
-    // The folder the file goes in is made when it is not there. A phone's
-    // Movies folder under the app's own files does not exist until the
-    // first export, and every phone's first export stopped at "no such
-    // file or directory" before a frame was drawn (#280, #147).
-    if let Err(error) = std::fs::create_dir_all(directory) {
+    // The backstop the document and the edit path already hold themselves
+    // to: no cut is a hundred hours long, so no render is more frames
+    // than a hundred hours at 120 fps. A damaged request - or a document
+    // this build's clamps never saw - used to walk straight into the
+    // frame arithmetic and overflow it; this refuses it in words.
+    const MAX_TOTAL_FRAMES: i64 = 43_200_000;
+    if total_frames > MAX_TOTAL_FRAMES {
         return Err(format!(
-            "could not create the folder {}: {error}",
-            directory.display()
+            "the timeline is {total_frames} frames long; the most a render can be is {MAX_TOTAL_FRAMES} \
+             (a hundred hours at 120 fps) - cut it down before exporting"
         ));
     }
-    let silent = directory.join(format!(".{stem}.concat-video.mp4"));
-    let mixed = directory.join(format!(".{stem}.concat-audio.m4a"));
-    let muxed = directory.join(format!(".{stem}.concat-muxed.mp4"));
+
+    // Render into siblings of the output so the move at the end stays on one
+    // filesystem, then clean up whatever we made. The folder is made where it
+    // is not there, a crash's leftovers are swept, and a name is taken under
+    // its lock - the front every render path shares, whatever temps it goes
+    // on to fill; see [`claim_run`].
+    let (directory, run, mut temps) = claim_run(&output)?;
+    // Whatever the lock, the temps are this run's names now, and this
+    // run's own guard removes them on every way out.
+    temps.files = vec![
+        silent_of(&directory, &run),
+        mixed_of(&directory, &run),
+        muxed_of(&directory, &run),
+    ];
 
     // The output path is touched once, by the rename at the end, whichever
     // way the file was made. The mux used to write it directly, and a mux
     // that failed - the disk full, a read error - left a truncated file
     // where the previous export had been (audit 2026-10-09, finding 4).
     let result = (|| -> Result<(), String> {
+        let silent = &temps.files[0];
         render_picture(
             request,
             compositor,
@@ -1206,32 +1550,236 @@ pub fn render_on(
             total_frames,
             &visible,
             transitions,
-            &silent,
+            silent,
             &mut reporter,
         )?;
 
         let finished = if sound.is_empty() {
-            &silent
+            silent
         } else {
             reporter.cancelled()?;
             reporter.emit(0, total_frames, "mixing audio");
             let mix: Vec<AudioClip> = sound.iter().flat_map(|clip| audio_pieces(clip)).collect();
-            audio::mix_to_file(&mix, timeline_end, &mixed).map_err(|error| error.to_string())?;
+            // The mix takes the export's own stop flag, so a cancellation
+            // lands at the next frame the graph is fed rather than at the
+            // timeline's end - a mix can be the longest part of a long
+            // export, and it was the one stage a cancel could not reach
+            // (audit 2026-11-04, #12).
+            audio::mix_to_file(
+                &mix,
+                timeline_end.as_f64(),
+                &temps.files[1],
+                Some(reporter.cancel),
+            )
+            .map_err(said_cancelled)?;
 
             reporter.cancelled()?;
             reporter.emit(total_frames, total_frames, "muxing");
-            audio::mux(&silent, &mixed, &muxed).map_err(|error| error.to_string())?;
-            &muxed
+            // The mux stops on the same flag, packet by packet (audit
+            // 2026-11-04, #13).
+            audio::mux(
+                silent,
+                &temps.files[1],
+                &temps.files[2],
+                Some(reporter.cancel),
+            )
+            .map_err(said_cancelled)?;
+            &temps.files[2]
         };
         std::fs::rename(finished, &output)
-            .map_err(|error| format!("could not write {}: {error}", output.display()))
+            .map_err(|error| format!("could not write {}: {error}", output.display()))?;
+        // The file is whole and in place; the last act is reading it
+        // back. A success nobody can play is worse than a failure that
+        // says why - a file a reader cannot open, one without a
+        // picture, or one whose duration is not the timeline's is
+        // reported as the failure it is, with the numbers, and the
+        // file itself is left in place for inspection.
+        reporter.cancelled()?;
+        reporter.emit(total_frames, total_frames, "verifying");
+        verify_output(&output, timeline_end.as_f64(), !sound.is_empty())
     })();
 
-    let _ = std::fs::remove_file(&silent);
-    let _ = std::fs::remove_file(&mixed);
-    let _ = std::fs::remove_file(&muxed);
+    // Every way out but success leaves nothing behind, and a panic
+    // unwinding through the render is a way out too: the guard runs where
+    // the `let _` removals this used to be did not.
+    drop(temps);
 
     result.map(|()| output.to_string_lossy().into_owned())
+}
+
+/// Renders only the sound of `request` and returns the path written: the
+/// mix a full render of the same clip list makes - the same clips
+/// resolved the same way, the same filters, the same fades, the same end
+/// - as one audio file, with no picture decoded and no frame drawn.
+///
+/// That is the loudness probe: measuring a mix's LUFS off a full render
+/// spends the whole picture on a number the picture never moves, and a
+/// probe spends the mix alone. The caller names the destination - a
+/// `.wav` lands as PCM, anything else as AAC, the files
+/// `concat_media::audio::mix_to_file` has always written - so what the
+/// probe measures is the export's own mix, not a smaller promise of it.
+pub fn render_audio_only(
+    request: &ExportRequest,
+    mut reporter: Reporter<'_>,
+) -> Result<String, String> {
+    let rate = checked_front(request)?;
+    let output = PathBuf::from(&request.output);
+
+    // Transitions reach the sound as the fades and the overlaps they
+    // leave on the clips - the sound rides the picture's cut - so they
+    // resolve here as before any render; the spans they return are the
+    // compositor's, and no compositor runs.
+    let mut resolved = request.clips.clone();
+    let _ = resolve_transitions_at(&mut resolved, rate, request.effect_time_offset);
+    let sound = the_sound(&resolved);
+    if sound.is_empty() {
+        return Err("there is no sound on the timeline to export".to_owned());
+    }
+    let (timeline_end, total_frames) = timeline_extent(&resolved, rate, request.effect_time_offset);
+    if total_frames <= 0 {
+        return Err("the timeline is empty".to_owned());
+    }
+
+    let (directory, run, mut temps) = claim_run(&output)?;
+    // The mix alone: this run's one temp, hidden beside the output under
+    // the run's name and carrying the destination's own extension, so a
+    // `.wav` probe is mixed as the PCM a `.wav` is.
+    temps.files = vec![probe_of(&directory, &run, &output)];
+
+    // The output path is touched once, by the rename at the end, as every
+    // render does.
+    let result = (|| -> Result<(), String> {
+        reporter.cancelled()?;
+        reporter.emit(0, total_frames, "mixing audio");
+        let mix: Vec<AudioClip> = sound.iter().flat_map(|clip| audio_pieces(clip)).collect();
+        // The mix takes the export's own stop flag, so a cancellation
+        // lands at the next frame the graph is fed rather than at the
+        // timeline's end (audit 2026-11-04, #12).
+        audio::mix_to_file(
+            &mix,
+            timeline_end.as_f64(),
+            &temps.files[0],
+            Some(reporter.cancel),
+        )
+        .map_err(said_cancelled)?;
+
+        std::fs::rename(&temps.files[0], &output)
+            .map_err(|error| format!("could not write {}: {error}", output.display()))?;
+        // The file is whole and in place; the last act is reading it
+        // back, held to the sound it was asked for alone.
+        reporter.cancelled()?;
+        reporter.emit(total_frames, total_frames, "verifying");
+        verify_audio_output(&output, timeline_end.as_f64())
+    })();
+
+    drop(temps);
+
+    result.map(|()| output.to_string_lossy().into_owned())
+}
+
+/// The export's own proof: the file that was written is the file a
+/// reader can open.
+///
+/// Probes the output and holds it to the timeline it came from: it must
+/// open, it must carry a video stream, and - where the container states a
+/// duration, which a finished mux always does - it must be the timeline's
+/// own length within half a second, the slack a container's rounding and
+/// an encoder's last frame of padding are owed. Anything else is an
+/// error with both numbers in it, and the file is left where it is: a
+/// verification failure is a thing to look at, not a thing to delete.
+fn verify_output(output: &Path, expected: f64, sound: bool) -> Result<(), String> {
+    let info = concat_media::probe(output).map_err(|error| {
+        format!(
+            "the export wrote {} but it cannot be read back: {error}; \
+             the file was left in place for inspection",
+            output.display()
+        )
+    })?;
+    if info.video.is_none() {
+        return Err(format!(
+            "the export wrote {} without a video stream; \
+             the file was left in place for inspection",
+            output.display()
+        ));
+    }
+    // A timeline that carried sound must arrive carrying it: the
+    // container's own duration follows the longer stream, so a mux whose
+    // audio ended early - or lost the stream - still verified against
+    // the video's length alone, and a broken half of the export was
+    // reported done.
+    if sound && info.audio.is_none() {
+        return Err(format!(
+            "the export wrote {} without the audio stream its timeline mixed; \
+             the file was left in place for inspection",
+            output.display()
+        ));
+    }
+    if let Some(duration) = info.duration {
+        let got = duration.as_f64();
+        if (got - expected).abs() > 0.5 {
+            return Err(format!(
+                "the export wrote {}s where the timeline is {expected:.3}s; \
+                 the file was left in place for inspection",
+                got
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The audio-only export's own proof, the twin of [`verify_output`]'s: the
+/// file that was written is the file a reader can open, held to the sound
+/// it was asked for alone rather than the picture it was asked to leave
+/// out. It must open, it must carry an audio stream, and - where the
+/// container states a duration, which a finished mix always does - it
+/// must be the timeline's own length within half a second, the slack a
+/// container's rounding is owed. Anything else is an error with both
+/// numbers in it, and the file is left where it is: a verification
+/// failure is a thing to look at, not a thing to delete.
+fn verify_audio_output(output: &Path, expected: f64) -> Result<(), String> {
+    let info = concat_media::probe(output).map_err(|error| {
+        format!(
+            "the export wrote {} but it cannot be read back: {error}; \
+             the file was left in place for inspection",
+            output.display()
+        )
+    })?;
+    if info.audio.is_none() {
+        return Err(format!(
+            "the export wrote {} without the audio stream its timeline mixed; \
+             the file was left in place for inspection",
+            output.display()
+        ));
+    }
+    if let Some(duration) = info.duration {
+        let got = duration.as_f64();
+        if (got - expected).abs() > 0.5 {
+            return Err(format!(
+                "the export wrote {}s where the timeline is {expected:.3}s; \
+                 the file was left in place for inspection",
+                got
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The timeline's end and how many frames it runs for, on the frame grid the
+/// engine quantises every clip onto: a clip's start and its duration are each
+/// rounded to that grid separately on the way into the timeline, so the
+/// timeline the frames are drawn from can run a frame past - or stop a frame
+/// short of - what the f64 seconds add up to, whose own whole rounding is a
+/// third answer again. A clip starting half a frame in and running a further
+/// half-frame count lost the last frame of the last clip that way; a pair
+/// that rounds down at both ends gained a black one after it. The mix takes
+/// the same end, so the muxer joins two tracks of one length.
+fn timeline_extent(clips: &[ExportClip], rate: FrameRate, origin: f64) -> (Rational, i64) {
+    let end = clips
+        .iter()
+        .map(|clip| quantise_at(clip.start, rate, origin) + quantise(clip.duration, rate))
+        .max()
+        .unwrap_or(Rational::ZERO);
+    (end, rate.frames_in(end))
 }
 
 /// The clip's gain track, or an empty one when its gain is the single number
@@ -1317,7 +1865,7 @@ pub fn audio_pieces(clip: &ExportClip) -> Vec<AudioClip> {
     };
     // Pieces a tenth of a second long, or eight at least: fine enough that
     // a tempo step is not heard, coarse enough that the graph stays small.
-    let count = ((clip.duration / 0.1).ceil() as usize).clamp(8, 400);
+    let count = ((clip.duration / 0.1).ceil() as usize).clamp(8, 4_000);
     curve
         .pieces(count)
         .into_iter()
@@ -1624,6 +2172,7 @@ fn render_picture(
     let BuiltTimeline {
         timeline,
         stills,
+        alpha_clips,
         decode_sizes,
         tracks,
         treatments,
@@ -1642,12 +2191,14 @@ fn render_picture(
     let options = EncodeOptions {
         crf: request.crf,
         preset: request.preset.clone(),
+        keyint: request.keyint,
         codec: request.codec,
         rate_mode: request.rate_mode,
         bitrate_kbps: request.bitrate_kbps,
         ten_bit: request.ten_bit,
         color_range: request.color_range,
-        hardware: true,
+        hardware: request.hardware,
+        vaapi_first: request.vaapi_first,
         threads: 0,
     };
     // An HDR file comes out of the compositor as its signal, sixteen bits a
@@ -1813,7 +2364,15 @@ fn render_picture(
             layers: with_backdrops(
                 layers,
                 &backdrops,
-                |clip| !stills.contains(&clip) && !cutouts.contains_key(&clip),
+                // The `opaque` word the frame plan asks for: a still, a
+                // cutout and a clip marked `preserve_alpha` (a motion
+                // comp's RGBA sequence) all have holes a background
+                // shows through.
+                |clip| {
+                    !stills.contains(&clip)
+                        && !cutouts.contains_key(&clip)
+                        && !alpha_clips.contains(&clip)
+                },
                 &sought,
                 (request.width, request.height),
             ),
@@ -1822,13 +2381,14 @@ fn render_picture(
         };
         // The plan is kept for a second drawing: a frame drawn on a device
         // that died under it is black, and is drawn again on the device
-        // that takes over. The copy is cheap - the pictures are shared.
+        // that takes over. Both drawings borrow it - the layers' pictures
+        // were never copied, and now their passes are not either.
         let mut composed = composite_treated(
             &mut EffectClock {
                 inner: &mut compositor,
                 offset: effect_offset,
             },
-            frame_plan.clone(),
+            &frame_plan,
             &treatments,
             &transitions,
         );
@@ -1847,7 +2407,7 @@ fn render_picture(
                     inner: &mut compositor,
                     offset: effect_offset,
                 },
-                frame_plan.clone(),
+                &frame_plan,
                 &treatments,
                 &transitions,
             );
@@ -1947,10 +2507,13 @@ impl Compositor for EffectClock<'_> {
 
 /// Draws `plan` with every treatment live at its instant applied to the
 /// stack beneath its track: each goes into the plan, and the compositor
-/// applies it where it draws.
+/// applies it where it draws. The plan is borrowed: a frame carries its
+/// treatments in a copy of its own only when one is live, which most frames
+/// have none of - the export and the monitor both draw every frame through
+/// here, and the copy is a whole plan's worth of layers and passes.
 fn composite_treated(
     compositor: &mut dyn Compositor,
-    mut plan: FramePlan,
+    plan: &FramePlan,
     treatments: &[Treatment],
     transitions: &[TransitionSpan],
 ) -> Frame {
@@ -1975,10 +2538,14 @@ fn composite_treated(
     // stacks being combined. Leaving the pairing to the dissolve turned
     // every transition under a filter layer into a plain fade.
     if let Some(span) = transitions.iter().find(|span| span.covers(time))
-        && let Some(frame) = combine_transition(compositor, &plan, span, &planned)
+        && let Some(frame) = combine_transition(compositor, plan, span, &planned)
     {
         return frame;
     }
+    if planned.is_empty() && plan.treatments.is_empty() {
+        return compositor.render(plan);
+    }
+    let mut plan = plan.clone();
     plan.treatments = planned;
     compositor.render(&plan)
 }
@@ -2039,7 +2606,7 @@ fn combine_transition(
         treatments,
         output,
     };
-    // A layer's track is never the incoming clip's: lanes are doubled when
+    // A layer's track is never the incoming clip's: lanes are spread when
     // the cuts are resolved, so each side of the incoming lane is clear.
     let (below, over): (Vec<PlannedTreatment>, Vec<PlannedTreatment>) = treatments
         .iter()
@@ -2153,12 +2720,7 @@ impl PreviewSources {
 
     /// The frame, treatments and transitions included, drawn with `compositor`.
     pub fn composite(&self, compositor: &mut dyn Compositor) -> Frame {
-        composite_treated(
-            compositor,
-            self.plan.clone(),
-            &self.treatments,
-            &self.transitions,
-        )
+        composite_treated(compositor, &self.plan, &self.treatments, &self.transitions)
     }
 
     /// The frame as raw RGBA, drawn on the shared headless compositor: the
@@ -2247,6 +2809,7 @@ pub fn preview_sources_of(
     let BuiltTimeline {
         timeline,
         stills,
+        alpha_clips,
         decode_sizes,
         tracks,
         treatments,
@@ -2325,7 +2888,15 @@ pub fn preview_sources_of(
         layers: with_backdrops(
             layers,
             backdrops,
-            |clip| !stills.contains(&clip) && !cutouts.contains_key(&clip),
+            // The same `opaque` word the export's own plan builds: a
+            // still, a cutout and a `preserve_alpha` clip all have
+            // holes, so the monitor draws the same background the
+            // export does - the one place both put backgrounds in.
+            |clip| {
+                !stills.contains(&clip)
+                    && !cutouts.contains_key(&clip)
+                    && !alpha_clips.contains(&clip)
+            },
             pool,
             (plan.width, plan.height),
         ),
@@ -2398,12 +2969,15 @@ pub fn preview_plan(
         rate_den,
         crf: 18,
         preset: String::new(),
+        keyint: None,
         codec: VideoCodec::H264,
         ten_bit: false,
         rate_mode: RateMode::Vbr,
         bitrate_kbps: 0,
         color_range: concat_media::ColorRange::Limited,
         color_space,
+        hardware: true,
+        vaapi_first: false,
         hdr: false,
         effect_time_offset: 0.0,
         clips: Vec::new(),
@@ -2505,6 +3079,47 @@ pub fn preview_moments(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// A chain lifts its incoming clips one lane each: the second cut's
+    /// outgoing is the first cut's incoming, already lifted, and the clip
+    /// after it sits one lane above that - whatever lane that is, not an
+    /// odd one. The parity rule that was here before could not promise
+    /// that: it gave a chained outgoing a +2, and the chain climbed onto
+    /// the next track's own lane, where one of the two pictures vanished.
+    #[test]
+    fn chained_transitions_take_one_lane_each() {
+        let mut clips = vec![
+            ExportClip::blank(ClipKind::Video, 0.0, 2.0, 0),
+            ExportClip::blank(ClipKind::Video, 2.0, 2.0, 0),
+            ExportClip::blank(ClipKind::Video, 4.0, 2.0, 0),
+        ];
+        let transition = |kind: &str| TransitionSpec {
+            kind: kind.to_owned(),
+            duration: 0.5,
+            params: BTreeMap::new(),
+        };
+        clips[1].transition = Some(transition("wipe-left"));
+        clips[2].transition = Some(transition("wipe-right"));
+        resolve_transitions_at(&mut clips, FrameRate::THIRTY, 0.0);
+        let lanes: Vec<usize> = clips.iter().map(|clip| clip.track).collect();
+        // The first clip keeps its own lane; each incoming picture sits
+        // one above the clip it crosses from, whatever lane that clip is
+        // on - lifted for the cut before, or not.
+        assert_eq!(lanes[0], 0, "the untouched outgoing keeps its own lane");
+        assert_eq!(
+            lanes[1],
+            lanes[0] + 1,
+            "the first incoming sits above the outgoing: {lanes:?}"
+        );
+        assert_eq!(
+            lanes[2],
+            lanes[1] + 1,
+            "the second incoming sits above the lifted outgoing: {lanes:?}"
+        );
+        assert_ne!(lanes[1], lanes[2], "each transition its own overlay lane");
+    }
+
     /// A treatment on track 1 runs over what track 0 drew and not over what
     /// track 2 draws on top of it, and its strength blends the result back.
     #[test]
@@ -2557,7 +3172,7 @@ mod tests {
         };
         let out = composite_treated(
             &mut compositor,
-            stack(Rational::from_int(1)),
+            &stack(Rational::from_int(1)),
             std::slice::from_ref(&mono),
             &[],
         );
@@ -2575,7 +3190,7 @@ mod tests {
             strength: 0.5,
             ..mono.clone()
         };
-        let out = composite_treated(&mut compositor, stack(Rational::from_int(1)), &[half], &[]);
+        let out = composite_treated(&mut compositor, &stack(Rational::from_int(1)), &[half], &[]);
         let pixel = at_of(&out, 7, 7);
         assert!(
             pixel[0] > pixel[1] + 60 && pixel[1] > grey[1] / 4 && pixel[0] < 255,
@@ -2583,7 +3198,12 @@ mod tests {
         );
 
         // Outside its span the treatment does nothing.
-        let out = composite_treated(&mut compositor, stack(Rational::from_int(20)), &[mono], &[]);
+        let out = composite_treated(
+            &mut compositor,
+            &stack(Rational::from_int(20)),
+            &[mono],
+            &[],
+        );
         assert_eq!(at_of(&out, 7, 7), [255, 0, 0]);
         fn at_of(frame: &Frame, x: usize, y: usize) -> [u8; 3] {
             let p = &frame.pixels()[(y * 8 + x) * 4..(y * 8 + x) * 4 + 3];
@@ -2645,10 +3265,10 @@ mod tests {
         let Some(mut gpu) = WgpuCompositor::new() else {
             return; // no renderer here
         };
-        let pushed = composite_treated(&mut gpu, plan(), &[], std::slice::from_ref(&span));
+        let pushed = composite_treated(&mut gpu, &plan(), &[], std::slice::from_ref(&span));
         let graded = composite_treated(
             &mut gpu,
-            plan(),
+            &plan(),
             std::slice::from_ref(&mono),
             std::slice::from_ref(&span),
         );
@@ -2672,8 +3292,6 @@ mod tests {
             "still a push under the grade, not a dissolve: {left:?} {right:?}"
         );
     }
-
-    use super::*;
 
     fn clip(kind: &str, track: usize, start: f64, duration: f64, source_start: f64) -> ExportClip {
         let kind_of = match kind {
@@ -2778,6 +3396,199 @@ mod tests {
         }
         let _ = std::fs::remove_file(&red);
         let _ = std::fs::remove_file(&blue);
+    }
+
+    /// A clip the flattener marked `preserve_alpha` - a motion comp's RGBA
+    /// PNG sequence, translucent where the comp was - keeps the background
+    /// the timeline chose for it: the mark is the word `with_backdrops`
+    /// reads to draw the backdrop layer beneath the clip, and before it was
+    /// wired in, a full-frame comp answered "opaque" and composited its
+    /// clear pixels over black instead.
+    #[test]
+    fn a_clip_marked_preserve_alpha_keeps_its_background_layer() {
+        use concat_core::frame::Frame;
+        use concat_media::{EncodeOptions, Encoder, FrameSink};
+
+        let (width, height) = (64_u32, 36_u32);
+        let path =
+            std::env::temp_dir().join(format!("concat-alpha-mark-{}.mp4", std::process::id()));
+        let Ok(mut encoder) = Encoder::create(
+            &path,
+            width,
+            height,
+            FrameRate::THIRTY,
+            &EncodeOptions {
+                crf: 12,
+                ..EncodeOptions::default()
+            },
+        ) else {
+            return; // no ffmpeg here
+        };
+        let mut frame = Frame::black(width, height);
+        frame.fill([30, 220, 30, 255]);
+        for _ in 0..30 {
+            encoder.write_frame(&frame).expect("writes");
+        }
+        encoder.finish().expect("finishes");
+        let file = path.to_string_lossy().into_owned();
+        let pool = concat_media::ReaderPool::new(16 * 1024 * 1024, 2);
+        let layers_of = |marked: bool| -> usize {
+            let mut comp = clip("video", 0, 0.0, 1.0, 0.0);
+            comp.path = file.clone();
+            comp.media_width = Some(width);
+            comp.media_height = Some(height);
+            comp.preserve_alpha = marked;
+            comp.backdrop = Some(ExportBackdrop::Colour { rgb: [255, 0, 0] });
+            let plan = preview_plan(
+                &[comp],
+                width,
+                height,
+                30,
+                1,
+                concat_project::model::ColorSpace::Sdr,
+            );
+            let sources = preview_sources_of(&pool, &plan, 0.5, false).expect("the sources");
+            sources.plan().layers.len()
+        };
+        // The colour backdrop rides beneath the marked clip; an unmarked
+        // full-frame clip covers the frame and hides it.
+        assert_eq!(
+            layers_of(true),
+            2,
+            "the backdrop draws beneath a clip marked preserve_alpha"
+        );
+        assert_eq!(
+            layers_of(false),
+            1,
+            "an unmarked full-frame clip covers the frame and needs none"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// The chain as it was met in an edit: three clips with a transition at
+    /// each cut and a logo on the track above. The third clip shared the
+    /// logo's lane, so the monitor and the export drew one or the other for
+    /// the whole clip, whichever was placed last, and the clip was black
+    /// under the logo. Both draw now, whatever order the clips come in.
+    /// Skips without FFmpeg or a GPU.
+    #[test]
+    fn a_logo_over_a_chain_of_transitions_and_the_clips_beneath_it_all_draw() {
+        use concat_core::frame::Frame;
+        use concat_media::{EncodeOptions, Encoder, FrameSink};
+
+        let (width, height) = (64_u32, 64_u32);
+        let solid = |name: &str, colour: [u8; 3]| -> Option<String> {
+            let path = std::env::temp_dir()
+                .join(format!("concat-chain-{name}-{}.mp4", std::process::id()));
+            let mut encoder = Encoder::create(
+                &path,
+                width,
+                height,
+                FrameRate::THIRTY,
+                &EncodeOptions {
+                    crf: 12,
+                    ..EncodeOptions::default()
+                },
+            )
+            .ok()?;
+            let mut frame = Frame::black(width, height);
+            frame.fill([colour[0], colour[1], colour[2], 255]);
+            for _ in 0..90 {
+                encoder.write_frame(&frame).expect("writes");
+            }
+            encoder.finish().expect("finishes");
+            Some(path.to_string_lossy().into_owned())
+        };
+        let colours = [
+            ("red", [220, 30, 30]),
+            ("green", [30, 200, 30]),
+            ("blue", [30, 30, 220]),
+            ("white", [235, 235, 235]),
+        ];
+        let paths: Vec<String> = colours
+            .iter()
+            .filter_map(|(name, colour)| solid(name, *colour))
+            .collect();
+        let cleanup = || {
+            for path in &paths {
+                let _ = std::fs::remove_file(path);
+            }
+        };
+        if paths.len() < colours.len() || WgpuCompositor::new().is_none() {
+            cleanup();
+            return; // no ffmpeg or no renderer here
+        }
+
+        let footage = |n: usize, track: usize, start: f64, source_start: f64| {
+            let mut one = clip("video", track, start, 2.0, source_start);
+            one.path = paths[n].clone();
+            one.media_width = Some(width);
+            one.media_height = Some(height);
+            one.media_duration = Some(3.0);
+            one
+        };
+        let mut chain = vec![
+            footage(0, 0, 0.0, 0.5),
+            footage(1, 0, 2.0, 0.5),
+            footage(2, 0, 4.0, 0.5),
+        ];
+        chain[1].transition = spec("concat.dissolve", 0.5);
+        chain[2].transition = spec("concat.whip-pan", 0.5);
+        // A logo a quarter of the frame across, in the bottom right corner,
+        // over all three clips.
+        let mut logo = footage(3, 1, 0.0, 0.0);
+        logo.duration = 6.0;
+        logo.scale = 0.25;
+        logo.offset_x = 0.375;
+        logo.offset_y = 0.375;
+
+        let pool = concat_media::ReaderPool::new(16 * 1024 * 1024, 2);
+        let pixel = |clips: &[ExportClip], time: f64, x: u32, y: u32| -> [u8; 3] {
+            let request = PreviewFrameRequest {
+                time,
+                width,
+                height,
+                rate_num: 30,
+                rate_den: 1,
+                clips: clips.to_vec(),
+                color_space: concat_project::model::ColorSpace::Sdr,
+            };
+            let bytes = preview_frame(&pool, &request).expect("previews");
+            let i = ((y * width + x) * 4) as usize;
+            [bytes[i], bytes[i + 1], bytes[i + 2]]
+        };
+        let near = |got: [u8; 3], want: [u8; 3]| {
+            got.iter()
+                .zip(want)
+                .all(|(got, want)| (i16::from(*got) - i16::from(want)).abs() <= 40)
+        };
+        // On one shared lane, the logo placed after the chain hid the third
+        // clip and the logo placed before it was hidden by the third clip.
+        for logo_first in [false, true] {
+            let mut clips = chain.clone();
+            if logo_first {
+                clips.insert(0, logo.clone());
+            } else {
+                clips.push(logo.clone());
+            }
+            for (time, want) in [
+                (1.0, [220, 30, 30]),
+                (3.0, [30, 200, 30]),
+                (5.0, [30, 30, 220]),
+            ] {
+                let centre = pixel(&clips, time, width / 2, height / 2);
+                assert!(
+                    near(centre, want),
+                    "logo first: {logo_first}; at {time}s the clip shows {centre:?}, not {want:?}"
+                );
+                let corner = pixel(&clips, time, width - 8, height - 8);
+                assert!(
+                    near(corner, [235, 235, 235]),
+                    "logo first: {logo_first}; at {time}s the logo shows {corner:?}"
+                );
+            }
+        }
+        cleanup();
     }
 
     /// The monitor draws a crop and a flip as the export does: the crop in
@@ -3029,6 +3840,7 @@ mod tests {
                     audio_tracks: Vec::new(),
                     origin: None,
                     color_space: Default::default(),
+                    stock: None,
                 },
             })
             .expect("adds media")
@@ -3227,12 +4039,15 @@ mod tests {
             rate_den: 1,
             crf: 30,
             preset: "ultrafast".into(),
+            keyint: None,
             codec: VideoCodec::H264,
             ten_bit: false,
             rate_mode: RateMode::Vbr,
             bitrate_kbps: 0,
             color_range: concat_media::ColorRange::Limited,
             color_space: ColorSpace::Sdr,
+            hardware: true,
+            vaapi_first: false,
             hdr: false,
             effect_time_offset: 0.0,
             clips: vec![footage],
@@ -3251,6 +4066,552 @@ mod tests {
         if result.is_ok() {
             assert!(nested.join("out.mp4").is_file());
         }
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_file(&source);
+    }
+
+    /// The export's last act is reading the file back: a real render
+    /// verifies itself end to end (the render only returns Ok through
+    /// [`verify_output`]), and the helper holds the timeline's own
+    /// length against the container's. A file that cannot be opened, one
+    /// without a picture, and a duration that is not the timeline's are
+    /// each the error they are, with the numbers in the message.
+    #[test]
+    fn the_output_is_read_back_before_the_export_is_called_done() {
+        use concat_core::frame::Frame;
+        use concat_media::{EncodeOptions, Encoder, FrameSink};
+
+        let root = std::env::temp_dir().join(format!(
+            "concat-export-verify-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos())
+        ));
+        let source = std::env::temp_dir().join("concat-export-verify-source.mp4");
+        let Ok(mut encoder) = Encoder::create(
+            &source,
+            64,
+            64,
+            FrameRate::THIRTY,
+            &EncodeOptions::default(),
+        ) else {
+            return; // no ffmpeg here
+        };
+        for _ in 0..6 {
+            encoder.write_frame(&Frame::black(64, 64)).expect("writes");
+        }
+        encoder.finish().expect("finishes");
+
+        let mut footage = clip("video", 0, 0.0, 0.2, 0.0);
+        footage.path = source.to_string_lossy().into_owned();
+        footage.media_width = Some(64);
+        footage.media_height = Some(64);
+        let out = root.join("out.mp4");
+        let request = ExportRequest {
+            output: out.to_string_lossy().into_owned(),
+            width: 64,
+            height: 64,
+            rate_num: 30,
+            rate_den: 1,
+            crf: 30,
+            preset: "ultrafast".into(),
+            keyint: None,
+            codec: VideoCodec::H264,
+            ten_bit: false,
+            rate_mode: RateMode::Vbr,
+            bitrate_kbps: 0,
+            color_range: concat_media::ColorRange::Limited,
+            color_space: ColorSpace::Sdr,
+            hardware: true,
+            vaapi_first: false,
+            hdr: false,
+            effect_time_offset: 0.0,
+            clips: vec![footage],
+        };
+        let cancel = AtomicBool::new(false);
+        let mut stages = Vec::new();
+        let mut progress = |_: i64, _: i64, stage: &'static str| {
+            stages.push(stage);
+        };
+        let reporter = Reporter {
+            progress: &mut progress,
+            cancel: &cancel,
+        };
+        // A machine without a drawing surface still made the folder and
+        // swept its temps; only a render that finished says "verifying".
+        let result = render_on(&request, None, reporter);
+        if result.is_ok() {
+            assert!(out.is_file(), "the verified file is there");
+            assert!(
+                stages.contains(&"verifying"),
+                "the last stage is the read-back: {stages:?}"
+            );
+            // The helper agrees with itself on the file it just wrote.
+            verify_output(&out, 0.2, false).expect("the export's own output verifies");
+            // And refuses a duration the file does not carry: the numbers
+            // are the error's own words.
+            let wrong = verify_output(&out, 999.0, false).expect_err("a wrong timeline is refused");
+            assert!(
+                wrong.contains("999"),
+                "the expected number is said: {wrong}"
+            );
+            assert!(wrong.contains("left in place"), "the file stays: {wrong}");
+        }
+
+        // A file that is not a video, read as one, is refused as one -
+        // the read-back failure is the export's, not the reader's.
+        let text = root.join("not-a-video.mp4");
+        std::fs::create_dir_all(&root).expect("the folder");
+        std::fs::write(&text, b"this is not a video, and says so").expect("writes");
+        let wrong = verify_output(&text, 1.0, false).expect_err("a text file is not a video");
+        assert!(
+            wrong.contains("cannot be read back"),
+            "the read-back failure is said: {wrong}"
+        );
+
+        // A file that is not there at all is the same refusal.
+        let missing = verify_output(&root.join("gone.mp4"), 1.0, false);
+        assert!(missing.is_err(), "a missing file cannot be verified");
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_file(&source);
+    }
+
+    /// A 440 Hz tone at half scale, stereo 16-bit, as a WAV of `seconds` -
+    /// the same file `concat-media`'s own mix tests write, so a machine
+    /// that mixes here mixes there.
+    fn tone_wav(path: &Path, seconds: f64) {
+        let count = (seconds * f64::from(concat_media::audio::MIX_RATE)) as usize;
+        let mut data = Vec::with_capacity(count * 4);
+        for index in 0..count {
+            let t = index as f64 / f64::from(concat_media::audio::MIX_RATE);
+            let value = (0.5 * (2.0 * std::f64::consts::PI * 440.0 * t).sin() * 32767.0) as i16;
+            data.extend_from_slice(&value.to_le_bytes());
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        let mut bytes = Vec::with_capacity(44 + data.len());
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&concat_media::audio::MIX_RATE.to_le_bytes());
+        bytes.extend_from_slice(&(concat_media::audio::MIX_RATE * 4).to_le_bytes());
+        bytes.extend_from_slice(&4u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&data);
+        std::fs::write(path, bytes).expect("writes the wav");
+    }
+
+    /// The audio-only render writes the mix and no picture: the file a
+    /// loudness probe measures opens, carries sound, carries no picture,
+    /// and is the timeline's own length - reported through the mix's own
+    /// stages, so a caller waiting on the job sees the render it got.
+    #[test]
+    fn an_audio_only_render_writes_the_mix_and_no_picture() {
+        let root = std::env::temp_dir().join(format!(
+            "concat-export-audio-only-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos())
+        ));
+        std::fs::create_dir_all(&root).expect("the folder");
+        let tone = root.join("tone.wav");
+        tone_wav(&tone, 0.2);
+        // The libav this build runs on: a machine without it has nothing
+        // to mix with.
+        if concat_media::probe(&tone).is_err() {
+            return; // no ffmpeg here
+        }
+        let mut piece = clip("audio", 0, 0.0, 0.2, 0.0);
+        piece.path = tone.to_string_lossy().into_owned();
+        let out = root.join("probe.m4a");
+        let request = ExportRequest {
+            output: out.to_string_lossy().into_owned(),
+            rate_num: 30,
+            rate_den: 1,
+            clips: vec![piece],
+            ..ExportRequest::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let mut stages = Vec::new();
+        let mut progress = |_: i64, _: i64, stage: &'static str| {
+            stages.push(stage);
+        };
+        let reporter = Reporter {
+            progress: &mut progress,
+            cancel: &cancel,
+        };
+        let written = render_audio_only(&request, reporter).expect("mixes");
+        assert_eq!(
+            written,
+            out.to_string_lossy().into_owned(),
+            "the path written"
+        );
+        let info = concat_media::probe(&out).expect("the mix reads back");
+        assert!(info.audio.is_some(), "the mix carries sound");
+        assert!(info.video.is_none(), "the mix carries no picture");
+        assert!(
+            stages.contains(&"mixing audio") && stages.contains(&"verifying"),
+            "the mix's own stages: {stages:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A `.wav` probe lands as the PCM a `.wav` is - the temp carries the
+    /// destination's own extension, so the mix writes by the name it was
+    /// given and not as the AAC it would have written into the full
+    /// render's `.m4a` temp, renamed into a lie.
+    #[test]
+    fn a_wav_probe_lands_as_pcm() {
+        let root = std::env::temp_dir().join(format!(
+            "concat-export-wav-probe-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos())
+        ));
+        std::fs::create_dir_all(&root).expect("the folder");
+        let tone = root.join("tone.wav");
+        tone_wav(&tone, 0.2);
+        if concat_media::probe(&tone).is_err() {
+            return; // no ffmpeg here
+        }
+        let mut piece = clip("audio", 0, 0.0, 0.2, 0.0);
+        piece.path = tone.to_string_lossy().into_owned();
+        let out = root.join("probe.wav");
+        let request = ExportRequest {
+            output: out.to_string_lossy().into_owned(),
+            rate_num: 30,
+            rate_den: 1,
+            clips: vec![piece],
+            ..ExportRequest::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let mut progress = |_: i64, _: i64, _: &'static str| {};
+        let reporter = Reporter {
+            progress: &mut progress,
+            cancel: &cancel,
+        };
+        render_audio_only(&request, reporter).expect("mixes");
+        let info = concat_media::probe(&out).expect("the wav reads back");
+        assert!(
+            info.audio
+                .as_ref()
+                .is_some_and(|stream| stream.codec.contains("pcm")),
+            "a wav probe is PCM, not AAC renamed: {:?}",
+            info.audio
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The audio-only render refuses a timeline with no sound in words,
+    /// and leaves nothing behind - no file, no temps - because nothing
+    /// was ever mixed.
+    #[test]
+    fn an_audio_only_render_refuses_a_timeline_with_no_sound() {
+        let root = std::env::temp_dir().join(format!(
+            "concat-export-no-sound-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos())
+        ));
+        std::fs::create_dir_all(&root).expect("the folder");
+        // A still carries no sound, and a muted video clip is silent even
+        // where its file would speak: neither feeds a mix.
+        let mut picture = clip("image", 0, 0.0, 1.0, 0.0);
+        picture.has_audio = Some(false);
+        let mut quiet = clip("video", 1, 0.0, 1.0, 0.0);
+        quiet.has_audio = Some(true);
+        quiet.muted = true;
+        let out = root.join("probe.m4a");
+        let request = ExportRequest {
+            output: out.to_string_lossy().into_owned(),
+            rate_num: 30,
+            rate_den: 1,
+            clips: vec![picture, quiet],
+            ..ExportRequest::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let mut progress = |_: i64, _: i64, _: &'static str| {};
+        let reporter = Reporter {
+            progress: &mut progress,
+            cancel: &cancel,
+        };
+        let refused = render_audio_only(&request, reporter).expect_err("nothing to mix");
+        assert!(
+            refused.contains("no sound"),
+            "the refusal names what is missing: {refused}"
+        );
+        assert!(!out.exists(), "no file was left");
+        let leftovers: Vec<String> = std::fs::read_dir(&root)
+            .expect("reads the folder")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".concat-"))
+            .collect();
+        assert_eq!(leftovers, Vec::<String>::new(), "no temps were made");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The audio-only export's read-back holds the file to its sound: the
+    /// mix the render verified end to end passes again as itself, a
+    /// duration the file does not carry is refused with the numbers in
+    /// the message, and a file with no sound at all - the full render's
+    /// own silent picture - is not a mix a probe can measure.
+    #[test]
+    fn the_audio_only_read_back_holds_the_file_to_its_sound() {
+        use concat_core::frame::Frame;
+        use concat_media::{EncodeOptions, Encoder, FrameSink};
+
+        let root = std::env::temp_dir().join(format!(
+            "concat-export-audio-verify-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos())
+        ));
+        std::fs::create_dir_all(&root).expect("the folder");
+        let tone = root.join("tone.wav");
+        tone_wav(&tone, 0.2);
+        if concat_media::probe(&tone).is_err() {
+            return; // no ffmpeg here
+        }
+        let silent = root.join("silent.mp4");
+        let Ok(mut encoder) = Encoder::create(
+            &silent,
+            64,
+            64,
+            FrameRate::THIRTY,
+            &EncodeOptions::default(),
+        ) else {
+            return; // no ffmpeg here
+        };
+        for _ in 0..6 {
+            encoder.write_frame(&Frame::black(64, 64)).expect("writes");
+        }
+        encoder.finish().expect("finishes");
+
+        let mix = root.join("mix.m4a");
+        let mut piece = clip("audio", 0, 0.0, 0.2, 0.0);
+        piece.path = tone.to_string_lossy().into_owned();
+        let request = ExportRequest {
+            output: mix.to_string_lossy().into_owned(),
+            rate_num: 30,
+            rate_den: 1,
+            clips: vec![piece],
+            ..ExportRequest::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let mut progress = |_: i64, _: i64, _: &'static str| {};
+        let reporter = Reporter {
+            progress: &mut progress,
+            cancel: &cancel,
+        };
+        render_audio_only(&request, reporter).expect("mixes");
+
+        // The helper agrees with itself on the file it just wrote.
+        verify_audio_output(&mix, 0.2).expect("the mix's own output verifies");
+        // And refuses a duration the file does not carry: the numbers
+        // are the error's own words.
+        let wrong = verify_audio_output(&mix, 999.0).expect_err("a wrong timeline is refused");
+        assert!(
+            wrong.contains("999"),
+            "the expected number is said: {wrong}"
+        );
+        assert!(wrong.contains("left in place"), "the file stays: {wrong}");
+        // A picture without sound is not a mix, however playable it is.
+        let refused = verify_audio_output(&silent, 0.2).expect_err("a silent picture is not a mix");
+        assert!(
+            refused.contains("without the audio stream"),
+            "the refusal names the missing stream: {refused}"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A probe stopped before it starts is cancelled in the same words a
+    /// full render's stop is, whatever the stage it lands in - the mix
+    /// takes the same flag the frame loop does.
+    #[test]
+    fn a_stopped_audio_only_render_is_cancelled_in_the_same_words() {
+        let root = std::env::temp_dir().join(format!(
+            "concat-export-audio-stopped-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos())
+        ));
+        std::fs::create_dir_all(&root).expect("the folder");
+        let tone = root.join("tone.wav");
+        tone_wav(&tone, 0.2);
+        let mut piece = clip("audio", 0, 0.0, 0.2, 0.0);
+        piece.path = tone.to_string_lossy().into_owned();
+        piece.has_audio = Some(true);
+        let out = root.join("probe.m4a");
+        let request = ExportRequest {
+            output: out.to_string_lossy().into_owned(),
+            rate_num: 30,
+            rate_den: 1,
+            clips: vec![piece],
+            ..ExportRequest::default()
+        };
+        let cancel = AtomicBool::new(true);
+        let mut progress = |_: i64, _: i64, _: &'static str| {};
+        let reporter = Reporter {
+            progress: &mut progress,
+            cancel: &cancel,
+        };
+        let stopped = render_audio_only(&request, reporter).expect_err("stopped");
+        assert_eq!(stopped, "export cancelled", "the same words");
+        assert!(!out.exists(), "a stopped mix leaves no file");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An export's hidden siblings are this run's own names, they go on
+    /// every way out, and the ones a crash left behind - this build's,
+    /// beside a lock no one holds (a full render's three and a probe's
+    /// one, whose extension is whatever its destination was), and the
+    /// older builds' fixed names, old by any export's measure - are swept
+    /// by the next export of the same file. What a live export in another
+    /// process holds is not (audit 2026-11-04, #14, #15).
+    #[test]
+    fn an_export_sweeps_a_crashs_temps_and_leaves_none_of_its_own() {
+        use std::time::Duration;
+
+        use concat_core::frame::Frame;
+        use concat_media::{EncodeOptions, Encoder, FrameSink};
+
+        let root = std::env::temp_dir().join(format!(
+            "concat-export-temps-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos())
+        ));
+        let source = std::env::temp_dir().join("concat-export-temps-source.mp4");
+        let Ok(mut encoder) = Encoder::create(
+            &source,
+            64,
+            64,
+            FrameRate::THIRTY,
+            &EncodeOptions::default(),
+        ) else {
+            return; // no ffmpeg here
+        };
+        for _ in 0..6 {
+            encoder.write_frame(&Frame::black(64, 64)).expect("writes");
+        }
+        encoder.finish().expect("finishes");
+        std::fs::create_dir_all(&root).expect("the output's folder");
+        let output = root.join("out.mp4");
+
+        // A crash of this build: its temps, and a lock no process holds.
+        // The names are the ones `render_on` makes - `.{stem}.{pid}.
+        // {nonce}.concat-…` for an output called `out.mp4` - and the one
+        // `render_audio_only` makes, carrying the destination's own
+        // extension.
+        let dead_video = root.join(".out.999999.7.concat-video.mp4");
+        let dead_lock = root.join(".out.999999.7.concat-export.lock");
+        let dead_probe = root.join(".out.999999.8.concat-audio.wav");
+        std::fs::write(&dead_video, b"half a picture").expect("writes");
+        std::fs::write(&dead_lock, b"").expect("writes");
+        std::fs::write(&dead_probe, b"half a mix").expect("writes");
+        // An older build's leftover: the fixed name `.{stem}.concat-…`, old
+        // past any export.
+        let ancient = root.join(".out.concat-video.mp4");
+        std::fs::write(&ancient, b"half a picture").expect("writes");
+        let two_days_ago = std::time::SystemTime::now() - Duration::from_secs(48 * 60 * 60);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&ancient)
+            .expect("opens the leftover")
+            .set_times(std::fs::FileTimes::new().set_modified(two_days_ago))
+            .expect("ages the leftover");
+        // A live export in another process: its temp, and a lock this test
+        // holds for it, as its writer would.
+        let live_video = root.join(".out.12345.9.concat-video.mp4");
+        let live_lock = root.join(".out.12345.9.concat-export.lock");
+        std::fs::write(&live_video, b"being written").expect("writes");
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&live_lock)
+            .expect("opens the live lock");
+        held.try_lock().expect("holds it as the writer would");
+
+        let mut footage = clip("video", 0, 0.0, 0.2, 0.0);
+        footage.path = source.to_string_lossy().into_owned();
+        footage.media_width = Some(64);
+        footage.media_height = Some(64);
+        let request = ExportRequest {
+            output: output.to_string_lossy().into_owned(),
+            width: 64,
+            height: 64,
+            rate_num: 30,
+            rate_den: 1,
+            crf: 30,
+            preset: "ultrafast".into(),
+            keyint: None,
+            codec: VideoCodec::H264,
+            ten_bit: false,
+            rate_mode: RateMode::Vbr,
+            bitrate_kbps: 0,
+            color_range: concat_media::ColorRange::Limited,
+            color_space: ColorSpace::Sdr,
+            hardware: true,
+            vaapi_first: false,
+            hdr: false,
+            effect_time_offset: 0.0,
+            clips: vec![footage],
+        };
+        let cancel = AtomicBool::new(false);
+        let mut progress = |_: i64, _: i64, _: &'static str| {};
+        let reporter = Reporter {
+            progress: &mut progress,
+            cancel: &cancel,
+        };
+        let result = render_on(&request, None, reporter);
+
+        // The crash's and the older build's leftovers went; the live run's
+        // stayed; and this run left nothing of its own, whatever came of
+        // it - the drawing included, where a machine without a device for
+        // it fails the render after the sweep and the claim both ran.
+        assert!(!dead_video.is_file(), "a dead run's temp is swept");
+        assert!(!dead_lock.is_file(), "a dead run's lock goes with it");
+        assert!(
+            !dead_probe.is_file(),
+            "a dead probe's temp is swept, extension and all"
+        );
+        assert!(!ancient.is_file(), "an older build's old leftover is swept");
+        assert!(live_video.is_file(), "a live run's temp is left alone");
+        let mut leftovers: Vec<String> = std::fs::read_dir(&root)
+            .expect("reads the folder")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".concat-"))
+            .collect();
+        leftovers.sort();
+        assert_eq!(
+            leftovers,
+            vec![
+                ".out.12345.9.concat-export.lock".to_owned(),
+                ".out.12345.9.concat-video.mp4".to_owned(),
+            ],
+            "the live run's pair is all that is left"
+        );
+        if result.is_ok() {
+            assert!(output.is_file(), "the export itself landed");
+        }
+        drop(held);
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_file(&source);
     }
@@ -3308,12 +4669,15 @@ mod tests {
             rate_den: 1,
             crf: 30,
             preset: "ultrafast".into(),
+            keyint: None,
             codec: VideoCodec::H264,
             ten_bit: false,
             rate_mode: RateMode::Vbr,
             bitrate_kbps: 0,
             color_range: concat_media::ColorRange::Limited,
             color_space: ColorSpace::Sdr,
+            hardware: true,
+            vaapi_first: false,
             hdr: false,
             effect_time_offset: 0.0,
             clips: vec![footage],
@@ -3840,6 +5204,139 @@ mod tests {
         assert_eq!(clips[1].track, 6);
     }
 
+    /// No lane holds two pictures at one instant. Where two would, the
+    /// engine draws only the one placed last (`clip_on_track_at`) and the
+    /// other vanishes.
+    fn assert_one_picture_per_lane(clips: &[ExportClip], case: &str) {
+        for (n, one) in clips.iter().enumerate() {
+            for other in &clips[n + 1..] {
+                if one.track != other.track || !one.kind.is_visual() || !other.kind.is_visual() {
+                    continue;
+                }
+                let shared = (one.start + one.duration).min(other.start + other.duration)
+                    - one.start.max(other.start);
+                assert!(
+                    shared < 1e-9,
+                    "{case}: lane {} holds two pictures at once for {shared} s",
+                    one.track
+                );
+            }
+        }
+    }
+
+    /// Two transitions in a row with a logo on the track above. The clip
+    /// after the second cut was lifted one lane above a clip already lifted
+    /// for the first, which is the logo's own lane, and one of the two
+    /// vanished for the whole clip. Every clip of a chain now sits above the
+    /// one it crosses from and beneath the track above.
+    #[test]
+    fn a_chain_of_transitions_stays_beneath_the_track_above() {
+        for (first, second) in [
+            ("concat.dissolve", "concat.whip-pan"),
+            ("cross-fade", "cross-fade"),
+            ("concat.zoom-blur-transition", "push"),
+            ("wipe-left", "concat.dissolve"),
+        ] {
+            let case = format!("{first} then {second}");
+            let mut clips = vec![
+                clip("video", 0, 0.0, 4.0, 0.0),
+                clip("video", 0, 4.0, 4.0, 2.0),
+                clip("video", 0, 8.0, 4.0, 2.0),
+                clip("image", 1, 0.0, 12.0, 0.0),
+            ];
+            for footage in &mut clips[..3] {
+                footage.media_duration = Some(10.0);
+            }
+            clips[1].transition = spec(first, 1.0);
+            clips[2].transition = spec(second, 1.0);
+            let spans = resolve_transitions(&mut clips, FrameRate::THIRTY);
+
+            let [a, b, c, logo] = [0, 1, 2, 3].map(|n| clips[n].track);
+            assert!(
+                a < b && b < c,
+                "{case}: each clip sits above the one it crosses from: {a} {b} {c}"
+            );
+            assert!(
+                c < logo,
+                "{case}: the chain stays beneath the logo: {c} {logo}"
+            );
+            assert_one_picture_per_lane(&clips, &case);
+            for span in &spans {
+                assert!(span.to_track < logo, "{case}: a span on the logo's lane");
+            }
+        }
+    }
+
+    /// The cuts of a chain are resolved in time order, whatever order the
+    /// clips are listed in. In list order, a third clip listed before the
+    /// second was lifted before the second was, onto the lane the second
+    /// then took.
+    #[test]
+    fn a_chain_resolves_the_same_whatever_order_its_clips_are_listed_in() {
+        let chain = || {
+            let mut clips = vec![
+                clip("video", 0, 0.0, 4.0, 0.0),
+                clip("video", 0, 4.0, 4.0, 2.0),
+                clip("video", 0, 8.0, 4.0, 2.0),
+            ];
+            for footage in &mut clips {
+                footage.media_duration = Some(10.0);
+            }
+            clips[1].transition = spec("concat.dissolve", 1.0);
+            clips[2].transition = spec("concat.dissolve", 1.0);
+            clips
+        };
+        let mut listed = chain();
+        resolve_transitions(&mut listed, FrameRate::THIRTY);
+        let mut backwards = chain();
+        backwards.reverse();
+        resolve_transitions(&mut backwards, FrameRate::THIRTY);
+        assert_one_picture_per_lane(&backwards, "listed backwards");
+        backwards.reverse();
+        for (one, other) in listed.iter().zip(&backwards) {
+            assert_eq!(
+                (one.start, one.duration, one.track),
+                (other.start, other.duration, other.track)
+            );
+        }
+    }
+
+    /// A long chain climbs a lane for every cut, and the tracks above are
+    /// spread far enough apart to make room for it, in the order they were.
+    #[test]
+    fn the_lanes_spread_as_far_as_the_longest_chain_needs() {
+        let mut clips: Vec<ExportClip> = (0..6)
+            .map(|n| {
+                let mut footage = clip("video", 0, 4.0 * n as f64, 4.0, 2.0);
+                footage.media_duration = Some(10.0);
+                if n > 0 {
+                    footage.transition = spec("concat.dissolve", 1.0);
+                }
+                footage
+            })
+            .collect();
+        clips.push(clip("image", 1, 0.0, 24.0, 0.0));
+        clips.push(clip("image", 2, 0.0, 24.0, 0.0));
+        resolve_transitions(&mut clips, FrameRate::THIRTY);
+
+        let chain: Vec<usize> = clips[..6].iter().map(|footage| footage.track).collect();
+        assert!(chain.windows(2).all(|pair| pair[0] < pair[1]), "{chain:?}");
+        let (logo, title) = (clips[6].track, clips[7].track);
+        assert!(chain[5] < logo && logo < title, "{chain:?} {logo} {title}");
+        assert_one_picture_per_lane(&clips, "six clips, five cuts");
+    }
+
+    /// Transitions that never follow one another keep the lanes every
+    /// project has had: doubled, each incoming clip on the odd lane above.
+    #[test]
+    fn single_transitions_keep_the_doubled_lanes() {
+        let mut clips = cut_with_handles();
+        clips[1].transition = spec("concat.dissolve", 1.0);
+        clips.push(clip("image", 1, 0.0, 8.0, 0.0));
+        resolve_transitions(&mut clips, FrameRate::THIRTY);
+        assert_eq!([clips[0].track, clips[1].track, clips[2].track], [0, 1, 2]);
+    }
+
     #[test]
     fn an_unknown_transition_kind_renders_as_a_plain_cut() {
         let mut clips = vec![
@@ -3851,5 +5348,25 @@ mod tests {
         resolve_transitions(&mut clips, FrameRate::THIRTY);
         assert_eq!(clips[1].start, 2.0);
         assert!(clips[1].transition_shapes.is_empty());
+    }
+
+    /// The exported frame count is the timeline's own, not the f64 seconds'
+    /// rounded whole. A clip's start and its duration are each rounded to the
+    /// frame grid on the way into the timeline, and the sum rounded once
+    /// disagrees a frame either side: half a frame under half a frame lost the
+    /// last frame of the last clip - the engine drew to frame 301, the export
+    /// stopped at 300 - and a pair that rounds down at both ends gained a
+    /// black frame after everything ended.
+    #[test]
+    fn the_exported_frame_count_is_the_timelines_own() {
+        let half = vec![clip("video", 0, 3.5 / 30.0, 296.5 / 30.0, 0.0)];
+        let (end, frames) = timeline_extent(&half, FrameRate::THIRTY, 0.0);
+        assert_eq!(end, Rational::new(301, 30));
+        assert_eq!(frames, 301, "the last frame of the last clip is drawn");
+
+        let down = vec![clip("video", 0, 3.4 / 30.0, 296.4 / 30.0, 0.0)];
+        let (end, frames) = timeline_extent(&down, FrameRate::THIRTY, 0.0);
+        assert_eq!(end, Rational::new(299, 30));
+        assert_eq!(frames, 299, "no black frame past the end");
     }
 }

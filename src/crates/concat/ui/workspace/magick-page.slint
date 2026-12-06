@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
+import { Payload } from "../util.slint";
 import { I18n } from "../i18n.slint";
 import { Theme, Glyph, Icon } from "../primitives/primitives.slint";
 import { SourcePreview } from "source-preview.slint";
 
-// The library's Stickers page: 149,758 transparent PNGs over two shelves -
-// MAGICK (OneOverZero's captioned AI-generated pictures, chroma-keyed out of
-// their backgrounds) and OpenMoji (the colour emoji set, CC-BY 4.0) -
-// searched in a local index, fetched one picture at a time.
+// The library's Stickers page: Microsoft's Fluent Emoji, 1,285 rendered 3D
+// PNGs under the MIT licence, searched in a local index, fetched one
+// picture at a time.
 //
 // A picture's bytes never arrive until they are asked for - a click previews
 // one through the source preview, a plus lays it over the picture at the
-// playhead - and what the page needs once is the two indexes, ~18 MB, which
-// the status card offers to load and then keeps out of the way. A card shows
-// the picture itself once its PNG is on this machine, and a glyph until then:
+// playhead - and what the page needs once is the index, ~135 KB, which the
+// status card offers to load and then keeps out of the way. A card shows the
+// picture itself once its PNG is on this machine, and a glyph until then:
 // fetching a page of thumbnails would cost a page of megabytes, which is not
 // what a search is for.
 //
@@ -29,7 +29,9 @@ export struct MagickCardData {
     id: string,
     /// What the picture shows, in the dataset's own words.
     subject: string,
-    /// Which shelf it is on, as the corner's word: "MAGICK" or "OpenMoji".
+    /// The licence the picture carries, as the corner's word: "MIT" for
+    /// every emoji in the set - said on the tile, so the answer to "can
+    /// this ship" is where the eye already is.
     shelf: string,
     /// The picture itself, once its PNG is on this machine; an empty image
     /// until then, so the tile draws its glyph.
@@ -47,21 +49,21 @@ export global Magick {
     /// The search field's words, held here so the page's controls and the
     /// Rust side read one thing.
     in-out property <string> query;
-    /// The shelves: 0 both, 1 MAGICK, 2 OpenMoji.
+    /// The shelf: 0 the one shelf. The tabs it once filtered are gone;
+    /// the property stays, so the search callback keeps its shape.
     in-out property <int> source;
     /// Only the heart's list.
     in-out property <bool> favourites;
-    /// 0 the indexes are not on this machine yet, 1 a download running,
-    /// 2 a shelf ready, 3 both failed, with `error` saying why.
+    /// 0 the index is not on this machine yet, 1 a download running,
+    /// 2 the shelf ready, 3 failed, with `error` saying why.
     in property <int> state;
     /// How far the download has got, 0-100.
     in property <int> percent;
     /// The words that go with a state that is not ready.
     in property <string> error;
-    /// How many pictures each shelf holds, once ready, with their
-    /// thousands separated: "145,193" and "4,565".
+    /// How many pictures the shelf holds, once ready, with its thousands
+    /// separated: "1,285".
     in property <string> magick-rows;
-    in property <string> openmoji-rows;
     /// A search is running.
     in property <bool> searching;
     /// The pictures on the page, in the order the search ranked them.
@@ -130,113 +132,123 @@ export component MagickCard inherits Rectangle {
     callback add();
     callback heart();
 
+    property <bool> playing-row: SourcePreview.card == root.item.id && root.item.id != "";
+
     width: root.side;
     height: root.side + 6px + 26px;
     border-radius: Theme.r-sm;
 
-    if root.item.busy: Rectangle {
-        y: 0;
-        width: root.side;
-        height: 3px;
-        border-radius: 2px;
-        background: Theme.accent;
-        opacity: 0.7;
-    }
+    // A card drags to the lanes: the clip is fetched and imported
+    // when the drop lands, the way a sound card is.
+    drag := DragArea {
+        data: Payload.of("magick:\{root.item.id}");
+        drag-image: Payload.preview("magick:\{root.item.id}");
+        drag-image-offset-x: -8;
+        drag-image-offset-y: -4;
+        allow-copy: true;
 
-    // The well: the image kind's own, so the transparency reads as
-    // see-through rather than as the page's own colour.
-    Rectangle {
-        y: 0;
-        width: root.side;
-        height: root.side;
-        clip: true;
-        border-radius: Theme.r-sm;
-        background: root.playing-row ? Theme.field-active
-            : touch.has-hover ? Theme.field-hover : Theme.field;
+        if root.item.busy: Rectangle {
+            y: 0;
+            width: root.side;
+            height: 3px;
+            border-radius: 2px;
+            background: Theme.accent;
+            opacity: 0.7;
+        }
 
-        // The well the picture sits on, the bin's own image well: a
-        // colour the transparency reads as see-through against, the way
-        // a bin card's thumbnail well does.
+        // The well: the image kind's own, so the transparency reads as
+        // see-through rather than as the page's own colour.
         Rectangle {
-            x: 0;
             y: 0;
             width: root.side;
             height: root.side;
-            background: Theme.kind-image-well;
-        }
+            clip: true;
+            border-radius: Theme.r-sm;
+            background: root.playing-row ? Theme.field-active
+                : touch.has-hover ? Theme.field-hover : Theme.field;
 
-        // The picture, when it is on this machine; fitted, not stretched:
-        // everything in this library is square, and the tile with it.
-        if root.item.image.width > 0: Image {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            width: parent.width - 8px;
-            height: parent.width - 8px;
-            source: root.item.image;
-            image-fit: contain;
-        }
+            // The well the picture sits on, the bin's own image well: a
+            // colour the transparency reads as see-through against, the way
+            // a bin card's thumbnail well does.
+            Rectangle {
+                x: 0;
+                y: 0;
+                width: root.side;
+                height: root.side;
+                background: Theme.kind-image-well;
+            }
 
-        // The glyph that stands in for the picture until then.
-        if root.item.image.width == 0: Icon {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            glyph: root.item.busy ? Glyph.import : Glyph.sticker;
-            size: parent.width * 0.34;
-            tint: Theme.fg-muted;
-        }
+            // The picture, when it is on this machine; fitted, not stretched:
+            // everything in this library is square, and the tile with it.
+            if root.item.image.width > 0: Image {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: parent.width - 8px;
+                height: parent.width - 8px;
+                source: root.item.image;
+                image-fit: contain;
+            }
 
-        // The shelf's word, in the corner, out of the picture's way.
-        Rectangle {
-            x: 4px;
-            y: 4px;
-            border-radius: Theme.r-xs;
-            background: Theme.line;
-            Text {
-                x: 5px;
-                y: 2px;
-                text: root.item.shelf;
-                color: Theme.fg-muted;
-                font-size: Theme.fs-xs;
+            // The glyph that stands in for the picture until then.
+            if root.item.image.width == 0: Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                glyph: root.item.busy ? Glyph.import : Glyph.sticker;
+                size: parent.width * 0.34;
+                tint: Theme.fg-muted;
+            }
+
+            // The shelf's word, in the corner, out of the picture's way.
+            Rectangle {
+                x: 4px;
+                y: 4px;
+                border-radius: Theme.r-xs;
+                background: Theme.line;
+                Text {
+                    x: 5px;
+                    y: 2px;
+                    text: root.item.shelf;
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-xs;
+                }
+            }
+
+            // The verbs, over the picture's top-right corner: the heart, the
+            // plus. Over the picture rather than beside the caption, so a
+            // tile is all thumb and the verbs are where the pointer already
+            // is.
+            HorizontalLayout {
+                x: parent.width - self.width - 4px;
+                y: 4px;
+                spacing: 2px;
+                TileButton {
+                    glyph: Glyph.mask-heart;
+                    lit: root.item.heart;
+                    clicked => { root.heart(); }
+                }
+                TileButton {
+                    glyph: Glyph.plus;
+                    lit: false;
+                    clicked => { root.add(); }
+                }
             }
         }
 
-        // The verbs, over the picture's top-right corner: the heart, the
-        // plus. Over the picture rather than beside the caption, so a
-        // tile is all thumb and the verbs are where the pointer already
-        // is.
-        HorizontalLayout {
-            x: parent.width - self.width - 4px;
-            y: 4px;
-            spacing: 2px;
-            TileButton {
-                glyph: Glyph.mask-heart;
-                lit: root.item.heart;
-                clicked => { root.heart(); }
-            }
-            TileButton {
-                glyph: Glyph.plus;
-                lit: false;
-                clicked => { root.add(); }
-            }
+        // The caption: one line, elided, the dataset's own words.
+        Text {
+            y: root.side + 6px;
+            width: root.side;
+            text: root.item.subject;
+            color: Theme.fg-dim;
+            font-size: Theme.fs-xs;
+            overflow: elide;
+            horizontal-alignment: center;
         }
-    }
 
-    // The caption: one line, elided, the dataset's own words.
-    Text {
-        y: root.side + 6px;
-        width: root.side;
-        text: root.item.subject;
-        color: Theme.fg-dim;
-        font-size: Theme.fs-xs;
-        overflow: elide;
-        horizontal-alignment: center;
-    }
-
-    property <bool> playing-row: SourcePreview.card == root.item.id && root.item.id != "";
-
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.preview(); }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.preview(); }
+        }
     }
 }
 
@@ -301,6 +313,13 @@ export component MagickStatus inherits Rectangle {
                 wrap: word-wrap;
                 horizontal-alignment: center;
             }
+            Text {
+                text: I18n.t("magick.licenceHint");
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
             if Magick.state == 3: Text {
                 text: Magick.error;
                 color: Theme.danger;
@@ -354,7 +373,7 @@ export component MagickStatus inherits Rectangle {
                 }
             }
             Text {
-                text: "\{Magick.percent}% · MAGICK \{Magick.magick-rows} · OpenMoji \{Magick.openmoji-rows}";
+                text: "\{Magick.percent}% · \{Magick.magick-rows}";
                 color: Theme.fg-muted;
                 font-family: Theme.font-technical;
                 font-size: Theme.fs-sm;

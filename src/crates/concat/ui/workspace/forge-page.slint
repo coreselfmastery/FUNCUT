@@ -1,0 +1,823 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../primitives/primitives.slint";
+import { Select } from "../primitives/select.slint";
+import { Switch } from "../inspector/controls.slint";
+import { ScrollView } from "std-widgets.slint";
+
+// The library's Forge page (#12): an AI director for the project.
+//
+// The page is a director's chair, not a wizard: the script is the source of
+// truth, the choices say what the voice and the look are, and Start hands the
+// whole thing to the `forge` harness - which reads the funcut-director skill
+// and drives a Concat project through its MCP server (docs/forge/FORGE.md).
+// Every line the agent prints streams into the log; the edits it makes are
+// the window's own undoable commands, seen on the timeline as they happen.
+//
+// One global for the page's state and verbs, so the pane that owns the work
+// is the same on the desk's library pane and the phone's sheet.
+
+/// The Forge page's state and verbs.
+export global Forge {
+    /// A run is going: Start is a Cancel, the fields are held.
+    in property <bool> running;
+    /// One line of state: "idle", or what the run is doing.
+    in property <string> status;
+    /// What the agent printed, oldest first.
+    in property <[string]> log;
+    /// The `forge` binary was found and the funcut server is wired to it.
+    in property <bool> connected;
+    /// The funcut-director skill is installed where forge reads it.
+    in property <bool> installed;
+    /// The script box, as typed: what Start hands over with the choices.
+    in-out property <string> script;
+    /// The provider keys, as typed: injected into the harness's
+    /// environment when a run starts. Kept in the settings file beside
+    /// the automation token.
+    in-out property <string> groq-key;
+    in-out property <string> gemini-key;
+    in-out property <string> zai-key;
+    in-out property <string> openrouter-key;
+    in-out property <string> mistral-key;
+    in-out property <string> cerebras-key;
+    in-out property <string> sambanova-key;
+    in-out property <string> nim-key;
+    /// The HuggingFace token: not a chat provider but the emotion model's
+    /// host - with it the director's `emotion` tool reads the voiceover
+    /// with the multilingual model rather than the English-only lexicon.
+    in-out property <string> hf-key;
+
+    /// The AUTO EDIT: a run is going, so the button is a Cancel and the
+    /// fields are held.
+    in property <bool> auto-edit-running;
+    /// The stage the auto-edit is in - the runner's own register,
+    /// localized - or the terminal state's own word.
+    in property <string> auto-edit-stage;
+    /// The stage's own count, localized - "Stage 7 of 22" (A7-13): the
+    /// count the sentence never spelled out loud, so a watcher knows
+    /// where the run stands without dividing a sliver of a bar in their
+    /// head. Empty while no stage has begun.
+    in property <string> auto-edit-stage-of;
+    /// The auto-edit's elapsed clock, spelled "42s" or "1m 04s".
+    in property <string> auto-edit-elapsed;
+    /// How far through its program the auto-edit is, 0 to 1: the stages
+    /// the program does not carry are not counted, so the bar is of the
+    /// work this run actually runs.
+    in property <float> auto-edit-progress;
+    /// Whether the auto-edit's progress pane is shown: from the first
+    /// run, so the last outcome stays readable.
+    in property <bool> auto-edit-visible;
+    /// Whether the AUTO EDIT button can run at all: the open timeline
+    /// carries the voiceover the whole edit stands on.
+    in property <bool> auto-edit-available;
+    /// 0 while idle or running; 1 when the run failed retryably (the
+    /// button offers Retry); 2 when it failed hard (Fix and restart).
+    in property <int> auto-edit-outcome;
+    /// Where the run itself says it is, in its own count: "Stage 7 of
+    /// 22", the runner's own numbers - "Phase 7 of 30" for a run handed
+    /// to the Director, whose phases the harness's own words name. Empty
+    /// until the run has named one.
+    in property <string> auto-edit-counter;
+    /// The projection from the run's own history, labelled the
+    /// projection it is: "≈12m left, projected" - the stages it has
+    /// closed, averaged over the ones ahead. Empty while there is no
+    /// history to project from, or nothing ahead.
+    in property <string> auto-edit-eta;
+    /// The stages the run itself has named, one line each, oldest
+    /// first: the completed ones checked with the time each took, the
+    /// one under way marked with a bullet. Only what the run has said -
+    /// a program need not run every stage, so the pane never guesses
+    /// the ones ahead.
+    in property <[string]> auto-edit-stages;
+    /// The licence word the AUTO EDIT is made under: a monetized edit
+    /// is refused the non-commercial beds - the music model's, the free
+    /// shelves - so the switch is on by default, the licence-safe side.
+    /// The choice belongs to the press and travels with it, the way the
+    /// script box's own text does.
+    in-out property <bool> monetized: true;
+
+    /// The voice-signal lab: the catalogue's families, as its own order
+    /// names them, and the selected family's signals as button labels.
+    /// Every reading the profile answers has its own button - the
+    /// manual extraction the AUTO EDIT spends automatically.
+    in property <[string]> signal-families;
+    /// The selected family's signals, one button each: the label the
+    /// catalogue gives the reading.
+    in property <[string]> signal-rows;
+    /// The catalogue answered, so the lab can show its buttons.
+    in property <bool> signal-available;
+    /// A reading is being taken: the buttons wait their turn.
+    in property <bool> signal-busy;
+    /// The last reading's title - the signal's own label - or the
+    /// sentence that says why there is none.
+    in property <string> signal-title;
+    /// The last reading's body: what it measures, why the edit wants
+    /// it, the ear that answered, the confidence, and the values.
+    in property <string> signal-body;
+
+    /// The script and the three choices went to the harness.
+    callback forge-start(script: string, source: int, voice: int, niche: int, mood: int);
+    /// Cancel stops the run; the agent's next line is its last.
+    callback forge-cancel();
+    /// The Connect button: forge mcp add funcut concat -- --mcp window.
+    callback connect-forge();
+    /// The Install button: forge skill install, of this repository.
+    callback install-skill();
+    /// A key field was edited: the provider, and what it says now.
+    callback key-edited(provider: string, key: string);
+    /// The AUTO EDIT button: run the unattended edit of the timeline's
+    /// voiceover - or stop the run that is going. The script is the box's
+    /// own text; the orientation is the pick's own word - empty is "same
+    /// as project", so the run keeps the frame the project already has.
+    callback auto-edit-start(string, string);
+    /// Stop the auto-edit at its next stage boundary; the edits it
+    /// applied are rolled back.
+    callback auto-edit-cancel();
+    /// A signal family was chosen: the lab shows its buttons.
+    callback signal-family-chosen(row: int);
+    /// One signal button: extract that reading from the timeline's own
+    /// voiceover and show what it measured, and why it exists.
+    callback signal-extract(row: int);
+    /// Open Settings on the Forge page, where the keys live.
+    callback open-settings();
+    /// A library pane turned to the page or away from it.
+    callback shown(on: bool);
+}
+
+/// One provider's key row: the id the pane knows the provider by, and
+/// its name on the page.
+export struct ForgeKeyData {
+    id: string,
+    label: string,
+}
+
+// A page's button: a field that turns accent when it is the thing to do,
+// and danger when it undoes what is doing.
+component PageButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 34px;
+    border-radius: Theme.r;
+    background: !root.enabled ? Theme.field
+        : (root.primary || root.danger)
+            ? (touch.has-hover ? (root.danger ? Theme.danger-soft : Theme.accent)
+                               : (root.danger ? Theme.danger : Theme.accent))
+            : touch.has-hover ? Theme.field-hover : Theme.field;
+    opacity: root.enabled ? 1.0 : 0.5;
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { if (root.enabled) { root.clicked(); } }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: (root.primary || root.danger) && root.enabled ? Theme.on-accent : Theme.fg;
+            font-size: Theme.fs-sm;
+            font-weight: Theme.weight-title;
+        }
+    }
+}
+
+// One line of the agent's log, a little quieter than the words it quotes.
+component LogLine inherits Text {
+    in property <string> line;
+    text: root.line;
+    color: Theme.fg-muted;
+    font-family: Theme.font-technical;
+    font-size: Theme.fs-xs;
+    overflow: elide;
+}
+
+// One signal's button in the lab: slimmer than a page button, because a
+// family carries up to twenty-one of them and the column scrolls.
+component SignalButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 26px;
+    border-radius: Theme.r-sm;
+    background: !root.enabled ? Theme.field
+        : touch.has-hover ? Theme.field-hover : Theme.field;
+    opacity: root.enabled ? 1.0 : 0.5;
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { if (root.enabled) { root.clicked(); } }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: Theme.fg;
+            font-size: Theme.fs-xs;
+        }
+    }
+}
+
+// The Forge page itself: the script, the choices, the start, and the log of
+// what the director is doing. The pane it sits in scrolls the whole column.
+export component ForgePage inherits VerticalLayout {
+    // One row a provider: the id the pane knows the provider by, and its
+    // name on the page. Declared as page-list declares its rows, so the
+    // literals are typed by the property.
+    property <[ForgeKeyData]> key-rows: [
+        { id: "groq", label: "Groq" },
+        { id: "gemini", label: "Gemini" },
+        { id: "zai", label: "Z.AI" },
+        { id: "openrouter", label: "OpenRouter" },
+        { id: "mistral", label: "Mistral" },
+        { id: "cerebras", label: "Cerebras" },
+        { id: "sambanova", label: "SambaNova" },
+        { id: "nim", label: "NVIDIA NIM" },
+        { id: "hf", label: "HuggingFace" },
+    ];
+
+    padding: 8px;
+    spacing: 8px;
+
+    // The script: the words the voiceover will say, which the plan is cut
+    // to. Kept in the page between runs.
+    // It scrolls (A7-1): a faceless script is one to two thousand
+    // words, and the one field the whole product depends on was the
+    // smallest input on the page - fixed at a hundred and forty-eight
+    // pixels, no scroll, so nothing past the first screenful could be
+    // reached to read or edit.
+    Rectangle {
+        // The box grows with what is typed, to a ceiling; past the ceiling
+        // it stays put and the input carries the caret itself, which it
+        // never did while the input was the taller of the box and the
+        // script: its viewport was always the whole script, so the words
+        // the box's clip cut off were cut off for good.
+        height: Math.min(340px, Math.max(148px, input.preferred-height + 16px));
+        border-radius: Theme.r;
+        background: Theme.field;
+        clip: true;
+
+        ScrollView {
+            input := TextInput {
+                x: 8px;
+                y: 8px;
+                width: parent.width - 16px;
+                // The box's height, never the script's: kept under the
+                // box's own edge, the input scrolls to follow its caret,
+                // so every word stays within reach.
+                height: parent.height - 16px;
+                text <=> Forge.script;
+                font-size: Theme.fs-sm;
+                color: Theme.fg;
+                wrap: word-wrap;
+                enabled: !Forge.running;
+            }
+        }
+
+        if Forge.script == "" && !input.has-focus: Text {
+            x: 8px;
+            y: 8px;
+            text: I18n.t("forge.scriptPlaceholder");
+            color: Theme.fg-dim;
+            font-size: Theme.fs-sm;
+        }
+    }
+
+    // Where the run's narration comes from: the script box, read by the
+    // TTS voice, or the voiceover already on the open timeline, which the
+    // run builds a whole edit around - the button beside it does the rest.
+    HorizontalLayout {
+        spacing: 8px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: I18n.t("forge.source");
+                color: Theme.fg-muted;
+                font-size: Theme.fs-xs;
+            }
+            source-select := Select {
+                current: 0;
+                enabled: !Forge.running;
+                options: [I18n.t("forge.sourceScript"), I18n.t("forge.sourceVoiceover")];
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: I18n.t("forge.voice");
+                color: Theme.fg-muted;
+                font-size: Theme.fs-xs;
+            }
+            voice-select := Select {
+                current: 0;
+                enabled: !Forge.running && source-select.current == 0;
+                // The engine's own voice names, the names Settings > Speech
+                // shows - proper nouns, never the raw model ids.
+                options: ["Bella", "River", "Adam", "Fenrir", "Onyx"];
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: I18n.t("forge.niche");
+                color: Theme.fg-muted;
+                font-size: Theme.fs-xs;
+            }
+            niche-select := Select {
+                current: 0;
+                enabled: !Forge.running;
+                options: [I18n.t("forge.nicheDirector"), I18n.t("forge.nicheScience"),
+                          I18n.t("forge.nicheHistory"), I18n.t("forge.nicheTech"),
+                          I18n.t("forge.nicheLuxury"), I18n.t("forge.nicheMotivation"),
+                          I18n.t("forge.nicheFinance"), I18n.t("forge.nicheHorror"),
+                          I18n.t("forge.nicheFitness"), I18n.t("forge.nicheGaming"),
+                          I18n.t("forge.nicheHowto")];
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: I18n.t("forge.mood");
+                color: Theme.fg-muted;
+                font-size: Theme.fs-xs;
+            }
+            mood-select := Select {
+                current: 0;
+                enabled: !Forge.running;
+                options: [I18n.t("forge.moodAmbient"), I18n.t("forge.moodDocumentary"),
+                          I18n.t("forge.moodEpic"), I18n.t("forge.moodSynth"),
+                          I18n.t("forge.moodElegant"), I18n.t("forge.moodLofi")];
+            }
+        }
+
+        // The frame the AUTO EDIT is built for: a sibling born vertical
+        // is edited vertical end to end - the stock, the captions, the
+        // motion, the plan - without a frame-set anywhere downstream. The
+        // default keeps the project's own frame, exactly as the edit
+        // always ran.
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: I18n.t("forge.orientation");
+                color: Theme.fg-muted;
+                font-size: Theme.fs-xs;
+            }
+            orientation-select := Select {
+                current: 0;
+                enabled: !Forge.running && !Forge.auto-edit-running;
+                options: [I18n.t("forge.orientationProject"), I18n.t("forge.orientationHorizontal"),
+                          I18n.t("forge.orientationVertical"), I18n.t("forge.orientationSquare")];
+            }
+        }
+    }
+
+    // Start, or Cancel while it runs; and the setup beside it: the harness
+    // connected and the skill installed, each greyed once it is.
+    HorizontalLayout {
+        spacing: 8px;
+
+        PageButton {
+            primary: !Forge.running && !Forge.auto-edit-running
+                && (Forge.script != "" || source-select.current == 1);
+            danger: Forge.running;
+            // One run at a time: the agent run and the auto edit share the
+            // same project, so Start greys out while the auto edit goes.
+            enabled: Forge.running
+                || (!Forge.auto-edit-running && (Forge.script != "" || source-select.current == 1));
+            // The greyed-out button says why, right where the eye looks:
+            // the run that holds it, or the word it still waits on.
+            label: Forge.running ? I18n.t("forge.cancel")
+                : !Forge.running && Forge.auto-edit-running ? I18n.t("forge.greyedAutoEdit")
+                : Forge.script == "" && source-select.current != 1 ? I18n.t("forge.greyedNeedWords")
+                : I18n.t("forge.start");
+            clicked => {
+                if (Forge.running) {
+                    Forge.forge-cancel();
+                } else {
+                    Forge.forge-start(Forge.script, source-select.current,
+                        voice-select.current, niche-select.current, mood-select.current);
+                }
+            }
+        }
+
+        PageButton {
+            label: Forge.connected ? I18n.t("forge.connected") : I18n.t("forge.connect");
+            enabled: !Forge.connected && !Forge.running;
+            clicked => { Forge.connect-forge(); }
+        }
+
+        PageButton {
+            label: Forge.installed ? I18n.t("forge.installed") : I18n.t("forge.install");
+            enabled: !Forge.installed && !Forge.running;
+            clicked => { Forge.install-skill(); }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text {
+                text: Forge.status;
+                color: Theme.fg-dim;
+                font-size: Theme.fs-xs;
+                overflow: elide;
+                horizontal-alignment: right;
+            }
+        }
+    }
+
+    // The AUTO EDIT: one click, the unattended edit. It is the same
+    // Director the Start button runs, handed the sibling project this run
+    // built, so the agent does the reads and the edit in one unattended
+    // pass. When the page has no model to run it, the deterministic spine
+    // of the pipeline runs instead (repair, readings, export, verify,
+    // watch) and the run says so, so a lesser edit is never presented as
+    // the Director's.
+    HorizontalLayout {
+        spacing: 8px;
+
+        PageButton {
+            label: Forge.auto-edit-running ? I18n.t("forge.autoEditCancel")
+                : Forge.auto-edit-outcome == 1 ? I18n.t("forge.autoEditRetry")
+                : Forge.auto-edit-outcome == 2 ? I18n.t("forge.autoEditFix")
+                : I18n.t("forge.autoEdit");
+            // A script in the box is narration enough: the run speaks it
+            // itself (the script-voice stage), so the button lights for
+            // a script even before the timeline carries a take.
+            primary: !Forge.auto-edit-running
+                && (Forge.auto-edit-available || Forge.script != "")
+                && Forge.auto-edit-outcome == 0 && !Forge.running;
+            danger: Forge.auto-edit-running;
+            // One run at a time: greyed while the agent run edits the same
+            // project, so the two never write it at once.
+            enabled: Forge.auto-edit-running
+                || (!Forge.running
+                    && (Forge.auto-edit-available || Forge.script != ""));
+            clicked => {
+                if (Forge.auto-edit-running) {
+                    Forge.auto-edit-cancel();
+                } else {
+                    // The script box travels with the button: a run whose
+                    // voiceover was read from a script gets the script's
+                    // own wording aligned against the transcript, so the
+                    // captions show what was written, not what the
+                    // recogniser guessed. The orientation pick travels
+                    // with it: empty is "same as project", so nothing
+                    // picked keeps the frame the project already has.
+                    Forge.auto-edit-start(Forge.script,
+                        orientation-select.current == 1 ? "horizontal"
+                        : orientation-select.current == 2 ? "vertical"
+                        : orientation-select.current == 3 ? "square"
+                        : "");
+                }
+            }
+        }
+
+        // The licence word the edit is made under, beside the button that
+        // spends it: a monetized channel may not use the non-commercial
+        // beds, so the switch is on by default - the licence-safe side -
+        // and a press reads it exactly where it reads the script box.
+        // Held while the run it armed goes: the word belongs to the next
+        // press, not the one that already left.
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: center;
+
+            Text {
+                text: I18n.t("forge.monetized");
+                color: Theme.fg-muted;
+                font-size: Theme.fs-xs;
+                vertical-alignment: center;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    checked <=> Forge.monetized;
+                    enabled: !Forge.auto-edit-running;
+                }
+            }
+        }
+
+        // The run's own pane: where it is in its own count, the fraction
+        // of its program as a bar, the projection from its own history,
+        // the clock - and the checklist of the stages it has named, each
+        // with the time it took - all of it only once a run has
+        // happened, so the last outcome stays readable beside the button
+        // that offers to try again.
+        if Forge.auto-edit-visible: Rectangle {
+            border-radius: Theme.r;
+            background: Theme.panel;
+
+            VerticalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 4px;
+
+                // The row a human reads across the room: the counter, the
+                // bar, the projection, the clock. The bar stretches to
+                // fill whatever space the row has left after the words
+                // take theirs - a 120px sliver read as a stuck run
+                // through a long middle stage (A7-13).
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: center;
+
+                    Text {
+                        text: Forge.auto-edit-counter;
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-xs;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle {
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Theme.field;
+                        clip: true;
+                        horizontal-stretch: 1;
+
+                        Rectangle {
+                            width: parent.width
+                                * Math.min(Math.max(Forge.auto-edit-progress, 0), 1);
+                            height: parent.height;
+                            border-radius: 3px;
+                            background: Theme.accent;
+                        }
+                    }
+
+                    if Forge.auto-edit-eta != "": Text {
+                        text: Forge.auto-edit-eta;
+                        color: Theme.fg-dim;
+                        font-size: Theme.fs-xs;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: Forge.auto-edit-elapsed;
+                        color: Theme.fg-dim;
+                        font-size: Theme.fs-xs;
+                        font-family: Theme.font-technical;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Text {
+                    // The stage sentence runs long ("The Director is
+                    // editing: it reads the voice, plans, cuts and
+                    // reviews its own work"); it elides into the space
+                    // the pane has below the row, and the checklist keeps
+                    // its own lines whole.
+                    text: Forge.auto-edit-stage;
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-xs;
+                    overflow: elide;
+                }
+
+                // The checklist: the stages the run itself has named,
+                // oldest first, completed ones checked with the time each
+                // took and the one under way marked with a bullet. Only
+                // what the run has said - a program need not run every
+                // stage, and the pane never guesses the ones ahead.
+                if Forge.auto-edit-stages.length > 0: VerticalLayout {
+                    spacing: 2px;
+
+                    for line in Forge.auto-edit-stages: LogLine {
+                        line: line;
+                   }
+                }
+            }
+        }
+    }
+
+    // The voice-signal lab: every reading the profile answers, one
+    // button each. The family select picks the shelf; each button
+    // extracts its one signal from the timeline's own voiceover and the
+    // card beneath answers with the reading, the ear that took it, the
+    // confidence it carries, and why the edit wants it - the manual half
+    // of what the AUTO EDIT button spends automatically.
+    if Forge.signal-available: VerticalLayout {
+        spacing: 6px;
+
+        Text {
+            text: I18n.t("forge.signalsTitle");
+            color: Theme.fg-muted;
+            font-size: Theme.fs-xs;
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text {
+                    text: I18n.t("forge.signalsFamily");
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-xs;
+                }
+                Select {
+                    current: 0;
+                    enabled: !Forge.signal-busy;
+                    options: Forge.signal-families;
+                    changed(index) => { Forge.signal-family-chosen(index); }
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 4px;
+
+            for row[i] in Forge.signal-rows: SignalButton {
+                label: row;
+                enabled: !Forge.signal-busy;
+                clicked => { Forge.signal-extract(i); }
+            }
+        }
+
+        if Forge.signal-title != "": Rectangle {
+            border-radius: Theme.r;
+            background: Theme.panel;
+            clip: true;
+
+            VerticalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 4px;
+
+                Text {
+                    text: Forge.signal-title;
+                    color: Theme.fg;
+                    font-size: Theme.fs-sm;
+                    font-weight: Theme.weight-title;
+                }
+
+                Text {
+                    text: Forge.signal-body;
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-xs;
+                    wrap: word-wrap;
+                    horizontal-alignment: left;
+                }
+            }
+        }
+    }
+
+    // The agent's words as it works, newest at the foot. The log is capped
+    // where it is filled (the pane keeps the tail), and the column this
+    // page sits in scrolls.
+    Rectangle {
+        border-radius: Theme.r;
+        background: Theme.panel;
+        clip: true;
+
+        if Forge.log.length == 0: Text {
+            x: 12px;
+            y: 12px;
+            width: parent.width - 24px;
+            text: I18n.t("forge.logEmpty");
+            color: Theme.fg-dim;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
+
+        VerticalLayout {
+            x: 12px;
+            width: parent.width - 24px;
+            padding-top: 12px;
+            padding-bottom: 12px;
+            padding-right: 8px;
+            spacing: 2px;
+
+            for line in Forge.log: LogLine {
+                line: line;
+            }
+        }
+    }
+
+    if !Forge.connected || !Forge.installed: Text {
+        text: I18n.t("forge.setupHint");
+        color: Theme.fg-dim;
+        font-size: Theme.fs-xs;
+        wrap: word-wrap;
+    }
+
+    // The provider keys: what the spawned harness is handed, as its
+    // environment, so the free tiers work without leaving the editor.
+    // `forge auth` stays the canonical home for keys used elsewhere.
+    VerticalLayout {
+        spacing: 6px;
+
+        Text {
+            text: I18n.t("forge.keysTitle");
+            color: Theme.fg-muted;
+            font-size: Theme.fs-xs;
+        }
+
+        for row in key-rows: HorizontalLayout {
+            spacing: 8px;
+
+            VerticalLayout {
+                width: 96px;
+                alignment: center;
+                Text {
+                    text: row.label;
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-xs;
+                }
+            }
+
+            key-field := Rectangle {
+                horizontal-stretch: 1;
+                height: 30px;
+                border-radius: Theme.r-sm;
+                background: Theme.field;
+                border-width: 1px;
+                border-color: key-input.has-focus ? Theme.accent : Theme.line;
+                clip: true;
+
+                // The key reads as a secret until the eye beside it says
+                // otherwise (A7-2): the field held provider keys in plain
+                // text - on the screen, on a screen share, in a recording
+                // - while the value it holds never changes; only how it
+                // reads does.
+                property <bool> masked: true;
+
+                key-input := TextInput {
+                    x: 8px;
+                    y: (parent.height - self.height) / 2;
+                    width: parent.width - 44px;
+                    height: self.preferred-height;
+                    single-line: true;
+                    color: Theme.fg;
+                    font-size: Theme.fs-sm;
+                    // The key reads as dots, as the server token's field
+                    // does: a screen other people look at carries no keys.
+                    input-type: InputType.password;
+                    text: row.id == "groq" ? Forge.groq-key
+                        : row.id == "gemini" ? Forge.gemini-key
+                        : row.id == "zai" ? Forge.zai-key
+                        : row.id == "openrouter" ? Forge.openrouter-key
+                        : row.id == "mistral" ? Forge.mistral-key
+                        : row.id == "cerebras" ? Forge.cerebras-key
+                        : row.id == "sambanova" ? Forge.sambanova-key
+                        : row.id == "nim" ? Forge.nim-key
+                        : Forge.hf-key;
+                    edited => { Forge.key-edited(row.id, self.text); }
+                    accepted => { Forge.key-edited(row.id, self.text); }
+                }
+
+                reveal := TouchArea {
+                    x: parent.width - 34px;
+                    width: 26px;
+                    height: parent.height;
+                    mouse-cursor: pointer;
+                    clicked => { key-field.masked = !key-field.masked; }
+
+                    Text {
+                        // Two literal calls, not one ternary: the locale
+                        // inventory scans I18n.t("...") for its keys, and
+                        // a ternary hides both from it.
+                        text: key-field.masked
+                            ? I18n.t("forge.showKey")
+                            : I18n.t("forge.hideKey");
+                        color: reveal.has-hover ? Theme.fg : Theme.fg-muted;
+                        font-size: Theme.fs-xs;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        Text {
+            text: I18n.t("forge.keysHint");
+            color: Theme.fg-dim;
+            font-size: Theme.fs-xs;
+            wrap: word-wrap;
+        }
+    }
+}

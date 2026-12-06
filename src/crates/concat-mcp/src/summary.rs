@@ -9,13 +9,41 @@
 //! the window's server exactly as one from this process. It decides
 //! nothing about the edit; it only leaves out what an agent rarely needs:
 //! a field at its default, a title's whole style, which `project_get`
-//! still returns in full.
+//! still returns in full. The one thing an agent may ask back is its own
+//! work: [`Detail::Keys`] carries each keyframed property's keys, so a
+//! ride that was placed can be read - and rebased - rather than cleared.
 
 use serde_json::{Map, Value, json};
+
+/// How much of a clip's keys the summary carries. The names only, which
+/// is every edit's reply and the default a `timeline_read` without a
+/// `detail` answers - or the keys themselves, each keyed property's ride
+/// as the numbers `setClipKey` placed, which is what `timeline_read
+/// {detail: "keys"}` answers: the read-back that lets an agent rebase a
+/// ride instead of clearing it and keying it anew.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Detail {
+    /// The property names only; `project_get` still returns every value.
+    #[default]
+    Names,
+    /// Each keyed property's keys, under the clip's `keys`.
+    Keys,
+}
 
 /// The summary of an editor view (`project.get`'s reply, and every
 /// edit's).
 pub fn view(view: &Value) -> Value {
+    view_of(view, Detail::Names)
+}
+
+/// The summary with the keys an agent placed made readable - every keyed
+/// clip carries its rides, as a `timeline_read {detail: "keys"}` reads
+/// them back.
+pub fn view_keys(view: &Value) -> Value {
+    view_of(view, Detail::Keys)
+}
+
+fn view_of(view: &Value, detail: Detail) -> Value {
     let project = &view["project"];
     let settings = &view["settings"];
     let active = project["activeTimelineId"].as_str().unwrap_or_default();
@@ -61,7 +89,10 @@ pub fn view(view: &Value) -> Value {
                 .as_array()
                 .map(|tracks| tracks.iter().enumerate().map(|(index, track)| track_of(index, track)).collect::<Vec<_>>())
                 .unwrap_or_default(),
-            "clips": clips.into_iter().map(clip_of).collect::<Vec<_>>(),
+            "clips": clips
+                .into_iter()
+                .map(|clip| clip_of(clip, detail))
+                .collect::<Vec<_>>(),
         },
         "media": project["media"]
             .as_array()
@@ -83,6 +114,12 @@ pub fn view(view: &Value) -> Value {
     if let Some(created) = view.get("createdId").filter(|id| !id.is_null()) {
         summary["createdId"] = created.clone();
     }
+    // The folder the view is of: the path every later tool takes, and the
+    // one thing `project_create`'s reply has to carry for a caller that
+    // named only a location and a name.
+    if let Some(path) = view.get("path").filter(|path| !path.is_null()) {
+        summary["path"] = path.clone();
+    }
     summary
 }
 
@@ -99,7 +136,7 @@ fn track_of(index: usize, track: &Value) -> Value {
 
 /// One clip: where it is, what it is, and whatever about it is not the
 /// default.
-fn clip_of(clip: &Value) -> Value {
+fn clip_of(clip: &Value, detail: Detail) -> Value {
     let start = clip["start"].as_f64().unwrap_or(0.0);
     let duration = clip["duration"].as_f64().unwrap_or(0.0);
     let mut out = Map::new();
@@ -121,6 +158,14 @@ fn clip_of(clip: &Value) -> Value {
     }
     if let Some(text) = clip.pointer("/text/content") {
         out.insert("text".into(), text.clone());
+    }
+    // Words in a look of their own, as the document has them: characters
+    // into the text, and only the fields each overrides.
+    if let Some(runs) = clip
+        .pointer("/text/runs")
+        .filter(|runs| runs.as_array().is_some_and(|runs| !runs.is_empty()))
+    {
+        out.insert("textRuns".into(), runs.clone());
     }
     if let Some(shape) = clip.pointer("/shape/kind") {
         out.insert("shape".into(), shape.clone());
@@ -209,9 +254,101 @@ fn clip_of(clip: &Value) -> Value {
             }
         }
         out.insert("keyframed".into(), Value::Array(properties));
+        // The rides themselves, only when asked for: the numbers that
+        // placed them, so a ride can be read back and rebased. Bounded by
+        // [`KEYS_SHOWN`], with the cut said beside it, so a document keyed
+        // frame by frame still reads as a bounded reply.
+        if detail == Detail::Keys {
+            let (rides, cut) = keys_of(keys);
+            out.insert("keys".into(), rides);
+            if let Some(cut) = cut {
+                out.insert("keysCut".into(), cut);
+            }
+        }
     }
     if clip.get("cutout").is_some_and(|cutout| !cutout.is_null()) {
         out.insert("cutout".into(), json!(true));
+    }
+    // The comp a motion clip shows, with the file and cache key an agent
+    // needs to re-author or re-bake exactly this card: the motion tools
+    // take `comp` by that name, and without it here a chat that wants to
+    // change one card's animation cannot even name it.
+    if let Some(motion) = clip.get("motion").filter(|motion| !motion.is_null()) {
+        let mut card = Map::new();
+        if let Some(comp) = motion["comp"].as_str().filter(|comp| !comp.is_empty()) {
+            card.insert("comp".into(), json!(comp));
+        }
+        if let Some(hash) = motion["hash"].as_str().filter(|hash| !hash.is_empty()) {
+            card.insert("hash".into(), json!(hash));
+        }
+        if let Some(engine) = motion["engine"]
+            .as_str()
+            .filter(|engine| !engine.is_empty())
+        {
+            card.insert("engine".into(), json!(engine));
+        }
+        if !card.is_empty() {
+            out.insert("motion".into(), Value::Object(card));
+        }
+    }
+    Value::Object(out)
+}
+
+/// How many keys of one property the `keys` detail shows. A clip's keys
+/// are sorted by `at`, so the ones kept are the ride's shape from its
+/// start; a property keyed past this says how many were cut, and
+/// `project_get` still has every one.
+const KEYS_SHOWN: usize = 64;
+
+/// One clip's rides: each keyed property to its keys, `{at, value, ease}`
+/// (the same numbers `setClipKey` placed, rounded like the rest of the
+/// summary). A property keyed past [`KEYS_SHOWN`] is cut and counted in
+/// the second value, so the read-back stays bounded and honest.
+fn keys_of(keys: &[Value]) -> (Value, Option<Value>) {
+    let mut rides: Map<String, Value> = Map::new();
+    let mut cut: Map<String, Value> = Map::new();
+    for key in keys {
+        let Some(property) = key["property"].as_str() else {
+            continue;
+        };
+        let ride = rides
+            .entry(property.to_owned())
+            .or_insert_with(|| Value::Array(Vec::new()));
+        let Some(held) = ride.as_array_mut() else {
+            continue;
+        };
+        if held.len() < KEYS_SHOWN {
+            held.push(key_of(key));
+        } else {
+            let count = cut
+                .get(property)
+                .and_then(Value::as_u64)
+                .unwrap_or_default()
+                + 1;
+            cut.insert(property.to_owned(), json!(count));
+        }
+    }
+    (
+        Value::Object(rides),
+        (!cut.is_empty()).then_some(Value::Object(cut)),
+    )
+}
+
+/// One key, as the read-back: where in the clip (a fraction of it) and
+/// the value there, with the ease the engine plays it through when the
+/// document carries one.
+fn key_of(key: &Value) -> Value {
+    let mut out = Map::new();
+    out.insert(
+        "at".into(),
+        json!(round(key["at"].as_f64().unwrap_or(0.0), 4)),
+    );
+    out.insert(
+        "value".into(),
+        json!(round(key["value"].as_f64().unwrap_or(0.0), 4)),
+    );
+    if let Some(ease) = key.get("ease").filter(|ease| !ease.is_null()) {
+        out.insert("ease".into(), ease.clone());
     }
     Value::Object(out)
 }
@@ -311,6 +448,10 @@ mod tests {
         assert_eq!(clips[0]["preservePitch"], false);
         assert_eq!(clips[0]["muted"], true);
         assert_eq!(clips[0]["keyframed"], json!(["scale"]));
+        assert!(
+            clips[0].get("keys").is_none(),
+            "the default summary leaves the rides out"
+        );
         assert!(clips[0].get("volume").is_none(), "a default is left out");
         assert_eq!(clips[1]["text"], "Hi");
         assert_eq!(clips[1]["opacity"], 0.5);
@@ -322,5 +463,99 @@ mod tests {
             json!({ "id": "t2", "index": 1, "hidden": true, "muted": true })
         );
         assert_eq!(summary["media"][0]["hasAudio"], true);
+    }
+
+    /// `detail: "keys"`: the rides an agent placed come back as the
+    /// numbers that placed them - `{at, value, ease}` per property - while
+    /// the default summary stays the names (A9-6).
+    #[test]
+    fn detail_keys_reads_the_rides_back() {
+        let view = json!({
+            "project": {
+                "media": [],
+                "activeTimelineId": "tl1",
+                "timelines": [
+                    { "id": "tl1", "name": "One",
+                      "tracks": [{ "id": "t1", "visible": true, "muted": false }],
+                      "clips": [
+                        { "id": "c1", "kind": "video", "trackId": "t1", "start": 0.0, "duration": 5.0,
+                          "mediaId": "m1", "volume": 1.0, "opacity": 1.0, "speed": 1.0,
+                          "keys": [
+                              { "property": "scale", "at": 0.0, "value": 1.0,
+                                "ease": [0.16, 1.0, 0.3, 1.0] },
+                              { "property": "scale", "at": 1.0, "value": 1.04,
+                                "ease": [0.16, 1.0, 0.3, 1.0] },
+                              { "property": "opacity", "at": 0.5, "value": 0.9 }
+                          ] }
+                      ] }
+                ]
+            },
+            "canUndo": true, "canRedo": false,
+            "settings": { "name": "P", "width": 1920, "height": 1080, "rateNum": 30, "rateDen": 1 }
+        });
+        let summary = super::view_keys(&view);
+        let clips = summary["timeline"]["clips"].as_array().expect("clips");
+        assert_eq!(clips[0]["keyframed"], json!(["scale", "opacity"]));
+        assert_eq!(
+            clips[0]["keys"],
+            json!({
+                "scale": [
+                    { "at": 0.0, "value": 1.0, "ease": [0.16, 1.0, 0.3, 1.0] },
+                    { "at": 1.0, "value": 1.04, "ease": [0.16, 1.0, 0.3, 1.0] }
+                ],
+                "opacity": [{ "at": 0.5, "value": 0.9 }]
+            })
+        );
+        // The default is unchanged: the names only, so nothing an agent
+        // has not asked for grows the reply.
+        let plain = super::view(&view);
+        let plain_clips = plain["timeline"]["clips"].as_array().expect("clips");
+        assert_eq!(plain_clips[0]["keyframed"], json!(["scale", "opacity"]));
+        assert!(
+            plain_clips[0].get("keys").is_none(),
+            "values only when asked"
+        );
+    }
+
+    /// A ride keyed past the cap is cut there, with the cut said beside
+    /// it - a bounded reply that says what it left out, not one that
+    /// quietly truncates.
+    #[test]
+    fn a_ride_keyed_past_the_cap_is_cut_with_the_cut_said() {
+        let mut keys: Vec<Value> = Vec::new();
+        for index in 0..KEYS_SHOWN + 6 {
+            keys.push(json!({
+                "property": "scale", "at": index as f64 / 100.0,
+                "value": 1.0 + index as f64 / 100.0
+            }));
+        }
+        keys.push(json!({ "property": "opacity", "at": 0.5, "value": 0.9 }));
+        let view = json!({
+            "project": {
+                "media": [],
+                "activeTimelineId": "tl1",
+                "timelines": [
+                    { "id": "tl1", "name": "One",
+                      "tracks": [{ "id": "t1", "visible": true, "muted": false }],
+                      "clips": [
+                        { "id": "c1", "kind": "video", "trackId": "t1", "start": 0.0, "duration": 5.0,
+                          "mediaId": "m1", "volume": 1.0, "opacity": 1.0, "speed": 1.0,
+                          "keys": keys }
+                      ] }
+                ]
+            },
+            "canUndo": false, "canRedo": false,
+            "settings": { "name": "P", "width": 1920, "height": 1080, "rateNum": 30, "rateDen": 1 }
+        });
+        let summary = super::view_keys(&view);
+        let clip = &summary["timeline"]["clips"][0];
+        let ride = clip["keys"]["scale"].as_array().expect("the scale ride");
+        assert_eq!(ride.len(), KEYS_SHOWN, "the ride is capped, not the reply");
+        assert_eq!(clip["keysCut"], json!({ "scale": 6 }), "the cut is said");
+        assert_eq!(
+            clip["keys"]["opacity"].as_array().map(Vec::len),
+            Some(1),
+            "a ride inside the cap is whole"
+        );
     }
 }

@@ -40,6 +40,13 @@ use serde_json::Value;
 /// method or an optional field does not bump it.
 pub const API_VERSION: &str = "0.2";
 
+/// The default an omitted licence word answers: the restrictive way. A
+/// bare `openvid.import` refuses rather than imports research stock an
+/// unattended caller never said was licensed.
+fn default_true() -> bool {
+    true
+}
+
 /// What a caller asks for. One variant per method, named `area.verb`.
 ///
 /// Every method that touches a project names it by its folder, the same
@@ -128,6 +135,16 @@ pub enum Request {
         /// The edit. Boxed because a command is the largest thing a
         /// request carries; the JSON is the command as it is.
         command: Box<Command>,
+        /// The caller's own name for this exact batch (IDEM): a second
+        /// apply carrying a key this project already answered returns the
+        /// recorded view without applying again - the net for a run that
+        /// died between the apply and its reply, or pressed on through
+        /// without hearing one. Absent, the apply is a fresh edit exactly
+        /// as before. The remembered answers live with the API's own
+        /// life; an undo does not evict them, because a re-sent key after
+        /// an undo is a caller asking for what it already got - and gets.
+        #[serde(default)]
+        idempotency_key: Option<String>,
     },
     /// Steps the history back one edit.
     #[serde(rename = "edit.undo")]
@@ -174,11 +191,15 @@ pub enum Request {
     OpenvidPrepare,
 
     /// Searches the OpenVid stock library - 937,957 stock clips with
-    /// captions and quality scores - and returns the best matches with
-    /// everything an agent needs to pick one without seeing it: the
-    /// caption, the scores, the camera motion, the duration, the fetch
-    /// cost in bytes. Every filter is optional; a search with none of them
-    /// set is the library as it comes, which is also what `sort` is for.
+    /// captions and quality scores - and returns the best matches with the
+    /// caption, the scores, the camera motion, the duration and the fetch
+    /// cost in bytes. Stop words are dropped; when an exact AND match
+    /// returns nothing, the search retries once with OR terms and a small
+    /// visual-concept lexicon, BM25 ranking exact matches first. Caption
+    /// text is not a visual embedding: use `stock_contact_sheet` to LOOK at
+    /// candidates before importing them. Every filter is optional; a
+    /// search with none set is the library as it comes, which is also what
+    /// `sort` is for.
     #[serde(rename = "openvid.search")]
     OpenvidSearch {
         /// Words to find in captions. ANDed and prefix-matched:
@@ -189,8 +210,10 @@ pub enum Request {
         /// Aesthetic score (0-6, higher is better-looking) at least this.
         #[serde(default)]
         min_aesthetic: Option<f64>,
-        /// Motion score at least this (0-131 in this library).
-        #[serde(default)]
+        /// Motion score at least this (0-131 in this library). The
+        /// snake_case `motion_min` is accepted as the same floor, so a
+        /// caller following the footage brief's spelling lands here too.
+        #[serde(default, alias = "motion_min")]
         min_motion: Option<f64>,
         /// Motion score at most this.
         #[serde(default)]
@@ -215,6 +238,15 @@ pub enum Request {
         /// Only this shelf: "pixabay", "pexels", "celebv" or "other".
         #[serde(default)]
         source: Option<String>,
+        /// None of these shelves, whatever their captions score: the
+        /// likeness shelf named `celebv` is the one a published edit
+        /// must not spend without its own release, so the auto-edit's
+        /// gather names it here rather than hoping the ranking buries
+        /// it. The snake_case `exclude_sources` is accepted as the same
+        /// list, so a caller following the footage brief's spelling
+        /// lands here too.
+        #[serde(default, alias = "exclude_sources")]
+        exclude_sources: Vec<String>,
         /// Only clips whose measured frame size is this shape:
         /// "vertical", "horizontal" or "square". A frame size is measured
         /// by reading the clip's own MP4 header the first time it is
@@ -237,6 +269,22 @@ pub enum Request {
         /// Skip this many from the front, for the next page.
         #[serde(default)]
         offset: Option<u32>,
+        /// The clip ids this edit already used: none of them come back,
+        /// whatever they score, and the filter works before the ranking
+        /// does - an excluded id is not ordered lower, it is not there.
+        /// At most 500 a search. The snake_case `exclude_ids` is accepted
+        /// as the same list, so a caller following the footage brief's
+        /// spelling lands here too.
+        #[serde(default, alias = "exclude_ids")]
+        exclude_ids: Vec<i64>,
+        /// The query's meaning as one vector, in the mobileclip2-s0 space
+        /// `sense.py embed` writes: the nearest captions by cosine join
+        /// the FIRST page ahead of the keyword matches, when the
+        /// embeddings file beside the index has been built (`sense.py
+        /// embedbuild`). The reply's `notes` say whether the pool joined
+        /// and how many, or why it did not. At most 4096 numbers.
+        #[serde(default)]
+        semantic: Option<Vec<f32>>,
     },
 
     /// Everything about one or more clips by id, including the frame size
@@ -264,7 +312,10 @@ pub enum Request {
     /// project owns its files. With `start` they are also laid on one
     /// lane in the order given, as one undoable step; without it they
     /// wait in the bin for `clips_add_sequence` or `clip_add`. Returns
-    /// the media ids they were given.
+    /// the media ids they were given. Refuses outright when `monetized`
+    /// is true: OpenVid is a research dataset whose index carries no
+    /// per-clip licence record, so no clip has a verified licence a
+    /// monetised edit could import against.
     #[serde(rename = "openvid.import")]
     OpenvidImport {
         /// The project folder.
@@ -277,9 +328,106 @@ pub enum Request {
         /// The lane to lay them on; the first lane with room when absent.
         #[serde(default)]
         track: Option<String>,
+        /// True when the edit's creativeBrief says `monetized` - the
+        /// import is then refused: the OpenVid index carries no licence
+        /// column, author or release information
+        /// (docs/STOCK_LICENSING.md), so no clip has a verified licence
+        /// record. Clear the clip yourself and import it with
+        /// `media.import`, or plan the edit non-monetized. Default true:
+        /// research stock is an explicit `monetized: false` opt-in, never
+        /// the unattended default - a call that does not say must not
+        /// ship footage nobody licensed.
+        #[serde(default = "default_true")]
+        monetized: bool,
     },
 
-    /// Searches the built-in sound library - 430 CC0 sounds: whooshes,
+    /// `stock.search`: the live rights-cleared shelves - Pexels and
+    /// Pixabay - searched with this machine's own key, over the machine's
+    /// own proxy routing. Every hit carries the licence its provider
+    /// grants (commercial use allowed, redistribution as stock refused),
+    /// so a monetized edit may import what it finds - the door OpenVid's
+    /// own import keeps shut. The key is `apiKey` when the caller hands
+    /// one, else the provider's own environment variable
+    /// (`PEXELS_API_KEY`, `PIXABAY_API_KEY`); without either the refusal
+    /// names both places the key could be.
+    #[serde(rename = "stock.search")]
+    StockSearch {
+        /// Which live shelf: "pexels" or "pixabay".
+        provider: String,
+        /// The words to find. Both providers treat them as their own
+        /// search does - Pexels matches them against tags and alt text,
+        /// Pixabay against its keyword set.
+        #[serde(default)]
+        query: Option<String>,
+        /// The frame shape to keep: "vertical", "horizontal" or
+        /// "square" - spelled the way `openvid.search`'s orientation
+        /// filter spells it, mapped to each provider's own dialect.
+        #[serde(default)]
+        orientation: Option<String>,
+        /// At most this many hits, 1-40; 20 when absent.
+        #[serde(default)]
+        limit: Option<u32>,
+        /// The providers' own page to fetch, 1-based; 1 when absent.
+        #[serde(default)]
+        page: Option<u32>,
+        /// The provider's API key, when the caller holds one; the
+        /// environment's own otherwise. Never echoed back.
+        #[serde(default)]
+        api_key: Option<String>,
+        /// Which aisle to walk: "video" (the default, the shelf the
+        /// AUTO EDIT has always shopped) or "photo" (the stills aisle -
+        /// a still lands as an image clip that holds its frame for the
+        /// gap it fills).
+        #[serde(default)]
+        kind: Option<String>,
+    },
+
+    /// `stock.fetch`: one clip from its own URL - the exact file the
+    /// search page described - into the app's own cache
+    /// (`<data>/stock/<provider>/`), where `stock.import` (or
+    /// `media.import` on the path) finds it. Nothing is added to any
+    /// project. A clip already cached answers as it lies.
+    #[serde(rename = "stock.fetch")]
+    StockFetch {
+        /// Which live shelf the clip is on: "pexels" or "pixabay".
+        provider: String,
+        /// The clip's id on that shelf, as `stock.search` gave it.
+        id: String,
+        /// The download URL `stock.search` gave for the chosen file.
+        url: String,
+    },
+
+    /// `stock.import`: fetches one clip (if its bytes are not on this
+    /// machine yet), copies it into an open project's own `stock`
+    /// folder, and imports it into the bin - with `start` it is also laid
+    /// on the timeline at that moment, as one undoable step. The live
+    /// shelves' licences allow commercial use, so a monetized edit is
+    /// served, not refused: the licence each clip carries travels in
+    /// the reply.
+    #[serde(rename = "stock.import")]
+    StockImport {
+        /// The project folder.
+        path: String,
+        /// Which live shelf the clip is on: "pexels" or "pixabay".
+        provider: String,
+        /// The clip's id on that shelf, as `stock.search` gave it.
+        id: String,
+        /// The download URL `stock.search` gave for the chosen file.
+        url: String,
+        /// Who shot the clip, when the search named them - the credit
+        /// the licence asks to keep, written into the document beside
+        /// the file.
+        #[serde(default)]
+        author: Option<String>,
+        /// Lay it on the timeline from this moment, in sequence.
+        #[serde(default)]
+        start: Option<f64>,
+        /// The lane to lay it on; the first lane with room when absent.
+        #[serde(default)]
+        track: Option<String>,
+    },
+
+    /// Searches the built-in sound library - 530 CC0 sounds: whooshes,
     /// impacts, risers, ambiences, music beds, UI clicks, motion pops,
     /// notifications, keyboards, glitches, foley and writing - and returns
     /// the matches best first, with everything an agent needs to pick one
@@ -329,14 +477,22 @@ pub enum Request {
     SoundsAdd {
         /// The project folder.
         path: String,
-        /// The sound's id, as `sounds.search` gave it.
-        id: String,
+        /// The sound's id, as `sounds.search` gave it; absent when
+        /// `file` names a local file instead.
+        #[serde(default)]
+        id: Option<String>,
         /// Lay it on the timeline at this moment.
         #[serde(default)]
         start: Option<f64>,
         /// The lane to lay it on; the first lane with room when absent.
         #[serde(default)]
         track: Option<String>,
+        /// A local audio file to import instead of a shelf id - a
+        /// generated accent, or any file the caller already owns. It is
+        /// copied into the project's `audio` folder the way a shelf
+        /// sound is, so the project owns its files either way.
+        #[serde(default)]
+        file: Option<String>,
     },
 
     /// Every effect package the build knows, with its parameters, so a
@@ -356,12 +512,19 @@ pub enum Request {
     /// returns at once; `bgm.status` reports how far they have got. The
     /// lists are a few MB and are kept, so a second call on a warm machine
     /// does nothing; every other `bgm` method refuses until the shelf it
-    /// reads is ready, with words that say so.
+    /// reads is ready, with words that say so. `source` narrows the
+    /// prepare to one shelf - worth it when the other is down and only
+    /// one is wanted.
     #[serde(rename = "bgm.prepare")]
-    BgmPrepare,
+    BgmPrepare {
+        /// One shelf only: "freepd" or "lofi"; both when absent.
+        #[serde(default)]
+        source: Option<String>,
+    },
 
-    /// Searches the background-music library - 1,191 whole CC0 tracks
-    /// across both shelves, with titles, artists, categories and lengths -
+    /// Searches the background-music library - 1,191 whole tracks across
+    /// both shelves (FreePD CC0; the Lo-Fi shelf is MobyGratis,
+    /// non-commercial), with titles, artists, categories and lengths -
     /// and returns the best matches with everything a caller needs to pick
     /// one without hearing it: the artist, the grouping, the seconds, the
     /// fetch cost in bytes, whether it is already on this machine. Every
@@ -421,56 +584,72 @@ pub enum Request {
     /// files. With `start` they are also laid on one lane in the order
     /// given, as one undoable step; without it they wait in the bin for
     /// `clips_add_sequence` or `clip_add`. Returns the media ids they were
-    /// given. At most 20 tracks a call.
+    /// given. At most 20 tracks a call. MobyGratis (lofi) tracks are
+    /// refused when `monetized` is true: the shelf is free for
+    /// non-commercial use only; FreePD's CC0 passes.
     #[serde(rename = "bgm.import")]
     BgmImport {
         /// The project folder.
         path: String,
-        /// The track ids, in the order they should play.
+        /// The track ids, in the order they should play; empty when
+        /// `file` names a local track instead.
+        #[serde(default)]
         ids: Vec<String>,
+        /// A local audio file to import instead of shelf ids - a
+        /// generated bed, or any file the caller already owns. Copied
+        /// into the project's `bgm` folder the way a shelf track is.
+        #[serde(default)]
+        file: Option<String>,
         /// Lay them on the timeline from this moment, in sequence.
         #[serde(default)]
         start: Option<f64>,
         /// The lane to lay them on; the first lane with room when absent.
         #[serde(default)]
         track: Option<String>,
+        /// True when the edit's creativeBrief says `monetized` -
+        /// MobyGratis (lofi) tracks are then refused, the shelf being
+        /// free for non-commercial use only; FreePD's CC0-1.0 passes.
+        /// Default false.
+        #[serde(default)]
+        monetized: bool,
     },
 
-    /// The sticker library's state: whether each shelf's index is on this
+    /// The sticker shelf's state: whether its index is on this
     /// machine yet, how far along it is while it comes down, and how many
     /// pictures it holds when it is ready. The one `magick` method that
-    /// works before the indexes are down; every other one refuses until
-    /// they are, with words that say so.
+    /// works before the index is down; every other one refuses until it
+    /// is, with words that say so.
     #[serde(rename = "magick.status")]
     MagickStatus,
 
-    /// Starts the sticker shelves' one-time index downloads in the
+    /// Starts the sticker shelf's one-time index download in the
     /// background and returns at once; `magick.status` reports how far
-    /// they have got. The MAGICK index is ~16 MB checked against a
-    /// digest; OpenMoji's is ~2 MB. Nothing is downloaded by any other
-    /// method: they refuse until the shelf they read is ready.
+    /// it has got. The index is ~135 KB checked against a digest baked
+    /// into the build. Nothing is downloaded by any other method: they
+    /// refuse until the shelf is ready.
     #[serde(rename = "magick.prepare")]
     MagickPrepare,
 
-    /// Searches the sticker library - two shelves of transparent PNGs:
-    /// MAGICK's 145,193 captioned AI-generated pictures (people, animals,
-    /// objects, gestures, chroma-keyed out of their backgrounds) and
-    /// OpenMoji's 4,565 emoji - and returns the best matches with
+    /// Searches the sticker shelf - Microsoft's Fluent Emoji, 1,285 3D
+    /// PNGs under the MIT licence - and returns the best matches with
     /// everything an agent needs to pick one without seeing it: the
     /// caption, the shelf, and whether the picture's PNG is already on
     /// this machine. `query` words are ANDed and prefix-matched against
-    /// the captions (the emoji's own words and tags both), ranked by
-    /// where the words matched and how rare they are, with the whole
-    /// phrase said as one run of words counting most; `source` narrows
-    /// to "magick" or "openmoji", `favourites` to the heart's list, and
-    /// `limit` (1-100, 20 when absent) and `offset` page through them.
+    /// the names and keywords together, ranked by where the words
+    /// matched and how rare they are, with the whole phrase said as one
+    /// run of words counting most; `source` narrows to "fluent" (the
+    /// old names, "magick" and "openmoji", still answer), `favourites`
+    /// to the heart's list, and `limit` (1-100, 20 when absent) and
+    /// `offset` page through them. Every result carries the licence
+    /// its picture carries - `MIT` for the whole set.
     #[serde(rename = "magick.search")]
     MagickSearch {
         /// Words to find in captions, ANDed and prefix-matched, best
         /// match first.
         #[serde(default)]
         query: Option<String>,
-        /// Only this shelf: "magick" or "openmoji"; both when absent.
+        /// Only this shelf: "fluent" (the old names, "magick" and
+        /// "openmoji", still answer); the one shelf when absent.
         #[serde(default)]
         source: Option<String>,
         /// Only the pictures the heart was pressed on.
@@ -592,7 +771,9 @@ pub enum Request {
     /// frame loop and the mix. Returns at once with the job's name; the
     /// render runs on its own thread and reports through [`Event`]s, ending
     /// in [`Event::ExportDone`] or [`Event::ExportFailed`]. One export runs
-    /// at a time; a second is refused as [`ErrorCode::Busy`].
+    /// at a time; a second is refused as [`ErrorCode::Busy`]. The spec's
+    /// `audioOnly` is the probe's own small export: the timeline's mix
+    /// alone, with none of the picture's work run.
     #[serde(rename = "export.run")]
     ExportRun {
         /// The project folder.
@@ -611,10 +792,31 @@ pub enum Request {
     /// How a job stands: running and how far along, or how it ended. The
     /// same news the events carry, for a caller that was not listening
     /// when it came; the last few finished jobs are remembered.
+    ///
+    /// The job is named, or what it was started on is: a caller that never
+    /// held a name - an unattended run whose program was written before the
+    /// job was minted - asks for the newest job on `path` instead. The path
+    /// is the project folder for an export, the file for an analysis.
     #[serde(rename = "export.status")]
     ExportStatus {
-        /// The job [`Started`] named.
-        job: String,
+        /// The job [`Started`] named. The precise ask; `path` is ignored
+        /// when this is given.
+        #[serde(default)]
+        job: Option<String>,
+        /// What the job was started on: the project folder for an export,
+        /// the file for an analysis. The newest job for it answers - a
+        /// running one first, else the last one that finished.
+        #[serde(default)]
+        path: Option<String>,
+        // The transcript ask: `transcript: true` answers the path's own
+        // transcribe job, not its newest job of any kind - a whole run
+        // measures the repair, the signals and the silence on the same
+        // take after it transcribed, and the words a verify compares are
+        // the transcriber's own. The doc line is the schema's, and the
+        // surface's budget pays for it: keep it terse.
+        /// The path's own transcript, not its newest job of any kind.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        transcript: bool,
     },
 
     /// Composites the true frame at one instant. Written as a new PNG to
@@ -636,6 +838,151 @@ pub enum Request {
         /// Frame height; the timeline's when absent.
         #[serde(default)]
         height: Option<u32>,
+    },
+
+    /// Finds where one shot becomes another in a video, on a job of its
+    /// own: the scenes a watcher would call, as {start, end} seconds. The
+    /// result, once the job ends, is the status's `output` as JSON. Needs
+    /// the Python extras once - the reply names the pip line when they are
+    /// missing.
+    #[serde(rename = "analysis.scenes")]
+    AnalysisScenes {
+        /// The video to watch.
+        path: String,
+        /// How big a change counts as a cut, 3.0 the default; higher finds
+        /// fewer cuts.
+        #[serde(default)]
+        threshold: Option<f64>,
+        /// "adaptive" (the default), "content" or "threshold".
+        #[serde(default)]
+        detector: Option<String>,
+        /// Cuts closer together than this many seconds are one scene; 0.6
+        /// when absent.
+        #[serde(default)]
+        min_scene_len: Option<f64>,
+    },
+    /// Finds a piece of music's tempo, beat grid and onsets, on a job of
+    /// its own: the numbers a cut aligned to the beat is cut by. The
+    /// result, once the job ends, is the status's `output` as JSON
+    /// (`beatsMs`, `downbeatsMs`, `onsetsMs`, `bpm`).
+    #[serde(rename = "analysis.beats")]
+    AnalysisBeats {
+        /// The audio to hear.
+        path: String,
+    },
+    /// Finds a recording's silent spans - the dead air to cut - on a job
+    /// of its own: `spans` (and their complement, `speech`) in seconds,
+    /// the shape `edit.apply`'s `removeSpans` takes.
+    #[serde(rename = "analysis.silence")]
+    AnalysisSilence {
+        /// The recording to measure.
+        path: String,
+        /// How far below full scale counts as quiet, 35 dB the default;
+        /// 30 for a hot voice, 40 for a noisy room.
+        #[serde(default)]
+        threshold_db: Option<f64>,
+        /// Spans shorter than this are not silence worth cutting; 500 ms
+        /// the default.
+        #[serde(default)]
+        min_silence_ms: Option<i64>,
+    },
+    /// Transcribes a recording: the words with their times, as caption
+    /// segments, on a job of its own. The result, once the job ends, is the
+    /// status's `output` as JSON. Needs the whisper model downloaded - the
+    /// reply says which is missing when it is.
+    #[serde(rename = "speech.transcribe")]
+    SpeechTranscribe {
+        /// The media to hear.
+        path: String,
+        /// The whisper model. Multilingual "base" when absent, so Whisper
+        /// detects the language; "small" when the request names a
+        /// non-English language. An English-only ".en" model is refused
+        /// against a non-English language.
+        #[serde(default)]
+        model: Option<String>,
+        /// Optional Whisper language hint: an ISO language code or BCP-47
+        /// tag (its primary language is used), or `auto`. English-only
+        /// models refuse explicit non-English hints.
+        #[serde(default)]
+        language: Option<String>,
+        /// Optional glossary for Whisper's initial prompt: the proper
+        /// nouns, acronyms and jargon the take uses, so the first window
+        /// of words establishes the spelling the whole run keeps. At most
+        /// 200 characters; absent is Whisper's own cold start.
+        #[serde(default)]
+        initial_prompt: Option<String>,
+    },
+    /// Speaks `text` as a WAV in the project's own audio folder, on a job
+    /// of its own - a voiceover in one call. The waited status's `output`
+    /// is the WAV's path and its length. Needs the voice model downloaded;
+    /// Kokoro is the one that fits a small machine.
+    #[serde(rename = "speech.generate")]
+    SpeechGenerate {
+        /// The project that will own the WAV.
+        project: String,
+        /// What to say.
+        text: String,
+        /// The voice: 2 af_bella, 8 af_river, 11 am_adam, 14 am_fenrir,
+        /// 17 am_onyx - Kokoro 0-52.
+        voice: i32,
+        /// Speaking rate, 1.0 when absent.
+        #[serde(default)]
+        speed: Option<f64>,
+        /// The voice model, "kokoro-int8-multi-lang-v1_0" when absent.
+        #[serde(default)]
+        model: Option<String>,
+        /// Delivery / emotional style. One of neutral, conversational,
+        /// urgent, excited, calm, awed, somber, authoritative. Each sets a
+        /// speaking rate and a breath length between sentences; an explicit
+        /// `speed` or `pauses` wins over the preset. Absent reads naturally.
+        #[serde(default)]
+        delivery: Option<String>,
+        /// Breath between sentences as sherpa scales it: 0 runs sentences
+        /// together, 1 is a long pause, 0.2 is the engine's own. Overrides
+        /// `delivery`. Kokoro and Pocket honour it.
+        #[serde(default)]
+        pauses: Option<f64>,
+        /// Pocket's flow-matching steps: more is a cleaner voice and a
+        /// longer wait, 5 is the engine's own and 16 its ceiling.
+        /// Ignored by other families.
+        #[serde(default)]
+        steps: Option<i32>,
+    },
+    /// The speech and transcriber models this build knows, with which are
+    /// on disk. The ids are what `models.download` takes.
+    #[serde(rename = "models.list")]
+    ModelsList,
+    /// Downloads one model from Concat's mirror on a job of its own - the
+    /// headless way to the voices and transcribers, which the window
+    /// otherwise reaches through Settings. Wait with `export.status`; a
+    /// model already on disk is a no-op that ends at once.
+    #[serde(rename = "models.download")]
+    ModelsDownload {
+        /// Which family: "tts", "whisper", "sound", "picture", "vlm" - or
+        /// "all", the whole shelf in one job: every missing model, walked
+        /// in the settings sheet's own order, with the already-present
+        /// rows passed by and each refusal named in the job's answer. The
+        /// "vlm" family takes a vision critic profile id (mini, image,
+        /// minicpm) and lands the two GGUFs its setup call starts from.
+        kind: String,
+        /// The model's id, from `models.list` - the word "all" when the
+        /// kind is "all".
+        id: String,
+    },
+
+    /// Moves the window's playhead - the editor's own scrub, driven by a
+    /// caller. Only a window that shares its playhead serves this: the
+    /// headless API answers with the honest refusal instead.
+    #[serde(rename = "window.seek")]
+    WindowSeek {
+        /// Where to move the playhead, in seconds on the timeline.
+        time: f64,
+        /// The project folder the caller means, when it knows it. The
+        /// window holds one project; a `path` that is not the one it
+        /// holds is refused with the held project named, so a caller
+        /// never scrubs a timeline it cannot see.
+        #[serde(default)]
+        path: Option<String>,
     },
 }
 
@@ -664,6 +1011,12 @@ pub struct ExportSpec {
     /// The x264 preset name. "medium" when absent.
     #[serde(default)]
     pub preset: Option<String>,
+    /// The keyframe interval - the GOP length - in frames. Two seconds
+    /// of the frame rate (60 at 30 fps) is what a seeking player and a
+    /// platform's chunker ask for; the encoder's own when absent, which
+    /// is x264's 250.
+    #[serde(default)]
+    pub keyint: Option<u32>,
     /// Output width; the timeline's when absent.
     #[serde(default)]
     pub width: Option<u32>,
@@ -694,6 +1047,15 @@ pub struct ExportSpec {
     /// SDR timeline.
     #[serde(default)]
     pub hdr: Option<bool>,
+    /// Write the timeline's sound alone, as one audio file - the mix a
+    /// full render would make, with no picture decoded and no frame
+    /// drawn - for a loudness probe before the real export. A `.wav`
+    /// output lands as PCM, anything else as AAC. The picture's knobs
+    /// (codec, preset, crf, tenBit, hdr, colorRange, width, height) are
+    /// not read and are refused by name; the frame rate still sets the
+    /// grid the mix is cut on.
+    #[serde(default)]
+    pub audio_only: Option<bool>,
 }
 
 /// What a request hands back. Serialised as the payload alone: the variant
@@ -720,6 +1082,12 @@ pub enum Reply {
     OpenvidClips(Vec<OpenvidClip>),
     /// [`Request::OpenvidImport`].
     OpenvidImported(OpenvidImport),
+    /// [`Request::StockSearch`].
+    StockFound(StockFound),
+    /// [`Request::StockFetch`].
+    StockFetched(StockFetched),
+    /// [`Request::StockImport`].
+    StockImported(StockImported),
     /// [`Request::SoundsSearch`].
     SoundsFound(SoundsFound),
     /// [`Request::SoundsAdd`].
@@ -750,12 +1118,75 @@ pub enum Reply {
     Started(Started),
     /// [`Request::ExportStatus`].
     Job(JobStatus),
+    /// [`Request::ModelsList`].
+    #[cfg(feature = "speech")]
+    Models(ModelsState),
+    /// [`Request::WindowSeek`].
+    WindowSeek(WindowSought),
     /// [`Request::PreviewFrame`] with an output: the file written.
     Written(Written),
     /// [`Request::PreviewFrame`] without one: the picture itself.
     Picture(Picture),
     /// Methods with nothing to say beyond having worked.
     Done(Done),
+}
+
+/// What `models.list` reports: every voice and transcriber model this
+/// build knows, and which are on disk. The tts entries carry the voice
+/// families their ids read with; the transcriber entries say which are
+/// English-only.
+#[cfg(feature = "speech")]
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelsState {
+    /// The voice models, as the settings panel shows them.
+    pub tts: Vec<concat_speech::tts::ModelStatus>,
+    /// The transcriber models.
+    pub transcriber: Vec<concat_speech::transcribe::ModelStatus>,
+    /// The sound sets: CLAP and YAMNet, and the three generators. The ids
+    /// are the ones `models.download` takes with `kind: "sound"`.
+    pub sound: Vec<SoundModelStatus>,
+    /// The picture reader's first-edit set, one row the same shape as the
+    /// sound rows: the id is the one `models.download` takes with
+    /// `kind: "picture"`. Absent from nothing - a machine that has not
+    /// fetched it is shown the row missing, never told it is not there.
+    pub visual: Vec<SoundModelStatus>,
+    /// The local vision critic's profiles, one row each: the ids are the
+    /// ones `models.download` takes with `kind: "vlm"` and `local_vlm`
+    /// takes as `profile`. The default profile rides the whole-registry
+    /// download, so the one setup call a cold machine makes covers the
+    /// critic's weights too.
+    pub vlm: Vec<SoundModelStatus>,
+}
+
+/// One downloadable sound set, as `models.list` shows it: a row of the
+/// settings sheet, and a `models.download` id.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundModelStatus {
+    /// The row id: `sound-models`, `sfx-small`, `sfx-large` or `bgm`.
+    pub id: String,
+    /// What the set is for.
+    pub label: String,
+    /// The licence every file in it comes under.
+    pub licence: String,
+    /// The bytes a full set takes.
+    pub bytes: u64,
+    /// The bytes still to fetch.
+    pub missing_bytes: u64,
+    /// Whether every file is on disk and whole.
+    pub downloaded: bool,
+}
+
+/// What a successful `window.seek` answers: where the playhead now is,
+/// and the project whose timeline it moved on.
+#[derive(Clone, PartialEq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowSought {
+    /// The project folder the window holds.
+    pub path: String,
+    /// Where the playhead is now, in seconds.
+    pub time: f64,
 }
 
 /// The OpenVid library's state, as `openvid.status` reports it and
@@ -773,9 +1204,31 @@ pub struct OpenvidState {
     /// How many clips' frame sizes have been measured so far - the honest
     /// number behind the orientation filter.
     pub measured: u64,
+    /// The semantic half of `openvid.search`: the local MobileCLIP2-S0
+    /// model that re-orders a relevance page by what the clips show.
+    /// Its absence is not an error - BM25 alone answers - but a director
+    /// that knows it is missing can lean on `stock_contact_sheet` for
+    /// the looking instead of trusting an unranked page.
+    pub rerank: OpenvidRerank,
     /// Why the library is not usable, when it is not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// The semantic rerank's state, as `openvid.status` reports it: whether
+/// the two MobileCLIP2-S0 ONNX files are on this machine, and where to
+/// put them when they are not. The same directories `analysis/rerank.py`
+/// looks in, so what this reports is what the search will do.
+#[derive(Clone, PartialEq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenvidRerank {
+    /// Whether both ONNX files are in place, so the rerank runs.
+    pub available: bool,
+    /// Where the files were found, or where to put them, as a path a
+    /// person can act on.
+    pub dir: String,
+    /// The two files it looks for, named for the message that names them.
+    pub files: [&'static str; 2],
 }
 
 /// What `openvid.search` found.
@@ -786,6 +1239,12 @@ pub struct OpenvidFound {
     pub clips: Vec<OpenvidClip>,
     /// How many match in all, this page aside.
     pub total: u64,
+    /// The search's sticky notes, one line each: how the semantic pool
+    /// joined this page, or why it did not - no embeddings file, a query
+    /// vector of another width, a first page it does not join. A search
+    /// that asked for no meaning carries no notes at all.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// One clip of the OpenVid library, as every `openvid` method hands it
@@ -821,6 +1280,12 @@ pub struct OpenvidClip {
     /// before: `[512, 512]`, or absent when not yet measured.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dims: Option<(u32, u32)>,
+    /// The clip's semantic closeness to the query vector, when the
+    /// search brought one and this clip was scored against it: the
+    /// cosine of the two vectors. `None` is "not scored", never 0
+    /// dressed as one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub semantic: Option<f64>,
     /// Where the clip's MP4 is on this machine, once fetched.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub local_path: Option<String>,
@@ -854,6 +1319,7 @@ impl OpenvidClip {
             }
             .to_owned(),
             dims,
+            semantic: clip.semantic,
             local_path: local.map(|path| path.to_string_lossy().into_owned()),
         }
     }
@@ -866,6 +1332,96 @@ pub struct OpenvidImport {
     /// The media ids the clips were given in the project's bin, in the
     /// order the ids were given in.
     pub media_ids: Vec<String>,
+    /// The project as it now stands.
+    pub view: Box<EditorView>,
+}
+
+/// What `stock.search` found, on the live rights-cleared shelves.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StockFound {
+    /// The hits, normalized out of the provider's own dialect: what they
+    /// show, how long they run, the file chosen for them, the licence
+    /// they carry.
+    pub hits: Vec<StockHit>,
+    /// How many match in all, this page aside.
+    pub total: u64,
+    /// Which shelf answered: "pexels" or "pixabay".
+    pub provider: String,
+    /// What the shelf's licence allows - the words every hit's own
+    /// licence field repeats, said once for the page.
+    pub license: String,
+}
+
+/// One clip of a live shelf, as every `stock` method hands it back.
+/// The `url` is the exact file the sizes describe - the thing `fetch`
+/// and `import` take back, so a hit and its verbs agree.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StockHit {
+    /// The clip's id on its shelf, and the id every verb takes back.
+    pub id: String,
+    /// Which live shelf: "pexels" or "pixabay".
+    pub provider: String,
+    /// What the clip shows, in the provider's own words.
+    pub caption: String,
+    /// A name for the bin: the caption's first words, as a file name
+    /// can carry them.
+    pub name: String,
+    /// How long the clip runs, seconds.
+    pub seconds: f64,
+    /// The chosen file's frame width.
+    pub width: u32,
+    /// The chosen file's frame height.
+    pub height: u32,
+    /// The chosen file's frame rate, when the provider said one.
+    pub fps: Option<f64>,
+    /// The download URL of the chosen file - the exact thing
+    /// `stock.fetch` and `stock.import` take.
+    pub url: String,
+    /// The provider's own thumbnail of the clip.
+    pub preview: String,
+    /// Who shot it, when the provider named them.
+    pub author: String,
+    /// Whether this hit is a still from the photo aisle: a still lands
+    /// as an image clip that holds its frame for the gap it fills, and
+    /// no run of seconds constrains it.
+    pub photo: bool,
+    /// The licence the clip carries, spelled by the shelf itself.
+    pub license: String,
+    /// The clip's MP4 is already in this machine's cache.
+    pub cached: bool,
+    /// Where it is, when it is: the cache path a second fetch answers
+    /// with without another round trip.
+    pub local_path: Option<String>,
+}
+
+/// What `stock.fetch` did.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StockFetched {
+    /// The clip's id on its shelf.
+    pub id: String,
+    /// Which live shelf: "pexels" or "pixabay".
+    pub provider: String,
+    /// Where the clip's MP4 landed on this machine.
+    pub path: String,
+    /// The bytes that landed, when the shelf's own headers said.
+    pub bytes: u64,
+}
+
+/// What `stock.import` did.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StockImported {
+    /// The media id the clip was given in the project's bin.
+    pub media_ids: Vec<String>,
+    /// The licence the clip carries, the words the import stands on.
+    pub license: String,
+    /// Who shot the clip, when the search named them: the credit the
+    /// licence asks to keep, now written into the document beside the
+    /// file and carried back here for the receipt's own record.
+    pub author: String,
     /// The project as it now stands.
     pub view: Box<EditorView>,
 }
@@ -978,6 +1534,37 @@ pub struct BgmFound {
     pub total: u64,
 }
 
+/// The licence a music shelf's tracks carry, as every `bgm` method
+/// states it: the one fact a monetised edit needs before it shops
+/// here. FreePD is Kevin MacLeod's CC0 library; the Lo-Fi shelf is
+/// Moby's MobyGratis instrumentals, free for non-commercial use only
+/// (docs/STOCK_LICENSING.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum BgmLicense {
+    /// CC0 1.0: no attribution required, commercial use permitted.
+    #[serde(rename = "CC0-1.0")]
+    Cc0,
+    /// MobyGratis: free for non-commercial use only - never in a
+    /// monetised or client edit.
+    #[serde(rename = "MobyGratis-NonCommercial")]
+    MobyGratisNonCommercial,
+}
+
+impl BgmLicense {
+    /// Which shelf's terms a track carries.
+    pub fn of(source: concat_host::bgm::Source) -> BgmLicense {
+        match source {
+            concat_host::bgm::Source::FreePd => BgmLicense::Cc0,
+            concat_host::bgm::Source::Lofi => BgmLicense::MobyGratisNonCommercial,
+        }
+    }
+
+    /// Whether a monetised edit may use a track under these terms.
+    pub fn permits_commercial_use(self) -> bool {
+        matches!(self, BgmLicense::Cc0)
+    }
+}
+
 /// One track of the background-music library, as every `bgm` method hands
 /// it back. Everything but `localPath` comes from the shelf's catalog; the
 /// bytes arrive only when the track is fetched.
@@ -1001,6 +1588,11 @@ pub struct BgmTrack {
     pub seconds: f64,
     /// The track's size in bytes: what fetching it costs.
     pub bytes: u64,
+    /// The licence the track's shelf carries: `CC0-1.0` (FreePD) or
+    /// `MobyGratis-NonCommercial` (the Lo-Fi shelf) - the one fact a
+    /// monetised edit needs before it shops here, and what
+    /// `bgm.import`'s `monetized` gate refuses on.
+    pub license: BgmLicense,
     /// Where the track's file is on this machine, once fetched.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub local_path: Option<String>,
@@ -1023,6 +1615,7 @@ impl BgmTrack {
             category: track.category.clone(),
             seconds: track.duration,
             bytes: track.bytes,
+            license: BgmLicense::of(track.source),
             local_path: local.map(|path| path.to_string_lossy().into_owned()),
         }
     }
@@ -1040,27 +1633,20 @@ pub struct BgmImport {
 }
 
 /// The sticker library's state, as `magick.status` reports it and
-/// `magick.prepare` starts it towards. Both shelves, because a search
-/// with no shelf named reads both.
+/// `magick.prepare` starts it towards. The one shelf, in the field the
+/// wire has always carried.
 #[derive(Clone, PartialEq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MagickState {
-    /// The MAGICK shelf (OneOverZero's captioned AI-generated pictures):
-    /// "missing", "downloading" (with `percent`), "ready" or "failed"
-    /// (with `error`).
+    /// The sticker shelf - Microsoft's Fluent Emoji, 1,285 3D PNGs under
+    /// the MIT licence: "missing", "downloading" (with `percent`),
+    /// "ready" or "failed" (with `error`).
     pub magick: String,
-    /// The OpenMoji shelf (the colour emoji set): "missing",
-    /// "downloading" (with `percent`), "ready" or "failed" (with
-    /// `error`).
-    pub openmoji: String,
-    /// How far the shelf still downloading has got, 0-100.
+    /// How far the shelf's download has got, 0-100.
     pub percent: u32,
-    /// How many pictures the MAGICK shelf holds, when it is ready.
+    /// How many pictures the shelf holds, when it is ready.
     pub magick_rows: Option<u64>,
-    /// How many pictures the OpenMoji shelf holds, when it is ready.
-    pub openmoji_rows: Option<u64>,
-    /// Why a shelf is not usable, when it is not. The shelf's own name
-    /// prefixes the words.
+    /// Why the shelf is not usable, when it is not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -1084,11 +1670,15 @@ pub struct MagickEntry {
     /// The picture's id in the library, and the id every verb takes
     /// back.
     pub id: String,
-    /// Which shelf it is on: "magick" or "openmoji".
+    /// Which shelf it is on: "fluent".
     pub source: String,
-    /// What the picture shows, in the dataset's own words: the caption
+    /// What the picture shows, in the set's own words: the CLDR name
     /// the search read.
     pub subject: String,
+    /// The licence the picture carries, as the index read it: "MIT" for
+    /// every emoji in the set. A field, not a footnote, so the answer
+    /// to "can this ship" travels with the result.
+    pub license: String,
     /// Where the picture's PNG is on this machine, once fetched.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub local_path: Option<String>,
@@ -1105,11 +1695,11 @@ impl MagickEntry {
         MagickEntry {
             id: sticker.id.clone(),
             source: match sticker.source {
-                concat_host::magick::Source::Magick => "magick",
-                concat_host::magick::Source::Openmoji => "openmoji",
+                concat_host::magick::Source::Fluent => "fluent",
             }
             .to_owned(),
             subject: sticker.subject.clone(),
+            license: sticker.license.clone(),
             local_path: local.map(|path| path.to_string_lossy().into_owned()),
         }
     }
@@ -1239,6 +1829,10 @@ pub struct JobStatus {
     /// Why it failed, or that it was cancelled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<ApiError>,
+    /// What the job is, for an ask that picks by kind: "export",
+    /// "transcribe", "tts", "models", or the analysis's own name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 impl JobStatus {
@@ -1256,7 +1850,19 @@ impl JobStatus {
             width: None,
             height: None,
             error: None,
+            kind: None,
         }
+    }
+
+    /// A job that has just begun, saying what it is: `kind` is the word
+    /// [`Request::ExportStatus`](crate::Request::ExportStatus) picks a
+    /// path's job by, because a whole run starts more than one job on
+    /// the same file and "the newest" is not always the one being asked
+    /// for.
+    pub fn running_as(job: &str, path: &str, output: &str, kind: &str) -> JobStatus {
+        let mut status = JobStatus::running(job, path, output);
+        status.kind = Some(kind.to_owned());
+        status
     }
 }
 
@@ -1332,9 +1938,14 @@ pub struct ParamInfo {
 pub enum ErrorCode {
     /// The line was not JSON.
     Parse,
-    /// The JSON was not a request: an unknown method, a missing or
-    /// ill-typed field, a value out of range.
+    /// The JSON was not a request: a missing or ill-typed field, a value
+    /// out of range.
     Invalid,
+    /// The method named is not one this API carries. JSON-RPC 2.0's own
+    /// -32601, so a spec-strict client that keys on the difference
+    /// between "no such method" and "bad parameters" is answered
+    /// honestly.
+    MethodNotFound,
     /// The project named is not open; open it first.
     NotOpen,
     /// A job, template or package named does not exist.
@@ -1361,6 +1972,7 @@ impl ErrorCode {
         match self {
             ErrorCode::Parse => -32700,
             ErrorCode::Invalid => -32600,
+            ErrorCode::MethodNotFound => -32601,
             ErrorCode::Failed => -32000,
             ErrorCode::NotOpen => -32001,
             ErrorCode::NotFound => -32002,
@@ -1502,6 +2114,29 @@ pub enum Event {
         /// went wrong.
         error: ApiError,
     },
+    /// An analysis or speech job ended with its result: `output` is the
+    /// JSON it printed - a scene list, a beat grid, a transcript - or
+    /// the file a voice was written to. The job is over.
+    #[serde(rename = "analysis.done")]
+    AnalysisDone {
+        /// The job.
+        job: String,
+        /// What it worked on: the media it read, or the project.
+        path: String,
+        /// The result, as JSON text.
+        output: String,
+    },
+    /// An analysis or speech job did not finish. The job is over.
+    #[serde(rename = "analysis.failed")]
+    AnalysisFailed {
+        /// The job.
+        job: String,
+        /// What it worked on.
+        path: String,
+        /// Why: [`ErrorCode::Cancelled`] when asked to stop, otherwise what
+        /// went wrong - a missing model, a missing Python extra.
+        error: ApiError,
+    },
 }
 
 impl Event {
@@ -1523,7 +2158,9 @@ impl Event {
             | Event::StabilizeProgress { job, .. }
             | Event::ExportProgress { job, .. }
             | Event::ExportDone { job, .. }
-            | Event::ExportFailed { job, .. } => job,
+            | Event::ExportFailed { job, .. }
+            | Event::AnalysisDone { job, .. }
+            | Event::AnalysisFailed { job, .. } => job,
         }
     }
 }

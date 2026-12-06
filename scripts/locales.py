@@ -11,6 +11,15 @@
     scripts/locales.py --check --strict
                                   # ... and exit 1 on any of them
 
+`--same` and `--strict` go with `--check`, and are refused without it
+(exit 2): without `--check` this script is the updater, which rewrites
+en.json and drops stale lines from every locale - and doing that because
+a line said `--strict`, a word that reads as a look-don't-touch, is the
+one way to run it nobody meant. The updater itself never fails on a
+locale that lacks lines: a locale lacking lines is the translator's
+backlog, which the run can only report, not fix - `--check` is the gate
+that fails on it, and CI runs that.
+
 A locale is a JSON file of keys to words: `"export.tenBitColour": "10-bit
 colour"`. A key is dotted lowerCamelCase - the area of the interface the
 string belongs to (`common` for one used all over), then a name for it.
@@ -163,10 +172,14 @@ def parity() -> list[str]:
 
 
 def check(wanted: dict[str, str], list_same: bool = False, strict: bool = False) -> int:
-    """Reports each locale's missing, stale and untranslated lines. Stale
-    fails; a line still in English is counted, listed with `list_same`, and
-    fails only with `strict` - there is a backlog of them, and it is to be
-    seen before it is to be enforced."""
+    """Reports each locale's missing, stale and untranslated lines. A stale
+    line (one the interface no longer has) and a missing one (a string the
+    interface shows and this locale has never been given) both fail: a
+    shipped language that falls back to a raw key - `forge.start` in place
+    of a word - is a bug, and the Forge page is what taught us that. A line
+    still in English is only counted, listed with `list_same`, and fails
+    with `strict` - there is a backlog of those, and it is to be seen
+    before it is to be enforced."""
     failed = 0
     untranslated = 0
     for path in sorted(LOCALES.glob("*.json")):
@@ -189,6 +202,7 @@ def check(wanted: dict[str, str], list_same: bool = False, strict: bool = False)
             failed = 1
         for key in missing:
             print(f"    missing: {key}  ({wanted[key]!r})")
+        if missing:
             failed = 1
         if list_same or strict:
             for key in same:
@@ -202,6 +216,18 @@ def check(wanted: dict[str, str], list_same: bool = False, strict: bool = False)
 
 
 def main() -> int:
+    # `--same` and `--strict` are checks' flags. Without `--check` they were
+    # silently ignored - worse, ignored by the updater, which rewrote
+    # en.json and every locale file under them: a run asked to look closer
+    # that quietly touched what it was asked only to look at, and reported
+    # each locale's missing lines on the way out with an exit of 0. They
+    # are refused now, before anything is read: 2, an usage error, which a
+    # caller can tell from the check's 1.
+    if "--check" not in sys.argv and ("--same" in sys.argv or "--strict" in sys.argv):
+        print("--same and --strict go with --check: without it this script is the "
+              "updater, which rewrites en.json and drops stale lines from "
+              "every locale")
+        return 2
     wanted, problems = inventory()
     for problem in problems:
         print(problem)

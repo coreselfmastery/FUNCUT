@@ -148,6 +148,37 @@ impl Timeline {
         )
     }
 
+    /// [`Timeline::nearest_free_start`] with the frame grid weighed in
+    /// (Phase 6; audit Deep Dive 4, sketch 8): with `frame`, the place the
+    /// clip is being dropped on is first moved to the nearest whole-frame
+    /// boundary - the frame-quantised drop a frame-snap preference turns
+    /// on - and a landing that had to move aside for a neighbour reaches
+    /// the grid only when the grid still holds it. The grid never overrides
+    /// the one rule of a lane: no clip ever covers another.
+    pub fn nearest_free_start_frame(
+        &self,
+        track_id: &str,
+        start: f64,
+        duration: f64,
+        ignore: &[&str],
+        frame: bool,
+    ) -> f64 {
+        if !frame {
+            return self.nearest_free_start(track_id, start, duration, ignore);
+        }
+        let wanted = self.round_to_frame(start);
+        if wanted >= 0.0 && self.is_free(track_id, wanted, duration, ignore) {
+            return wanted;
+        }
+        let landed = self.nearest_free_start(track_id, start, duration, ignore);
+        let snapped = self.round_to_frame(landed);
+        if snapped >= 0.0 && self.is_free(track_id, snapped, duration, ignore) {
+            snapped
+        } else {
+            landed
+        }
+    }
+
     /// The gap a clip sits in on its lane: where the clip before it ends
     /// (zero when there is none) and where the clip after it starts
     /// (infinity when there is none). A trim stays inside it.

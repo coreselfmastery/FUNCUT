@@ -20,7 +20,9 @@
 //! twenty jobs waiting their turn on the same few threads and never twenty
 //! decoders at once (#52). One worker always stays clear of the low
 //! priorities, so the artwork of a big import cannot make playback wait
-//! behind it.
+//! behind it. A card's picture is the exception: one small frame, short
+//! enough for any worker, so an import's cards fill in on all of them
+//! before any file's waveform or filmstrip is begun.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,6 +37,14 @@ use crate::pool::{FrameRequest, ReaderPool};
 /// after its frame is due, small enough that a seek wastes little.
 pub const AHEAD: u32 = 8;
 
+/// How many decoded frames the playback itself keeps once the cursor has
+/// passed them: the streaming ring the editor plays from. Four - the
+/// frame a scrub back wants, two behind it, one more - so a step back is
+/// answered from memory and a still frame the pool evicted under a
+/// bigger import is answered at all. Everything older than the ring is
+/// released to the pool, which is the cache everything else shares.
+pub const RING: u32 = 4;
+
 /// How far a cursor may move on from the last one, in its own direction
 /// and at its own rate, and still be the same playback: its queue is kept
 /// and added to, not thrown away. Further is a seek.
@@ -48,7 +58,17 @@ pub enum Priority {
     Playback,
     /// A clip's filmstrip, drawn on the timeline.
     Filmstrip,
-    /// The bin's thumbnails and waveforms.
+    /// A bin card's picture: one small frame of a file, what an import is
+    /// waiting to see. Not background work - it is a single decode, short
+    /// enough to take the worker kept for playback - so a folder's cards
+    /// fill in on every worker, ahead of any waveform or filmstrip.
+    Poster,
+    /// A file's waveform: one pass through its sound, quick beside a
+    /// filmstrip's pictures and, for a sound file, its card's picture -
+    /// so it is not left waiting behind the filmstrips of the footage
+    /// imported with it.
+    Waveform,
+    /// A file's own filmstrip, sampled across the whole of it.
     Artwork,
     /// A proxy being written: minutes of work nobody is waiting on.
     Proxy,
@@ -56,19 +76,32 @@ pub enum Priority {
 
 impl Priority {
     /// Every priority, most urgent first.
-    pub const ALL: [Priority; 4] = [
+    pub const ALL: [Priority; 6] = [
         Priority::Playback,
         Priority::Filmstrip,
+        Priority::Poster,
+        Priority::Waveform,
         Priority::Artwork,
         Priority::Proxy,
     ];
 
     /// Whether a job of this priority is background work: what the
-    /// reserved worker never takes, and what runs one at a time for a
-    /// proxy.
+    /// reserved worker never takes, and what runs as few at a time as
+    /// the proxies' own allowance says for a proxy.
     fn background(self) -> bool {
-        matches!(self, Priority::Artwork | Priority::Proxy)
+        matches!(
+            self,
+            Priority::Waveform | Priority::Artwork | Priority::Proxy
+        )
     }
+}
+
+/// How many proxies may write at once: one, or two where four workers
+/// or more can spare them - a batch import's copies then land half as
+/// far apart - and never more, the reserve still keeping a worker
+/// clear of them all.
+fn proxy_slots(workers: usize) -> usize {
+    usize::from(workers >= 4) + 1
 }
 
 /// Which way the transport is going.
@@ -133,7 +166,7 @@ struct Queue {
     lanes: [VecDeque<Job>; Priority::ALL.len()],
     /// Background jobs running now; see [`Priority::background`].
     background_running: usize,
-    /// Proxy jobs running now: at most one.
+    /// Proxy jobs running now: as many as [`proxy_slots`] allows.
     proxy_running: usize,
     /// Jobs of any priority running now.
     running: usize,
@@ -150,15 +183,15 @@ struct Lane {
 
 impl Lane {
     /// The most urgent job a worker may take now, honouring the reserve:
-    /// background work never takes the last free worker, and a proxy runs
-    /// alone among proxies.
+    /// background work never takes the last free worker, and the proxies
+    /// run no more together than [`proxy_slots`] says.
     fn take(&self, queue: &mut Queue) -> Option<(Priority, Job)> {
         let reserve = if self.workers > 1 { 1 } else { 0 };
         for priority in Priority::ALL {
             if priority.background() && queue.background_running + reserve >= self.workers {
                 continue;
             }
-            if priority == Priority::Proxy && queue.proxy_running > 0 {
+            if priority == Priority::Proxy && queue.proxy_running >= proxy_slots(self.workers) {
                 continue;
             }
             if let Some(job) = queue.lanes[priority as usize].pop_front() {
@@ -291,7 +324,31 @@ impl Prefetcher {
         // between them and queued twice.
         let held: Vec<i64> = {
             let mut pinned = lock(&self.shared.pinned);
-            pinned.retain(|(time, _)| !cursor.passed(*time, frame_seconds));
+            // The streaming ring: the frames the cursor has passed are not
+            // all released - the newest RING of them are kept, the rest go
+            // back to the pool. "Newest" is by the direction of travel:
+            // ahead of a forward cursor is the smallest times, so the ring
+            // keeps the largest passed and the oldest to let go are the
+            // front; ahead of a backward cursor is the largest times, so
+            // the ring keeps the smallest passed and the oldest are the
+            // back. Released oldest-first either way.
+            pinned.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let passed = pinned
+                .iter()
+                .filter(|(time, _)| cursor.passed(*time, frame_seconds))
+                .count();
+            let release = passed.saturating_sub(RING as usize);
+            if release > 0 {
+                let len = pinned.len();
+                match cursor.direction {
+                    Direction::Forward => {
+                        pinned.drain(..release);
+                    }
+                    Direction::Backward => {
+                        pinned.truncate(len - release);
+                    }
+                }
+            }
             pinned.iter().map(|(time, _)| index(*time)).collect()
         };
         if !continues {
@@ -347,7 +404,8 @@ impl Prefetcher {
         lock(&self.lane.queue).lanes[priority as usize].len()
     }
 
-    /// Frames decoded ahead of the cursor and not yet passed.
+    /// Frames held for the cursor: the ones decoded ahead and not yet
+    /// passed, and the ring of the newest passed - what the playback owns.
     pub fn held_ahead(&self) -> usize {
         lock(&self.shared.pinned).len()
     }
@@ -507,8 +565,10 @@ mod tests {
         for (priority, name) in [
             (Priority::Artwork, "art-1"),
             (Priority::Proxy, "proxy"),
+            (Priority::Poster, "poster"),
             (Priority::Filmstrip, "strip"),
             (Priority::Artwork, "art-2"),
+            (Priority::Waveform, "wave"),
             (Priority::Playback, "play"),
         ] {
             let order = Arc::clone(&order);
@@ -522,8 +582,47 @@ mod tests {
         prefetcher.drain();
         assert_eq!(
             *order.lock().unwrap(),
-            vec!["play", "strip", "art-1", "art-2", "proxy"]
+            vec!["play", "strip", "poster", "wave", "art-1", "art-2", "proxy"]
         );
+    }
+
+    /// The posters of an import are not background work: on two workers
+    /// two of them run together, where artwork runs one at a time, and
+    /// every one of them runs before any artwork queued ahead of them.
+    #[test]
+    fn posters_run_on_every_worker_ahead_of_artwork() {
+        let pool = Arc::new(ReaderPool::new(1024, 1));
+        let prefetcher = Prefetcher::new(pool, 2);
+        let running = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        let order = Arc::new(Mutex::new(Vec::new()));
+        // Artwork queued first, as a big file's waveform and filmstrip are
+        // when the posters of the next files come in behind them.
+        for index in 0..2 {
+            let order = Arc::clone(&order);
+            prefetcher.submit(Priority::Artwork, move || {
+                order.lock().unwrap().push(format!("art-{index}"));
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            });
+        }
+        for index in 0..4 {
+            let running = Arc::clone(&running);
+            let most = Arc::clone(&most);
+            let order = Arc::clone(&order);
+            prefetcher.submit(Priority::Poster, move || {
+                order.lock().unwrap().push(format!("poster-{index}"));
+                let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                most.fetch_max(now, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                running.fetch_sub(1, Ordering::SeqCst);
+            });
+        }
+        prefetcher.drain();
+        assert_eq!(most.load(Ordering::SeqCst), 2, "posters ran side by side");
+        // The one artwork job a worker may have taken before the posters
+        // were queued starts where it starts; the other waits for them all.
+        let order = order.lock().unwrap().clone();
+        assert_eq!(order.last().map(String::as_str), Some("art-1"), "{order:?}");
     }
 
     /// With two workers, one is kept clear of background work: two
@@ -564,6 +663,35 @@ mod tests {
         assert_eq!(most.load(Ordering::SeqCst), 1, "artwork ran one at a time");
     }
 
+    /// Two proxies may write at once where four workers can spare them,
+    /// and one where two workers cannot: the reserve holds a worker
+    /// clear either way.
+    #[test]
+    fn proxies_write_two_at_once_where_the_workers_are() {
+        for (workers, together) in [(2, 1), (4, 2)] {
+            let pool = Arc::new(ReaderPool::new(1024, 1));
+            let prefetcher = Prefetcher::new(pool, workers);
+            let running = Arc::new(AtomicUsize::new(0));
+            let most = Arc::new(AtomicUsize::new(0));
+            for _ in 0..6 {
+                let running = Arc::clone(&running);
+                let most = Arc::clone(&most);
+                prefetcher.submit(Priority::Proxy, move || {
+                    let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(now, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    running.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+            prefetcher.drain();
+            assert_eq!(
+                most.load(Ordering::SeqCst),
+                together,
+                "{workers} workers ran {together} proxies at once"
+            );
+        }
+    }
+
     /// A cursor that turns round keeps what is now ahead of it and lets
     /// go of what is now behind: shuttling back over a play does not
     /// throw the frames just played away, and does not hold what lies
@@ -602,12 +730,24 @@ mod tests {
             (6..14).rev().map(moment).collect(),
         );
         prefetcher.drain();
+        // Turned round at 14: behind a backward cursor is *greater* time,
+        // so 15..=18 are behind it, and the ring keeps the newest four of
+        // them; 11..=14 stay ahead of it, and 13 down to 6 are asked for,
+        // so the way back is held too - 6..=18 all told.
         let held = prefetcher.held_instants();
         let slack = 1.0 / fps + 1e-6;
+        assert_eq!(held.len(), 13, "6..=18, each held once: {held:?}");
         assert!(
-            held.iter().all(|time| *time <= 14.0 / fps + slack),
+            held.iter()
+                .all(|time| ((6.0 / fps - 1e-9)..=(18.0 / fps + slack)).contains(time)),
             "held behind a backward cursor: {held:?}"
         );
+        for index in 15..=18 {
+            assert!(
+                held.contains(&(index as f64 / fps)),
+                "the ring kept {index}: {held:?}"
+            );
+        }
         assert!(held.len() >= 8, "the way back is decoded: {held:?}");
         // Nothing the cursor has behind it is ever queued again: an
         // instant past it is skipped, not decoded.
@@ -689,17 +829,18 @@ mod tests {
         held.sort_unstable();
         assert_eq!(held, (1..=5).collect::<Vec<_>>());
 
-        // A jump is a new playback: the queue starts over.
+        // A jump is a new playback: the queue starts over. The ring keeps
+        // the newest four of what the cursor passed - 2..=5 - beside the
+        // queue ahead of it; nothing between 6 and 20 is held.
         prefetcher.advance(cursor(20), 1.0 / fps, moments(20));
         prefetcher.drain();
-        assert!(
-            prefetcher
-                .held_instants()
-                .iter()
-                .all(|time| *time > 20.0 / fps),
-            "{:?}",
-            prefetcher.held_instants()
-        );
+        let mut held: Vec<i64> = prefetcher
+            .held_instants()
+            .iter()
+            .map(|time| (time * fps).round() as i64)
+            .collect();
+        held.sort_unstable();
+        assert_eq!(held, [2, 3, 4, 5, 21, 22, 23, 24], "{held:?}");
         let _ = std::fs::remove_file(&path);
     }
 
@@ -738,8 +879,9 @@ mod tests {
         assert_eq!(pool.stats().since(warmed).decoded, 0, "frame 5 was ahead");
 
         // The cursor at 5 carries on from 0: the instants more than a frame
-        // behind it are released, 4..=8 stay, and of 6..=13 only 9..=13 -
-        // the ones not held already - are decoded and join them.
+        // behind it join the ring instead of leaving, 5..=8 stay ahead, and
+        // of 6..=13 only 9..=13 - the ones not held already - are decoded
+        // and join them - 1..=13 all told.
         prefetcher.advance(cursor(5), 1.0 / fps, moments(5));
         prefetcher.drain();
         let mut held: Vec<i64> = prefetcher
@@ -748,7 +890,7 @@ mod tests {
             .map(|time| (time * fps).round() as i64)
             .collect();
         held.sort_unstable();
-        assert_eq!(held, (4..=13).collect::<Vec<_>>(), "each held once");
+        assert_eq!(held, (1..=13).collect::<Vec<_>>(), "each held once");
 
         // A cursor far ahead: nothing held behind it survives, and an
         // instant queued for it that it has already passed is skipped -
@@ -764,7 +906,14 @@ mod tests {
         );
         prefetcher.advance(cursor(20), 1.0 / fps, stale);
         prefetcher.drain();
-        assert_eq!(prefetcher.held_ahead(), AHEAD as usize);
+        // The ring beside the queue: the four newest of what the far cursor
+        // passed stay held, ahead of it the queue's eight.
+        assert_eq!(
+            prefetcher.held_ahead(),
+            AHEAD as usize + RING as usize,
+            "{:?}",
+            prefetcher.held_instants()
+        );
         let before = pool.stats();
         pool.frame(&FrameRequest::new(&path, rate.time_of_frame(2), 8, 8))
             .expect("decodes");
@@ -774,5 +923,91 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// The streaming ring: the cursor passing a frame does not release it -
+    /// the newest four passed frames stay held, the rest go back to the
+    /// pool, and a jump backwards keeps the frame a scrub wants.
+    #[test]
+    fn the_ring_holds_the_newest_four_passed_frames() {
+        let pool = Arc::new(ReaderPool::new(1024, 1));
+        let prefetcher = Prefetcher::new(pool, 1);
+        let step = 0.5;
+        let cursor = |time: f64| Cursor {
+            time,
+            direction: Direction::Forward,
+            rate: 1.0,
+        };
+        // Twelve moments, no sources to decode: the jobs pin them all.
+        let moments: Vec<Moment> = (0..12)
+            .map(|index| Moment {
+                time: index as f64 * step,
+                frames: Vec::new(),
+            })
+            .collect();
+        prefetcher.advance(cursor(0.0), step, moments);
+        prefetcher.drain();
+        assert_eq!(prefetcher.held_ahead(), 12, "nothing passed, all held");
+
+        // The cursor walks to 2.6s: five moments are behind it, the oldest
+        // one is released, four are the ring, the rest are still ahead.
+        prefetcher.advance(cursor(2.6), step, Vec::new());
+        assert_eq!(prefetcher.held_ahead(), 11);
+
+        // And on to 6.0s: everything is passed but the newest four, plus
+        // the one still inside the slack.
+        prefetcher.advance(cursor(6.0), step, Vec::new());
+        let mut held = prefetcher.held_instants();
+        held.sort_by(|a, b| a.total_cmp(b));
+        assert_eq!(held, vec![3.5, 4.0, 4.5, 5.0, 5.5], "{held:?}");
+
+        // A jump backwards is a seek, and the ring survives it: the frame
+        // the scrub back wants is still held, answered from memory.
+        prefetcher.advance(cursor(4.2), step, Vec::new());
+        assert!(
+            prefetcher.held_instants().contains(&4.0),
+            "{:?}",
+            prefetcher.held_instants()
+        );
+    }
+
+    /// The ring drains by the direction of travel. A backward cursor's
+    /// "newest passed" frames are the *lowest* times - the ones just above
+    /// it, the ones it will show next - so those are what the ring keeps,
+    /// and the furthest-behind (the highest times) are what it releases.
+    /// Draining the front regardless would drop the frames a backward
+    /// scrub is about to need and pin the ones it has left behind.
+    #[test]
+    fn the_ring_drains_by_the_direction_of_travel() {
+        let pool = Arc::new(ReaderPool::new(1024, 1));
+        let prefetcher = Prefetcher::new(pool, 1);
+        let step = 0.5;
+        let cursor = |time: f64| Cursor {
+            time,
+            direction: Direction::Backward,
+            rate: -1.0,
+        };
+        let moments: Vec<Moment> = (0..12)
+            .map(|index| Moment {
+                time: index as f64 * step,
+                frames: Vec::new(),
+            })
+            .collect();
+        prefetcher.advance(cursor(5.5), step, moments);
+        prefetcher.drain();
+
+        // Back to 2.0s: 0.0..=2.5 are ahead of a backward cursor (shown
+        // next) and stay; of the six behind it, the ring keeps the four
+        // nearest - 3.0, 3.5, 4.0, 4.5 - and releases 5.0 and 5.5, the
+        // furthest behind. The buggy front-drain would have dropped the
+        // ahead frames 0.0 and 0.5 and pinned 5.0 and 5.5 instead.
+        prefetcher.advance(cursor(2.0), step, Vec::new());
+        let mut held: Vec<i64> = prefetcher
+            .held_instants()
+            .iter()
+            .map(|time| (time / step).round() as i64)
+            .collect();
+        held.sort_unstable();
+        assert_eq!(held, (0..=9).collect::<Vec<_>>(), "{held:?}");
     }
 }

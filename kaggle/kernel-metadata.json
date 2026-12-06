@@ -1,0 +1,16 @@
+{
+  "id": "corethrive/funcut-studio",
+  "id_no": 0,
+  "title": "FUNCUT Studio",
+  "code_file": "funcut-kaggle.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "machine_shape": "NvidiaTeslaT4x2",
+  "dataset_sources": [],
+  "kernel_sources": [],
+  "competition_sources": [],
+  "model_sources": []
+}

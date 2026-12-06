@@ -1,0 +1,11 @@
+# runtime pieces, never committed
+chrome-headless-shell-*/
+fonts/*.ttf
+tests/.gc-shell.html
+tests/out-*/
+tests/*.png
+tests/*.mp4
+
+# quick manual-test scratch space
+chrome-headless-shell-linux64
+tests/quick/

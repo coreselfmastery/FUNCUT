@@ -218,7 +218,9 @@ pub fn mix_graph(clips: &[AudioClip]) -> Result<String> {
 /// starts, which the graph cuts off the front. A container seek lands on
 /// the packet at or before the target - a whole AAC frame early, 21 ms -
 /// and `mix_to_file` measures the miss from the first decoded frame; on
-/// the continuous clock it stamps, the trim is then exact.
+/// the continuous clock it stamps, the trim is then exact. A lead below
+/// zero is sound that starts after the in-point - a file whose picture
+/// starts before its sound - and that much silence goes in front.
 fn mix_graph_from(clips: &[AudioClip], leads: &[f64]) -> Result<String> {
     let mut chains: Vec<String> = Vec::new();
 
@@ -241,6 +243,8 @@ fn mix_graph_from(clips: &[AudioClip], leads: &[f64]) -> Result<String> {
         let lead = leads.get(index).copied().unwrap_or(0.0);
         let mut stage = if lead > 0.0 {
             format!("[{index}:a]atrim=start={lead:.6},asetpts=PTS-STARTPTS")
+        } else if lead < -0.0005 {
+            format!("[{index}:a]adelay=delays={:.3}:all=1", -lead * 1000.0)
         } else {
             format!("[{index}:a]anull")
         };
@@ -321,7 +325,32 @@ fn mix_graph_from(clips: &[AudioClip], leads: &[f64]) -> Result<String> {
     // split makes - so the trim never saw the end come and the pad went on
     // forever: an export with a split clip never finished. `mix_to_file`
     // counts the samples it takes instead, on the clock it stamps itself.
-    chains.push(format!("{mix};[mixed]aresample={MIX_RATE},apad[out]"));
+    // The master limiter is the mix's own safety, the one a broadcast
+    // chain always had: a voice, a bed and an effect can each sit at a
+    // clean level and still sum past full scale, and the hard digital
+    // clip that follows is damage no later normalise repairs. Half a dB
+    // of ceiling, a 5 ms attack and a 50 ms release - felt on a
+    // transient, never on a voice - and `level=disabled` so nothing
+    // pulls the limited mix back up. The loudness gate downstream still
+    // decides the target; this only keeps the peaks honest on the way.
+    // The limiter looks 5 ms ahead, and a look-ahead filter answers
+    // late: without this, every mix ever written opened with the attack
+    // window's worth of silence and carried its whole self 5 ms behind
+    // the clock - unheard in an export, fatal to the playback cache,
+    // whose spans must be the source's own samples from the first one
+    // (A2-20). The look-ahead holds 240 samples and answers 239 frames
+    // late - measured against the pinned build, an impulse at frame
+    // 1000 landing at 1239 - so the trim pays back those 239 frames
+    // (0.00498 s keeps frame 239 and cuts the 239 before it), the
+    // restamp keeps the clock at zero, and the pad keeps the count
+    // whole at the tail. The EOF flush hands the held frames back, so
+    // the tail loses nothing; the number moves with the attack or not
+    // at all.
+    chains.push(format!(
+        "{mix};[mixed]aresample={MIX_RATE},\
+         alimiter=limit=0.944:attack=5:release=50:level=disabled,\
+         atrim=start=0.00498,asetpts=PTS-STARTPTS,apad[out]"
+    ));
 
     Ok(chains.join(";"))
 }
@@ -355,7 +384,10 @@ impl MixInput {
         }
         let read = || crate::feed::read_packet(&mut self.input, self.stream);
         match crate::feed::next_frame(&mut self.decoder, &mut self.held, read) {
-            Ok(Some(frame)) => Ok(Some(frame)),
+            Ok(Some(mut frame)) => {
+                ffi::name_channels(&mut frame);
+                Ok(Some(frame))
+            }
             Ok(None) => {
                 self.done = true;
                 Ok(None)
@@ -368,11 +400,30 @@ impl MixInput {
 /// Mixes `clips` into one AAC file at `destination`.
 ///
 /// Every clip's file must contain an audio stream; see [`mix_graph`].
-pub fn mix_to_file(clips: &[AudioClip], duration: f64, destination: &Path) -> Result<()> {
+///
+/// `stop`, where a caller has one, is polled at every frame the graph is
+/// fed and every one the sink is drained of: set, the mix stops at once
+/// with [`Error::Cancelled`], leaving whatever part of the file it had
+/// written - the caller's temp, to remove as any failed write's. A mix
+/// that takes minutes (a long timeline, many clips) then stops in
+/// milliseconds, not at the timeline's end; `None` runs to the end as
+/// before.
+pub fn mix_to_file(
+    clips: &[AudioClip],
+    duration: f64,
+    destination: &Path,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<()> {
     ffi::init();
     // A bad chain is refused before any file is opened.
     for clip in clips {
         validate_chain(&clip.filter_chain)?;
+    }
+    // Already stopped: no file is opened, nothing is read. The same flag
+    // is asked again inside the loop, for the stop that lands part-way
+    // through.
+    if stopped(stop) {
+        return Err(Error::Cancelled);
     }
     let missing = |name: &str| Error::Missing {
         what: "filter",
@@ -397,19 +448,18 @@ pub fn mix_to_file(clips: &[AudioClip], duration: f64, destination: &Path) -> Re
             })?;
         let stream = input.stream(stream_index).expect("just found");
         let time_base = stream.time_base();
-        // Where the stream's clock starts: taken off what is read, put
-        // back on the seek, so the in-point is measured from the sound's
-        // own first sample. See `ffi::start_of`.
-        let start = ffi::start_of(&stream).as_f64();
+        // Where the file's clock starts: taken off what is read, put back
+        // on the seek, so the in-point is measured from the same instant
+        // the picture's is. See `ffi::origin`.
+        let start = ffi::origin(&input).as_f64();
         let decoder = ffmpeg::codec::Context::from_parameters(stream.parameters())
             .and_then(|context| context.decoder().audio())
             .map_err(|error| ffi::fail("open decoder", path, error))?;
-        // Near the in-point: the packet at or before it. The graph cuts the
-        // rest, by the lead measured off the first frame below.
+        // Near the in-point: the packet of the sound at or before it, on the
+        // sound's own timestamps. The graph cuts the rest, by the lead
+        // measured off the first frame below.
         if clip.source_start > 0.0 {
-            let target =
-                ((clip.source_start + start) * f64::from(ffmpeg::sys::AV_TIME_BASE)) as i64;
-            let _ = input.seek(target, ..=target);
+            let _ = ffi::seek_audio(&mut input, stream_index, clip.source_start + start);
         }
         let label = format!("{index}:a");
         let mut mix_input = MixInput {
@@ -428,13 +478,14 @@ pub fn mix_to_file(clips: &[AudioClip], duration: f64, destination: &Path) -> Re
         })?;
         // How far before the in-point the seek landed, by the first frame's
         // own timestamp - the one place a source timestamp is read, and
-        // only to place the cut. A frame with none, or one past the
-        // in-point, means nothing to cut.
+        // only to place the cut. A frame with none means nothing to cut;
+        // one past the in-point is sound that starts after it, which is
+        // put that far in with silence, so it stays with its picture.
         let landed = first
             .timestamp()
             .and_then(|ticks| ffi::seconds(ticks, time_base))
             .map_or(clip.source_start, |at| at.as_f64() - start);
-        let lead = (clip.source_start - landed).max(0.0);
+        let lead = clip.source_start - landed;
         leads.push(lead);
         // Our continuous PTS: sample count from the start of this clip.
         first.set_pts(Some(0));
@@ -444,7 +495,7 @@ pub fn mix_to_file(clips: &[AudioClip], duration: f64, destination: &Path) -> Re
         // the speed factor. The first frame goes into the graph separately
         // below, so it counts towards the total.
         mix_input.samples_sent = first.samples() as i64;
-        mix_input.clip_samples = ((clip.duration * clamp_speed(clip.speed) + lead)
+        mix_input.clip_samples = ((clip.duration * clamp_speed(clip.speed) + lead).max(0.0)
             * f64::from(first.rate()))
         .round() as i64;
         // One sample per time-base tick: the PTS we stamp is a plain
@@ -475,9 +526,25 @@ pub fn mix_to_file(clips: &[AudioClip], duration: f64, destination: &Path) -> Re
         .map_err(|error| ffi::fail("buffer sink", destination, error))?;
 
     // The plan's `[out]` lands on the encoder's own format before the sink.
+    // A `.wav` is written as PCM - 16-bit, packed, no bitrate to set and
+    // blocks rather than the codec's own frame size - so the file Concat
+    // saves is a file Concat can open again; everything else is AAC as it
+    // always was. (Upstream 638b0432, #544.)
+    let wav = destination
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("wav"));
+    let (codec_name, mix_format) = if wav {
+        (
+            "pcm_s16le",
+            Sample::I16(ffmpeg::util::format::sample::Type::Packed),
+        )
+    } else {
+        ("aac", MIX_FORMAT)
+    };
     let graph_spec = mix_graph_from(clips, &leads)?;
     let spec = format!(
-        "{graph_spec};[out]aformat=sample_fmts=fltp:sample_rates={MIX_RATE}:channel_layouts=stereo[sink]"
+        "{graph_spec};[out]aformat=sample_fmts={}:sample_rates={MIX_RATE}:channel_layouts=stereo[sink]",
+        mix_format.name()
     );
     let mut parser = graph
         .input("sink", 0)
@@ -495,9 +562,9 @@ pub fn mix_to_file(clips: &[AudioClip], duration: f64, destination: &Path) -> Re
         .map_err(|error| ffi::fail("filter graph", destination, error))?;
 
     // The encoder, and the file it writes into.
-    let codec = encoder::find_by_name("aac").ok_or_else(|| Error::Missing {
+    let codec = encoder::find_by_name(codec_name).ok_or_else(|| Error::Missing {
         what: "encoder",
-        name: "aac".to_owned(),
+        name: codec_name.to_owned(),
     })?;
     let mut output = ffmpeg::format::output(destination)
         .map_err(|error| ffi::fail("create", destination, error))?;
@@ -510,9 +577,11 @@ pub fn mix_to_file(clips: &[AudioClip], duration: f64, destination: &Path) -> Re
         .audio()
         .map_err(|error| ffi::fail("audio encoder", destination, error))?;
     audio.set_rate(MIX_RATE as i32);
-    audio.set_format(MIX_FORMAT);
+    audio.set_format(mix_format);
     audio.set_ch_layout(ChannelLayout::STEREO);
-    audio.set_bit_rate(192_000);
+    if !wav {
+        audio.set_bit_rate(192_000);
+    }
     audio.set_time_base(ffmpeg::Rational::new(1, MIX_RATE as i32));
     if global_header {
         audio.set_flags(ffmpeg::codec::Flags::GLOBAL_HEADER);
@@ -520,7 +589,13 @@ pub fn mix_to_file(clips: &[AudioClip], duration: f64, destination: &Path) -> Re
     let mut encoder = audio
         .open()
         .map_err(|error| ffi::fail("open encoder", destination, error))?;
-    let frame_size = encoder.frame_size().max(1);
+    // PCM accepts variable-size frames. Use blocks rather than one sample
+    // per packet; the mix's own end keeps the final block's exact count.
+    let frame_size = if wav {
+        1024
+    } else {
+        encoder.frame_size().max(1)
+    };
     {
         let mut stream = output
             .add_stream(codec)
@@ -581,6 +656,9 @@ pub fn mix_to_file(clips: &[AudioClip], duration: f64, destination: &Path) -> Re
     'mix: loop {
         // Pull everything the sink has.
         loop {
+            if stopped(stop) {
+                return Err(Error::Cancelled);
+            }
             let mut mixed = Audio::empty();
             let pulled = {
                 let mut context = graph.get("sink").expect("the graph has a sink");
@@ -616,6 +694,9 @@ pub fn mix_to_file(clips: &[AudioClip], duration: f64, destination: &Path) -> Re
         }
         // Push one frame from every input that still has one.
         for input in inputs.iter_mut() {
+            if stopped(stop) {
+                return Err(Error::Cancelled);
+            }
             if input.done {
                 continue;
             }
@@ -673,13 +754,70 @@ pub fn mix_to_file(clips: &[AudioClip], duration: f64, destination: &Path) -> Re
         .map_err(|error| ffi::fail("write trailer", destination, error))
 }
 
+/// Decodes one plain span of a file's audio straight to PCM: `[start,
+/// start + duration)` of the file's audio stream - the first, or `stream`
+/// by its index - written to `destination` as 16-bit stereo 48 kHz WAV.
+///
+/// This is the shape the playback cache holds. `concat-host`'s playback
+/// decodes every audible clip once to exactly this format and memory-maps
+/// the file, and its decode "mirrors the exporter's treatment of filters
+/// and speed"; a plain span has neither, so this - the exporter's own mix
+/// of the same span - produces the samples that path produces. The
+/// importer uses it to pay a fresh file's first-play decode at import
+/// time, off the event loop, so the first play reads the cache instead of
+/// waiting on a whole-span decode (audit A2-20).
+///
+/// The span arrives plain on purpose: speed, filters, gain and fades are
+/// baked into a decode, so a decode that is to be shared must bake none
+/// of them. A caller that needs them shapes its own [`mix_to_file`].
+pub fn decode_span_pcm(
+    path: &Path,
+    stream: Option<usize>,
+    start: f64,
+    duration: f64,
+    destination: &Path,
+) -> Result<()> {
+    let (start, duration) = (start.max(0.0), duration.max(0.0));
+    let clip = AudioClip {
+        path: path.to_path_buf(),
+        stream,
+        start: 0.0,
+        duration,
+        source_start: start,
+        speed: 1.0,
+        preserve_pitch: true,
+        volume: 1.0,
+        volume_curve: Track::default(),
+        fade_in: 0.0,
+        fade_out: 0.0,
+        filter_chain: String::new(),
+    };
+    mix_to_file(&[clip], duration, destination, None)
+}
+
 /// Joins an already-encoded video file and audio file into `output`.
 ///
 /// Streams are copied, not re-encoded: the picture is already exactly as
 /// asked, and a second pass would cost time and a generation of quality.
 /// The result ends with the shorter of the two.
-pub fn mux(video: &Path, audio: &Path, output: &Path) -> Result<()> {
+///
+/// `stop`, where a caller has one, is polled at every packet copied: set,
+/// the mux stops with [`Error::Cancelled`] and leaves `output` part-made -
+/// the caller's temp, to remove as any failed write's. `None` copies it
+/// all.
+pub fn mux(
+    video: &Path,
+    audio: &Path,
+    output: &Path,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<()> {
     ffi::init();
+    // Already stopped: neither input is opened, no output is created. The
+    // same flag is asked again every packet, for the stop that lands
+    // part-way through.
+    if stopped(stop) {
+        return Err(Error::Cancelled);
+    }
     let video_in = ffmpeg::format::input(video).map_err(|error| ffi::fail("open", video, error))?;
     let audio_in = ffmpeg::format::input(audio).map_err(|error| ffi::fail("open", audio, error))?;
     let video_stream = video_in
@@ -738,6 +876,9 @@ pub fn mux(video: &Path, audio: &Path, output: &Path) -> Result<()> {
         Feed::new(audio_in, audio_index, audio_tb, out_audio_tb, 1, audio),
     ];
     loop {
+        if stopped(stop) {
+            return Err(Error::Cancelled);
+        }
         for feed in &mut feeds {
             feed.fill()?;
         }
@@ -766,6 +907,14 @@ pub fn mux(video: &Path, audio: &Path, output: &Path) -> Result<()> {
     }
     out.write_trailer()
         .map_err(|error| ffi::fail("write trailer", output, error))
+}
+
+/// Whether `stop` is set: the one question the long-running operations
+/// (`mix_to_file`, `mux`) ask of the caller's flag at every frame and
+/// packet, so a stop is honoured in milliseconds rather than at the
+/// operation's end.
+fn stopped(stop: Option<&std::sync::atomic::AtomicBool>) -> bool {
+    stop.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 /// One input of the mux: its demuxer, which of its streams is wanted, and
@@ -950,10 +1099,14 @@ mod tests {
     }
 
     #[test]
-    fn the_final_stage_pads_and_leaves_the_end_to_the_reader() {
+    fn the_final_stage_pads_limits_and_leaves_the_end_to_the_reader() {
         let graph = mix_graph(&[clip("a.mp4")]).expect("valid");
         assert!(
-            graph.ends_with("aresample=48000,apad[out]"),
+            graph.ends_with(
+                "aresample=48000,\
+                 alimiter=limit=0.944:attack=5:release=50:level=disabled,\
+                 atrim=start=0.00498,asetpts=PTS-STARTPTS,apad[out]"
+            ),
             "graph was: {graph}"
         );
         assert!(!graph.contains("atrim=duration"), "graph was: {graph}");
@@ -970,7 +1123,9 @@ mod tests {
             graph.contains("[0:a]anull,atempo=2.000000"),
             "graph was: {graph}"
         );
-        assert!(!graph.contains("atrim=start"), "graph was: {graph}");
+        // The clip's own stage carries no cut; the final stage's 5 ms is
+        // the limiter's look-ahead paid back, not an out-point.
+        assert!(!graph.contains("[0:a]atrim=start"), "graph was: {graph}");
     }
 
     #[test]
@@ -1125,7 +1280,7 @@ mod tests {
         encoder.finish().expect("finishes");
         silent_aac(&audio, 4.0);
 
-        let result = mux(&video, &audio, &output);
+        let result = mux(&video, &audio, &output, None);
         let counts = packets_of(&output);
         let _ = std::fs::remove_file(&video);
         let _ = std::fs::remove_file(&audio);
@@ -1138,6 +1293,54 @@ mod tests {
             "the sound is there too, not {} packets",
             counts[1]
         );
+    }
+
+    /// The export's mix keeps a file's sound with its picture whichever
+    /// starts first: each fixture sounds a tone half a second after its
+    /// first frame, and so does its clip in the mix, whole or cut 0.2 s in
+    /// (#457).
+    #[test]
+    fn the_mix_keeps_sound_with_its_picture_whichever_starts_first() {
+        use crate::{AudioDecoder, AudioOptions, SampleFormat};
+        let output =
+            std::env::temp_dir().join(format!("concat-mix-origin-{}.m4a", std::process::id()));
+        for fixture in ["picture-starts-late.mov", "sound-starts-late.mov"] {
+            for (source_start, want) in [(0.0, 0.5), (0.2, 0.3)] {
+                let source = format!("{}/fixtures/{fixture}", env!("CARGO_MANIFEST_DIR"));
+                let piece = AudioClip {
+                    duration: 1.0,
+                    source_start,
+                    ..clip(&source)
+                };
+                mix_to_file(&[piece], 1.0, &output, None).expect("mixes");
+                let options = AudioOptions {
+                    rate: 8_000,
+                    channels: 1,
+                    format: SampleFormat::F32,
+                    ..AudioOptions::default()
+                };
+                let mut decoder = AudioDecoder::open(&output, &options).expect("opens the mix");
+                let mut samples: Vec<f32> = Vec::new();
+                while let Some(frame) = decoder.next_frame().expect("decodes") {
+                    let bytes = &frame.data(0)[..frame.samples() * 4];
+                    samples.extend(
+                        bytes
+                            .chunks_exact(4)
+                            .map(|b| f32::from_ne_bytes([b[0], b[1], b[2], b[3]])),
+                    );
+                }
+                let onset = samples
+                    .iter()
+                    .position(|sample| sample.abs() > 0.05)
+                    .expect("the tone is in the mix") as f64
+                    / 8_000.0;
+                assert!(
+                    (onset - want).abs() < 0.015,
+                    "{fixture} cut {source_start} s in: the tone is at {onset:.3} s, not {want}"
+                );
+            }
+        }
+        let _ = std::fs::remove_file(&output);
     }
 
     /// A trimmed clip's mix ends when the timeline does. Two pieces of one
@@ -1165,7 +1368,7 @@ mod tests {
         };
         let clips = [piece(0.0, 0.0, 2.0), piece(2.0, 2.0, 4.0)];
         let target = output.clone();
-        let worker = std::thread::spawn(move || mix_to_file(&clips, 16.0, &target));
+        let worker = std::thread::spawn(move || mix_to_file(&clips, 16.0, &target, None));
         let started = std::time::Instant::now();
         while !worker.is_finished() {
             assert!(
@@ -1185,6 +1388,118 @@ mod tests {
         );
     }
 
+    /// A clip trimmed into a Program Stream mixes from its first sample,
+    /// not from behind the in-point. The fixture's sound is interleaved
+    /// behind its picture, and the mix's seek used to be made on the
+    /// picture's timestamps, forward: it landed past the in-point and the
+    /// overshoot went in as silence in front of the clip. The tone has
+    /// sounded from half a second in, so a cut at 3.5 s is inside it (#535).
+    #[test]
+    fn a_trimmed_program_stream_clip_mixes_from_its_first_sample() {
+        use crate::{AudioDecoder, AudioOptions, SampleFormat};
+        let output = std::env::temp_dir().join(format!("concat-mix-ps-{}.m4a", std::process::id()));
+        let source = format!(
+            "{}/fixtures/sound-behind-the-picture.mpg",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let piece = AudioClip {
+            duration: 0.6,
+            source_start: 3.5,
+            ..clip(&source)
+        };
+        mix_to_file(&[piece], 0.6, &output, None).expect("mixes");
+        let options = AudioOptions {
+            rate: 8_000,
+            channels: 1,
+            format: SampleFormat::F32,
+            ..AudioOptions::default()
+        };
+        let mut decoder = AudioDecoder::open(&output, &options).expect("opens the mix");
+        let mut samples: Vec<f32> = Vec::new();
+        while let Some(frame) = decoder.next_frame().expect("decodes") {
+            let bytes = &frame.data(0)[..frame.samples() * 4];
+            samples.extend(
+                bytes
+                    .chunks_exact(4)
+                    .map(|b| f32::from_ne_bytes([b[0], b[1], b[2], b[3]])),
+            );
+        }
+        let onset = samples
+            .iter()
+            .position(|sample| sample.abs() > 0.05)
+            .expect("the tone is in the mix") as f64
+            / 8_000.0;
+        assert!(onset < 0.03, "the tone starts {onset:.3} s in, not at once");
+        let _ = std::fs::remove_file(&output);
+    }
+
+    /// A stop flag set part-way through a mix ends it at once with
+    /// [`Error::Cancelled`], rather than at the timeline's end: the export
+    /// that owns the flag is cancelled in the mixing stage as it is in the
+    /// rendering one. The flag is set before the call here, which the
+    /// export's own path cannot do - but the check it exercises is the same
+    /// one a flag set by another thread lands on, at the next frame.
+    #[test]
+    fn a_stopped_mix_stops_at_once() {
+        use std::sync::atomic::AtomicBool;
+        let dir = std::env::temp_dir();
+        let source = dir.join("concat-mix-stop-source.wav");
+        let output = dir.join("concat-mix-stop-out.m4a");
+        tone_wav(&source, 30.0);
+        let piece = AudioClip {
+            duration: 30.0,
+            ..clip(&source.to_string_lossy())
+        };
+        let stop = AtomicBool::new(true);
+        let started = std::time::Instant::now();
+        let result = mix_to_file(&[piece], 30.0, &output, Some(&stop));
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "a stopped mix returns promptly, not after mixing the whole span"
+        );
+        assert!(matches!(result, Err(Error::Cancelled)));
+        let _ = std::fs::remove_file(&source);
+        let _ = std::fs::remove_file(&output);
+    }
+
+    /// A stop flag set before a mux means not one packet is copied: the
+    /// cancelled export leaves no part-made file behind for its caller to
+    /// mistake for the finished one (it is the caller's temp to remove,
+    /// which this test does itself).
+    #[test]
+    fn a_stopped_mux_copies_nothing() {
+        use std::sync::atomic::AtomicBool;
+
+        use crate::{EncodeOptions, Encoder, FrameSink};
+        use concat_core::frame::Frame;
+        use concat_core::time::FrameRate;
+
+        let dir = std::env::temp_dir();
+        let video = dir.join("concat-mux-stop-picture.mp4");
+        let audio = dir.join("concat-mux-stop-sound.m4a");
+        let output = dir.join("concat-mux-stop-joined.mp4");
+        let options = EncodeOptions {
+            preset: "ultrafast".to_owned(),
+            ..EncodeOptions::default()
+        };
+        let mut encoder = Encoder::create(&video, 64, 64, FrameRate::SIXTY, &options)
+            .expect("the linked FFmpeg encodes h264");
+        for _ in 0..240 {
+            encoder.write_frame(&Frame::black(64, 64)).expect("writes");
+        }
+        encoder.finish().expect("finishes");
+        silent_aac(&audio, 4.0);
+        let stop = AtomicBool::new(true);
+        let result = mux(&video, &audio, &output, Some(&stop));
+        assert!(matches!(result, Err(Error::Cancelled)));
+        assert!(
+            !output.is_file(),
+            "a stopped mux leaves no file: the caller removes its own temp"
+        );
+        let _ = std::fs::remove_file(&video);
+        let _ = std::fs::remove_file(&audio);
+    }
+
     #[test]
     fn ordinary_chains_pass_validation() {
         for good in [
@@ -1194,5 +1509,116 @@ mod tests {
         ] {
             assert!(validate_chain(good).is_ok(), "{good:?} should be fine");
         }
+    }
+
+    /// A 440 Hz tone at half scale, stereo 16-bit, as a WAV of `seconds`.
+    fn tone_wav(path: &Path, seconds: f64) {
+        let count = (seconds * f64::from(MIX_RATE)) as usize;
+        let mut data = Vec::with_capacity(count * 4);
+        for index in 0..count {
+            let t = index as f64 / f64::from(MIX_RATE);
+            let value = (0.5 * (2.0 * std::f64::consts::PI * 440.0 * t).sin() * 32767.0) as i16;
+            data.extend_from_slice(&value.to_le_bytes());
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        let mut bytes = Vec::with_capacity(44 + data.len());
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&MIX_RATE.to_le_bytes());
+        bytes.extend_from_slice(&(MIX_RATE * 4).to_le_bytes());
+        bytes.extend_from_slice(&4u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&data);
+        std::fs::write(path, bytes).expect("writes the wav");
+    }
+
+    /// A mix saved as `.wav` is PCM a player and Concat can open again,
+    /// with the exact sample count even when the final block is partial,
+    /// and the tone audible through the cut (#544, upstream 638b0432).
+    #[test]
+    fn saving_audio_as_wav_writes_pcm_of_the_exact_sample_count() {
+        use crate::{AudioDecoder, AudioOptions};
+        let dir = std::env::temp_dir().join(format!("concat-save-wav-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("creates a folder");
+        let source = dir.join("tone.wav");
+        tone_wav(&source, 1.0);
+        // A partial final encoder block must not add or discard samples.
+        let duration = 6007.0 / f64::from(MIX_RATE);
+        let piece = AudioClip {
+            path: source,
+            duration,
+            ..clip("")
+        };
+        let output = dir.join("saved.wav");
+        mix_to_file(&[piece], duration, &output, None).expect("saves the WAV");
+        {
+            let input = ffmpeg::format::input(&output).expect("opens the saved file");
+            let stream = input
+                .streams()
+                .best(ffmpeg::media::Type::Audio)
+                .expect("has audio");
+            assert_eq!(stream.parameters().id(), ffmpeg::codec::Id::PCM_S16LE);
+        }
+        let mut decoder = AudioDecoder::open(&output, &AudioOptions::default())
+            .expect("Concat opens the saved WAV");
+        let mut samples: Vec<i16> = Vec::new();
+        while let Some(frame) = decoder.next_i16().expect("Concat decodes the WAV") {
+            samples.extend(frame);
+        }
+        assert_eq!(samples.len(), 6007 * 2, "exact stereo sample count");
+        assert!(samples.iter().any(|sample| i32::from(*sample).abs() > 1000));
+        std::fs::remove_dir_all(dir).expect("removes test files");
+    }
+
+    /// A plain span decodes to the playback cache's own format: PCM s16le
+    /// stereo at the mix rate, exactly the span long, and the samples are
+    /// the source's own through the cut - what an import's pre-warm writes
+    /// for the first play to read (A2-20).
+    #[test]
+    fn a_plain_span_decodes_to_the_pcm_the_playback_cache_holds() {
+        use crate::{AudioDecoder, AudioOptions};
+        let dir = std::env::temp_dir().join(format!("concat-span-pcm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("creates a folder");
+        let source = dir.join("tone.wav");
+        tone_wav(&source, 4.0);
+        let output = dir.join("span.wav");
+        decode_span_pcm(&source, None, 1.0, 2.5, &output).expect("decodes the span");
+        {
+            let input = ffmpeg::format::input(&output).expect("opens the span");
+            let stream = input
+                .streams()
+                .best(ffmpeg::media::Type::Audio)
+                .expect("has audio");
+            assert_eq!(
+                stream.parameters().id(),
+                ffmpeg::codec::Id::PCM_S16LE,
+                "the playback cache maps 16-bit little-endian stereo"
+            );
+        }
+        let mut decoder =
+            AudioDecoder::open(&output, &AudioOptions::default()).expect("Concat opens the span");
+        let mut samples: Vec<i16> = Vec::new();
+        while let Some(frame) = decoder.next_i16().expect("Concat decodes the span") {
+            samples.extend(frame);
+        }
+        // 2.5 s of stereo 48 kHz: the span, not the file.
+        assert_eq!(samples.len(), 120_000 * 2, "exactly the span's samples");
+        // And they are the source's own, from the in-point: the tone at
+        // 1.0 s + k samples in, both channels, not re-made.
+        for (index, &sample) in samples.iter().enumerate() {
+            let t = 1.0 + (index / 2) as f64 / f64::from(MIX_RATE);
+            let want = (0.5 * (2.0 * std::f64::consts::PI * 440.0 * t).sin() * 32767.0) as i16;
+            assert!(
+                (i32::from(sample) - i32::from(want)).abs() <= 2,
+                "sample {index} is {sample}, the source says {want}"
+            );
+        }
+        std::fs::remove_dir_all(dir).expect("removes test files");
     }
 }

@@ -120,6 +120,125 @@ enum Command {
         /// A package folder, or a folder of package folders.
         path: PathBuf,
     },
+
+    /// Run the one-click AUTO EDIT spine - the window's button as one
+    /// command: the 22-stage program over a narration project (or a
+    /// script the run speaks itself), editing a sibling copy by default,
+    /// leaving an editable timeline, the stage receipt and report, and
+    /// the MP4 the run renders. Prints the run's JSON reply on stdout and
+    /// its stage lines on stderr; a failed or cancelled run exits
+    /// non-zero, with its reply still printed for the caller to read.
+    /// Ctrl-C kills the process where it stands (there is no cooperative
+    /// cancellation to wait for): the source project is never touched -
+    /// the edit lands on the sibling - and a re-run of the same command
+    /// starts a fresh sibling and re-runs every stage, without placing a
+    /// second copy of any edit the durable idempotency ledger already
+    /// answered for; with `--no-copy` the same project is re-edited the
+    /// same way, edits already on the timeline never duplicated.
+    AutoEdit {
+        /// The project folder: narration audio inside it, or none when a
+        /// script is given for the run to speak.
+        path: PathBuf,
+        /// The authoritative wording. Spoken by the run itself when the
+        /// project carries no narration; aligned against when it does.
+        #[arg(long)]
+        script: Option<String>,
+        /// The live stock shelf the B-roll shops.
+        #[arg(long, default_value = "pexels", value_parser = ["pexels", "pixabay"])]
+        stock_provider: String,
+        /// Edit the project itself instead of a sibling copy. The sibling
+        /// is the safe default: the source is never touched.
+        #[arg(long)]
+        no_copy: bool,
+        /// The frame the edit is built for. Absent keeps the frame the
+        /// project already has.
+        #[arg(long, value_parser = ["horizontal", "vertical", "square"])]
+        orientation: Option<String>,
+        /// Refuse the non-commercial beds and the research-only shelf
+        /// (the default, licence-safe for monetized work) or spend them
+        /// for personal and research use: `--monetized=false`.
+        #[arg(
+            long,
+            action = clap::ArgAction::Set,
+            num_args = 0..=1,
+            default_value_t = true,
+            default_missing_value = "true"
+        )]
+        monetized: bool,
+        /// The author's creative intent as a JSON object, merged into the
+        /// project's creative-brief.json before the run: audience,
+        /// platform, goal, tone and the rest.
+        #[arg(long)]
+        brief: Option<String>,
+        /// The TTS voice a script-voiced run speaks with, as the engine's
+        /// own voice index. Absent keeps the stock voice.
+        #[arg(long)]
+        voice: Option<u32>,
+        /// The caption look: auto (the delivery's own verdict per line),
+        /// pop (the viral look on every line) or classic (the calm read
+        /// end to end). Absent is auto.
+        #[arg(long, value_parser = ["auto", "classic", "pop"])]
+        caption_style: Option<String>,
+        /// How hard the edit leans into pattern interrupts, motion cards
+        /// and SFX accents: max, balanced or safe. Absent is balanced.
+        #[arg(long, value_parser = ["max", "balanced", "safe"])]
+        creative: Option<String>,
+        /// Stop at the certified timeline: no render, no waits - the
+        /// saved project is the deliverable, for iteration loops.
+        #[arg(long)]
+        no_export: bool,
+    },
+
+    /// Record one effect as a short clip - the effect in motion, at speed:
+    /// a plate drifting under it, the package's own shader drawing every
+    /// frame on the GPU, its animated knobs running at their own clock,
+    /// and an optional knob swept floor to ceiling so a static look is
+    /// seen at speed too. `concat-cli clip concat.vhs --out vhs.mp4` is
+    /// what docs/SHADER_GALLERY.md is built from.
+    Clip {
+        /// The package's catalogue id or alias, e.g. `concat.vhs`.
+        effect: String,
+        /// Where to write the MP4.
+        #[arg(long)]
+        out: PathBuf,
+        /// A still the effect runs over; the bundled card still when
+        /// absent.
+        #[arg(long)]
+        over: Option<PathBuf>,
+        /// Seconds to record.
+        #[arg(long, default_value_t = 2.0)]
+        seconds: f64,
+        /// Frames a second.
+        #[arg(long, default_value_t = 24.0)]
+        fps: f64,
+        /// Clip width in pixels; the picture is scaled before the effect
+        /// runs, so pixel-sized effects look as they will in the clip.
+        #[arg(long, default_value_t = 480)]
+        width: u32,
+        /// Clip height in pixels.
+        #[arg(long, default_value_t = 270)]
+        height: u32,
+        /// A knob to sweep from its floor to its ceiling over the clip,
+        /// so a static look shows at speed: `--sweep bleed`.
+        #[arg(long)]
+        sweep: Option<String>,
+        /// How far the plate drifts over the clip, as a scale delta:
+        /// `0.06` grows six percent, `0` holds the plate still.
+        #[arg(long, default_value_t = 0.06)]
+        drift: f64,
+    },
+
+    /// The everything download: every model row, every sound file, every
+    /// sticker picture, both music catalogs, the stock index, the vision
+    /// critic and the rerank pair - each through the same code path a
+    /// first use takes, so what lands is what the editor would have
+    /// landed, only earlier. The window's own `--prefetch` walk as a CLI
+    /// verb for machines that never build a window (a server, a sandbox,
+    /// a notebook installing over ssh): one line per landing and one per
+    /// refusal on standard output, exit non-zero when nothing could run.
+    /// A file that is already there, whole, is walked past, so re-running
+    /// it never re-downloads what it already filled.
+    Prefetch,
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -150,7 +269,70 @@ fn main() -> Result<(), Box<dyn Error>> {
             height,
         } => preview(&input, &output, &effect, width, height),
         Command::Check { path } => check(&path),
+        Command::Clip {
+            effect,
+            out,
+            over,
+            seconds,
+            fps,
+            width,
+            height,
+            sweep,
+            drift,
+        } => clip(
+            &effect,
+            &out,
+            over.as_deref(),
+            seconds,
+            fps,
+            width,
+            height,
+            sweep.as_deref(),
+            drift,
+        ),
+        Command::AutoEdit {
+            path,
+            script,
+            stock_provider,
+            no_copy,
+            orientation,
+            monetized,
+            brief,
+            voice,
+            caption_style,
+            creative,
+            no_export,
+        } => auto_edit(
+            &path,
+            script.as_deref(),
+            &stock_provider,
+            !no_copy,
+            orientation.as_deref(),
+            monetized,
+            brief.as_deref(),
+            voice,
+            caption_style.as_deref(),
+            creative.as_deref(),
+            no_export,
+        ),
+        Command::Prefetch => prefetch(),
     }
+}
+
+/// The everything download, the same walk the window's `--prefetch`
+/// makes: every model row, every sound file, every sticker picture, both
+/// music catalogs, the stock index, the vision critic and the rerank
+/// pair, each fetched through the same code path a first use takes.
+fn prefetch() -> Result<(), Box<dyn Error>> {
+    let dirs = concat_host::AppDirs::locate()?;
+    println!(
+        "prefetch: filling {} (the everything walk - every model, every sound, every sticker,",
+        dirs.data.display()
+    );
+    println!("prefetch: both music catalogs, the stock index, the vision rerank pair)");
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    concat_api::prefetch::everything(&dirs, &cancel, &|line| println!("prefetch: {line}"))?;
+    Ok(())
 }
 
 /// The stdin transport. Every line in is one call; every line out is one
@@ -279,6 +461,113 @@ fn preview(
     let mut painter = concat_host::cards::Painter::new(compositor, input, width, height)?;
     painter.draw_to(&card, output)?;
     println!("{} -> {}", package.id(), output.display());
+    Ok(())
+}
+
+/// `effect` recorded as a short clip: the package's own shader drawing
+/// every frame on the GPU, a plate drifting under it, its animated knobs
+/// running at their own clock, and one knob swept floor to ceiling when
+/// asked, so a static look is seen at speed too. What
+/// docs/SHADER_GALLERY.md is built from - the same draw a card gets, at
+/// every moment of a clip instead of one.
+fn clip(
+    effect: &str,
+    out: &Path,
+    over: Option<&Path>,
+    seconds: f64,
+    fps: f64,
+    width: u32,
+    height: u32,
+    sweep: Option<&str>,
+    drift: f64,
+) -> Result<(), Box<dyn Error>> {
+    let catalogue = concat_effects::Catalogue::builtin();
+    let package = catalogue
+        .get(effect)
+        .ok_or_else(|| format!("no package answers to {effect}"))?;
+    if package.shader().is_none() {
+        return Err(format!("{} draws no picture to clip", package.id()).into());
+    }
+    let fps = fps.clamp(1.0, 120.0);
+    let seconds = seconds.clamp(0.1, 30.0);
+    let frames = ((seconds * fps).round() as u64).max(2);
+    let rate = FrameRate::approximated(fps).ok_or("the frame rate is not a time")?;
+
+    // The swept knob, if there is one: its floor and ceiling, from the
+    // package's own manifest, so the sweep is what the slider really
+    // travels. A knob the package does not carry is refused by name
+    // rather than swept to nothing - except `intensity`, which every
+    // filter answers even when its manifest declares no knob of its
+    // own: 0 to 100, the one every static look sweeps.
+    let (sweep, from, to) = match sweep {
+        Some(key) => {
+            let floor = package.params_at(concat_effects::At::Min);
+            let ceiling = package.params_at(concat_effects::At::Max);
+            let (from, to) = match (floor.get(key), ceiling.get(key)) {
+                (Some(from), Some(to)) => (*from, *to),
+                _ if key == concat_effects::INTENSITY
+                    && package.kind() == concat_effects::Kind::Filter =>
+                {
+                    (0.0, 100.0)
+                }
+                _ => {
+                    return Err(
+                        format!("{} has no knob called {key:?} to sweep", package.id()).into(),
+                    );
+                }
+            };
+            (Some(key), from, to)
+        }
+        None => (None, 0.0, 0.0),
+    };
+
+    // The plate: the caller's still, or the bundled one every card is
+    // drawn from, written to a scratch folder for a decoder to read.
+    let scratch = std::env::temp_dir().join(format!("concat-clip-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch)?;
+    let still = match over {
+        Some(path) => path.to_path_buf(),
+        None => concat_host::cards::still_in(&scratch)?,
+    };
+
+    let compositor =
+        WgpuCompositor::new().ok_or("no GPU or software renderer is available to draw with")?;
+    let mut painter = concat_host::cards::Painter::new(compositor, &still, width, height)?;
+    let mut encoder = Encoder::create(out, width, height, rate, &EncodeOptions::default())?;
+
+    println!(
+        "recording {} as {} frames of {width}x{height} at {fps} fps",
+        package.id(),
+        frames
+    );
+    for index in 0..frames {
+        let time = index as f64 / fps;
+        // The drift: the plate grows by `drift` over the clip and slides
+        // a third as far, so it reads as a camera and not a zoom - the
+        // compositor resamples, the effect treats the moving picture.
+        let progress = if frames > 1 {
+            index as f64 / (frames - 1) as f64
+        } else {
+            0.0
+        };
+        let transform = concat_core::timeline::Transform {
+            scale: 1.0 + drift * progress,
+            offset_x: -drift * progress / 3.0,
+            offset_y: drift * progress / 6.0,
+            ..concat_core::timeline::Transform::IDENTITY
+        };
+        // The knobs: the package's defaults, with the swept one travelling
+        // floor to ceiling over the clip.
+        let mut set = package.params_at(concat_effects::At::Default);
+        if let Some(key) = sweep {
+            set.insert(key.to_owned(), from + (to - from) * progress);
+        }
+        let frame = painter.effect_frame(package, &set, time, transform)?;
+        encoder.write_frame(&frame)?;
+    }
+    encoder.finish()?;
+    let _ = std::fs::remove_dir_all(&scratch);
+    println!("wrote {} frames to {}", encoder.written(), out.display());
     Ok(())
 }
 
@@ -494,6 +783,168 @@ fn fade_in(index: u64, fade: u64) -> f32 {
     } else {
         index as f32 / fade as f32
     }
+}
+
+/// The window's one-click AUTO EDIT spine as one command: the tool the
+/// MCP server serves, driven over the headless backend with the run's
+/// own stage lines on standard error and its JSON reply on standard
+/// out. A failed or cancelled run is the tool's own error outcome, and
+/// the exit code says so; the source project is never touched when the
+/// sibling copy is kept (the default).
+fn auto_edit(
+    path: &Path,
+    script: Option<&str>,
+    stock_provider: &str,
+    copy: bool,
+    orientation: Option<&str>,
+    monetized: bool,
+    brief: Option<&str>,
+    voice: Option<u32>,
+    caption_style: Option<&str>,
+    creative: Option<&str>,
+    no_export: bool,
+) -> Result<(), Box<dyn Error>> {
+    // The path is spoken to the tools as JSON, which is UTF-8: a folder
+    // whose name is not is refused here, by its real spelling, rather
+    // than mangled into a path that then does not exist.
+    let path_text = path
+        .to_str()
+        .ok_or_else(|| {
+            format!(
+                "the project folder {} is not a valid UTF-8 path",
+                path.display()
+            )
+        })?
+        .to_owned();
+    // The headless backend confines writes to where the server was
+    // started - right for a session, wrong for a command that names its
+    // project anywhere on the disk: the run would pay for models,
+    // transcription and the whole edit, then have its Export stage
+    // refused for writing outside the process's own folder. The roots
+    // are widened to the project's own folder and its parent (the
+    // sibling the copy lands in, and the recorded takes kept beside
+    // the source) before the backend opens; the operator's own
+    // CONCAT_MCP_ROOTS, when set, keeps its say too.
+    let mut roots: Vec<PathBuf> = std::env::current_dir().into_iter().collect();
+    if let Some(named) = std::env::var_os("CONCAT_MCP_ROOTS") {
+        roots.extend(std::env::split_paths(&named).filter(|root| !root.as_os_str().is_empty()));
+    }
+    roots.push(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
+    if let Some(parent) = path
+        .canonicalize()
+        .ok()
+        .and_then(|real| real.parent().map(Path::to_path_buf))
+    {
+        roots.push(parent);
+    }
+    let mut backend = concat_mcp::backend::open_headless_under(roots)?;
+    let toolbox = concat_mcp::tools::Toolbox::new();
+    let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut arguments = serde_json::json!({
+        "path": path_text,
+        "stockProvider": stock_provider,
+        "copy": copy,
+        "monetized": monetized,
+    });
+    if let Some(script) = script {
+        arguments["script"] = serde_json::json!(script);
+    }
+    if let Some(orientation) = orientation {
+        arguments["orientation"] = serde_json::json!(orientation);
+    }
+    if let Some(brief) = brief {
+        let parsed: serde_json::Value = serde_json::from_str(brief)
+            .map_err(|error| format!("--brief is not valid JSON: {error}"))?;
+        if !parsed.is_object() {
+            return Err(format!(
+                "--brief is the author's intent as a JSON object of fields; this is a {}",
+                json_kind(&parsed)
+            )
+            .into());
+        }
+        arguments["brief"] = parsed;
+    }
+    // The .18 dials, threaded straight through to the tool's own door:
+    // the voice a script-voiced run speaks with, the caption look, the
+    // creativity dial, and the timeline-only flag. Each is absent by
+    // default - the command the .17 operator typed runs byte-identical.
+    if let Some(voice) = voice {
+        arguments["voice"] = serde_json::json!(voice);
+    }
+    if let Some(style) = caption_style {
+        arguments["captionStyle"] = serde_json::json!(style);
+    }
+    if let Some(dial) = creative {
+        arguments["creative"] = serde_json::json!(dial);
+    }
+    if no_export {
+        arguments["noExport"] = serde_json::json!(true);
+    }
+    // The run's own stage lines, on the error stream: the JSON reply on
+    // standard out stays machine-readable while a person watching the
+    // command still sees the spine walk.
+    let progress = |done: f64, total: f64, message: String| {
+        if total > 0.0 {
+            eprintln!("[{done:.0}/{total:.0}] {message}");
+        } else {
+            eprintln!("{message}");
+        }
+    };
+    let outcome = match concat_mcp::auto_edit::run(
+        &toolbox,
+        arguments,
+        concat_mcp::tools::Context {
+            backend: backend.as_mut(),
+            cancelled: &cancelled,
+            progress: Some(&progress),
+        },
+    ) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            // The failure reply is still the machine-readable answer a
+            // caller reads: the JSON object says the run never completed,
+            // and the exit code says the same thing a person reads.
+            let reply = serde_json::json!({
+                "outcome": "failed",
+                "isError": true,
+                "error": { "message": error.to_string() },
+            });
+            emit_line(&serde_json::to_string_pretty(&reply)?);
+            return Err(error.into());
+        }
+    };
+    let reply = outcome
+        .structured
+        .clone()
+        .unwrap_or_else(|| serde_json::json!({}));
+    // One guarded write: a caller that closed the pipe (jq, head) must
+    // not turn a finished run into a panic.
+    emit_line(&serde_json::to_string_pretty(&reply)?);
+    if outcome.is_error {
+        return Err("the auto edit did not complete".into());
+    }
+    Ok(())
+}
+
+/// What a JSON value is, in the words an error message wants.
+fn json_kind(value: &serde_json::Value) -> &'static str {
+    match value {
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "a boolean",
+        serde_json::Value::Number(_) => "a number",
+        serde_json::Value::String(_) => "a string",
+        serde_json::Value::Array(_) => "an array",
+        serde_json::Value::Object(_) => "an object",
+    }
+}
+
+/// One line to stdout, written the way a closed pipe cannot turn into a
+/// panic: the run's own work is done, and a caller that went away is a
+/// caller that read what it wanted.
+fn emit_line(line: &str) {
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{line}");
+    let _ = out.flush();
 }
 
 #[cfg(test)]

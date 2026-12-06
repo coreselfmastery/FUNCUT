@@ -31,16 +31,59 @@ contents:
     dst: /opt/concat/concat
     file_info:
       mode: 0755
+  # The motion sidecar, found by Geneva::discover beside the executable.
+  # Without it a packaged install could not bake motion comps at all.
+  - src: geneva
+    dst: /opt/concat/geneva
+    file_info:
+      mode: 0755
+  - src: concat-motion-agent
+    dst: /opt/concat/concat-motion-agent
+    file_info:
+      mode: 0755
+  # The sense layer's Rust ear, looked up beside the executable
+  # (FUNCUT_APP_DIR) before PATH; without it the packaged install answers
+  # prosody, forensics, speakers and NER from the regex ear alone.
+  - src: voice-signals
+    dst: /opt/concat/voice-signals
+    file_info:
+      mode: 0755
   - src: lib/*
     dst: /opt/concat/lib/
   - src: pkg/concat
     dst: /usr/bin/concat
     file_info:
       mode: 0755
+  - src: pkg/concat-motion-agent
+    dst: /usr/bin/concat-motion-agent
+    file_info:
+      mode: 0755
+  - src: pkg/voice-signals
+    dst: /usr/bin/voice-signals
+    file_info:
+      mode: 0755
   - src: pkg/concat.desktop
     dst: /usr/share/applications/concat.desktop
-  - src: concat.png
+  # Every size the desktop looks for: the stage builds this tree from
+  # assets/icons, the same files for the .deb, the .rpm, the Arch package
+  # and the AppImage. A single 256 px icon left trays and docks scaling
+  # a size they never asked for.
+  - src: icons/hicolor/16x16/apps/concat.png
+    dst: /usr/share/icons/hicolor/16x16/apps/concat.png
+  - src: icons/hicolor/32x32/apps/concat.png
+    dst: /usr/share/icons/hicolor/32x32/apps/concat.png
+  - src: icons/hicolor/64x64/apps/concat.png
+    dst: /usr/share/icons/hicolor/64x64/apps/concat.png
+  - src: icons/hicolor/128x128/apps/concat.png
+    dst: /usr/share/icons/hicolor/128x128/apps/concat.png
+  - src: icons/hicolor/256x256/apps/concat.png
     dst: /usr/share/icons/hicolor/256x256/apps/concat.png
+  - src: icons/hicolor/512x512/apps/concat.png
+    dst: /usr/share/icons/hicolor/512x512/apps/concat.png
+  # The AppStream metainfo, so GNOME Software and Discover list the app
+  # with its description and release notes.
+  - src: metainfo/concat.metainfo.xml
+    dst: /usr/share/metainfo/concat.metainfo.xml
   - src: LICENSE
     dst: /usr/share/doc/concat/LICENSE
   - src: THIRD_PARTY_NOTICES.md
@@ -60,6 +103,17 @@ overrides:
       - libxkbcommon-x11-0
       - libgl1
       - libasound2 | libasound2t64
+    # The Vulkan software renderer (lavapipe), a Recommends and not a
+    # Depends: a machine with a real GPU draws with its own driver and
+    # never needs it, but on a GPU-less box the compositor has no
+    # Vulkan driver to fall back to without it - preview_frame answers
+    # "no GPU or software renderer is available to draw with", which
+    # is the whole AUTO EDIT loop (critique needs to see the frame)
+    # dead on arrival for the 4-6 GB laptops this fork is for. apt
+    # installs Recommends by default, so a plain `apt install ./Concat`
+    # on a GPU-less machine gets a working preview out of the box.
+    recommends:
+      - mesa-vulkan-drivers
   rpm:
     depends:
       - gtk3
@@ -69,3 +123,6 @@ overrides:
       - libxkbcommon-x11
       - mesa-libGL
       - alsa-lib
+    # The same lavapipe fallback, for the same reason as the deb's.
+    recommends:
+      - mesa-vulkan-drivers

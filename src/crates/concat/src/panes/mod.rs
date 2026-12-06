@@ -17,10 +17,12 @@
 pub mod bgm;
 pub mod captions;
 pub mod export;
+pub mod forge;
 pub mod glide;
 pub mod magick;
 pub mod media_bin;
 pub mod monitor;
+pub mod motion;
 pub mod openvid;
 pub mod pace;
 pub mod project;
@@ -65,6 +67,10 @@ pub enum Msg {
     Music(bgm::MusicMsg),
     /// To the library's Stickers page.
     Magick(magick::MagickMsg),
+    /// To the library's Forge page.
+    Forge(forge::ForgeMsg),
+    /// To the library's Motion page.
+    Motion(motion::MotionMsg),
 }
 
 /// What a message says in the log: the activity trail of what the person
@@ -77,6 +83,7 @@ pub enum Msg {
 pub fn activity(msg: &Msg) -> Option<Activity> {
     use captions::CaptionsMsg;
     use export::ExportMsg;
+    use forge::ForgeMsg;
     use log::Level::{Debug, Info};
     use media_bin::MediaMsg;
     use monitor::MonitorMsg;
@@ -96,11 +103,13 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
         )
         | Msg::Export(ExportMsg::Progress { .. })
         | Msg::Captions(CaptionsMsg::Progress { .. })
-        | Msg::Speech(SpeechMsg::Progress(_))
+        | Msg::Speech(SpeechMsg::Progress { .. })
         | Msg::Openvid(openvid::OpenvidMsg::Tick)
         | Msg::Music(bgm::MusicMsg::Tick)
         | Msg::Magick(magick::MagickMsg::Tick)
-        | Msg::Settings(SettingsMsg::ModelProgress { .. } | SettingsMsg::InstallProgress { .. }) => {
+        | Msg::Settings(SettingsMsg::ModelProgress { .. } | SettingsMsg::InstallProgress { .. })
+        | Msg::Forge(ForgeMsg::Line(_) | ForgeMsg::Shown(_))
+        | Msg::Motion(motion::MotionMsg::Shown(_)) => {
             return None;
         }
         // A wheel tick that zooms by nothing - a trackpad's idle events -
@@ -111,10 +120,17 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
         Msg::Export(ExportMsg::Start) => {
             return Some(Activity::once(Info, "export: started".to_owned()));
         }
-        Msg::Export(ExportMsg::Finished(Ok(path))) => {
+        Msg::Motion(motion::MotionMsg::Add { comp, .. }) => {
+            return Some(Activity::once(Info, format!("motion: clip added, {comp}")));
+        }
+        Msg::Export(ExportMsg::Finished {
+            result: Ok(path), ..
+        }) => {
             return Some(Activity::once(Info, format!("export: finished, {path}")));
         }
-        Msg::Export(ExportMsg::Finished(Err(error))) => {
+        Msg::Export(ExportMsg::Finished {
+            result: Err(error), ..
+        }) => {
             return Some(Activity::once(Info, format!("export: failed, {error}")));
         }
         Msg::Captions(CaptionsMsg::Begin) => {
@@ -137,7 +153,7 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
         Msg::Speech(SpeechMsg::Begin) => {
             return Some(Activity::once(Info, "speech: started".to_owned()));
         }
-        Msg::Speech(SpeechMsg::Finished(result)) => {
+        Msg::Speech(SpeechMsg::Finished { result, .. }) => {
             return Some(Activity::once(
                 Info,
                 match result.as_ref() {
@@ -152,7 +168,7 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
                 "openvid: the index download began".to_owned(),
             ));
         }
-        Msg::Openvid(OpenvidMsg::Searched(result, _)) => {
+        Msg::Openvid(OpenvidMsg::Searched(result, _, _)) => {
             return Some(Activity::once(
                 Info,
                 match result {
@@ -180,7 +196,7 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
                 "music: the catalogs' download began".to_owned(),
             ));
         }
-        Msg::Music(bgm::MusicMsg::Searched(result, _)) => {
+        Msg::Music(bgm::MusicMsg::Searched(result, _, _)) => {
             return Some(Activity::once(
                 Info,
                 match result {
@@ -210,7 +226,7 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
                 "stickers: the indexes' download began".to_owned(),
             ));
         }
-        Msg::Magick(magick::MagickMsg::Searched(result, _)) => {
+        Msg::Magick(magick::MagickMsg::Searched(result, _, _)) => {
             return Some(Activity::once(
                 Info,
                 match result {
@@ -240,6 +256,28 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
         }
         Msg::Magick(magick::MagickMsg::Heart(id)) => {
             return Some(Activity::once(Info, format!("stickers: heart on {id}")));
+        }
+        Msg::Forge(ForgeMsg::Start { .. }) => {
+            return Some(Activity::once(Info, "forge: run started".to_owned()));
+        }
+        Msg::Forge(ForgeMsg::Ended(code)) => {
+            return Some(Activity::once(
+                Info,
+                if *code == 0 {
+                    "forge: run finished".to_owned()
+                } else {
+                    format!("forge: run ended at {code}")
+                },
+            ));
+        }
+        Msg::Forge(ForgeMsg::Connected(Ok(true))) => {
+            return Some(Activity::once(Info, "forge: connected".to_owned()));
+        }
+        Msg::Forge(ForgeMsg::Installed(Ok(true))) => {
+            return Some(Activity::once(
+                Info,
+                "forge: the skill is installed".to_owned(),
+            ));
         }
         Msg::Media(MediaMsg::Import(paths)) => {
             let names: Vec<String> = paths

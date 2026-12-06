@@ -68,12 +68,14 @@ fn shoot(path: &Path) {
     let options = EncodeOptions {
         codec: VideoCodec::H264,
         preset: "ultrafast".to_owned(),
+        keyint: None,
         crf: 14,
         rate_mode: RateMode::Vbr,
         bitrate_kbps: 0,
         ten_bit: false,
         color_range: concat_media::ColorRange::Limited,
         hardware: false,
+        vaapi_first: false,
         threads: 0,
     };
     let mut encoder = Encoder::create(path, WIDTH, HEIGHT, FrameRate::THIRTY, &options)
@@ -150,12 +152,15 @@ fn export_to(session: &Session, output: &Path) -> String {
         output: output.to_string_lossy().into_owned(),
         crf: 12,
         preset: "ultrafast".to_owned(),
+        keyint: None,
         codec: VideoCodec::H264,
         ten_bit: false,
         rate_mode: RateMode::Vbr,
         bitrate_kbps: 0,
         color_range: concat_media::ColorRange::Limited,
         hdr: false,
+        hardware: true,
+        vaapi: false,
     };
     let request = export::request(session, &spec, Vec::new());
     export::run(&request, &AtomicBool::new(false), |_| {}).expect("exports")

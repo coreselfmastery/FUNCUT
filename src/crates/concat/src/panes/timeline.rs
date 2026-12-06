@@ -17,6 +17,8 @@
 
 use std::collections::HashMap;
 
+use concat_project::Command;
+
 use crate::studio::Studio;
 use crate::ui::{TimelineTool, TrackSize};
 
@@ -58,6 +60,8 @@ pub enum TimelineMsg {
     MagneticChanged(bool),
     /// The menu's Magnetic row: the other way round.
     MagneticToggled,
+    /// Linkage on or off for the active timeline: an edit, undone as one.
+    LinkageChanged(bool),
     /// The tray's preview axis button: the monitor follows the pointer.
     /// A preference, remembered.
     TrimFollowChanged(bool),
@@ -84,6 +88,16 @@ pub enum TimelineMsg {
     ZoomOut,
     /// The lanes are this wide on screen now, in logical pixels.
     Resized(f32),
+    /// The I key: the in point lands at the playhead's place, naming the
+    /// first frame of the range the transport loops and the export
+    /// takes. The playhead's time comes with the message, because the
+    /// pane does not follow it - the studio does.
+    InPointMarked(f32),
+    /// The O key: the out point lands at the playhead's place, on the
+    /// same terms as the in point.
+    OutPointMarked(f32),
+    /// The in and out points come off: the range is the whole cut again.
+    InOutCleared,
     /// A project opened: the view starts at the beginning, nothing locked.
     Reset,
 }
@@ -101,6 +115,8 @@ pub struct TimelinePane {
     /// The lanes' width on screen, in logical pixels; zero until Slint has
     /// said, and then every clip is published.
     pub width: f32,
+    /// Vertical offset of the lane stack, in logical pixels.
+    pub track_scroll: f32,
     /// The playhead is held at the middle of the lanes and the cut moves
     /// under it: the phone's timeline, where a finger drags the lanes to
     /// scrub. `scroll_left` is then a fact about the playhead - half a
@@ -109,6 +125,15 @@ pub struct TimelinePane {
     /// seek, every zoom and every resize. Off, the view is its own: it pages
     /// after the playhead and scrolls where it is put, as on a desk.
     pub centred: bool,
+    /// The cut's in point, as the I key sets it: the first frame of the
+    /// range the transport loops and the export takes, named with the
+    /// out point. View marks, not document marks - they live with the
+    /// pane, so each timeline keeps its own (the pane is swapped whole
+    /// with the tab, see [`TimelineViews::switch`]) and they are never
+    /// written to the document. None until marked.
+    pub in_point: Option<f32>,
+    /// The range's last frame, on the same terms as `in_point`.
+    pub out_point: Option<f32>,
 }
 
 impl Default for TimelinePane {
@@ -121,8 +146,71 @@ impl Default for TimelinePane {
             pan_mode: false,
             lane_view: HashMap::new(),
             width: 0.0,
+            track_scroll: 0.0,
             centred: false,
+            in_point: None,
+            out_point: None,
         }
+    }
+}
+
+/// Cached view state for timelines that are not currently active.
+///
+/// The editor keeps one live pane because Slint publishes one set of lane
+/// properties. This cache swaps that pane when the active document timeline
+/// changes, so zoom, scroll, tool, snap, and lane sizing do not leak between
+/// tabs.
+#[derive(Default)]
+pub struct TimelineViews {
+    saved: HashMap<String, TimelinePane>,
+    playheads: HashMap<String, f32>,
+    selections: HashMap<String, Vec<String>>,
+}
+
+impl TimelineViews {
+    /// Save the outgoing pane and restore (or initialise) the incoming one.
+    /// The active playhead is used to re-centre phone layouts after restore.
+    pub fn switch(
+        &mut self,
+        from_id: &str,
+        to_id: &str,
+        current: &mut TimelinePane,
+        playhead: &mut f32,
+        selection: &mut Vec<String>,
+    ) {
+        if from_id == to_id {
+            return;
+        }
+
+        let width = current.width;
+        let outgoing = std::mem::take(current);
+        self.saved.insert(from_id.to_owned(), outgoing);
+        self.playheads.insert(from_id.to_owned(), *playhead);
+        self.selections
+            .insert(from_id.to_owned(), std::mem::take(selection));
+
+        *current = self.saved.remove(to_id).unwrap_or_default();
+        *playhead = self.playheads.remove(to_id).unwrap_or(0.0);
+        *selection = self.selections.remove(to_id).unwrap_or_default();
+
+        // The pane geometry belongs to the window, not the timeline. Slint
+        // need not emit another resize event just because a tab changed.
+        current.width = width;
+        current.recentre(*playhead);
+    }
+
+    /// Forget a timeline that has been removed from the project.
+    pub fn remove(&mut self, timeline_id: &str) {
+        self.saved.remove(timeline_id);
+        self.playheads.remove(timeline_id);
+        self.selections.remove(timeline_id);
+    }
+
+    /// A newly opened project must not inherit view state from the old one.
+    pub fn clear(&mut self) {
+        self.saved.clear();
+        self.playheads.clear();
+        self.selections.clear();
     }
 }
 
@@ -138,6 +226,10 @@ impl TimelinePane {
             TimelineMsg::MagneticChanged(on) => {
                 studio.prefs.set_magnetic(on);
                 studio.prefs.save(&studio.host.dirs);
+            }
+            TimelineMsg::LinkageChanged(on) => {
+                let timeline_id = studio.timeline().id.clone();
+                studio.apply(Command::SetTimelineLinkage { timeline_id, on });
             }
             TimelineMsg::MagneticToggled => {
                 let on = !studio.prefs.magnetic();
@@ -202,6 +294,9 @@ impl TimelinePane {
                 self.width = width.max(0.0);
                 self.recentre(studio.playhead);
             }
+            TimelineMsg::InPointMarked(at) => self.mark_in(at),
+            TimelineMsg::OutPointMarked(at) => self.mark_out(at),
+            TimelineMsg::InOutCleared => self.clear_in_out(),
             TimelineMsg::Reset => {
                 self.scroll_left = 0.0;
                 self.lane_view.clear();
@@ -271,6 +366,35 @@ impl TimelinePane {
         Some((self.scroll_left - screen, self.scroll_left + 2.0 * screen))
     }
 
+    /// The in point lands at `at` - the playhead, as the I key sends it.
+    /// Re-marking moves it; the out point is not touched.
+    pub fn mark_in(&mut self, at: f32) {
+        self.in_point = Some(at.max(0.0));
+    }
+
+    /// The out point lands at `at` - the playhead, as the O key sends it -
+    /// on the same terms as [`TimelinePane::mark_in`].
+    pub fn mark_out(&mut self, at: f32) {
+        self.out_point = Some(at.max(0.0));
+    }
+
+    /// The range the in and out points name, when both are set and name a
+    /// span: `(from, to)`, the loop the transport plays and the span the
+    /// export takes. None while either point is unset, or when the points
+    /// as set name nothing - an out at or before the in: the marks are
+    /// kept as made, and the range reads from them when they make one
+    /// again.
+    pub fn in_out_range(&self) -> Option<(f32, f32)> {
+        let (from, to) = (self.in_point?, self.out_point?);
+        (to > from).then_some((from, to))
+    }
+
+    /// Both points come off: the range is the whole cut again.
+    pub fn clear_in_out(&mut self) {
+        self.in_point = None;
+        self.out_point = None;
+    }
+
     /// Whether a clip at `start` for `duration` seconds falls in a span;
     /// every clip does when there is no span.
     pub fn shows(span: Option<(f32, f32)>, start: f32, duration: f32) -> bool {
@@ -292,6 +416,90 @@ mod tests {
             seconds_per_pixel,
             ..TimelinePane::default()
         }
+    }
+
+    #[test]
+    fn switching_timelines_restores_independent_view_state() {
+        let mut views = TimelineViews::default();
+        let mut current = pane(900.0, 12.0, 0.08);
+        let mut playhead = 12.5;
+        let mut selection = vec!["clip-a".to_owned()];
+        current.tool = TimelineTool::Split;
+        current.snap = false;
+        current.track_scroll = 124.0;
+        current.lane_view.insert(
+            "track-a".to_owned(),
+            LaneView {
+                locked: true,
+                size: TrackSize::Small,
+            },
+        );
+
+        views.switch(
+            "timeline-a",
+            "timeline-b",
+            &mut current,
+            &mut playhead,
+            &mut selection,
+        );
+        assert_eq!(current.scroll_left, 0.0);
+        assert_eq!(current.seconds_per_pixel, 0.05);
+        assert_eq!(current.width, 900.0);
+        assert!(matches!(current.tool, TimelineTool::Select));
+        assert!(current.snap);
+        assert_eq!(current.track_scroll, 0.0);
+        assert!(current.lane_view.is_empty());
+        assert_eq!(playhead, 0.0);
+        assert!(selection.is_empty());
+
+        current.scroll_left = 75.0;
+        playhead = 42.0;
+        selection.push("clip-b".to_owned());
+        current.seconds_per_pixel = 0.2;
+        views.switch(
+            "timeline-b",
+            "timeline-a",
+            &mut current,
+            &mut playhead,
+            &mut selection,
+        );
+        assert_eq!(current.scroll_left, 12.0);
+        assert_eq!(current.seconds_per_pixel, 0.08);
+        assert!(matches!(current.tool, TimelineTool::Split));
+        assert!(!current.snap);
+        assert_eq!(current.track_scroll, 124.0);
+        assert_eq!(playhead, 12.5);
+        assert_eq!(selection, vec!["clip-a".to_owned()]);
+        let lane = current.lane_view.get("track-a").expect("saved lane view");
+        assert!(lane.locked);
+        assert!(matches!(lane.size, TrackSize::Small));
+    }
+
+    #[test]
+    fn removing_a_timeline_discards_its_cached_view() {
+        let mut views = TimelineViews::default();
+        let mut current = pane(800.0, 30.0, 0.1);
+        let mut playhead = 30.0;
+        let mut selection = vec!["old-clip".to_owned()];
+        views.switch(
+            "timeline-a",
+            "timeline-b",
+            &mut current,
+            &mut playhead,
+            &mut selection,
+        );
+        views.remove("timeline-a");
+        views.switch(
+            "timeline-b",
+            "timeline-a",
+            &mut current,
+            &mut playhead,
+            &mut selection,
+        );
+        assert_eq!(current.scroll_left, 0.0);
+        assert_eq!(current.seconds_per_pixel, 0.05);
+        assert_eq!(playhead, 0.0);
+        assert!(selection.is_empty());
     }
 
     #[test]
@@ -318,6 +526,57 @@ mod tests {
         // A negative duration is no duration, not a clip that reaches back.
         assert!(!TimelinePane::shows(span, 40.0, -100.0));
         assert!(TimelinePane::shows(None, 1e9, 0.0), "no span, everything");
+    }
+
+    #[test]
+    fn in_and_out_points_travel_with_their_timeline() {
+        let mut views = TimelineViews::default();
+        let mut current = pane(900.0, 12.0, 0.08);
+        let mut playhead = 12.5;
+        let mut selection = vec!["clip-a".to_owned()];
+        // The I and O keys mark a range on the timeline being edited.
+        current.mark_in(3.0);
+        current.mark_out(9.0);
+        assert_eq!(current.in_out_range(), Some((3.0, 9.0)));
+        views.switch(
+            "timeline-a",
+            "timeline-b",
+            &mut current,
+            &mut playhead,
+            &mut selection,
+        );
+        // A timeline never marked has no range.
+        assert_eq!(current.in_point, None);
+        assert_eq!(current.out_point, None);
+        assert_eq!(current.in_out_range(), None);
+        // The marks come back with the tab they were made on, whatever
+        // the one in between did with its own.
+        current.mark_in(0.0);
+        current.mark_out(2.0);
+        views.switch(
+            "timeline-b",
+            "timeline-a",
+            &mut current,
+            &mut playhead,
+            &mut selection,
+        );
+        assert_eq!(current.in_out_range(), Some((3.0, 9.0)));
+        // Re-marking moves a point, and the range follows.
+        current.mark_out(5.0);
+        assert_eq!(current.in_out_range(), Some((3.0, 5.0)));
+        // An out at or before the in names nothing: the marks stay, and
+        // the range reads as none until they make one again.
+        current.mark_in(7.0);
+        assert_eq!(current.in_point, Some(7.0));
+        assert_eq!(current.out_point, Some(5.0));
+        assert_eq!(current.in_out_range(), None);
+        // Both points off is the whole cut again.
+        current.clear_in_out();
+        assert_eq!((current.in_point, current.out_point), (None, None));
+        assert_eq!(current.in_out_range(), None);
+        // A mark never lands before the start of the cut.
+        current.mark_in(-4.0);
+        assert_eq!(current.in_point, Some(0.0));
     }
 
     #[test]

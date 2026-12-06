@@ -82,6 +82,16 @@ pub enum SettingsMsg {
     ModelDownload(String),
     ModelCancel(String),
     ModelRemove(String),
+    /// A failed download's way round: open the model's first source in
+    /// the browser, which the network may let through where it did not
+    /// let Concat ...
+    ModelOpenLink(String),
+    /// ... and install the file that browser saved, once it is picked.
+    ModelChooseFile(String),
+    ModelChosen {
+        id: String,
+        path: std::path::PathBuf,
+    },
     /// A download's worker reporting where it is.
     ModelProgress {
         id: String,
@@ -96,6 +106,10 @@ pub enum SettingsMsg {
         id: String,
         result: Result<(), String>,
     },
+    /// The Download-all button: the whole shelf, one row at a time.
+    ModelsDownloadAll,
+    /// The whole-shelf walk is over, however its rows ended.
+    ModelsAllFinished,
     /// The Version page asks GitHub for the releases.
     CheckUpdates,
     /// The releases, newest first, or why they could not be had.
@@ -136,6 +150,9 @@ pub struct ModelState {
     /// Megabytes fetched so far while a download runs.
     pub fetched: Option<f32>,
     pub unpacking: bool,
+    /// Why the last download failed, when it failed for a reason the row
+    /// can say and offer a way round.
+    pub failure: Option<concat_host::models::Failure>,
 }
 
 impl ModelState {
@@ -167,7 +184,46 @@ impl ModelState {
                 .into()
             },
             eta: SharedString::new(),
+            problem: self
+                .failure
+                .as_ref()
+                .map(failure_line)
+                .unwrap_or_default()
+                .into(),
+            manual: self.failure.is_some() && model_sources(&self.id).is_some(),
         }
+    }
+}
+
+/// What model `id` is called as a file and where it is downloaded from,
+/// whichever list it is on; `None` for one that cannot be installed from
+/// a single file.
+fn model_sources(id: &str) -> Option<(String, Vec<String>)> {
+    concat_speech::Transcriber::model_sources(id)
+        .or_else(|| concat_speech::Speech::model_sources(id))
+}
+
+/// A failed download, as the row under the model says it.
+fn failure_line(failure: &concat_host::models::Failure) -> String {
+    use concat_host::models::Failure;
+    use concat_host::net::Cause;
+
+    match failure {
+        Failure::NotTheFile => t("settings.notTheModelFile"),
+        Failure::Unreachable { cause, proxy } => match cause {
+            Cause::Blocked => t("settings.downloadBlocked"),
+            Cause::Offline => t("settings.downloadOffline"),
+            Cause::Dns => t("settings.downloadDns"),
+            Cause::Proxy => tf(
+                "settings.downloadProxy",
+                &[&proxy.as_deref().unwrap_or_default()],
+            ),
+            Cause::Certificate => t("settings.downloadCertificate"),
+            Cause::Reset => t("settings.downloadReset"),
+            Cause::Refused | Cause::Timeout => t("settings.downloadNoAnswer"),
+            Cause::Status(code) => tf("settings.downloadStatus", &[code]),
+            Cause::Other => t("settings.downloadFailed"),
+        },
     }
 }
 
@@ -175,6 +231,63 @@ impl ModelState {
 /// rows of a sheet's model list.
 pub fn installed(models: &[ModelState]) -> Vec<&ModelState> {
     models.iter().filter(|model| model.installed).collect()
+}
+
+/// The sound models' row: CLAP and YAMNet are one download, because half
+/// a set reads nothing and nobody wants to choose a tokenizer. The id is
+/// the host's, so the sheet, `models.download` and the generator's own
+/// `kind` cannot drift apart.
+pub const SOUND_MODELS_ID: &str = concat_host::soundmodel::SOUND_MODELS_ID;
+/// The picture reader's set - TransNetV2, Depth Anything V2, DINOv2 and
+/// CLIP's vision tower - as one row, for the same reason: a half a set
+/// reads less than a whole one.
+pub const PICTURE_MODELS_ID: &str = concat_host::visualmodel::SET_ID;
+
+/// The three generators, each its own row: a small SFX model, a heavier
+/// one, and a music model. Their ids are the words `sound_model.py
+/// generate` takes as `kind`, so a row and a generation name the same set.
+pub const SFX_SMALL_ID: &str = "sfx-small";
+pub const SFX_LARGE_ID: &str = "sfx-large";
+pub const BGM_ID: &str = "bgm";
+
+/// The files a sound row's download fetches: the reader's five, or one of
+/// the three generators - one table, shared with the API's
+/// `models.download` so a headless run and this sheet fetch the same set.
+fn sound_set(id: &str) -> Option<&'static [concat_vision::models::ModelId]> {
+    concat_host::soundmodel::set_by_id(id)
+}
+
+/// One model download for the whole-shelf walk: the same call the row's
+/// own button makes, with the same progress messages, so a row the walk
+/// fetches updates exactly as a row the user fetches.
+fn download_one(
+    whisper: &Arc<concat_speech::Transcriber>,
+    kokoro: &Arc<concat_speech::Speech>,
+    dirs: &concat_host::AppDirs,
+    transcriber: bool,
+    id: &str,
+) {
+    let result = {
+        let id = id.to_owned();
+        let report = |progress: concat_speech::DownloadProgress| {
+            let msg = SettingsMsg::ModelProgress {
+                id: progress.id,
+                fetched: progress.received as f32 / 1_000_000.0,
+                total: (progress.total > 0).then(|| progress.total as f32 / 1_000_000.0),
+                unpacking: progress.unpacking,
+            };
+            on_ui(move |studio, _, _| studio.handle(Msg::Settings(msg)));
+        };
+        if transcriber {
+            whisper.download_model(dirs, &id, report)
+        } else {
+            kokoro.download_model(dirs, &id, report)
+        }
+    };
+    let id = id.to_owned();
+    on_ui(move |studio, _, _| {
+        studio.handle(Msg::Settings(SettingsMsg::ModelFinished { id, result }));
+    });
 }
 
 /// The settings sheet's state.
@@ -201,6 +314,18 @@ pub struct SettingsPane {
     pub transcribers: Vec<ModelState>,
     /// The voice models, installed or not.
     pub voices: Vec<ModelState>,
+    /// The sound models - CLAP and YAMNet - as one row.
+    pub sounds: Vec<ModelState>,
+    /// The picture reader's models - a shot boundary, depth, a visual
+    /// embedding and CLIP's vision tower - as one row.
+    pub visuals: Vec<ModelState>,
+    /// The whole-shelf download is walking: one worker, every missing
+    /// model, one row at a time - the button hides while it runs.
+    pub all_downloading: bool,
+    /// The cancel flag of a sound-model download in flight.
+    sound_cancel: Arc<AtomicBool>,
+    /// The cancel flag of a picture-model download in flight.
+    visual_cancel: Arc<AtomicBool>,
     /// The Version page's list: the stable releases from 0.2.5 on, newest
     /// first, once GitHub has been asked.
     pub releases: Vec<Release>,
@@ -237,8 +362,9 @@ impl SettingsPane {
                 self.playhead_stops = studio.prefs.playhead_stops_at_end;
                 // Not a choice: the app decodes on whatever hardware the
                 // platform has, and a file the hardware will not take opens
-                // in software (concat_media::hardware). Linux has no default
-                // device, so there this is software as before.
+                // in software (concat_media::hardware). That is NVIDIA's
+                // NVDEC on a data-centre part; VAAPI stays opt-in and a
+                // desktop card stays on the CPU, as the module explains.
                 concat_media::set_hardware_decode(true);
                 self.download_source = Self::download_source(studio).0;
                 self.download_base = studio.prefs.download_base.clone().unwrap_or_default();
@@ -325,7 +451,7 @@ impl SettingsPane {
                 studio.seek(at);
             }
             SettingsMsg::ProxiesChanged(on) => {
-                studio.prefs.proxies = on;
+                studio.prefs.proxies = Some(on);
                 studio.prefs.save(&studio.host.dirs);
                 // On, the media already in the project gets its proxies
                 // straight away (refresh_art's stamp holds the switch);
@@ -410,6 +536,13 @@ impl SettingsPane {
                 self.apply_server(studio);
             }
             SettingsMsg::ModelActivated(id) => {
+                // A sound row is not a choice: the reader finds its files,
+                // and a generator is asked for by name. Only the voice and
+                // transcriber lists record a selection.
+                if sound_set(&id).is_some() {
+                    self.refresh(studio);
+                    return;
+                }
                 if self.is_transcriber(&id) {
                     studio.prefs.transcriber_model = Some(id);
                 } else {
@@ -419,15 +552,55 @@ impl SettingsPane {
                 self.refresh(studio);
             }
             SettingsMsg::ModelDownload(id) => self.download(&id, studio),
+            SettingsMsg::ModelsDownloadAll => self.download_all(studio),
+            SettingsMsg::ModelsAllFinished => {
+                self.all_downloading = false;
+                self.refresh(studio);
+            }
+            SettingsMsg::ModelOpenLink(id) => {
+                if let Some(url) = model_sources(&id).and_then(|(_, urls)| urls.into_iter().next())
+                    && let Err(error) = platform::open_link(&url)
+                {
+                    studio.notify(&error, true);
+                }
+            }
+            SettingsMsg::ModelChooseFile(id) => {
+                crate::host::pick_files_then(
+                    t("settings.chooseModelFile"),
+                    None,
+                    move |studio, _, _, paths| {
+                        if let Some(path) = paths.into_iter().next() {
+                            studio.handle(Msg::Settings(SettingsMsg::ModelChosen { id, path }));
+                        }
+                    },
+                );
+            }
+            // The file goes the way a download does - into the model's
+            // partial, checked against the digest, unpacked if it is an
+            // archive - so a wrong file is refused the same way.
+            SettingsMsg::ModelChosen { id, path } => {
+                if let Some((file, _)) = model_sources(&id) {
+                    concat_host::models::supply(&file, path);
+                    self.download(&id, studio);
+                }
+            }
             SettingsMsg::ModelCancel(id) => {
-                if self.is_transcriber(&id) {
+                if self.is_sound_models(&id) {
+                    self.sound_cancel.store(true, Ordering::Relaxed);
+                } else if self.is_picture_models(&id) {
+                    self.visual_cancel.store(true, Ordering::Relaxed);
+                } else if self.is_transcriber(&id) {
                     studio.host.transcriber.cancel_download();
                 } else {
                     studio.host.speech.cancel_download();
                 }
             }
             SettingsMsg::ModelRemove(id) => {
-                let result = if self.is_transcriber(&id) {
+                let result = if let Some(set) = sound_set(&id) {
+                    concat_host::soundmodel::set_remove(&studio.host.dirs.data, set)
+                } else if self.is_picture_models(&id) {
+                    concat_host::visualmodel::remove(&studio.host.dirs.data)
+                } else if self.is_transcriber(&id) {
                     studio.host.transcriber.delete_model(&studio.host.dirs, &id)
                 } else {
                     studio.host.speech.delete_model(&studio.host.dirs, &id)
@@ -452,21 +625,36 @@ impl SettingsPane {
                 }
             }
             SettingsMsg::ModelFinished { id, result } => {
+                // The host's account of a failed fetch, when it was the
+                // network or the file and not a cancel or the disk.
+                let failure = result.as_ref().err().and_then(|_| {
+                    model_sources(&id)
+                        .and_then(|(file, _)| concat_host::models::last_failure(&file))
+                });
                 if let Some(model) = self.model_mut(&id) {
                     model.fetched = None;
                     model.unpacking = false;
+                    model.failure = failure.clone();
                 }
                 match result {
                     Ok(()) => {
                         studio.notify(&t("settings.modelReady"), false);
-                        if self.is_transcriber(&id) && studio.prefs.transcriber_model.is_none() {
+                        if self.is_sound_models(&id) || self.is_picture_models(&id) {
+                            // Nothing to choose: the reader looks for the
+                            // files, and finds them because they are here.
+                        } else if self.is_transcriber(&id)
+                            && studio.prefs.transcriber_model.is_none()
+                        {
                             studio.prefs.transcriber_model = Some(id.clone());
                         } else if !self.is_transcriber(&id) && studio.prefs.tts_model.is_none() {
                             studio.prefs.tts_model = Some(id.clone());
                         }
                         studio.prefs.save(&studio.host.dirs);
                     }
-                    Err(error) => studio.notify(&error, true),
+                    Err(error) => match &failure {
+                        Some(failure) => studio.notify(&failure_line(failure), true),
+                        None => studio.notify(&error, true),
+                    },
                 }
                 self.refresh(studio);
             }
@@ -476,6 +664,14 @@ impl SettingsPane {
                 match result {
                     Ok(releases) => {
                         self.checked = true;
+                        // A check a person asked for is a check that ran:
+                        // it resets the automatic check's three-day clock
+                        // too, so the app does not ask GitHub again for
+                        // what this page just read.
+                        concat_host::updates::record_checked(
+                            &studio.host.dirs,
+                            std::time::SystemTime::now(),
+                        );
                         let current = Version::current();
                         self.update_status = match updates::standing(current, &releases) {
                             Standing::Latest => tf("settings.upToDate", &[&current]),
@@ -693,6 +889,64 @@ impl SettingsPane {
                     let mut api = concat_api::Api::new(events)?;
                     api.share_exporter(exporter);
                     api.share_open_projects(open_projects);
+                    // The window's playhead, so a caller over the socket
+                    // can scrub the timeline on screen: `window.seek`
+                    // (the timeline_seek MCP tool) hops to the event
+                    // loop, moves the playhead the way a hand on the
+                    // ruler does, and answers with the project it moved
+                    // on. A window with no project, a voiceover take
+                    // that holds the playhead, or a named path the window
+                    // does not hold is refused with the reason - a scrub
+                    // that did not happen must never be said to have.
+                    api.share_playhead(concat_api::PlayheadControl::new(
+                        |path, time| {
+                            let asked = path.map(str::to_owned);
+                            let (done, back) = std::sync::mpsc::channel::<
+                                Result<concat_api::WindowSought, String>,
+                            >();
+                            let queued = slint::invoke_from_event_loop(move || {
+                                let answer = std::cell::RefCell::new(Err(
+                                    "the window is gone".to_owned(),
+                                ));
+                                crate::host::Shell::with(|shell, app| {
+                                    let mut studio = shell.studio.borrow_mut();
+                                    *answer.borrow_mut() = (|| {
+                                        let session = studio.session.as_ref().ok_or_else(
+                                            || "the window has no project open".to_owned(),
+                                        )?;
+                                        let held = session.path().to_owned();
+                                        if let Some(asked) = asked.as_deref()
+                                            && !crate::studio::same_folder(asked, &held)
+                                        {
+                                            return Err(format!(
+                                                "the window holds {held}; pass that path, or none at all to scrub it"
+                                            ));
+                                        }
+                                        if studio.voiceover.holds_playhead() {
+                                            return Err(
+                                                "a voiceover take holds the playhead; seek again when the take is done"
+                                                    .to_owned(),
+                                            );
+                                        }
+                                        studio.pause();
+                                        studio.seek(time as f32);
+                                        studio.publish(&app, &shell.models);
+                                        Ok(concat_api::WindowSought {
+                                            path: held,
+                                            time: f64::from(studio.playhead),
+                                        })
+                                    })();
+                                });
+                                let _ = done.send(answer.into_inner());
+                            });
+                            if queued.is_err() {
+                                return Err("the window's event loop is gone".to_owned());
+                            }
+                            back.recv_timeout(std::time::Duration::from_secs(3)).unwrap_or_else(
+                                |_| Err("the window did not answer within 3 s".to_owned()),
+                            )
+                        },
+                    ));
                     Ok(api)
                 })
             });
@@ -733,8 +987,18 @@ impl SettingsPane {
             .transcribers
             .iter()
             .chain(self.voices.iter())
+            .chain(self.sounds.iter())
+            .chain(self.visuals.iter())
             .filter(|model| model.fetched.is_some())
             .map(|model| (model.id.clone(), (model.fetched, model.unpacking)))
+            .collect();
+        let failed: HashMap<String, concat_host::models::Failure> = self
+            .transcribers
+            .iter()
+            .chain(self.voices.iter())
+            .chain(self.sounds.iter())
+            .chain(self.visuals.iter())
+            .filter_map(|model| Some((model.id.clone(), model.failure.clone()?)))
             .collect();
         let chosen_transcriber = studio.prefs.transcriber_model.clone();
         let chosen_voice = studio.prefs.tts_model.clone();
@@ -761,6 +1025,7 @@ impl SettingsPane {
                         active: chosen_transcriber.as_deref() == Some(model.id.as_str()),
                         fetched,
                         unpacking,
+                        failure: failed.get(&model.id).cloned(),
                     }
                 })
                 .collect();
@@ -783,10 +1048,79 @@ impl SettingsPane {
                         active: chosen_voice.as_deref() == Some(model.id.as_str()),
                         fetched,
                         unpacking,
+                        failure: failed.get(&model.id).cloned(),
                     }
                 })
                 .collect();
         }
+        // The sound models: four rows - the reader's set and the three
+        // generators. `ready` is the whole set, never a partial one: CLAP
+        // without its text tower matches nothing, and a generator without
+        // its decoder makes no sound. A row shows what pressing download
+        // would fetch - the whole set, or only what a half-finished one
+        // left out.
+        let row = |id: &str, name: &str, note: &str| {
+            let set = sound_set(id).unwrap_or(&[]);
+            let total = concat_host::soundmodel::set_bytes(set);
+            let missing = concat_host::soundmodel::set_missing_bytes(&dirs.data, set);
+            let ready = concat_host::soundmodel::set_ready(&dirs.data, set);
+            let (fetched, unpacking) = downloading.get(id).copied().unwrap_or((None, false));
+            ModelState {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                note: note.to_owned(),
+                megabytes: (if missing > 0 { missing } else { total }) as f32 / 1_000_000.0,
+                accuracy: 5,
+                installed: ready,
+                active: ready,
+                fetched,
+                unpacking,
+                failure: failed.get(id).cloned(),
+            }
+        };
+        self.sounds = vec![
+            row(
+                SOUND_MODELS_ID,
+                "Sound models",
+                "CLAP reads a sound against a description; YAMNet names what it contains. Without them the sound reader measures only.",
+            ),
+            row(
+                SFX_SMALL_ID,
+                "SFX · TinyAudio-MF",
+                "Writes a short sound effect from words - a door, rain, an impact. 87 M parameters, one flow step, 10 s at 44.1 kHz. MIT.",
+            ),
+            row(
+                SFX_LARGE_ID,
+                "SFX · Stable Audio",
+                "The heavier sound-effect model: 341 M parameters, eight steps, 11.9 s of stereo. AUTO EDIT spends it on the hook. Stability AI Community Licence.",
+            ),
+            row(
+                BGM_ID,
+                "Music · TinyMusician",
+                "Writes a music bed from words. 32 kHz mono, and the slowest of the three on a CPU. MusicGen-small weights, CC-BY-NC 4.0: never in monetized work.",
+            ),
+        ];
+        // The picture models: the four the picture reader spends on a
+        // first edit. Same row-per-set shape, same folder, same reason.
+        let total = concat_host::visualmodel::bytes();
+        let missing = concat_host::visualmodel::missing_bytes(&dirs.data);
+        let (fetched, unpacking) = downloading
+            .get(PICTURE_MODELS_ID)
+            .copied()
+            .unwrap_or((None, false));
+        self.visuals = vec![ModelState {
+            id: PICTURE_MODELS_ID.to_owned(),
+            name: "Picture models".to_owned(),
+            note: "TransNetV2 finds a shot's boundaries, Depth Anything V2 its depth, DINOv2 and CLIP what it looks like. Without them the picture reader measures motion, camera and colour only.".to_owned(),
+            megabytes: (if missing > 0 { missing } else { total }) as f32 / 1_000_000.0,
+            accuracy: 5,
+            installed: concat_host::visualmodel::ready(&dirs.data),
+            active: concat_host::visualmodel::ready(&dirs.data),
+            fetched,
+            unpacking,
+            failure: failed.get(PICTURE_MODELS_ID).cloned(),
+        }];
+
         // An engine with nothing chosen falls back to whatever is installed,
         // rather than silently having no model at all.
         for list in [&mut self.transcribers, &mut self.voices] {
@@ -802,15 +1136,99 @@ impl SettingsPane {
         self.transcribers.iter().any(|model| model.id == id)
     }
 
+    fn is_sound_models(&self, id: &str) -> bool {
+        sound_set(id).is_some()
+    }
+
+    fn is_picture_models(&self, id: &str) -> bool {
+        id == PICTURE_MODELS_ID
+    }
+
     fn model_mut(&mut self, id: &str) -> Option<&mut ModelState> {
         self.transcribers
             .iter_mut()
             .chain(self.voices.iter_mut())
+            .chain(self.sounds.iter_mut())
+            .chain(self.visuals.iter_mut())
             .find(|model| model.id == id)
     }
 
     /// Starts a download on a worker. Its reports come back as messages.
     fn download(&mut self, id: &str, studio: &Studio) {
+        // The whole-shelf walk owns the sheet while it runs: a row the
+        // walk is on its way to would be fetched twice - once by the
+        // row's own worker and once by the walk - so a row asked for
+        // by hand waits for the walk the way it waits for itself.
+        if self.all_downloading {
+            return;
+        }
+        if let Some(set) = sound_set(id) {
+            let Some(model) = self.model_mut(id) else {
+                return;
+            };
+            if model.installed || model.fetched.is_some() {
+                return;
+            }
+            model.fetched = Some(0.0);
+            model.failure = None;
+            let row = id.to_owned();
+            let data = studio.host.dirs.data.clone();
+            let cancel = Arc::clone(&self.sound_cancel);
+            cancel.store(false, Ordering::Relaxed);
+            spawn(
+                move || {
+                    let mut report = |received: u64, total: u64| {
+                        let msg = SettingsMsg::ModelProgress {
+                            id: row.clone(),
+                            fetched: received as f32 / 1_000_000.0,
+                            total: (total > 0).then(|| total as f32 / 1_000_000.0),
+                            unpacking: false,
+                        };
+                        on_ui(move |studio, _, _| studio.handle(Msg::Settings(msg)));
+                    };
+                    let result =
+                        concat_host::soundmodel::set_download(&data, set, &cancel, &mut report);
+                    (row, result)
+                },
+                |studio, _, _, (id, result)| {
+                    studio.handle(Msg::Settings(SettingsMsg::ModelFinished { id, result }));
+                },
+            );
+            return;
+        }
+        if self.is_picture_models(id) {
+            let Some(model) = self.model_mut(id) else {
+                return;
+            };
+            if model.installed || model.fetched.is_some() {
+                return;
+            }
+            model.fetched = Some(0.0);
+            model.failure = None;
+            let id = id.to_owned();
+            let data = studio.host.dirs.data.clone();
+            let cancel = Arc::clone(&self.visual_cancel);
+            cancel.store(false, Ordering::Relaxed);
+            spawn(
+                move || {
+                    let mut report = |received: u64, total: u64| {
+                        let msg = SettingsMsg::ModelProgress {
+                            id: PICTURE_MODELS_ID.to_owned(),
+                            fetched: received as f32 / 1_000_000.0,
+                            total: (total > 0).then(|| total as f32 / 1_000_000.0),
+                            unpacking: false,
+                        };
+                        on_ui(move |studio, _, _| studio.handle(Msg::Settings(msg)));
+                    };
+                    let result = concat_host::visualmodel::download(&data, &cancel, &mut report);
+                    (id, result)
+                },
+                |studio, _, _, (id, result)| {
+                    studio.handle(Msg::Settings(SettingsMsg::ModelFinished { id, result }));
+                },
+            );
+            return;
+        }
         let transcriber = self.is_transcriber(id);
         let Some(model) = self.model_mut(id) else {
             return;
@@ -819,6 +1237,7 @@ impl SettingsPane {
             return;
         }
         model.fetched = Some(0.0);
+        model.failure = None;
         let id = id.to_owned();
         let dirs = studio.host.dirs.clone();
         let whisper = Arc::clone(&studio.host.transcriber);
@@ -847,6 +1266,114 @@ impl SettingsPane {
         );
     }
 
+    /// The whole shelf, one row at a time: every missing model, in the
+    /// sheet's own order - the sound sets, the picture set, every
+    /// missing transcriber, every missing voice - on one worker, so the
+    /// button is one click for the whole setup and the disk pays for
+    /// one model at a time. Rows already on disk are walked past; each
+    /// row's own progress and finish arrive through the same messages
+    /// its own button sends, so the rows update themselves as the walk
+    /// moves; and the walk's end resets the button, however its rows
+    /// ended.
+    fn download_all(&mut self, studio: &Studio) {
+        if self.all_downloading {
+            return;
+        }
+        // A cancelled row leaves its shared flag set. A new whole-shelf
+        // attempt is a new intent and must clear both flags before the
+        // worker starts, or every remaining sound/picture set refuses
+        // immediately instead of being retried.
+        reset_model_download_cancellation(&self.sound_cancel, &self.visual_cancel);
+        self.all_downloading = true;
+        let dirs = studio.host.dirs.clone();
+        let whisper = Arc::clone(&studio.host.transcriber);
+        let kokoro = Arc::clone(&studio.host.speech);
+        let sound_cancel = Arc::clone(&self.sound_cancel);
+        let visual_cancel = Arc::clone(&self.visual_cancel);
+        spawn(
+            move || {
+                // The sound sets: CLAP and YAMNet, and the three
+                // generators - the whole sound table, whatever the
+                // machine holds today.
+                for set_id in concat_host::soundmodel::SETS {
+                    let Some(set) = concat_host::soundmodel::set_by_id(set_id) else {
+                        continue;
+                    };
+                    if concat_host::soundmodel::set_missing_bytes(&dirs.data, set) == 0 {
+                        continue;
+                    }
+                    let row = set_id.to_owned();
+                    let cancel = Arc::clone(&sound_cancel);
+                    let mut report = |received: u64, total: u64| {
+                        let msg = SettingsMsg::ModelProgress {
+                            id: row.clone(),
+                            fetched: received as f32 / 1_000_000.0,
+                            total: (total > 0).then(|| total as f32 / 1_000_000.0),
+                            unpacking: false,
+                        };
+                        on_ui(move |studio, _, _| studio.handle(Msg::Settings(msg)));
+                    };
+                    let result = concat_host::soundmodel::set_download(
+                        &dirs.data,
+                        set,
+                        &cancel,
+                        &mut report,
+                    );
+                    on_ui(move |studio, _, _| {
+                        studio.handle(Msg::Settings(SettingsMsg::ModelFinished {
+                            id: row,
+                            result,
+                        }));
+                    });
+                }
+                // The picture set, the same four files the row fetches.
+                if concat_host::visualmodel::missing_bytes(&dirs.data) > 0 {
+                    let mut report = |received: u64, total: u64| {
+                        let msg = SettingsMsg::ModelProgress {
+                            id: PICTURE_MODELS_ID.to_owned(),
+                            fetched: received as f32 / 1_000_000.0,
+                            total: (total > 0).then(|| total as f32 / 1_000_000.0),
+                            unpacking: false,
+                        };
+                        on_ui(move |studio, _, _| studio.handle(Msg::Settings(msg)));
+                    };
+                    let result =
+                        concat_host::visualmodel::download(&dirs.data, &visual_cancel, &mut report);
+                    on_ui(move |studio, _, _| {
+                        studio.handle(Msg::Settings(SettingsMsg::ModelFinished {
+                            id: PICTURE_MODELS_ID.to_owned(),
+                            result,
+                        }));
+                    });
+                }
+                // The transcribers, then the voices: the same downloads
+                // the rows' own buttons run, one model at a time.
+                for transcriber in [true, false] {
+                    if transcriber {
+                        if let Ok(standing) = concat_speech::Transcriber::status(&dirs) {
+                            for model in standing.models {
+                                if model.downloaded {
+                                    continue;
+                                }
+                                download_one(&whisper, &kokoro, &dirs, transcriber, &model.id);
+                            }
+                        }
+                    } else if let Ok(standing) = concat_speech::Speech::status(&dirs) {
+                        for model in standing.models {
+                            if model.downloaded {
+                                continue;
+                            }
+                            download_one(&whisper, &kokoro, &dirs, transcriber, &model.id);
+                        }
+                    }
+                }
+            },
+            |studio, _, _, ()| {
+                studio.handle(Msg::Settings(SettingsMsg::ModelsAllFinished));
+            },
+        );
+    }
+
     /// The transcriber list's rows.
     pub fn transcriber_rows(&self) -> Vec<ModelData> {
         self.transcribers.iter().map(ModelState::row).collect()
@@ -857,11 +1384,29 @@ impl SettingsPane {
         self.voices.iter().map(ModelState::row).collect()
     }
 
+    /// The sound models' row.
+    pub fn sound_rows(&self) -> Vec<ModelData> {
+        self.sounds.iter().map(ModelState::row).collect()
+    }
+
+    /// The picture models' row.
+    pub fn visual_rows(&self) -> Vec<ModelData> {
+        self.visuals.iter().map(ModelState::row).collect()
+    }
+
     /// The sheet as Slint shows it.
     pub fn data(&self, studio: &Studio) -> SettingsData {
         SettingsData {
             open: self.open,
             tab: self.tab,
+            models_all: self.all_downloading,
+            models_busy: self
+                .transcribers
+                .iter()
+                .chain(self.voices.iter())
+                .chain(self.sounds.iter())
+                .chain(self.visuals.iter())
+                .any(|model| model.fetched.is_some()),
             // The keymap's rows as the page draws them: the chord each
             // action is on now, and whether that moved from the one it
             // ships on — which is the row's cue to offer its reset.
@@ -886,7 +1431,7 @@ impl SettingsPane {
                 .position(|level| *level == log::max_level())
                 .unwrap_or(2) as i32,
             playhead_stops: self.playhead_stops,
-            proxies: studio.prefs.proxies,
+            proxies: studio.prefs.proxies(),
             proxy_scrub: studio.prefs.proxies_on_scrub(),
             proxy_codec: studio.prefs.proxy_codec().index() as i32,
             gpu: !studio.prefs.draws_in_software(),
@@ -1025,9 +1570,27 @@ pub fn new_token() -> String {
     format!("{:016x}{:016x}", word(1), word(2))
 }
 
+/// Clears stale row-cancellation state before a new whole-shelf download.
+/// The individual sound and picture rows share these flags with Download-all.
+fn reset_model_download_cancellation(sound: &AtomicBool, visual: &AtomicBool) {
+    sound.store(false, Ordering::Relaxed);
+    visual.store(false, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_all_clears_cancellation_left_by_a_previous_attempt() {
+        let sound = AtomicBool::new(true);
+        let visual = AtomicBool::new(true);
+
+        reset_model_download_cancellation(&sound, &visual);
+
+        assert!(!sound.load(Ordering::Relaxed));
+        assert!(!visual.load(Ordering::Relaxed));
+    }
 
     #[test]
     fn a_token_is_thirty_two_hex_digits_and_never_the_same_twice() {
@@ -1050,11 +1613,60 @@ mod tests {
             active: true,
             fetched: Some(50.0),
             unpacking: false,
+            failure: None,
         };
         let row = model.row();
         assert!(row.downloading);
         assert!(!row.active, "a model that is not installed is not active");
         assert!((row.progress - 0.25).abs() < 1e-6);
+        assert!(row.problem.is_empty() && !row.manual);
+    }
+
+    #[test]
+    fn a_failed_download_says_why_and_offers_the_way_round() {
+        use concat_host::models::Failure;
+        use concat_host::net::Cause;
+
+        let failed = |id: &str, failure| ModelState {
+            id: id.into(),
+            name: id.into(),
+            note: String::new(),
+            megabytes: 75.0,
+            accuracy: 2,
+            installed: false,
+            active: false,
+            fetched: None,
+            unpacking: false,
+            failure: Some(failure),
+        };
+        let blocked = Failure::Unreachable {
+            cause: Cause::Blocked,
+            proxy: None,
+        };
+        let row = failed("tiny", blocked.clone()).row();
+        assert_eq!(row.problem.as_str(), t("settings.downloadBlocked"));
+        assert!(
+            row.manual,
+            "a whisper model is one file, so it can be chosen"
+        );
+        let row = failed("no-such-model", blocked).row();
+        assert!(!row.problem.is_empty());
+        assert!(
+            !row.manual,
+            "nothing to download it from, nothing to choose"
+        );
+        let proxy = Failure::Unreachable {
+            cause: Cause::Proxy,
+            proxy: Some("127.0.0.1:7890".into()),
+        };
+        assert!(failure_line(&proxy).contains("127.0.0.1:7890"));
+        assert!(
+            failure_line(&Failure::Unreachable {
+                cause: Cause::Status(404),
+                proxy: None
+            })
+            .contains("404")
+        );
     }
 
     #[test]
@@ -1069,6 +1681,7 @@ mod tests {
             active: false,
             fetched: None,
             unpacking: false,
+            failure: None,
         };
         let list = [model("a", true), model("b", false), model("c", true)];
         let ids: Vec<&str> = installed(&list).iter().map(|m| m.id.as_str()).collect();

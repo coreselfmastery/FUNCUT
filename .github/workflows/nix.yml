@@ -6,6 +6,12 @@ name: Nix
 # the author's own name - so the job builds exactly what is checked in and
 # fails, saying so, when the lock has fallen behind the flake.
 on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Ref to build; release workflow passes the selected tag.
+        required: false
+        type: string
   push:
     branches: [main]
     paths:
@@ -15,33 +21,126 @@ on:
       - src/Cargo.toml
       - src/crates/*/Cargo.toml
       - .github/workflows/nix.yml
+      - .github/workflows/release.yml
   pull_request:
     paths:
       - flake.nix
       - flake.lock
       - src/Cargo.lock
+      - src/Cargo.toml
+      - src/crates/*/Cargo.toml
       - .github/workflows/nix.yml
+      - .github/workflows/release.yml
   workflow_dispatch:
 
-# Only a pull request's run is superseded by the next push to it; a run on
-# main is the record of whether main builds.
-concurrency:
-  group: nix-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# No `concurrency` block on purpose: every run gets its own lane, so a
+# run never waits behind another run of the same ref and none is
+# cancelled to make room. The account's concurrent-job limit is the
+# only throttle.
 
 jobs:
   build:
     name: nix build
     runs-on: ubuntu-24.04
     # A cold build of the whole workspace and its native dependencies.
-    timeout-minutes: 120
+    # Measured between 1h09m and 1h35m on this runner class, and the slower
+    # machines were the ones still compiling when this ceiling was 120 - the
+    # margin is for them, not for a hang.
+    timeout-minutes: 180
     # Read only: the job builds what is checked in and writes nothing back
     # (the lock is refreshed by hand; see the top of this file).
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+
+      # The window crate's rustc has outgrown the builder four cures in a
+      # row now - the codegen-units ladder (sixteen, thirty-two, sixty-four,
+      # one hundred and twenty-eight, now two hundred and fifty-six), then
+      # one core instead of four -
+      # and the last runs still end "rustc was terminated by a deadly
+      # signal", one process, no neighbour, dead the same way each time.
+      # The evidence, gathered from four dead runs and one live one:
+      #
+      #   - The image is the same one that passed: 20261028.624 on the green
+      #     run of 11 November and on every red one after it, so this is not
+      #     an image update underneath us.
+      #   - The runner already has swap now ("swap already present" -
+      #     three gigabytes of it, which satisfied the guard, not the eight
+      #     the cure meant), and rustc is killed anyway - so the swap cure
+      #     of the last commit never actually landed, and the machine held
+      #     fifteen of RAM and three of swap, not the fifteen-plus-eight
+      #     the cure was written for. A deadly
+      #     signal to a single rustc with swap available is what a full disk
+      #     gives: the rlib is written through a mapping, and the write fault
+      #     that cannot be served kills the process (SIGBUS) rather than
+      #     erroring. Upstream Concat's Nix lane died the same death the same
+      #     week (their window crate grew by 2,700 lines between their last
+      #     green run and their first red one; ours grew by 1,900), and the
+      #     runner-images repo has Rust CI disk exhaustion on record as
+      #     #13367 (closed as a duplicate of the standing disk-space issue).
+      #   - GitHub guarantees only ~14 GB free, and this build fills it: the
+      #     whole workspace compiles into one sandboxed target dir - every
+      #     rlib, with thin-LTO bitcode beside the native code - while the
+      #     Nix store grows its own multi-gigabyte share beside it, on the
+      #     same disk.
+      #
+      # So before building: say what the machine actually has (memory, swap,
+      # disk, the build's limits - so the next failure names its cause
+      # instead of guessing), make sure swap exists (the earlier cure, kept,
+      # now that it can be told apart from the disk), and clear the ~20 GB
+      # of preinstalled SDKs this job never touches - Android, dotnet, GHC,
+      # CodeQL, boost - which is where the room comes from. The ladder's
+      # next rung is climbed beside all of this in src/Cargo.toml, where it
+      # has always lived: the window crate's units are the manifest's
+      # [profile.release.package.concat] override, which beats the flake's
+      # CARGO_PROFILE_RELEASE_CODEGEN_UNITS env var - so the env var never
+      # governed the crate that was dying, and the manifest's one hundred
+      # and twenty-eight is now two hundred and fifty-six, every piece
+      # half the size again, the same cure the knob gave every time the
+      # module outgrew it. One
+      # cure for the memory, one for the disk: the next run's diagnostics
+      # say which one was binding. And the run at a29f44ad added its own
+      # answer to half of that: the guard below answered "is there any
+      # swap" where the cure asked "is there the eight gigabytes", so
+      # the runner's default three satisfied it and the file never landed
+      # - every red run since built on eighteen gigabytes of memory, not
+      # the twenty-three the cure meant. The guard now measures what is
+      # there and adds the eight whenever less is present, and a build
+      # that dies prints the machine at its death beside the kernel's own
+      # record of the kill - so the next cure targets the constraint that
+      # was binding, not the one that was last time.
+      - name: Room for the build
+        run: |
+          echo "== memory =="; free -h
+          echo "== swap =="; swapon --show || true
+          echo "== disk before =="; df -h / /mnt || true
+          echo "== the build's own limits =="; ulimit -a
+          # The cure meant eight gigabytes, not "some swap exists": the
+          # guard that shipped answered the second question and skipped
+          # the fallocate on the runner's default three every time.
+          swap_kib() { awk 'NR>1 { sum += $3 } END { print sum + 0 }' /proc/swaps; }
+          had_kib=$(swap_kib)
+          if [ "$had_kib" -lt 16777216 ]; then
+            for where in /mnt /; do
+              if sudo fallocate -l 16G "$where/swapfile" 2>/dev/null; then
+                sudo chmod 600 "$where/swapfile"
+                sudo mkswap "$where/swapfile"
+                sudo swapon "$where/swapfile"
+                echo "swap on at $where/swapfile, beside the ${had_kib} KiB that was already there"
+                break
+              fi
+            done
+          fi
+          swapon --show || echo "no swap at all; building on RAM alone" >&2
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+            /usr/local/.ghcup /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL /usr/local/lib/node_modules \
+            /var/lib/apt/lists/*
+          echo "== disk after =="; df -h / /mnt || true
 
       # Refreshes nothing: a lock that would change here is a lock the
       # commit should have carried.
@@ -54,12 +153,63 @@ jobs:
             exit 1
           fi
 
+      # sherpa-onnx-sys names its archive after its own version and panics on
+      # any other, so a flake that disagrees with Cargo.lock only surfaces 19
+      # minutes into a build. CI checks deps.lock against Cargo.lock; this
+      # checks the third copy, which nothing else does.
+      - name: The flake's sherpa version matches Cargo.lock
+        run: |
+          lock=$(grep -A1 'name = "sherpa-onnx-sys"' src/Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          flake=$(sed -n 's/^ *sherpaVersion = "\(.*\)";$/\1/p' flake.nix)
+          if [ -z "$lock" ] || [ -z "$flake" ]; then
+            echo "could not read a sherpa version (lock='$lock' flake='$flake')" >&2
+            exit 1
+          fi
+          if [ "$lock" != "$flake" ]; then
+            echo "flake.nix pins sherpa-onnx $flake but Cargo.lock resolves sherpa-onnx-sys $lock" >&2
+            exit 1
+          fi
+          echo "sherpa-onnx $lock agreed by flake.nix and Cargo.lock"
+
       - name: Build
-        run: nix build .#concat --print-build-logs
+        run: |
+          # A sampler beside the build. `gh run view --log` cuts every log
+          # at a megabyte, and this build's is nearly three, so the quiet
+          # half hour while the window crate compiles is exactly what the
+          # download never shows. One line a minute puts the memory and
+          # swap on the record through that half hour, and the run that
+          # dies still uploads its log if the machine survives the build.
+          (
+            while :; do
+              sleep 60
+              printf '== memory %s ==\n' "$(date -u +%H:%M:%S)"
+              free -m | sed -n '2,3p'
+            done
+          ) &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
+          if nix build .#concat --print-build-logs; then
+            exit 0
+          fi
+          # A build that died says what the machine held when it died:
+          # memory, swap, disk, and the kernel's own record of the kill,
+          # so the next cure targets the constraint that was binding
+          # instead of the one that was last time.
+          echo "== the machine at the failure =="; free -h
+          swapon --show || true
+          df -h / /mnt || true
+          sudo dmesg | tail -n 40 || true
+          exit 1
 
       # A window cannot open on the runner, so the check is that the binary
       # is there, links, and resolves every library it needs.
       - name: Check the binary links
         run: |
-          file result/bin/.concat-wrapped || file result/bin/concat
-          ldd result/bin/.concat-wrapped 2>/dev/null | grep -i 'not found' && exit 1 || true
+          # The binary first, whichever name the build made: ldd of a
+          # missing file silenced its own error before, and the `|| true`
+          # behind it passed the step vacuously.
+          bin=result/bin/.concat-wrapped
+          [ -e "$bin" ] || bin=result/bin/concat
+          file "$bin"
+          ldd "$bin" | tee ldd.log
+          ! grep -i 'not found' ldd.log

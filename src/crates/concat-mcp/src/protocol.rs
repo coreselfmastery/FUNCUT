@@ -26,6 +26,7 @@ use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
@@ -56,7 +57,8 @@ mod code {
 }
 
 /// What the agent is told about this server, once, when it connects.
-const INSTRUCTIONS: &str = "Concat is a video editor; these tools edit its projects. A project is a folder: open one (project_open) or make one (project_create), then pass its folder as `path` to every other tool. Read timeline_read for the ids and existing settings of lanes (tracks), clips and media; use project_document for the complete document shape. Call edit_help with no arguments to discover every edit command, then with an `op` to get its full schema and documentation; apply any of them with edit_apply, singly or in an atomic batch. Times and durations are seconds on the timeline; positions within a clip (keyframes) are fractions from 0 to 1; sizes and offsets of titles and pictures are fractions of the frame. Every edit is one undoable step (edit_undo). Edits live in memory until project_save. Preview with preview_frame and inspect timeline_read before saving. Save reusable designs with template_save. To render, export_start then export_wait. A refused edit says why in the window's words and changes nothing.";
+const INSTRUCTIONS: &str = "Concat is a video editor; these tools edit its projects. A project is a folder: open one (project_open) or make one (project_create), then pass its folder as `path` to every other tool. Read timeline_read for the ids of lanes (tracks), clips and media. Times and durations are seconds on the timeline; positions within a clip (keyframes) are fractions from 0 to 1; sizes and offsets of titles and pictures are fractions of the frame. Every edit is one undoable step (edit_undo); edit_apply with a batch command makes several into one. Edits autosave as they happen - the document is written after every applied edit - so work survives without project_save, which now only writes under a new name. To render, export_start then export_wait. preview_frame shows the frame at a time; timeline_seek scrubs the open window's playhead so the user can watch while you edit (window mode only - headless refuses it).
+CREATIVE LOOP (use it, do not skip it): start with creative_brief to fix audience, thesis, curiosityGap, payoff and emotionalArc; then write your own per-sentence direction into the same brief - `director.treatments`, one row per sentence that deserves better than the measured default ({start, end, kind, words?, query?, note?}; kinds: stat, count, chart, map, timeline, scene3d, quote, chapter, chip, sting, cta, question, lower-third, minimal, headline, compare, leaderboard, device, terminal, broll; a broll row's query steers that span's stock search), and `aspects: [\"9:16\", \"1:1\"]` for companion exports the one-click run ships beside the master; `emotion` (action extract) on the voiceover's transcript to learn what every line FEELS like - its emotion, act, easing curve, colour temperature, duck depth and stock vocabulary - and let that drive the plan, the B-roll (gate candidates with action gate), the motion easing and the mix; plan_validate the structure; stock_contact_sheet to SEE B-roll before choosing it; motion_frame to SEE graphics before baking; export, then watch_render to SEE the whole cut as a contact sheet; craft_critique for an honest six-axis score and concrete revisions; emotion (action verify) with the re-transcribed export to prove nothing was lost; fix what it names and watch_render again at least once. local_vlm sets up a tiny local vision critic (no system install). On a cold machine, run the setup preflight before any of that: models_download with kind \"all\" downloads every registry model in one job (wait on it with analysis_wait, models already on disk are skipped) - the vision critic's default profile rides that job, and local_vlm with action setup afterwards starts its server, the one model craft_critique silently falls back from when it is missing. A path to a PNG is not a picture you can see - only the inline image content blocks from these tools are. If you cannot see images, say so and lean on the computed rankings, craft_critique's measured facts and local_vlm instead of guessing at pictures.";
 
 /// The server's name and version, as `serverInfo`.
 fn server_info() -> Value {
@@ -108,13 +110,360 @@ struct Incoming {
     params: Value,
 }
 
+/// How this server is served: the safety net around its own tools.
+///
+/// Three switches, all off by default so the server an agent has always
+/// had is the server it still gets:
+///
+/// - **Read-only** refuses every tool that changes something, which is
+///   the mode a harness or a stranger gets. `motion_reel` keeps its
+///   look-before-you-render halves (`plan`, `frame`) and loses only its
+///   render.
+/// - **The allowlist** names the only tools this server serves, in
+///   `tools/list` and at `tools/call` alike: a tool not on the list is
+///   neither shown nor called, as if it were not there. The surface is
+///   what the operator said, not what the build happens to carry. An
+///   operator who sets no list gets the director's default (see
+///   [`DIRECTOR_ALLOWLIST`]); `CONCAT_MCP_ALLOW=all` (or `--mcp-allow
+///   all`, or `--full-tools`) serves everything the build carries.
+/// - **Per-tool timeouts** answer for a call that outlives its tool's
+///   own limit (see [`crate::tools::Tool::timeout_secs`]): the reply
+///   goes out at the deadline with the limit in it, and the cancel flag
+///   every patient tool already polls is set, so the work itself stops
+///   where it can. A sidecar render is bounded a second time, per call,
+///   by the Geneva guard.
+#[derive(Clone, Debug, Default)]
+pub struct Serving {
+    /// Refuse every tool that changes something.
+    pub read_only: bool,
+    /// The only tools served, by name; `None` serves them all.
+    pub allowed: Option<Vec<String>>,
+    /// A fraction of each tool's own deadline, read once when the server
+    /// is configured rather than on every request: a test that shrinks
+    /// the clock cannot race another test's `tools/list`.
+    pub timeout_scale: Option<f64>,
+}
+
+/// The tools a director's agent needs: the creative loop the funcut-director
+/// skill documents (measure, plan, edit, verify, export), plus the remedies
+/// its own refusals point at (the library prepares, the model downloads)
+/// and the eight sense family doors. This is the default surface an agent
+/// meets when an operator names no list: small enough to hold in context,
+/// whole enough to direct a cut. Everything else the build carries (the
+/// farm, the specialist motion reads, the debugging aids) is one
+/// `CONCAT_MCP_ALLOW=all` away.
+pub(crate) const DIRECTOR_ALLOWLIST: &[&str] = &[
+    // Identity and projects.
+    "concat_version",
+    "project_list",
+    "project_create",
+    "project_open",
+    "project_get",
+    "project_save",
+    // The one file write a director owns: the plan the acceptance gate
+    // re-reads from disk, the memory, the rights and the director's own
+    // notes - confined to the open project's folder and to the names
+    // the tool's allowlist carries.
+    "project_file_write",
+    "project_set_video",
+    // Reading the timeline and validating the plan.
+    "timeline_read",
+    "collision_check",
+    "plan_validate",
+    // The one-click edit, callable headlessly, and the watch and the
+    // stop that go with it: the start answers a job id at once, so a
+    // surface that serves the start without its watch and stop hands
+    // the director a door that opens onto nothing.
+    "auto_edit",
+    "auto_edit_status",
+    "job_cancel",
+    // Scrubbing the window the agent edits beside, when there is one.
+    "timeline_seek",
+    // Media in.
+    "media_probe",
+    "media_import",
+    // The voice and the readings.
+    "transcribe",
+    "tts_generate",
+    "models_list",
+    "models_download",
+    "voice_signals",
+    "emotion",
+    "creative_brief",
+    // The optional intelligence layer: a director with a key configured
+    // asks it directly; a director without one never hears a refusal the
+    // spine does not already answer.
+    "llm_enrich",
+    "sense_discourse",
+    "sense_voice_quality",
+    "sense_prosody_style",
+    "sense_audio_repair",
+    "sense_captions",
+    "sense_sound",
+    "sense_sound_model",
+    "sense_visual",
+    // The analysis senses.
+    "analyze_silence",
+    "analyze_beats",
+    "analyze_scenes",
+    "analysis_wait",
+    // Stock, sounds and music, with their prepares.
+    "openvid_status",
+    "openvid_prepare",
+    "openvid_search",
+    "openvid_search_batch",
+    "openvid_rank_for_slot",
+    "openvid_get",
+    "openvid_fetch",
+    "openvid_import",
+    "stock_search",
+    "stock_fetch",
+    "stock_import",
+    "footage_continuity",
+    "footage_plan_suggest",
+    "stock_contact_sheet",
+    "sounds_search",
+    "sounds_add",
+    "bgm_status",
+    "bgm_prepare",
+    "bgm_search",
+    "bgm_fetch",
+    "bgm_import",
+    "magick_status",
+    "magick_prepare",
+    "magick_search",
+    "magick_fetch",
+    "magick_add",
+    // Editing.
+    "edit_apply",
+    "edit_undo",
+    "edit_redo",
+    "clip_add",
+    "clips_add_sequence",
+    "clip_trim",
+    "clips_split",
+    "clip_cut_spans",
+    "clips_move",
+    "clips_remove",
+    "clip_update",
+    "clip_mask",
+    "clip_stabilize",
+    "clip_frame",
+    "clip_transform",
+    "clip_speed",
+    "clip_audio_levels_db",
+    "timeline_background",
+    "timeline_linkage",
+    "track_add",
+    "track_subject",
+    "keyframe_set",
+    "keyframe_clear",
+    "effect_layer_add",
+    "effect_key_set",
+    "effects_list",
+    // Text and templates.
+    "title_add",
+    "title_style_words",
+    "title_clear_word_styles",
+    "captions_add",
+    "captions_animate",
+    "template_list",
+    "template_instantiate",
+    // Motion comps.
+    "motion_presets",
+    "motion_inspect",
+    "motion_frame",
+    "motion_bake",
+    "motion_reel",
+    "motion_overlay",
+    // What a file IS, as the engine's reader sees it: the one call that
+    // proves an export is a readable video rather than a path that
+    // happens to exist.
+    "motion_probe",
+    // Motion made elsewhere, read here: the Lottie and GSAP doors.
+    "motion_import",
+    // Verify and export.
+    "preview_frame",
+    "watch_render",
+    "craft_critique",
+    "measure_loudness",
+    "suggest_cuts",
+    "local_vlm",
+    "export_start",
+    "export_status",
+    "export_wait",
+];
+
+/// The tools an AUTO EDIT cannot finish without, and therefore the ones a
+/// run must be refused before it starts when the surface does not carry
+/// them. These include the creative brief and inspected stock selection,
+/// plus every post-export proof the Director promises. A surface missing
+/// one must refuse the handover before the agent has changed the project.
+pub const DIRECTOR_REQUIRED: &[&str] = &[
+    "project_open",
+    "timeline_read",
+    "transcribe",
+    "analysis_wait",
+    "voice_signals",
+    "emotion",
+    "creative_brief",
+    "plan_validate",
+    "edit_apply",
+    "stock_search",
+    "stock_fetch",
+    "stock_contact_sheet",
+    "stock_import",
+    "captions_add",
+    "motion_frame",
+    "motion_bake",
+    "measure_loudness",
+    "motion_probe",
+    "watch_render",
+    "craft_critique",
+    "local_vlm",
+    "tts_generate",
+    "export_start",
+    "export_wait",
+    "export_status",
+];
+
+/// The names in `required` that the surface this process would serve does
+/// not carry, so a caller can refuse a run rather than let it walk into a
+/// refusal mid-edit. Empty means every one of them is served.
+pub fn unserved(required: &[&str]) -> Vec<String> {
+    let serving = Serving::from_environment();
+    required
+        .iter()
+        .filter(|name| !serving.serves(name))
+        .map(|name| (*name).to_owned())
+        .collect()
+}
+
+impl Serving {
+    /// Whether this surface carries `tool` at all: the allowlist's answer,
+    /// before any argument is looked at.
+    pub fn serves(&self, tool: &str) -> bool {
+        self.allowed
+            .as_ref()
+            .is_none_or(|allowed| allowed.iter().any(|name| name == tool))
+    }
+
+    /// The switches from the environment the app's own `concat --mcp`
+    /// reads, so a server started by the window has the same safety net
+    /// as one started by hand: `CONCAT_MCP_READ_ONLY=1`,
+    /// `CONCAT_MCP_ALLOW=a,b,c` and the test-only
+    /// `CONCAT_MCP_TIMEOUT_SCALE`. A list of exactly `all` serves
+    /// everything; no list at all serves the director's default.
+    pub fn from_environment() -> Serving {
+        Serving {
+            read_only: std::env::var("CONCAT_MCP_READ_ONLY")
+                .is_ok_and(|value| value != "0" && !value.is_empty()),
+            allowed: std::env::var("CONCAT_MCP_ALLOW").ok().and_then(|value| {
+                if value.trim().eq_ignore_ascii_case("all") {
+                    return None;
+                }
+                let names: Vec<String> = value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                if names.is_empty() {
+                    // An empty list named nothing, and the old answer was
+                    // `None` - the whole catalogue, `project_close` and
+                    // `export_cancel` included, served silently because a
+                    // set-but-empty variable looked like "the operator
+                    // spoke". It is the director's default surface or
+                    // nothing.
+                    return Some(
+                        DIRECTOR_ALLOWLIST
+                            .iter()
+                            .map(|name| (*name).to_owned())
+                            .collect(),
+                    );
+                }
+                Some(names)
+            }),
+            timeout_scale: std::env::var("CONCAT_MCP_TIMEOUT_SCALE")
+                .ok()
+                .and_then(|value| value.parse::<f64>().ok())
+                .filter(|scale| scale.is_finite() && *scale > 0.0 && *scale <= 1.0),
+        }
+        .with_director_default()
+    }
+
+    /// The director's default where nothing else was said. A list the
+    /// operator named (or `all`, already `None`) stands; a server with
+    /// no switches meets the surface the director's own skill walks.
+    fn with_director_default(self) -> Serving {
+        match self.allowed {
+            Some(_) => self,
+            None if std::env::var("CONCAT_MCP_ALLOW").is_ok() => self,
+            None => Serving {
+                read_only: self.read_only,
+                allowed: Some(
+                    DIRECTOR_ALLOWLIST
+                        .iter()
+                        .map(|name| (*name).to_owned())
+                        .collect(),
+                ),
+                timeout_scale: self.timeout_scale,
+            },
+        }
+    }
+
+    /// Whether `tool` may be called with these `arguments`, and the
+    /// refusal when it may not.
+    fn permits(&self, tool: &crate::tools::Tool, arguments: &Value) -> Result<(), String> {
+        if let Some(allowed) = &self.allowed
+            && !allowed.iter().any(|name| name == tool.name)
+        {
+            return Err(format!(
+                "{} is not on this server's allowlist; the tools it serves are: {}",
+                tool.name,
+                allowed.join(", ")
+            ));
+        }
+        if self.read_only && !tool.read_only {
+            // The one exception that keeps the creative loop whole: a
+            // read-only agent may still LOOK - motion_reel's plan, frame
+            // and sheet halves change nothing outside the project's
+            // cache, and refusing them takes away the only way to see a
+            // design before committing to it.
+            let looks = tool.name == "motion_reel"
+                && (arguments.get("plan").and_then(Value::as_bool) == Some(true)
+                    || arguments.get("frame").and_then(Value::as_f64).is_some()
+                    || arguments.get("sheet").and_then(Value::as_bool) == Some(true));
+            if !looks {
+                return Err(format!(
+                    "{} changes the project, and this server is read-only \
+                     (CONCAT_MCP_READ_ONLY / --mcp-read-only)",
+                    tool.name
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Serves MCP on `input` and `output` until `input` ends, with `backend`
 /// behind every tool. Returns once the last request has been answered and
 /// the backend has finished.
 pub fn serve(
     input: impl BufRead + Send + 'static,
     output: impl Write + Send + 'static,
+    backend: Box<dyn Backend>,
+) {
+    serve_with(input, output, backend, Serving::default());
+}
+
+/// [`serve`], with the safety net: the serving switches, the per-tool
+/// timeouts, and everything else the plain form assumes.
+pub fn serve_with(
+    input: impl BufRead + Send + 'static,
+    output: impl Write + Send + 'static,
     mut backend: Box<dyn Backend>,
+    serving: Serving,
 ) {
     let output = Output(Arc::new(Mutex::new(Box::new(output))));
     let cancels: Arc<Mutex<Cancels>> = Arc::default();
@@ -135,6 +484,7 @@ pub fn serve(
         toolbox,
         output: output.clone(),
         cancels,
+        serving,
     };
     for incoming in queue {
         server.handle(incoming, backend.as_mut());
@@ -156,6 +506,53 @@ fn read(
         match std::io::Read::take(&mut input, MAX_LINE).read_until(b'\n', &mut bytes) {
             Ok(0) | Err(_) => return,
             Ok(_) => {}
+        }
+        // A line longer than the cap arrives as a chunk without its
+        // newline: answering it as a message would answer the same
+        // over-long line many times over, once per chunk, each a parse
+        // error about bytes that were never a message at all. It is
+        // answered once, named, and the rest of the line is discarded
+        // up to the newline that ends it - the session resynchronises
+        // instead of drowning.
+        if !bytes.ends_with(b"\n") {
+            // The answer goes out before the discard: a client that
+            // streams the over-long line and holds it open must not
+            // hold the answer hostage with it.
+            output.send(&failure(
+                Value::Null,
+                code::PARSE,
+                &format!(
+                    "not JSON: the line is longer than the {} MiB the protocol carries \
+                     and was discarded",
+                    MAX_LINE / (1024 * 1024)
+                ),
+                None,
+            ));
+            // Discard the rest in bounded pieces, consuming exactly
+            // through the newline: the reader never allocates what the
+            // client streams, and a chunk that carries the newline's
+            // own line behind it leaves that line for the next read
+            // rather than eating it.
+            loop {
+                let held = match input.fill_buf() {
+                    Ok(held) => held,
+                    Err(_) => return,
+                };
+                if held.is_empty() {
+                    break;
+                }
+                match held.iter().position(|byte| *byte == b'\n') {
+                    Some(at) => {
+                        input.consume(at + 1);
+                        break;
+                    }
+                    None => {
+                        let length = held.len();
+                        input.consume(length);
+                    }
+                }
+            }
+            continue;
         }
         // JSON is UTF-8. A line that is not is that line's mistake, not the
         // end of the session: `read_line` would fail the read itself and
@@ -294,6 +691,7 @@ struct Server {
     toolbox: Toolbox,
     output: Output,
     cancels: Arc<Mutex<Cancels>>,
+    serving: Serving,
 }
 
 impl Server {
@@ -307,11 +705,61 @@ impl Server {
             }
             cancels.running = Some((key, Arc::clone(&flag)));
         }
+        // The per-tool deadline: a call that outlives its tool's own
+        // limit is answered for at the deadline - the reply names the
+        // limit, the cancel flag every patient tool already polls is
+        // set, and the work stops where it can. The answer runs on the
+        // calling thread as it always did; a watcher races it against
+        // the deadline and is the one voice that decides the reply. A
+        // test scales the table down through CONCAT_MCP_TIMEOUT_SCALE
+        // (a fraction of a second per second); production never sets it.
+        let tool = params.get("name").and_then(Value::as_str);
+        let limit = tool
+            .and_then(|name| self.toolbox.find(name).map(|(tool, _)| tool.timeout_secs()))
+            .unwrap_or(60);
+        let scale = self.serving.timeout_scale.unwrap_or(1.0);
+        let deadline = Duration::from_millis((limit as f64 * scale * 1000.0) as u64);
+        let (reply_tx, reply_rx) = mpsc::channel::<Value>();
+        let output = self.output.clone();
+        let watcher = {
+            let flag = Arc::clone(&flag);
+            let id = id.clone();
+            let tool = tool.map(str::to_owned);
+            std::thread::spawn(move || match reply_rx.recv_timeout(deadline) {
+                Ok(reply) => (reply, false),
+                Err(_) => {
+                    // The tool did not answer in time: cancel it - the
+                    // patient tools poll this flag and stop - and answer
+                    // for it NOW, at the deadline, named and bounded.
+                    // The late answer, when the call finally gives up,
+                    // is dropped on the floor: the agent has been told.
+                    flag.store(true, Ordering::Relaxed);
+                    let reply = failure(
+                        id,
+                        code::INTERNAL,
+                        &format!(
+                            "the {} tool did not answer within its {limit} s limit and was \
+                             cancelled",
+                            tool.as_deref().unwrap_or("unknown")
+                        ),
+                        None,
+                    );
+                    output.send(&reply);
+                    (Value::Null, true)
+                }
+            })
+        };
         let reply = self.answer(&id, &method, &params, backend, &flag);
+        // The watcher is the one voice: it either took this reply or had
+        // already answered for the call at the deadline.
+        let _ = reply_tx.send(reply);
+        let (reply, timed_out) = watcher.join().unwrap_or((Value::Null, true));
         if let Ok(mut cancels) = self.cancels.lock() {
             cancels.running = None;
         }
-        if !flag.load(Ordering::Relaxed) {
+        // A client cancellation drops the reply, as the protocol
+        // requires; a timeout has already had its own.
+        if !timed_out && !flag.load(Ordering::Relaxed) {
             self.output.send(&reply);
         }
     }
@@ -386,7 +834,25 @@ impl Server {
                 reply["result"]["resultType"] = json!("complete");
                 cacheable(reply)
             }
-            "tools/list" => cacheable(success(id, json!({ "tools": self.toolbox.list() }), params)),
+            "tools/list" => {
+                // The list is the surface: what an operator allowed is
+                // what an agent is shown. A tool off the list is neither
+                // listed nor callable - listing a tool this server would
+                // refuse is a lie told to the agent's context.
+                let tools: Vec<Value> = self
+                    .toolbox
+                    .list()
+                    .into_iter()
+                    .filter(|tool| {
+                        self.serving.allowed.as_ref().is_none_or(|allowed| {
+                            tool["name"]
+                                .as_str()
+                                .is_some_and(|name| allowed.iter().any(|allowed| allowed == name))
+                        })
+                    })
+                    .collect();
+                cacheable(success(id, json!({ "tools": tools }), params))
+            }
             "tools/call" => self.call(id, params, backend, cancelled),
             _ => failure(
                 id.clone(),
@@ -444,8 +910,27 @@ impl Server {
         let context = Context {
             backend,
             cancelled,
-            progress: wants_progress.then_some(&report as &dyn Fn(f64, f64, String)),
+            progress: wants_progress.then_some(&report as &(dyn Fn(f64, f64, String) + Sync)),
         };
+        // The safety net first: a tool this server does not serve, or a
+        // change a read-only server refuses, is answered before anything
+        // runs - with the tool's own name in the message and the list it
+        // is not on, when there is one.
+        if let Some((tool, _)) = self.toolbox.find(name)
+            && let Err(why) = self.serving.permits(tool, &arguments)
+        {
+            let mut result = json!({ "isError": true, "content": [{
+                "type": "text",
+                "text": format!("refused: {why}"),
+            }]});
+            if let Some(object) = result.as_object_mut() {
+                object.insert(
+                    "structuredContent".to_owned(),
+                    json!({ "error": { "message": why } }),
+                );
+            }
+            return success(id, result, params);
+        }
         // A panic in a tool is that call's failure, not the server's end.
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.toolbox.call(name, arguments, context)
@@ -479,6 +964,13 @@ mod tests {
     use super::*;
     use concat_api::{ApiError, Request};
     use std::io::Cursor;
+
+    /// The one at a time for tests that read and write the environment:
+    /// `Serving::from_environment` reads the process's variables, so
+    /// two tests setting them at once would read each other's. Held
+    /// across the set, the read and the remove, by every test that
+    /// touches them.
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// A backend that answers every request with an empty object.
     struct Idle;
@@ -531,5 +1023,473 @@ mod tests {
         assert_eq!(replies[0]["id"], Value::Null);
         assert_eq!(replies[1]["id"], 1);
         assert!(replies[1]["result"].is_object());
+    }
+
+    #[test]
+    fn an_over_long_line_is_answered_once_and_the_session_resynchronises() {
+        // One line past the cap, its newline, and a well-formed line behind
+        // it: the over-long line is answered exactly once (not once per
+        // chunk), the discard eats through its own newline only, and the
+        // ping behind it is answered.
+        let mut input = vec![b'x'; usize::try_from(MAX_LINE).expect("usize") + 8];
+        input.push(b'\n');
+        input.extend_from_slice(br#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#);
+        input.push(b'\n');
+        let replies = serve_bytes(&input);
+        assert_eq!(replies.len(), 2, "{replies:?}");
+        assert_eq!(replies[0]["error"]["code"], code::PARSE);
+        assert_eq!(replies[0]["id"], Value::Null);
+        assert_eq!(replies[1]["id"], 7);
+        assert!(replies[1]["result"].is_object());
+    }
+
+    /// The safety net, driven through the protocol itself: read-only
+    /// refusals, one per blocked tool; the allowlist; and the per-tool
+    /// deadline, scaled down through CONCAT_MCP_TIMEOUT_SCALE so the
+    /// test does not wait a minute.
+    fn serve_safety(input: &[u8], serving: Serving) -> Vec<Value> {
+        let written = Shared::default();
+        serve_with(
+            Cursor::new(input.to_vec()),
+            written.clone(),
+            Box::new(Idle),
+            serving,
+        );
+        let bytes = written.0.lock().expect("lock").clone();
+        String::from_utf8(bytes)
+            .expect("the server writes UTF-8")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("each line is JSON"))
+            .collect()
+    }
+
+    fn call(name: &str, arguments: Value) -> String {
+        format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{{\"name\":\"{name}\",\"arguments\":{}}}}}\n",
+            serde_json::to_string(&arguments).unwrap_or_default()
+        )
+    }
+
+    fn refused(reply: &Value) -> bool {
+        reply.pointer("/result/isError") == Some(&json!(true))
+            && reply
+                .pointer("/result/content/0/text")
+                .and_then(Value::as_str)
+                .is_some_and(|text| text.starts_with("refused:"))
+    }
+
+    #[test]
+    fn director_required_tools_include_the_creative_and_acceptance_contract() {
+        for tool in DIRECTOR_REQUIRED {
+            assert!(
+                DIRECTOR_ALLOWLIST.contains(tool),
+                "required tool {tool} is not on the Director surface"
+            );
+        }
+        for tool in [
+            "creative_brief",
+            "stock_contact_sheet",
+            "captions_add",
+            "motion_frame",
+            "motion_bake",
+            "watch_render",
+            "craft_critique",
+        ] {
+            assert!(
+                DIRECTOR_REQUIRED.contains(&tool),
+                "{tool} must be checked before the Director edits"
+            );
+        }
+    }
+
+    #[test]
+    fn read_only_refuses_the_tools_that_change_something() {
+        let serving = Serving {
+            read_only: true,
+            allowed: None,
+            ..Serving::default()
+        };
+        // One per blocked tool, the ones the net names: an edit, an
+        // export, a stock import, and the reel's render half.
+        for tool in [
+            "clip_add",
+            "export_start",
+            "openvid_import",
+            "project_create",
+        ] {
+            let replies = serve_safety(call(tool, json!({})).as_bytes(), serving.clone());
+            assert_eq!(replies.len(), 1, "{tool}: {replies:?}");
+            assert!(refused(&replies[0]), "{tool}: {replies:?}");
+            let text = replies[0]
+                .pointer("/result/content/0/text")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            assert!(text.contains(tool), "{text}");
+            assert!(text.contains("read-only"), "{text}");
+        }
+    }
+
+    #[test]
+    fn read_only_keeps_the_reads_and_the_reels_look_halves() {
+        let serving = Serving {
+            read_only: true,
+            allowed: None,
+            ..Serving::default()
+        };
+        // A read is served: the timeline is the agent's map.
+        let replies = serve_safety(
+            call("timeline_read", json!({ "path": "/tmp/p" })).as_bytes(),
+            serving.clone(),
+        );
+        assert!(!refused(&replies[0]), "{replies:?}");
+        // The reel's look halves are served - plan changes nothing
+        // outside the cache - and its render half is refused.
+        let plan = serve_safety(
+            call(
+                "motion_reel",
+                json!({ "project": "/tmp/p", "storyboard": { "scenes": [] }, "plan": true }),
+            )
+            .as_bytes(),
+            serving.clone(),
+        );
+        assert!(!refused(&plan[0]), "plan is a look: {plan:?}");
+        let frame = serve_safety(
+            call(
+                "motion_reel",
+                json!({ "project": "/tmp/p", "storyboard": { "scenes": [] }, "frame": 1.0 }),
+            )
+            .as_bytes(),
+            serving.clone(),
+        );
+        assert!(!refused(&frame[0]), "frame is a look: {frame:?}");
+        let render = serve_safety(
+            call(
+                "motion_reel",
+                json!({ "project": "/tmp/p", "storyboard": { "scenes": [] } }),
+            )
+            .as_bytes(),
+            serving.clone(),
+        );
+        assert!(refused(&render[0]), "the render is a change: {render:?}");
+    }
+
+    #[test]
+    fn an_allowlist_serves_only_what_it_names() {
+        let serving = Serving {
+            read_only: false,
+            allowed: Some(vec![
+                "timeline_read".to_owned(),
+                "concat_version".to_owned(),
+            ]),
+            ..Serving::default()
+        };
+        let served = serve_safety(
+            call("timeline_read", json!({ "path": "/tmp/p" })).as_bytes(),
+            serving.clone(),
+        );
+        assert!(!refused(&served[0]), "{served:?}");
+        let reply = serve_safety(call("clip_add", json!({})).as_bytes(), serving.clone());
+        assert!(refused(&reply[0]), "{reply:?}");
+        let text = reply[0]
+            .pointer("/result/content/0/text")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        // The refusal names the tool and the list it is not on.
+        assert!(text.contains("clip_add"), "{text}");
+        assert!(text.contains("timeline_read"), "{text}");
+        assert!(text.contains("allowlist"), "{text}");
+    }
+
+    #[test]
+    fn a_tool_the_forge_allowlist_leaves_off_is_refused_on_the_default_path() {
+        // The repo's own .forge/mcp.toml starts this server with
+        // CONCAT_MCP_ALLOW set, so the default path an agent meets is
+        // the allowlist, not the whole catalogue. This reads that very
+        // line, builds the serving the way the environment builds it,
+        // and proves the two the list leaves off are refused by name -
+        // on the list the repository actually ships, not a stand-in.
+        let mut dir = std::env::current_dir().expect("the working directory");
+        let root = loop {
+            if dir.join(".forge").join("mcp.toml").is_file() {
+                break Some(dir);
+            }
+            if !dir.pop() {
+                break None;
+            }
+        };
+        let Some(root) = root else {
+            // Not a checkout: no declaration to hold. CI and every
+            // clone carry the marker file.
+            return;
+        };
+        let forge = std::fs::read_to_string(root.join(".forge/mcp.toml"))
+            .unwrap_or_else(|why| panic!("reading .forge/mcp.toml: {why}"));
+        let active = forge
+            .lines()
+            .find(|line| line.starts_with("CONCAT_MCP_ALLOW"))
+            .expect("the env table carries the active CONCAT_MCP_ALLOW");
+        let list = active
+            .split_once('"')
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .expect("the active list is one quoted value")
+            .0;
+
+        // The environment the server starts in, read the way the server
+        // reads it, under the lock the environment's tests hold so two
+        // of them cannot read each other's switches. Edition 2024
+        // makes the environment's mutators unsafe: the set and the read
+        // sit between the remove, which is what the unsafe blocks say
+        // (as in `the_environment_switches_are_read`).
+        let _held = ENV.lock().expect("the environment's lock");
+        // SAFETY: the test holds `ENV`, so no other test reads or writes
+        // the process environment across these two calls.
+        unsafe {
+            std::env::set_var("CONCAT_MCP_ALLOW", list);
+        }
+        let serving = Serving::from_environment();
+        // SAFETY: the same `ENV` guard is still held.
+        unsafe {
+            std::env::remove_var("CONCAT_MCP_ALLOW");
+        }
+        let names: Vec<&str> = crate::tools::catalogue()
+            .iter()
+            .map(|tool| tool.name)
+            .collect();
+        let served = serving.allowed.as_ref().expect("the file's list was read");
+        assert_eq!(
+            served.len(),
+            list.split(',').count(),
+            "the environment read the list the file declares"
+        );
+        for name in served {
+            assert!(
+                names.contains(&name.as_str()),
+                "the Forge list names {name}, which the catalogue does not carry"
+            );
+        }
+
+        // The two the list leaves off are refused as if they were not
+        // there, and so is a specialist tool the director's default
+        // does not name; a tool it names is served.
+        for tool in ["project_close", "export_cancel", "motion_farm_cloud"] {
+            let replies = serve_safety(call(tool, json!({})).as_bytes(), serving.clone());
+            assert_eq!(replies.len(), 1, "{tool}: {replies:?}");
+            assert!(refused(&replies[0]), "{tool}: {replies:?}");
+            let text = replies[0]
+                .pointer("/result/content/0/text")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            assert!(text.contains(tool), "{text}");
+            assert!(text.contains("allowlist"), "{text}");
+        }
+        let served = serve_safety(
+            call("timeline_read", json!({ "path": "/tmp/p" })).as_bytes(),
+            serving,
+        );
+        assert!(!refused(&served[0]), "{served:?}");
+    }
+
+    #[test]
+    fn everything_a_run_cannot_finish_without_is_on_the_default_surface() {
+        // The preflight refuses a run whose surface lacks a required tool,
+        // so a required tool the director's own default leaves off would
+        // make the button refuse every run it starts. The two lists answer
+        // to each other: `DIRECTOR_REQUIRED` is a subset of
+        // `DIRECTOR_ALLOWLIST`.
+        let missing: Vec<&&str> = DIRECTOR_REQUIRED
+            .iter()
+            .filter(|name| !DIRECTOR_ALLOWLIST.contains(name))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "required but not served by default: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn the_list_without_a_switch_is_the_directors_surface() {
+        // No list named: the agent meets the director's default, not the
+        // whole catalogue - the surface the funcut-director skill walks,
+        // small enough to hold in context. `all` takes the whole
+        // catalogue back.
+        let _held = ENV.lock().expect("the environment's lock");
+        // SAFETY: the test holds `ENV` for the whole switch.
+        unsafe {
+            std::env::remove_var("CONCAT_MCP_ALLOW");
+        }
+        let serving = Serving::from_environment();
+        let names: Vec<String> = DIRECTOR_ALLOWLIST
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect();
+        assert_eq!(serving.allowed, Some(names));
+        // SAFETY: the same `ENV` guard is still held.
+        unsafe {
+            std::env::set_var("CONCAT_MCP_ALLOW", "all");
+        }
+        let serving = Serving::from_environment();
+        assert_eq!(serving.allowed, None, "`all` serves everything");
+        // SAFETY: the same `ENV` guard is still held.
+        unsafe {
+            std::env::remove_var("CONCAT_MCP_ALLOW");
+        }
+    }
+
+    #[test]
+    fn tools_list_shows_only_what_the_allowlist_serves() {
+        // The list IS the surface: an allowlisted server shows the tools
+        // it serves and hides the ones it would refuse, and `all` shows
+        // the whole catalogue.
+        let list = br#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}
+"#;
+        let serving = Serving {
+            read_only: false,
+            allowed: Some(vec!["timeline_read".to_owned(), "plan_validate".to_owned()]),
+            ..Serving::default()
+        };
+        let replies = serve_safety(list, serving);
+        let tools = replies[0]["result"]["tools"]
+            .as_array()
+            .expect("a tools array");
+        let shown: Vec<&str> = tools
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        assert_eq!(shown, ["timeline_read", "plan_validate"], "{shown:?}");
+        let replies = serve_safety(list, Serving::default());
+        let tools = replies[0]["result"]["tools"]
+            .as_array()
+            .expect("a tools array");
+        assert_eq!(tools.len(), crate::tools::catalogue().len());
+    }
+
+    #[test]
+    fn the_default_serving_changes_nothing() {
+        // No switches: every tool is served as it always was, which is
+        // the server a direct `serve` caller (and only that caller -
+        // the app's own door reads the environment) hands an agent.
+        let serving = Serving::default();
+        assert!(!serving.read_only);
+        assert_eq!(serving.allowed, None);
+        let replies = serve_safety(call("concat_version", json!({})).as_bytes(), serving);
+        assert!(!refused(&replies[0]), "{replies:?}");
+    }
+
+    #[test]
+    fn the_environment_switches_are_read() {
+        // The app's own server reads the same switches from the
+        // environment; the test sets them and takes them back.
+        // Edition 2024 makes the environment's mutators unsafe: the
+        // tests are single-threaded through the runner's own guarantees
+        // around these lines, which is what the unsafe blocks say.
+        let _held = ENV.lock().expect("the environment's lock");
+        // SAFETY: the test holds `ENV`, so no other test reads or writes
+        // the process environment across these calls.
+        unsafe {
+            std::env::set_var("CONCAT_MCP_READ_ONLY", "1");
+            std::env::set_var("CONCAT_MCP_ALLOW", "timeline_read");
+        }
+        let serving = Serving::from_environment();
+        // SAFETY: the same `ENV` guard is still held.
+        unsafe {
+            std::env::remove_var("CONCAT_MCP_READ_ONLY");
+            std::env::remove_var("CONCAT_MCP_ALLOW");
+        }
+        assert!(serving.read_only);
+        assert_eq!(serving.allowed, Some(vec!["timeline_read".to_owned()]));
+    }
+
+    #[test]
+    fn a_tool_that_outlives_its_limit_is_answered_for_at_the_deadline() {
+        // A hanging tool under a scaled-down deadline: the reply is the
+        // timeout's, named and bounded, not the 900-second client
+        // timeout's silence. The hang is a backend whose call for
+        // timeline_read spins until cancelled - the shape of every
+        // patient tool.
+        struct Hangs;
+
+        impl Backend for Hangs {
+            fn call(&mut self, _request: Request) -> Result<Value, ApiError> {
+                // A tool that honours nothing and stops for nothing:
+                // five seconds is a hundred times the scaled deadline,
+                // so the reply the agent reads can only be the
+                // watcher's. The session itself keeps going - the reply
+                // is not the return - which is the whole design.
+                std::thread::sleep(Duration::from_secs(5));
+                Ok(json!({}))
+            }
+
+            fn describe(&self) -> Value {
+                json!({ "mode": "hangs" })
+            }
+        }
+
+        let written = Shared::default();
+        let started = std::time::Instant::now();
+        serve_with(
+            Cursor::new(call("timeline_read", json!({ "path": "/tmp/p" })).into_bytes()),
+            written.clone(),
+            Box::new(Hangs),
+            Serving {
+                timeout_scale: Some(0.001),
+                ..Serving::default()
+            },
+        );
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(30),
+            "the session did not go on past the hung call: {elapsed:?}"
+        );
+        let bytes = written.0.lock().expect("lock").clone();
+        let reply: Value = serde_json::from_str(
+            String::from_utf8(bytes)
+                .expect("UTF-8")
+                .lines()
+                .next()
+                .expect("a reply"),
+        )
+        .expect("JSON");
+        let message = reply
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        assert!(
+            message.contains("timeline_read") && message.contains("limit"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn the_timeout_table_gives_each_tool_its_own_limit() {
+        use crate::tools::catalogue;
+        let limit = |name: &str| {
+            catalogue()
+                .into_iter()
+                .find(|tool| tool.name == name)
+                .unwrap_or_else(|| panic!("no tool {name}"))
+                .timeout_secs()
+        };
+        assert_eq!(limit("transcribe"), 900);
+        assert_eq!(limit("analysis_wait"), 900);
+        assert_eq!(limit("export_start"), 600);
+        assert_eq!(limit("export_wait"), 600);
+        // A reel render sits with the deep calls, not the render ones: its
+        // own ceiling (genevaTimeoutSecs, 1140 at most) has to stay under
+        // the tool's outer bound, or a caller asking for the documented
+        // maximum is cancelled by the net rather than named by the
+        // deadline - the reason it moved out of the 300 s bucket.
+        assert_eq!(limit("motion_reel"), 1200);
+        assert_eq!(limit("openvid_search"), 600);
+        assert_eq!(limit("motion_bake"), 300);
+        assert_eq!(limit("watch_render"), 300);
+        assert_eq!(limit("timeline_read"), 60);
+        assert_eq!(limit("clip_add"), 60);
+        // The whole spine in one call sits in a class of its own: a real
+        // run - downloads, transcription, bakes, critiques, the export
+        // render and its verify - measures past the twenty minutes the
+        // deep bucket allows, and the cap cut healthy runs at exactly
+        // 1200 s to answer the agent with an empty result while the
+        // edit kept going without it.
+        assert_eq!(limit("auto_edit"), 3600);
     }
 }

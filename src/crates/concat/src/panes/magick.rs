@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
-//! The library's Stickers page: 149,758 transparent PNGs over two
-//! shelves - MAGICK (OneOverZero's captioned AI-generated pictures) and
-//! OpenMoji (the colour emoji set) - searched in a local index, fetched
-//! one picture at a time.
+//! The library's Stickers page: Microsoft's Fluent Emoji, 1,285
+//! rendered 3D PNGs under the MIT licence, searched in a local index,
+//! fetched one picture at a time.
 //!
-//! Neither shelf is in the repository or the app: the indexes arrive
-//! once, ~18 MB, and a picture's own bytes move only when the picture is
+//! The set is not in the repository or the app: the index arrives once,
+//! ~135 KB, and a picture's own bytes move only when the picture is
 //! picked - a click previews one, a plus lays it over the video at the
 //! playhead, a heart keeps it on the list. The search engine, the index
-//! downloads and the transparency check are `concat_host::magick`'s; see
+//! download and the transparency check are `concat_host::magick`'s; see
 //! there for how the whole thing stays off the network until a picture
 //! is picked.
 //!
@@ -38,12 +37,15 @@ use crate::ui::MagickCardData;
 const PAGE: u32 = 48;
 
 /// What to do with a picture once its bytes have arrived.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Then {
     /// Show it through the source preview.
     Preview,
     /// Lay it over the video at the playhead.
     Place,
+    /// Lay it where a drag dropped it: the lane the pointer named, when
+    /// it named one, and the moment it landed on.
+    PlaceAt(Option<String>, f64),
 }
 
 /// Everything that can happen to the page.
@@ -60,14 +62,24 @@ pub enum MagickMsg {
         favourites: bool,
     },
     /// The search's worker is done. The second field says whether the
-    /// page asked for the next page of an existing search or a fresh one.
-    Searched(Result<Found, String>, bool),
+    /// page asked for the next page of an existing search or a fresh one;
+    /// the third is the search the answer belongs to, so an answer that
+    /// arrives after a newer search was asked is dropped rather than
+    /// laying its results over the newer one's.
+    Searched(Result<Found, String>, bool, u64),
     /// The next page of what the last search found.
     More,
     /// A tile clicked: preview the picture, fetching it first if need be.
     Preview(String),
     /// A tile's plus: lay the picture at the playhead, fetching it first.
     Add(String),
+    /// A tile dragged onto the lanes: fetch it if need be, then lay it
+    /// on the lane and at the moment the drop named.
+    Place {
+        id: String,
+        track_id: Option<String>,
+        start: f64,
+    },
     /// A tile's heart: press or lift it.
     Heart(String),
     /// "Load the sticker library": the one-time index downloads, begun.
@@ -83,19 +95,30 @@ pub enum MagickMsg {
 pub struct MagickPane {
     /// A library pane is showing the page.
     pub shown: bool,
-    /// The shelves as the pane last read them.
-    pub magick: library::Status,
-    pub openmoji: library::Status,
+    /// The shelf as the pane last read it.
+    pub shelf: library::Status,
     /// The pictures on the page, in the order the search ranked them.
     pub results: Vec<library::Sticker>,
     /// How many pictures match in all, this page aside.
     pub total: u64,
     /// A search or its next page is running.
     pub searching: bool,
+    /// The searches asked so far, counted up as each is sent: the number
+    /// an answer must still carry to be the current search's, so one
+    /// that arrives late - the workers are a pool, not a queue - is
+    /// dropped rather than laid over a newer search's results.
+    epoch: u64,
     /// The last search, as it was asked: what More asks more of.
     last: Option<Query>,
     /// Fetches running, by picture id: what the bytes are for.
     fetching: HashMap<String, Then>,
+    /// The tiles' pictures, decoded once as their bytes land and kept
+    /// for as long as the page shows them: a publish runs `rows` for
+    /// every message the window handles, and re-decoding a page of PNGs
+    /// at their native size each time - a fetched page is a couple of
+    /// hundred megabytes of pixels - would hold the window's thread
+    /// through all of it. An `Image` is a handle, cheap to clone.
+    pictures: HashMap<String, slint::Image>,
     /// The heart's list, read once when the page needs it.
     hearts: Vec<String>,
     /// Stops the loads when the window goes.
@@ -114,13 +137,14 @@ impl MagickPane {
     pub fn open(dirs: &AppDirs) -> MagickPane {
         MagickPane {
             shown: false,
-            magick: library::shared(dirs).status(Source::Magick),
-            openmoji: library::shared(dirs).status(Source::Openmoji),
+            shelf: library::shared(dirs).status(Source::Fluent),
             results: Vec::new(),
             total: 0,
             searching: false,
+            epoch: 0,
             last: None,
             fetching: HashMap::new(),
+            pictures: HashMap::new(),
             hearts: Vec::new(),
             cancel: Arc::new(AtomicBool::new(false)),
             dirs: Some(dirs.clone()),
@@ -131,6 +155,16 @@ impl MagickPane {
     /// The library this pane reads, when it has folders to read from.
     fn library(&self) -> Option<&'static library::Library> {
         self.dirs.as_ref().map(library::shared)
+    }
+
+    /// One result's subject, for the ghost a drag shows while it
+    /// crosses the lanes. `None` when the id is not on the page. A
+    /// sticker is a still: the ghost's length is the layer's own.
+    pub fn summary(&self, id: &str) -> Option<(String, f64)> {
+        self.results
+            .iter()
+            .find(|sticker| sticker.id == id)
+            .map(|sticker| (sticker.subject.clone(), 5.0))
     }
 
     /// How many pictures a shelf holds, once ready.
@@ -153,11 +187,11 @@ impl MagickPane {
         let ready = |status: &library::Status| matches!(status, library::Status::Ready);
         let loading = |status: &library::Status| matches!(status, library::Status::Downloading(_));
         let failed = |status: &library::Status| matches!(status, library::Status::Failed(_));
-        if loading(&self.magick) || loading(&self.openmoji) {
+        if loading(&self.shelf) {
             1
-        } else if ready(&self.magick) || ready(&self.openmoji) {
+        } else if ready(&self.shelf) {
             2
-        } else if failed(&self.magick) && failed(&self.openmoji) {
+        } else if failed(&self.shelf) {
             3
         } else {
             0
@@ -184,8 +218,7 @@ impl MagickPane {
                 let search = Query {
                     text: (!query.trim().is_empty()).then(|| query.clone()),
                     source: match source {
-                        1 => Some(Source::Magick),
-                        2 => Some(Source::Openmoji),
+                        1 => Some(Source::Fluent),
                         _ => None,
                     },
                     favourites,
@@ -196,13 +229,24 @@ impl MagickPane {
                 self.search(search, false);
             }
             MagickMsg::More => {
+                if self.searching {
+                    return;
+                }
                 let Some(mut search) = self.last.clone() else {
                     return;
                 };
                 search.offset += search.limit;
+                // The bumped query is kept, not cloned away: More asks
+                // more of *it*, and a query thrown away after the bump
+                // re-fetches the second page on every press after the
+                // first.
+                self.last = Some(search.clone());
                 self.search(search, true);
             }
-            MagickMsg::Searched(result, appended) => {
+            MagickMsg::Searched(result, appended, epoch) => {
+                if epoch != self.epoch {
+                    return; // A newer search was asked; this answer is late.
+                }
                 self.searching = false;
                 match result {
                     Ok(found) => {
@@ -210,6 +254,11 @@ impl MagickPane {
                         if appended {
                             self.results.extend(found.stickers);
                         } else {
+                            // A fresh page lays over the old one: the
+                            // pictures the old page had decoded are not
+                            // this page's to show. A failed search keeps
+                            // the old page standing, pictures and all.
+                            self.pictures.clear();
                             self.results = found.stickers;
                         }
                     }
@@ -218,6 +267,11 @@ impl MagickPane {
             }
             MagickMsg::Preview(id) => self.take(id, Then::Preview, studio),
             MagickMsg::Add(id) => self.take(id, Then::Place, studio),
+            MagickMsg::Place {
+                id,
+                track_id,
+                start,
+            } => self.take(id, Then::PlaceAt(track_id, start), studio),
             MagickMsg::Heart(id) => {
                 let Some(library) = self.library() else {
                     return;
@@ -231,13 +285,10 @@ impl MagickPane {
                 let Some(dirs) = self.dirs.clone() else {
                     return;
                 };
-                if matches!(self.magick, library::Status::Downloading(_))
-                    || matches!(self.openmoji, library::Status::Downloading(_))
-                {
+                if matches!(self.shelf, library::Status::Downloading(_)) {
                     return;
                 }
-                self.magick = library::Status::Downloading(0);
-                self.openmoji = library::Status::Downloading(0);
+                self.shelf = library::Status::Downloading(0);
                 // The poll: the loads tick the shelves' own counters, and
                 // the page reads them four times a second until they end.
                 self.timer.start(
@@ -251,45 +302,31 @@ impl MagickPane {
                     },
                 );
                 let cancel = Arc::clone(&self.cancel);
-                for source in Source::ALL {
-                    // Each spawn takes its own copy: the loop's second
-                    // iteration cannot borrow what the first moved.
-                    let dirs = dirs.clone();
-                    let cancel = Arc::clone(&cancel);
-                    crate::host::spawn(
-                        move || library::shared(&dirs).prepare(source, &cancel),
-                        move |studio, _, _, result| {
-                            // The verdict before the words: the words
-                            // consume the result, and a half-moved value
-                            // cannot be asked what it was.
-                            let failed = result.is_err();
-                            let words = match result {
-                                Ok(()) => match source {
-                                    Source::Magick => t("magick.magickReady"),
-                                    Source::Openmoji => t("magick.openmojiReady"),
-                                },
-                                Err(error) => format!(
-                                    "{}: {error}",
-                                    match source {
-                                        Source::Magick => t("magick.magick"),
-                                        Source::Openmoji => t("magick.openmoji"),
-                                    }
-                                ),
-                            };
-                            studio.notify(&words, failed);
-                        },
-                    );
-                }
+                let source = Source::Fluent;
+                crate::host::spawn(
+                    move || library::shared(&dirs).prepare(source, &cancel),
+                    move |studio, _, _, result| {
+                        // The verdict before the words: the words
+                        // consume the result, and a half-moved value
+                        // cannot be asked what it was.
+                        let failed = result.is_err();
+                        let words = match result {
+                            Ok(()) => t("magick.fluentReady"),
+                            Err(error) => {
+                                format!("{}: {error}", t("magick.stickers"))
+                            }
+                        };
+                        studio.notify(&words, failed);
+                    },
+                );
             }
             MagickMsg::Tick => {
                 let Some(library) = self.library() else {
                     self.timer.stop();
                     return;
                 };
-                self.magick = library.status(Source::Magick);
-                self.openmoji = library.status(Source::Openmoji);
-                let loading = matches!(self.magick, library::Status::Downloading(_))
-                    || matches!(self.openmoji, library::Status::Downloading(_));
+                self.shelf = library.status(Source::Fluent);
+                let loading = matches!(self.shelf, library::Status::Downloading(_));
                 if !loading {
                     self.timer.stop();
                     self.refresh();
@@ -305,10 +342,22 @@ impl MagickPane {
                     .map(|sticker| sticker.subject)
                     .unwrap_or_default();
                 match result {
-                    Ok(path) => match then {
-                        Then::Preview => studio.preview_file(&id, &name, &path),
-                        Then::Place => studio.place_magick(&name, &id, &path),
-                    },
+                    Ok(path) => {
+                        // Decoded once here, while this message is the
+                        // only work the window's thread is doing anyway:
+                        // every later publish reads the handle back
+                        // without touching the PNG's bytes again.
+                        if let Some(picture) = crate::host::image_at(&path) {
+                            self.pictures.insert(id.clone(), picture);
+                        }
+                        match then {
+                            Then::Preview => studio.preview_file(&id, &name, &path),
+                            Then::Place => studio.place_magick(&name, &id, &path),
+                            Then::PlaceAt(track_id, start) => {
+                                studio.place_magick_at(&name, &id, &path, track_id, start)
+                            }
+                        }
+                    }
                     Err(error) if error == "cancelled" => {}
                     Err(error) => studio.notify(&tf("magick.fetchFailed", &[&name, &error]), true),
                 }
@@ -324,8 +373,7 @@ impl MagickPane {
         let Some(library) = self.library() else {
             return;
         };
-        self.magick = library.status(Source::Magick);
-        self.openmoji = library.status(Source::Openmoji);
+        self.shelf = library.status(Source::Fluent);
         // The heart's list, read here so the tiles light up as they are
         // laid out rather than after the first press.
         self.hearts = library.favourite_ids();
@@ -351,10 +399,12 @@ impl MagickPane {
             return;
         }
         self.searching = true;
+        self.epoch += 1;
+        let epoch = self.epoch;
         crate::host::spawn(
             move || library.search(&query),
             move |studio, _, _, result| {
-                studio.handle(Msg::Magick(MagickMsg::Searched(result, appended)));
+                studio.handle(Msg::Magick(MagickMsg::Searched(result, appended, epoch)));
             },
         );
     }
@@ -371,16 +421,24 @@ impl MagickPane {
                 .find(&id)
                 .map(|sticker| sticker.subject)
                 .unwrap_or_default();
+            // Prime the tile's picture while the window is on this click
+            // anyway, so the publishes that follow read the handle.
+            self.pictures
+                .entry(id.clone())
+                .or_insert_with(|| crate::host::image_at(&path).unwrap_or_default());
             match then {
                 Then::Preview => studio.preview_file(&id, &name, &path),
                 Then::Place => studio.place_magick(&name, &id, &path),
+                Then::PlaceAt(track_id, start) => {
+                    studio.place_magick_at(&name, &id, &path, track_id, start)
+                }
             }
             return;
         }
         if self.fetching.contains_key(&id) {
             return;
         }
-        self.fetching.insert(id.clone(), then);
+        self.fetching.insert(id.clone(), then.clone());
         let cancel = AtomicBool::new(false);
         // The worker takes its own copy of the id: the completion's copy
         // is the one the message carries.
@@ -388,7 +446,7 @@ impl MagickPane {
         let source = library
             .find(&id)
             .map(|sticker| sticker.source)
-            .unwrap_or(Source::Magick);
+            .unwrap_or(Source::Fluent);
         crate::host::spawn(
             move || {
                 let mut progress = |_, _| {};
@@ -413,22 +471,26 @@ impl MagickPane {
         self.results
             .iter()
             .map(|sticker| {
-                // The picture's own bytes, only when they are on this
-                // machine; an empty image until then, so the tile draws
-                // its glyph.
+                // The picture's own handle, decoded once as its bytes
+                // landed; an empty image until then, so the tile draws
+                // its glyph. A picture this machine already had before
+                // the page was shown is decoded the first time it is
+                // asked for, the way it always was.
                 let cached = self
                     .library()
                     .and_then(|library| library.fetched(&sticker.id));
-                let picture = cached
-                    .as_ref()
-                    .and_then(|path| crate::host::image_at(path))
-                    .unwrap_or_default();
+                let picture = match self.pictures.get(&sticker.id) {
+                    Some(picture) => picture.clone(),
+                    None => cached
+                        .as_ref()
+                        .and_then(|path| crate::host::image_at(path))
+                        .unwrap_or_default(),
+                };
                 MagickCardData {
                     id: sticker.id.as_str().into(),
                     subject: sticker.subject.as_str().into(),
                     shelf: match sticker.source {
-                        Source::Magick => "MAGICK",
-                        Source::Openmoji => "OpenMoji",
+                        Source::Fluent => sticker.license.as_str(),
                     }
                     .into(),
                     image: picture,
@@ -445,13 +507,14 @@ impl Default for MagickPane {
     fn default() -> Self {
         MagickPane {
             shown: false,
-            magick: library::Status::Missing,
-            openmoji: library::Status::Missing,
+            shelf: library::Status::Missing,
             results: Vec::new(),
             total: 0,
             searching: false,
+            epoch: 0,
             last: None,
             fetching: HashMap::new(),
+            pictures: HashMap::new(),
             hearts: Vec::new(),
             cancel: Arc::new(AtomicBool::new(false)),
             dirs: None,
@@ -468,6 +531,20 @@ impl Studio {
     /// never hides beneath the video. Selects what it made, as laying a
     /// sound or a stock clip does.
     pub fn place_magick(&mut self, name: &str, id: &str, path: &PathBuf) {
+        self.place_magick_at(name, id, path, None, f64::from(self.playhead.max(0.0)));
+    }
+
+    /// [`Studio::place_magick`], where a drag dropped the sticker: over
+    /// the picture when no lane was named, on the lane the pointer named
+    /// when one was.
+    pub fn place_magick_at(
+        &mut self,
+        name: &str,
+        id: &str,
+        path: &PathBuf,
+        track_id: Option<String>,
+        start: f64,
+    ) {
         let media_id = match self.adopt_magick(name, id, path) {
             Ok(id) => id,
             Err(error) => {
@@ -476,12 +553,19 @@ impl Studio {
             }
         };
         self.close_source();
-        let start = f64::from(self.playhead.max(0.0));
-        let created = self.apply(concat_project::Command::AddClipAtFirstFree {
-            media_id,
-            start,
-            above: true,
-        });
+        let created = match track_id {
+            Some(track_id) => self.apply(concat_project::Command::AddClip {
+                media_id,
+                track_id,
+                start,
+                ripple: true,
+            }),
+            None => self.apply(concat_project::Command::AddClipAtFirstFree {
+                media_id,
+                start,
+                above: true,
+            }),
+        };
         if let Some(id) = created {
             self.selection = vec![id];
         }

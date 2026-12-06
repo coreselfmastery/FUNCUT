@@ -27,7 +27,10 @@ concat-vision = { workspace = true, features = ["infer"] }
 # An enhanced still is written as a PNG: lossless, since the point was
 # the detail.
 png = "0.17"
-ureq = "2"
+# `socks-proxy` for a SOCKS proxy named by the environment or the system
+# (Clash, v2rayN and ssh -D all offer one); see route.rs. The `socks` crate
+# it pulls is already in the tree for ureq 3.
+ureq = { version = "2", features = ["socks-proxy"] }
 # The TLS ureq speaks, configured here to trust the system's roots beside
 # the shipped ones; see net.rs. The same rustls, ring and webpki-roots as
 # ureq's, so nothing is built twice.
@@ -41,7 +44,7 @@ sha2 = "0.10"
 # and byte range in one SQLite file, searched in milliseconds. Bundled, so
 # no system SQLite is asked for and every platform gets the same one, FTS5
 # included.
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 # The index's captions are zstd-compressed against a dictionary the index
 # itself carries; decompressed a page at a time, never whole.
 zstd = "0.14"
@@ -61,6 +64,7 @@ log = { version = "0.4", features = ["std"] }
 concat-render.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
+url.workspace = true
 
 # Engine-owned audio playback: cpal talks to the output device, memmap2 keeps
 # decoded PCM disk-backed instead of resident.

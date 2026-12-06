@@ -150,6 +150,18 @@ pub const ACTIONS: &[Action] = &[
         id: "zoom-out",
         defaults: &["ctrl+-"],
     },
+    // The whole cut in one key: the tray's own fit button, reachable
+    // from the keyboard the way every paid editor reaches it.
+    Action {
+        id: "zoom-fit",
+        defaults: &["shift+z"],
+    },
+    // Escape, when no sheet or card is open above the editor, clears
+    // the selection the way a press on an empty lane does.
+    Action {
+        id: "deselect",
+        defaults: &["escape"],
+    },
     // The playhead.
     Action {
         id: "play",
@@ -170,6 +182,50 @@ pub const ACTIONS: &[Action] = &[
     Action {
         id: "step-forward",
         defaults: &["right"],
+    },
+    // The cut before and after the playhead, on the keys Premiere and
+    // Resolve give them: clip to clip without the mouse.
+    Action {
+        id: "prev-edit",
+        defaults: &["up"],
+    },
+    Action {
+        id: "next-edit",
+        defaults: &["down"],
+    },
+    // The transport, on the keys every editor shuttles with: J/K/L runs
+    // the cut backwards, stops it and runs it forwards, a press each
+    // stepping the rate the cut plays at. The audit's keyboard sketch
+    // (Phase 6): the rows and the chords are the table's half; the
+    // transport itself is the window's.
+    Action {
+        id: "shuttle-reverse",
+        defaults: &["j"],
+    },
+    Action {
+        id: "shuttle-stop",
+        defaults: &["k"],
+    },
+    Action {
+        id: "shuttle-forward",
+        defaults: &["l"],
+    },
+    // The cut's own range, on the keys every editor marks it with: I and
+    // O set the in and out points at the playhead - the range the
+    // transport loops and the export takes.
+    Action {
+        id: "mark-in",
+        defaults: &["i"],
+    },
+    Action {
+        id: "mark-out",
+        defaults: &["o"],
+    },
+    // The range's way out: both marks come off in one press and the
+    // whole cut is the span the transport plays again.
+    Action {
+        id: "clear-in-out",
+        defaults: &["shift+i"],
     },
 ];
 
@@ -210,11 +266,21 @@ pub fn name(id: &str) -> String {
         "preview-axis" => i18n::t("shortcuts.previewAxis"),
         "zoom-in" => i18n::t("common.zoomIn"),
         "zoom-out" => i18n::t("common.zoomOut"),
+        "zoom-fit" => i18n::t("shortcuts.zoomFit"),
+        "deselect" => i18n::t("shortcuts.deselect"),
         "play" => i18n::t("previewPane.play"),
         "start" => i18n::t("common.goToStart"),
         "end" => i18n::t("common.goToEnd"),
         "step-back" => i18n::t("shortcuts.stepBack"),
         "step-forward" => i18n::t("shortcuts.stepForward"),
+        "prev-edit" => i18n::t("shortcuts.prevEdit"),
+        "next-edit" => i18n::t("shortcuts.nextEdit"),
+        "shuttle-reverse" => i18n::t("shortcuts.shuttleReverse"),
+        "shuttle-stop" => i18n::t("shortcuts.shuttleStop"),
+        "shuttle-forward" => i18n::t("shortcuts.shuttleForward"),
+        "mark-in" => i18n::t("shortcuts.markIn"),
+        "mark-out" => i18n::t("shortcuts.markOut"),
+        "clear-in-out" => i18n::t("shortcuts.clearInOut"),
         _ => String::new(),
     }
 }
@@ -619,6 +685,15 @@ mod tests {
         assert_eq!(resolve(&prefs, "ctrl+plus"), Some("zoom-in"));
         assert_eq!(resolve(&prefs, "ctrl+="), Some("zoom-in"));
         assert_eq!(resolve(&prefs, "ctrl+,"), Some("settings"));
+        // The transport's own keys: J/K/L shuttles, I and O mark the cut's
+        // in and out points.
+        assert_eq!(resolve(&prefs, "j"), Some("shuttle-reverse"));
+        assert_eq!(resolve(&prefs, "k"), Some("shuttle-stop"));
+        assert_eq!(resolve(&prefs, "l"), Some("shuttle-forward"));
+        assert_eq!(resolve(&prefs, "i"), Some("mark-in"));
+        assert_eq!(resolve(&prefs, "o"), Some("mark-out"));
+        // The range's way out, on the in key's own shifted chord.
+        assert_eq!(resolve(&prefs, "shift+i"), Some("clear-in-out"));
         // Unmapped, so nothing takes it.
         assert_eq!(resolve(&prefs, "ctrl+h"), None);
         assert_eq!(resolve(&prefs, "shift+q"), None);
@@ -629,9 +704,11 @@ mod tests {
         let prefs = Preferences::default();
         assert_eq!(resolve(&prefs, "shift+left"), Some("step-back-10"));
         assert_eq!(resolve(&prefs, "shift+right"), Some("step-forward-10"));
-        // A step key rebound: the ten follow it. J was nobody's.
+        // A step key rebound: the ten follow it. J was the transport's
+        // reverse shuttle; the rebind takes it from it, the way a rebind
+        // takes any key, and the displaced shuttle answers nothing.
         let mut prefs = prefs;
-        assert_eq!(bind(&mut prefs, "step-back", "j"), None);
+        assert_eq!(bind(&mut prefs, "step-back", "j"), Some("shuttle-reverse"));
         assert_eq!(resolve(&prefs, "j"), Some("step-back"));
         assert_eq!(resolve(&prefs, "shift+j"), Some("step-back-10"));
     }

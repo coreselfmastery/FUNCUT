@@ -113,22 +113,22 @@ const KNOWN_MODELS: &[KnownModel] = &[
         id: POCKET_ID,
         label: "Pocket TTS (cloning)",
         blurb: "Reads in any voice, including one from a clip on the timeline. English.",
-        approx_bytes: 98_336_520,
-        sha256: "2f3b88823cbbb9bf0b2477ec8ae7b3fec417b3a87b6bb5f256dba66f2ad967cb",
+        approx_bytes: 98_337_865,
+        sha256: "f4da7c7bd465f7b91e89191487fe90504396a51d6f0bcf94d0787633e2657293",
     },
     KnownModel {
         id: "kokoro-int8-multi-lang-v1_0",
         label: "Kokoro (compact)",
         blurb: "The recommended build: same voices, a third of the download.",
-        approx_bytes: 132_303_094,
-        sha256: "4c3052abaa60943a341f193888cf6abd68787dae6ab8ae5c925a706caa247e4e",
+        approx_bytes: 132_353_410,
+        sha256: "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653",
     },
     KnownModel {
         id: "kokoro-multi-lang-v1_0",
         label: "Kokoro (full precision)",
         blurb: "Bit-perfect weights for the skeptical; rarely audibly better.",
-        approx_bytes: 349_906_910,
-        sha256: "c5f7e2d2caf082bc1d20fb70334a61d99d20b484500aad32e7cf84c128ea3298",
+        approx_bytes: 349_886_476,
+        sha256: "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4",
     },
 ];
 
@@ -409,6 +409,17 @@ pub struct SpeakResult {
     pub path: String,
     /// Seconds of audio, so the caller can say something useful.
     pub duration: f64,
+    /// The model that actually read the words (DEG-10): the caller's
+    /// choice, or the server's own default when none was named - the
+    /// default is the int8 Kokoro, whose quantisation hiss the repair
+    /// chain downstream is expected to answer for.
+    pub model: String,
+    /// Whether this read went through the CPU fallback: an accelerator
+    /// existed, refused the model mid-read or at load, and the CPU read it
+    /// instead. True means slower-but-done, and a caller recording
+    /// provenance should write the fallback down, not just the log line
+    /// that already does (DEG-10).
+    pub cpu_fallback: bool,
 }
 
 /// A loaded model: sherpa's engine for the families it runs, or
@@ -688,6 +699,20 @@ impl Speech {
         result
     }
 
+    /// What bundle `id` is called as a file, and every address a download
+    /// of it tries, in order; see [`crate::Transcriber::model_sources`].
+    /// `None` for one Concat does not know, and for Chatterbox, which is
+    /// several files rather than one.
+    pub fn model_sources(id: &str) -> Option<(String, Vec<String>)> {
+        known(id)?;
+        if family_of(id) == Family::Chatterbox {
+            return None;
+        }
+        let file = model_archive(id);
+        let sources = concat_host::models::sources(&file, &model_upstream(id));
+        Some((file, sources))
+    }
+
     /// Asks the running download to stop. Idle is a harmless no-op.
     pub fn cancel_download(&self) {
         self.downloads.cancel();
@@ -714,6 +739,16 @@ impl Speech {
         engine.as_ref().map(|cached| cached.model_id.clone())
     }
 
+    /// Drops the model loaded from the last read, freeing the memory it
+    /// held, and names the id it dropped. The files on disk stay; a read
+    /// after it loads the model again, exactly as a cold one would.
+    /// `None` when nothing was loaded - or when a read is running, which
+    /// is a model in use, not a model parked.
+    pub fn unload(&self) -> Option<String> {
+        let mut engine = self.engine.try_lock().ok()?;
+        engine.take().map(|cached| cached.model_id)
+    }
+
     /// Synthesizes one narration clip into `<project>/audio/`. Blocks for
     /// the whole synthesis: run it on its own thread. `progress` is told
     /// each stage as it begins, and in the reading itself how far it is:
@@ -728,6 +763,9 @@ impl Speech {
         let job = self.gate.begin("speech generation")?;
         let cancel = job.cancel_handle();
         let started = std::time::Instant::now();
+        // DEG-10: whether this read survived an accelerator refusal on the
+        // CPU - a fallback the reply must carry, not only the log.
+        let mut cpu_fallback = false;
 
         let text = request.text.trim();
         if text.is_empty() {
@@ -779,7 +817,8 @@ impl Speech {
         let dir = model_dir(dirs, &request.model_id)?;
         if !model_downloaded(dirs, &request.model_id) {
             return Err(format!(
-                "model {} is not downloaded - see Settings > Speech",
+                "model {} is not downloaded - download it with models_download, or \
+                 Settings > Speech in the window",
                 request.model_id
             ));
         }
@@ -842,6 +881,7 @@ impl Speech {
                         "tts: {} would not load on the accelerator ({error}); loading it for the CPU",
                         request.model_id
                     );
+                    cpu_fallback = true;
                     (load(false)?, false)
                 }
                 Err(error) => return Err(error),
@@ -875,13 +915,7 @@ impl Speech {
 
         // Chatterbox is its own loop: the recording in, the samples out,
         // and the file written here. Sherpa's families go on below.
-        // A named voice's recording lives in the Pocket bundle, whichever
-        // model reads it; a chosen recording needs no bundle at all.
-        let recordings = if is_clone(request.voice) {
-            dir.clone()
-        } else {
-            recordings_dir(dirs)?
-        };
+        let recordings = recordings_for(dirs, &dir, family, request.voice)?;
 
         #[cfg(feature = "chatterbox")]
         let tts = match tts {
@@ -909,6 +943,7 @@ impl Speech {
                 // The CPU engine stays for the session, and the model is
                 // loaded for the CPU from now on.
                 if let Some(cpu) = on_cpu {
+                    cpu_fallback = true;
                     if let Ok(mut models) = self.on_cpu.lock() {
                         models.insert(request.model_id.clone());
                     }
@@ -923,8 +958,21 @@ impl Speech {
                     return Err("the engine produced no audio for this text".to_owned());
                 }
                 let rate = crate::chatterbox::SAMPLE_RATE;
-                std::fs::write(&file, crate::chatterbox::wav_bytes(&spoken, rate))
-                    .map_err(|error| format!("could not write {}: {error}", file.display()))?;
+                // A take torn mid-write must never look usable: the WAV
+                // lands beside its final name and is renamed only whole,
+                // so a crash or a full disk leaves a `.part` a later
+                // import scan cannot mistake for a real take.
+                let part = file.with_extension("wav.part");
+                if let Err(error) =
+                    std::fs::write(&part, crate::chatterbox::wav_bytes(&spoken, rate))
+                {
+                    let _ = std::fs::remove_file(&part);
+                    return Err(format!("could not write {}: {error}", part.display()));
+                }
+                if let Err(error) = std::fs::rename(&part, &file) {
+                    let _ = std::fs::remove_file(&part);
+                    return Err(format!("could not land {}: {error}", file.display()));
+                }
                 let duration = spoken.len() as f64 / f64::from(rate);
                 log::info!(
                     "tts: wrote {} ({duration:.2}s) in {:.1}s",
@@ -934,6 +982,8 @@ impl Speech {
                 return Ok(SpeakResult {
                     path: file.to_string_lossy().into_owned(),
                     duration,
+                    model: request.model_id.clone(),
+                    cpu_fallback,
                 });
             }
             Engine::Sherpa(tts) => tts,
@@ -1016,8 +1066,17 @@ impl Speech {
             return Err("the engine produced no audio for this text".to_owned());
         }
 
-        if !audio.save(&file.to_string_lossy()) {
-            return Err(format!("could not write {}", file.display()));
+        // Whole or not at all: the take is saved beside its final name
+        // and renamed only whole, so a torn save never sits in the audio
+        // folder as if it were a real take.
+        let part = file.with_extension("wav.part");
+        if !audio.save(&part.to_string_lossy()) {
+            let _ = std::fs::remove_file(&part);
+            return Err(format!("could not write {}", part.display()));
+        }
+        if let Err(error) = std::fs::rename(&part, &file) {
+            let _ = std::fs::remove_file(&part);
+            return Err(format!("could not land {}: {error}", file.display()));
         }
 
         let duration = audio.samples().len() as f64 / f64::from(audio.sample_rate().max(1));
@@ -1030,6 +1089,8 @@ impl Speech {
         Ok(SpeakResult {
             path: file.to_string_lossy().into_owned(),
             duration,
+            model: request.model_id.clone(),
+            cpu_fallback,
         })
     }
 
@@ -1054,12 +1115,35 @@ const REFERENCE_RATE: u32 = 24_000;
 fn recordings_dir(dirs: &AppDirs) -> Result<PathBuf, String> {
     if !model_downloaded(dirs, POCKET_ID) {
         return Err(
-            "the stock voices are Pocket TTS's recordings - download Pocket TTS in Settings > \
-             Speech, or read in a sample voice of your own"
+            "the stock voices are Pocket TTS's recordings - download Pocket TTS with \
+             models_download, or in Settings > Speech in the window, or read in a sample \
+             voice of your own"
                 .to_owned(),
         );
     }
     model_dir(dirs, POCKET_ID)
+}
+
+/// The directory a request's voice is read from, when its family reads a
+/// recording at all. A chosen recording for a clone voice, the Pocket
+/// bundle for a named one - and nothing for Kokoro, whose voices are
+/// speaker ids: asking for the bundle on that path demanded a download
+/// the engine never reads.
+fn recordings_for(
+    dirs: &AppDirs,
+    dir: &Path,
+    family: Family,
+    voice: i32,
+) -> Result<PathBuf, String> {
+    match (family, is_clone(voice)) {
+        // Kokoro's voices are speaker ids: no recording is read.
+        (Family::Kokoro, _) => Ok(PathBuf::new()),
+        // A chosen recording needs no bundle at all.
+        (_, true) => Ok(dir.to_owned()),
+        // A named voice's recording lives in the Pocket bundle, whichever
+        // model reads it.
+        (_, false) => recordings_dir(dirs),
+    }
 }
 
 /// How far ahead of Chatterbox's last report its next is taken to be: it
@@ -1381,6 +1465,37 @@ mod tests {
         for model in KNOWN_MODELS {
             assert!(known(model.id).is_some());
         }
+    }
+
+    #[test]
+    fn a_kokoro_voice_is_not_asked_to_download_pocket() {
+        // Kokoro's voices are speaker ids: nothing is read from the Pocket
+        // bundle, so a Kokoro request with no Pocket on disk must not be
+        // told to download one. A named Pocket voice still is.
+        let dirs = AppDirs {
+            config: std::env::temp_dir(),
+            data: std::env::temp_dir().join(format!("concat-no-pocket-{}", std::process::id())),
+        };
+        let _ = std::fs::remove_dir_all(&dirs.data);
+        assert!(
+            recordings_for(&dirs, Path::new("/nowhere"), Family::Kokoro, 11).is_ok(),
+            "a Kokoro voice must not demand the Pocket bundle"
+        );
+        let error = recordings_for(&dirs, Path::new("/nowhere"), Family::Pocket, 1000)
+            .expect_err("the Pocket bundle is not on disk");
+        assert!(error.contains("Pocket"), "{error}");
+        // A clone voice reads its own recording, bundle or no bundle.
+        assert!(
+            recordings_for(
+                &dirs,
+                Path::new("/mine"),
+                Family::Chatterbox,
+                CHATTERBOX_CLONE
+            )
+            .as_deref()
+            .is_ok_and(Path::is_absolute)
+        );
+        let _ = std::fs::remove_dir_all(&dirs.data);
     }
 
     #[test]

@@ -1,0 +1,1302 @@
+{
+  "$id": "funcut-director/edit-plan/v3",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "The one-pass plan a director emits after measuring, before cutting. Times are seconds unless a field says otherwise.",
+  "properties": {
+    "aspect": {
+      "description": "Delivery aspect; 9:16 for shorts/reels/tiktok.",
+      "enum": [
+        "16:9",
+        "9:16",
+        "1:1",
+        "4:5"
+      ],
+      "type": "string"
+    },
+    "audio": {
+      "description": "The audio beds.",
+      "properties": {
+        "bgm": {
+          "properties": {
+            "alignTo": {
+              "enum": [
+                "downbeats",
+                "beats",
+                "none"
+              ],
+              "type": "string"
+            },
+            "duckDb": {
+              "default": -12,
+              "description": "Absolute music level under speech in dB; a negative target attenuates from unity. Convert through clip_audio_levels_db; never pass this number directly as the engine's linear volume.",
+              "maximum": 0,
+              "minimum": -60,
+              "type": "number"
+            },
+            "mood": {
+              "description": "Mood words the bed shops by when no query is given (bgm_search reads mood: 'epic tension', 'chillhop', 'upbeat').",
+              "type": "string"
+            },
+            "query": {
+              "description": "bgm_search query (mood words: 'epic tension', 'chillhop', 'upbeat')",
+              "type": "string"
+            },
+            "source": {
+              "enum": [
+                "freepd",
+                "lofi"
+              ],
+              "type": "string"
+            },
+            "trackId": {
+              "description": "Filled after search; never invented.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "sfxEnabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "voiceover": {
+          "properties": {
+            "glossary": {
+              "description": "The recogniser's glossary - proper nouns, acronyms and jargon the take uses, handed to Whisper as its initial prompt so the spelling the opening words establish is the one the whole run keeps. At most 200 characters; absent is Whisper's own cold start.",
+              "maxLength": 200,
+              "type": "string"
+            },
+            "language": {
+              "description": "The take's language as an ISO code or BCP-47 tag (bn, bn-BD, en, hi). When absent, the runner reads the plan's own script and otherwise lets whisper detect the language. A non-English language never runs on an English-only (.en) model.",
+              "type": "string"
+            },
+            "model": {
+              "default": "kokoro-int8-multi-lang-v1_0",
+              "type": "string"
+            },
+            "source": {
+              "description": "tts = tts_generate made it; file = user-provided.",
+              "enum": [
+                "tts",
+                "file"
+              ],
+              "type": "string"
+            },
+            "speed": {
+              "default": 1,
+              "description": "Playback rate for the generated take; 1.0 is natural.",
+              "maximum": 2.0,
+              "minimum": 0.5,
+              "type": "number"
+            },
+            "voice": {
+              "description": "TTS voice id (Kokoro 0-52; e.g. 2 af_bella, 8 af_river, 11 am_adam).",
+              "maximum": 52,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "whisperModel": {
+              "description": "The recogniser's model for this take (e.g. base, small, base.en). The multilingual default applies when absent; an English-only model named against a non-English language is replaced by its multilingual counterpart.",
+              "type": "string"
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "audioClipId": {
+      "description": "Optional real timeline clip id for the already-placed voiceover. The runner reuses this clip but does not cut it; plan segment times must already match the clip. Never invent the id.",
+      "minLength": 1,
+      "type": "string"
+    },
+    "captions": {
+      "description": "Video-wide caption style; the current transcription/caption pipeline provides segment timing, not word alignment. Per-segment flags override presence only.",
+      "properties": {
+        "background": {
+          "description": "Optional plate '#rrggbb[aa]' for readability; null = no plate.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "emphasisColor": {
+          "description": "#rrggbb for key words.",
+          "type": "string"
+        },
+        "fontSize": {
+          "default": 0.05,
+          "description": "Fraction of frame height; 0.04 engine default, 0.05-0.06 for short-form.",
+          "type": "number"
+        },
+        "fontWeight": {
+          "default": 700,
+          "type": "integer"
+        },
+        "offsetY": {
+          "default": 0.35,
+          "description": "Fraction from center; positive is lower.",
+          "type": "number"
+        },
+        "syncMode": {
+          "default": "segment",
+          "description": "Only segment-level timing is supported; do not claim word-level synchronization.",
+          "enum": [
+            "segment"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "creativeBrief": {
+      "description": "The WHY of the piece. A plan without this is structurally valid but creatively unready: plan_validate reports creativeReady=false and lists blockers. Set it with creative_brief before planning; director.treatments and aspects are the Creative Cut's own fields, spent by the motion, gather and deliver stages.",
+      "minProperties": 7,
+      "properties": {
+        "aspects": {
+          "description": "Companion aspect ratios the deliver stage's platform pack ships beside the master, e.g. [\"9:16\", \"1:1\"]. Each becomes its own editable project copy, re-filled to the new frame and rendered beside the master.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "audience": {
+          "description": "Who this is for, specifically enough to choose shots for. Not 'everyone' - name the person, their problem and what they already believe.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "avoid": {
+          "description": "Clichés and stock shots to refuse (e.g. generic handshake, lens flare, waving flag).",
+          "oneOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "brandKit": {
+          "description": "Colours, fonts, logo/end-card rules. Object or a short string.",
+          "oneOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "constraints": {
+          "description": "Hard limits: runtime, footage you must use, claims you cannot make.",
+          "oneOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "curiosityGap": {
+          "description": "The question opened in the first 1-2 seconds. It must be answerable by the payoff.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "director": {
+          "description": "Per-sentence visual treatments an author or an AI agent writes for the fixed spine to spend: {treatments: [{start, end, kind, words?, query?, note?}]}. The kind names one of the engine's card presets (stat, count, chart, map, timeline, scene3d, quote, chapter, chip, sting, cta, question, lower-third, minimal, headline, compare, leaderboard, device, terminal, broll); a broll row's query steers that span's stock search. A treatment outranks the measured reading on its span; a malformed row is dropped, never a failure.",
+          "type": "object"
+        },
+        "emotionalArc": {
+          "description": "Three or more emotional beats in order. Either an array of strings (e.g. ['unease','wonder','relief']) or one string separated by '->' or commas.",
+          "oneOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 3,
+              "type": "array"
+            },
+            {
+              "minLength": 3,
+              "type": "string"
+            }
+          ]
+        },
+        "goal": {
+          "description": "What the viewer should think, feel or do after the last frame.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "monetized": {
+          "default": false,
+          "description": "True when the edit ships on a monetised channel or as client work. Arms the licence gates: plan_validate blocks OpenVid B-roll and MobyGratis beds, openvid_import refuses outright (the index carries no per-clip licence record), and bgm_import refuses MobyGratis (non-commercial only). Default false.",
+          "type": "boolean"
+        },
+        "payoff": {
+          "description": "What resolves the curiosityGap. If this is weak, no amount of motion will save the edit.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "platform": {
+          "description": "Where it plays (tiktok, reels, shorts, youtube, ...). Determines hook length, safe margins and pacing.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "referenceStyle": {
+          "description": "A director/editor/show whose rhythm and taste this cut borrows from, and what exactly to borrow.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "signalEvidence": {
+          "description": "The run's own reading of every voice_signals family, with the confidence the profile gave each: {measured: [family...], leanOn: ['family 0.92'...], leanLessOn: [...], whyWeak: {family: basis}}. Present only when the run measured a profile; a family at confidence 0 is left out rather than offered.",
+          "type": "object"
+        },
+        "thesis": {
+          "description": "The one sentence the whole video argues or reveals. Every shot serves it.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "tone": {
+          "description": "Voice and attitude: e.g. dry, urgent, awed, conspiratorial.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "export": {
+      "properties": {
+        "codec": {
+          "default": "h264",
+          "enum": [
+            "h264",
+            "hevc",
+            "av1"
+          ],
+          "type": "string"
+        },
+        "crf": {
+          "default": 20,
+          "maximum": 51,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output": {
+          "description": "The .mp4 path to write.",
+          "type": "string"
+        },
+        "platform": {
+          "description": "youtube, shorts, reels, tiktok — sets loudness/length expectations only.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "grade": {
+      "description": "Required. A video with no grade is a rough cut.",
+      "properties": {
+        "apply": {
+          "default": "layer",
+          "description": "layer = ONE effect_layer_add {start: 0, duration: <runtime>} with duration WRITTEN (absent defaults to 5 s - the trap); perClip = the same videoEffects chain on every clip.",
+          "enum": [
+            "layer",
+            "perClip"
+          ],
+          "type": "string"
+        },
+        "filter": {
+          "description": "One of the 57 filter ids, e.g. concat.teal-orange, concat.noir, concat.warm.",
+          "type": "string"
+        },
+        "intensity": {
+          "description": "Value within the param's min/max from effects_list.",
+          "type": "number"
+        },
+        "intensityKey": {
+          "description": "The package's own intensity param key from effects_list (concat.teal-orange -> 'amount' 0-100; concat.warm/cool -> 'temperature' in K).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "filter",
+        "intensityKey",
+        "intensity"
+      ],
+      "type": "object"
+    },
+    "maxSegmentSeconds": {
+      "default": 4,
+      "description": "Hard floor P: no visual segment runs past this (4.0 energetic niches, 6.0 calm).",
+      "type": "number"
+    },
+    "mode": {
+      "description": "reel = retention engineering (<= 60 s, hook in 3 s, loop or single CTA, interrupts every 2-4 s); longform = an argument with chapters (> 60 s, hook -> title -> chapters -> re-hook at the 50-60% dip -> outro CTA). See prompts/reels_vs_longform.md.",
+      "enum": [
+        "reel",
+        "longform"
+      ],
+      "type": "string"
+    },
+    "niche": {
+      "description": "The niche playbook in use, e.g. history, tech, luxury, motivation, finance, science, horror, fitness, gaming, howto.",
+      "type": "string"
+    },
+    "retention": {
+      "description": "The retention contract: what earns the first three seconds, where the turn lands, what pays it off, and the pattern breaks that keep a scroll from becoming a swipe. A plan without it is not creativeReady.",
+      "properties": {
+        "hook": {
+          "description": "What the first three seconds show or say, and the open question it plants.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "openLoops": {
+          "description": "The questions the viewer needs answered; at least two, one answered by the payoff.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 2,
+          "type": "array"
+        },
+        "patternBreaks": {
+          "description": "Times where the visual or sonic pattern deliberately changes (a new shot size, a silence, a colour turn, a camera move). At least two.",
+          "items": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "minItems": 2,
+          "type": "array"
+        },
+        "payoffAt": {
+          "description": "The second the promise is answered; normally the last 10-20% of the cut.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "turnAt": {
+          "description": "The second the argument or feeling turns; normally 40-60% of the cut.",
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "hook",
+        "turnAt",
+        "payoffAt",
+        "patternBreaks",
+        "openLoops"
+      ],
+      "type": "object"
+    },
+    "sections": {
+      "description": "The piece's structure, by role. Reel: hook + curiosity + progression + payoff + ending. Longform: hook + intro + curiosity + progression + rehook + payoff + cta + ending. Boundaries align to segments.",
+      "items": {
+        "properties": {
+          "end": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "label": {
+            "description": "Chapters' names become chapter chips.",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "hook",
+              "intro",
+              "curiosity",
+              "progression",
+              "body",
+              "chapter",
+              "rehook",
+              "payoff",
+              "cta",
+              "ending",
+              "outro"
+            ],
+            "type": "string"
+          },
+          "start": {
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "role",
+          "start",
+          "end"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "segments": {
+      "description": "The timeline, in order. Segment i covers [start, end); gaps or overlaps are plan errors.",
+      "items": {
+        "properties": {
+          "act": {
+            "description": "The dramaturgical act this segment plays - the emotion read assigns it, the plan's sections may override it. Drives the shot register (extreme close-up for a hook, wide establishing for setup, hero shot for the reveal) and the BGM duck depth.",
+            "enum": [
+              "hook",
+              "setup",
+              "tension",
+              "turn",
+              "reveal",
+              "proof",
+              "cta"
+            ],
+            "type": "string"
+          },
+          "captions": {
+            "description": "Whether captions are included for this segment; timing is segment-level, not word-aligned. Null = follow the video default.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "colourTemp": {
+            "description": "The colour-temperature push this segment rides on top of the base grade, from the emotion read (fear is cold and crushed, joy golden and lifted, disgust sickly).",
+            "enum": [
+              "hot",
+              "cold",
+              "warm",
+              "cool",
+              "sickly",
+              "split",
+              "balanced"
+            ],
+            "type": "string"
+          },
+          "comp": {
+            "description": "The designed beat on this segment (motion_bake / captions_animate). Density floor: one per section, one per 15 s.",
+            "properties": {
+              "hold": {
+                "description": "Seconds the comp holds on screen.",
+                "type": "number"
+              },
+              "ops": {
+                "description": "Authoring operations: set-slot, set-text, set-words, retime, pop, fade-in, ...",
+                "items": {
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "preset": {
+                "enum": [
+                  "funcut.lower-third.glass",
+                  "funcut.lower-third.minimal",
+                  "funcut.caption.kinetic",
+                  "funcut.stats.triptych",
+                  "funcut.sting.wordmark",
+                  "funcut.chapter.numbered",
+                  "funcut.chapter.agenda",
+                  "funcut.quote.pull",
+                  "funcut.chapter.chip",
+                  "funcut.cta.subscribe",
+                  "funcut.cta.endcard",
+                  "funcut.code.terminal",
+                  "funcut.code.diff",
+                  "funcut.chart.bars",
+                  "funcut.chart.progress",
+                  "funcut.compare.split",
+                  "funcut.ticker.count",
+                  "funcut.backdrop.mesh",
+                  "funcut.chart.line",
+                  "funcut.chart.donut",
+                  "funcut.chart.area",
+                  "funcut.leaderboard.bar-race",
+                  "funcut.table.comparison",
+                  "funcut.social.quote",
+                  "funcut.social.stat",
+                  "funcut.news.headline-flash",
+                  "funcut.device.phone",
+                  "funcut.device.tablet",
+                  "funcut.device.laptop",
+                  "funcut.map.pin-route",
+                  "funcut.timeline.horizontal",
+                  "funcut.diagram.flowchart",
+                  "funcut.scene3d.showcase"
+                ],
+                "type": "string"
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "cutType": {
+            "description": "How this segment begins; the eighteen-cut vocabulary in prompts/cuts_and_pacing.md. A run of six hards is a pacing smell.",
+            "enum": [
+              "hard",
+              "match",
+              "jump",
+              "smash",
+              "j",
+              "l",
+              "whip",
+              "montage",
+              "action",
+              "beat",
+              "flash",
+              "speed",
+              "cutaway",
+              "insert",
+              "reaction",
+              "cross",
+              "freeze",
+              "contrast"
+            ],
+            "type": "string"
+          },
+          "duckDb": {
+            "description": "How deep the BGM ducks under this segment's speech, as an absolute dB target from the act's profile in the emotion read (-15 under the naked hook, -9 letting the reveal ride).",
+            "maximum": 0,
+            "minimum": -60,
+            "type": "number"
+          },
+          "easing": {
+            "description": "How this segment's motion enters, from the emotion: tense lines ease in, warm ones ease out, a burst pops, anger snaps.",
+            "oneOf": [
+              {
+                "enum": [
+                  "ease-in",
+                  "ease-out",
+                  "ease-in-out",
+                  "emphasis",
+                  "snap-in",
+                  "spring",
+                  "spring-pop"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "The exact concat-motion authoring curve object the emotion read returns ({kind: bezier|spring, ...}).",
+                "type": "object"
+              }
+            ]
+          },
+          "emotion": {
+            "description": "What this segment's narration FEELS like, from the `emotion` tool's read of the transcript (action extract). The layer every other per-segment choice answers to: the easing, the colour push, the SFX register, the stock vocabulary.",
+            "enum": [
+              "anger",
+              "disgust",
+              "fear",
+              "joy",
+              "neutral",
+              "sadness",
+              "surprise"
+            ],
+            "type": "string"
+          },
+          "end": {
+            "description": "Must be greater than start.",
+            "minimum": 0,
+            "type": "number"
+          },
+          "in": {
+            "description": "The entrance; hard floor M: every clip enters on purpose.",
+            "properties": {
+              "anim": {
+                "description": "static = deliberate, at most one per piece.",
+                "enum": [
+                  "pop",
+                  "slide",
+                  "punch",
+                  "dissolve",
+                  "whip",
+                  "static"
+                ],
+                "type": "string"
+              },
+              "seconds": {
+                "maximum": 0.6,
+                "minimum": 0.08,
+                "type": "number"
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "musicArrangement": {
+            "description": "The bed as structure, not one flat track: sections with reasons, timed to the story, each change landed on a cutSafePoint or a downbeat.",
+            "properties": {
+              "licence": {
+                "description": "FreePD is CC0; Lo-Fi is MobyGratis non-commercial; a TinyMusician bed never ships monetized.",
+                "type": "string"
+              },
+              "sections": {
+                "description": "The arrangement's sections, in time order.",
+                "items": {
+                  "properties": {
+                    "automation": {
+                      "description": "The duck keyframes and section dips the mix rides (the duckDb floor under speech, the lift in pauses, the dip before a reveal).",
+                      "type": "string"
+                    },
+                    "end": {
+                      "type": "number"
+                    },
+                    "reason": {
+                      "description": "Why the bed changes here - the chapter turn, the reveal, the outro.",
+                      "type": "string"
+                    },
+                    "start": {
+                      "type": "number"
+                    },
+                    "structure": {
+                      "description": "The track's own section (analyze_music_structure): intro, build, drop, outro.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "start",
+                    "end",
+                    "reason"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "source": {
+                "description": "The track id or file the arrangement is cut from (freepd id, or a generated file's path).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "sections"
+            ],
+            "type": "object"
+          },
+          "out": {
+            "description": "The exit or hand-off; section boundaries exit, interiors hand off.",
+            "properties": {
+              "anim": {
+                "enum": [
+                  "fade",
+                  "slide",
+                  "dissolve",
+                  "none"
+                ],
+                "type": "string"
+              },
+              "seconds": {
+                "maximum": 0.6,
+                "minimum": 0.08,
+                "type": "number"
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "sfx": {
+            "properties": {
+              "gainDb": {
+                "default": -6,
+                "description": "An absolute dB target; 0 dB is unity, negative levels attenuate, and -60 dB is the editor's silence floor. Typical SFX support levels are around -12 to -6 dB.",
+                "maximum": 0,
+                "minimum": -60,
+                "type": "number"
+              },
+              "peakAt": {
+                "description": "The time the sound's PEAK must land on — usually the segment's first frame.",
+                "type": "number"
+              },
+              "query": {
+                "description": "sounds_search query using a real category: Whoosh, Impact, Riser, Motion, UI, Notification, Keyboard, Digital, Foley, Writing, Ambience, Music.",
+                "type": "string"
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "soundEvents": {
+            "description": "One per placed accent: the sound decisions this segment executes, each landing its measured peak on a measured target. Cite the evidence in signalLog; a generated asset carries its prompt, seed, model kind and licence.",
+            "items": {
+              "properties": {
+                "assetId": {
+                  "description": "The shelf sound's id or the generated file's path.",
+                  "type": "string"
+                },
+                "confidence": {
+                  "description": "The evidence quality behind the placement.",
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "end": {
+                  "description": "Timeline end, after the trim.",
+                  "type": "number"
+                },
+                "eventId": {
+                  "description": "Unique within the plan; the receipts and the critic name the event by it.",
+                  "type": "string"
+                },
+                "fadeIn": {
+                  "description": "Fade-in seconds.",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "fadeOut": {
+                  "description": "Fade-out seconds.",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "gainDb": {
+                  "description": "The starting level; keyframes ride it.",
+                  "maximum": 0,
+                  "minimum": -60,
+                  "type": "number"
+                },
+                "kind": {
+                  "description": "Generated assets only: which generator wrote it.",
+                  "enum": [
+                    "sfx-small",
+                    "sfx-large",
+                    "bgm"
+                  ],
+                  "type": "string"
+                },
+                "licence": {
+                  "description": "Generated assets only: the licence the reply carried - a monetized edit must be able to answer for it.",
+                  "type": "string"
+                },
+                "modelEvidence": {
+                  "description": "The sense_sound_model record behind the choice (its id or hash), cited not copied.",
+                  "type": "string"
+                },
+                "peakAt": {
+                  "description": "The MEASURED time the sound's own peak falls (sound_sense), not the manifest's syncAt.",
+                  "type": "number"
+                },
+                "prompt": {
+                  "description": "Generated assets only: the words it was written from.",
+                  "type": "string"
+                },
+                "reason": {
+                  "description": "One sentence: why this sound, here, for this beat.",
+                  "type": "string"
+                },
+                "role": {
+                  "description": "The six-role vocabulary of prompts/sfx_design.md (impact, whoosh, riser, reveal, ambience, texture, or the shelf's own category word).",
+                  "type": "string"
+                },
+                "seed": {
+                  "description": "Generated assets only: the seed that reproduces it.",
+                  "type": "integer"
+                },
+                "source": {
+                  "description": "Where the asset came from; a generator row records its birth.",
+                  "enum": [
+                    "library",
+                    "generator"
+                  ],
+                  "type": "string"
+                },
+                "start": {
+                  "description": "Timeline start; computed as target minus the asset's measured peakAt.",
+                  "type": "number"
+                },
+                "storyBeat": {
+                  "description": "The story moment the accent serves - an emphasis word, a cut, a reveal.",
+                  "type": "string"
+                },
+                "visualEvidence": {
+                  "description": "The visual reading it synchronises with (the cut, the motion peak, the reveal).",
+                  "type": "string"
+                },
+                "voiceEvidence": {
+                  "description": "The voice reading that timed it (the emphasis word, the pause class).",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "eventId",
+                "role",
+                "start",
+                "assetId"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "spoken": {
+            "description": "The narration words this segment covers (for caption grouping); for broll, a 40+ character fallback when visual.description is omitted or empty.",
+            "type": "string"
+          },
+          "start": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "transitionIn": {
+            "properties": {
+              "effect": {
+                "description": "One of the 122 transition ids, e.g. concat.dissolve, concat.whip-pan, concat.glitch-transition, concat.punch-in.",
+                "type": "string"
+              },
+              "seconds": {
+                "default": 0.5,
+                "description": "0.25-1.0; 0 (absent) means a hard cut.",
+                "type": "number"
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "visual": {
+            "properties": {
+              "category": {
+                "description": "A concise semantic continuity category for this shot, such as people, landscape, machinery, or data.",
+                "minLength": 1,
+                "type": "string"
+              },
+              "clipId": {
+                "description": "A real OpenVid clip id or existing timeline clip id, returned by a tool; never invented.",
+                "type": [
+                  "integer",
+                  "string",
+                  "null"
+                ]
+              },
+              "description": {
+                "description": "For broll, a provided non-empty value must be at least 40 characters; if omitted or empty, segment.spoken must supply at least 40 characters; a short non-empty visual description takes precedence and is refused.",
+                "type": "string"
+              },
+              "file": {
+                "description": "For a source file not yet represented by a clip or media id: its actual path.",
+                "type": "string"
+              },
+              "fit": {
+                "description": "fill = clip_frame framing 'fill' (cover + crop; the default on every aspect mismatch - OpenVid is landscape-only, so 9:16 canvases fill from landscape sources). blurPlate = timeline_background blur as a deliberate style. A letterboxed frame at review is a defect.",
+                "enum": [
+                  "fill",
+                  "blurPlate"
+                ],
+                "type": "string"
+              },
+              "hero": {
+                "description": "Whether this is the hero shot; widens candidate search.",
+                "type": "boolean"
+              },
+              "mediaId": {
+                "description": "For existing footage: the media-bin id returned by project_get/timeline_read.",
+                "type": "string"
+              },
+              "motion": {
+                "description": "Keyframe recipe from prompts/keyframes_motion.md.",
+                "enum": [
+                  "ken-burns-in",
+                  "ken-burns-out",
+                  "slide-left",
+                  "slide-right",
+                  "parallax-up",
+                  "punch-zoom",
+                  "static"
+                ],
+                "type": "string"
+              },
+              "motionMin": {
+                "description": "Minimum measured motion score accepted for this shot.",
+                "minimum": 0,
+                "type": "number"
+              },
+              "preset": {
+                "description": "textCard/titleCard: one of the 31 text presets, e.g. concat.impact, concat.lower-third, concat.bold-caption.",
+                "type": "string"
+              },
+              "queries": {
+                "description": "Fallback BM25 search phrases for this B-roll segment.",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "query": {
+                "description": "Required and non-empty for every broll segment: the primary OpenVid search query. Follow prompts/broll_matching.md.",
+                "minLength": 1,
+                "type": "string"
+              },
+              "shotScale": {
+                "description": "The intended shot scale, used by the continuity check.",
+                "enum": [
+                  "wide",
+                  "medium",
+                  "close_up"
+                ],
+                "type": "string"
+              },
+              "sort": {
+                "enum": [
+                  "relevance",
+                  "aesthetic",
+                  "motion",
+                  "temporal",
+                  "shortest",
+                  "longest",
+                  "surprise"
+                ],
+                "type": "string"
+              },
+              "storyboard": {
+                "description": "Required for textCard/titleCard segments and must contain at least one scene. Use the same storyboard schema as the motion_reel MCP tool; the rendered reel is imported and placed at this segment's start.",
+                "properties": {
+                  "assets": {
+                    "type": "object"
+                  },
+                  "audio": {
+                    "type": "array"
+                  },
+                  "curtain": {
+                    "type": "object"
+                  },
+                  "fps": {
+                    "minimum": 1,
+                    "type": "number"
+                  },
+                  "height": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "scenes": {
+                    "items": {
+                      "type": "object"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "width": {
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "scenes"
+                ],
+                "type": "object"
+              },
+              "text": {
+                "description": "textCard/titleCard: the words on screen.",
+                "type": "string"
+              },
+              "trimIn": {
+                "description": "Seconds into the source where the clip starts.",
+                "minimum": 0,
+                "type": "number"
+              },
+              "trimOut": {
+                "description": "Seconds into the source where it ends (leave longer than the segment; trim after placing).",
+                "type": "number"
+              },
+              "type": {
+                "description": "broll = OpenVid clip; textCard/titleCard = styled text over background (fallbacks); existing = footage already imported.",
+                "enum": [
+                  "broll",
+                  "textCard",
+                  "titleCard",
+                  "existing"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "visual"
+        ],
+        "type": "object"
+      },
+      "maxItems": 500,
+      "minItems": 1,
+      "type": "array"
+    },
+    "signalLog": {
+      "description": "The decision log: which voice_signals signals drove each choice. One entry per cut, caption, graphic, BGM, transition, repair, mix, grade, SFX, motion and assemble decision, naming the signals (from the profile's decisionPolicy) behind it, with their confidence and a one-sentence basis. A `cut` entry must land on a segment boundary; an entry at an arbitrary time is not evidence that a cut was driven. A plan with a voiceover and no signalLog is NOT creativeReady.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "Seconds into the timeline where the decision lands.",
+            "minimum": 0,
+            "type": "number"
+          },
+          "confidence": {
+            "description": "How certain the profile was of the signals behind this choice, 0-1: the weakest family it names. Required by the signal gate; an entry without it, or with 0, is refused.",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "decision": {
+            "description": "The kind of choice: where to cut, what a caption highlights, what graphic to add, whether to add BGM, where to transition, how the pacing moves, what the repair removes, how the mix is set, which grade the read chose, where the accents land, and how the motion is sized.",
+            "enum": [
+              "cut",
+              "caption",
+              "graphic",
+              "bgm",
+              "transition",
+              "pacing",
+              "repair",
+              "mix",
+              "grade",
+              "sfx",
+              "motion",
+              "assemble"
+            ],
+            "type": "string"
+          },
+          "note": {
+            "description": "One sentence a reviewer reads: why these signals drove this choice. Required by the signal gate.",
+            "type": "string"
+          },
+          "signals": {
+            "description": "The profile signals behind the choice, e.g. [\"pause.class=dead_air\", \"emphasisWords\", \"speechRate.pace\"].",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "at",
+          "decision",
+          "signals"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "slots": {
+      "$generate": "plan-slots"
+    },
+    "style": {
+      "description": "The style bible: the one look the whole film wears. Set it before the plan; every segment, caption, comp, grade and sound choice must conform. A plan without it is structurally valid but not creativeReady, because five good shots in five different styles read as five videos.",
+      "properties": {
+        "captions": {
+          "description": "The one caption system: family, weight, case, accent colour and placement. Per-segment captions may change presence, never the system.",
+          "properties": {
+            "emphasisColor": {
+              "description": "#rrggbb for the one accent word.",
+              "pattern": "^#[0-9a-fA-F]{6}$",
+              "type": "string"
+            },
+            "font": {
+              "description": "The caption face family, one for the whole film.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "position": {
+              "description": "Where the caption block sits: lower-third, center or upper-third.",
+              "enum": [
+                "lower-third",
+                "center",
+                "upper-third"
+              ],
+              "type": "string"
+            },
+            "weight": {
+              "description": "One weight for the whole film.",
+              "maximum": 900,
+              "minimum": 100,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "font",
+            "weight",
+            "emphasisColor",
+            "position"
+          ],
+          "type": "object"
+        },
+        "continuityRules": {
+          "description": "The rules a reviewer can check: e.g. 'every shot is fill, never letterboxed', 'the accent appears once per section', 'no two consecutive shots share a camera height'. At least one.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "footage": {
+          "description": "How every picture is treated, so stock, A-roll and generated stills sit in one frame.",
+          "properties": {
+            "continuity": {
+              "description": "The continuity rule for the footage: camera height, movement, colour temperature and shot-size progression.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "orientation": {
+              "description": "The frame the footage is shot for; must agree with the plan aspect.",
+              "enum": [
+                "vertical",
+                "horizontal",
+                "square"
+              ],
+              "type": "string"
+            },
+            "treatment": {
+              "description": "fill = cover and crop; blurPlate = a deliberate blurred plate behind a fitted subject.",
+              "enum": [
+                "fill",
+                "blurPlate"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "orientation",
+            "treatment",
+            "continuity"
+          ],
+          "type": "object"
+        },
+        "grade": {
+          "description": "The one grade filter the whole film wears; it must equal the plan's grade.filter.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "motion": {
+          "description": "The one motion language: how things enter, how they ease, how hard they push. Comps and captions may vary the idea, never the hand.",
+          "properties": {
+            "easing": {
+              "description": "The curve family the whole film uses for entrances and exits.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "intensity": {
+              "description": "How far the motion pushes, 0-1; the film keeps one register.",
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "language": {
+              "description": "One sentence: what motion means in this film (measured push-ins, paper cuts, kinetic type, 3D camera).",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "language",
+            "easing",
+            "intensity"
+          ],
+          "type": "object"
+        },
+        "name": {
+          "description": "A name for the look, short enough to say on set.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "palette": {
+          "description": "The film's palette as #rrggbb values, in order of dominance. Every generated graphic, caption accent and grade tint draws from it.",
+          "items": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "type": "string"
+          },
+          "minItems": 2,
+          "type": "array"
+        },
+        "sound": {
+          "description": "The one sound world: the bed's duck depth and the texture that sits under the voice.",
+          "properties": {
+            "duckDb": {
+              "description": "The bed's duck depth; must equal audio.bgm.duckDb when a bed is present.",
+              "maximum": 0,
+              "minimum": -60,
+              "type": "number"
+            },
+            "texture": {
+              "description": "One sentence: the room, the air, the low end, the transition sound.",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "duckDb",
+            "texture"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "name",
+        "palette",
+        "grade",
+        "captions",
+        "motion",
+        "sound",
+        "footage",
+        "continuityRules"
+      ],
+      "type": "object"
+    },
+    "text": {
+      "description": "The one text system: tokens fixed here, zones in prompts/text_animation.md.",
+      "properties": {
+        "accent": {
+          "description": "#rrggbb - ONE accent per video: active caption words, chapter bars, stat numbers.",
+          "type": "string"
+        },
+        "fontStack": {
+          "default": "Inter, DejaVu Sans",
+          "type": "string"
+        },
+        "ink": {
+          "description": "#rrggbb - white over dark/busy footage, near-black over bright.",
+          "type": "string"
+        },
+        "plate": {
+          "description": "#rrggbb[aa] contrast layer, or null.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "title": {
+      "description": "Working title of the video.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "aspect",
+    "mode",
+    "sections",
+    "segments",
+    "audio",
+    "grade"
+  ],
+  "title": "FUNCUT edit plan",
+  "type": "object"
+}

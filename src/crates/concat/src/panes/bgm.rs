@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
-//! The library's Music page: 1,191 whole CC0 background tracks, searched
-//! locally, fetched one track at a time.
+//! The library's Music page: 1,191 whole background tracks, searched
+//! locally, fetched one track at a time - FreePD's CC0 and the Lo-Fi
+//! shelf's non-commercial MobyGratis, the same two licences the import
+//! gate reads.
 //!
 //! Two shelves under one page: FreePD - the Internet Archive's mirror of
 //! Kevin MacLeod's CC0 library - and Lo-Fi - Moby's MobyGratis
@@ -39,12 +41,15 @@ use crate::ui::MusicCardData;
 const PAGE: u32 = 40;
 
 /// What to do with a track once its bytes have arrived.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Then {
     /// Play it through the source preview.
     Preview,
     /// Lay it at the playhead.
     Place,
+    /// Lay it where a drag dropped it: the lane the pointer named, when
+    /// it named one, and the moment it landed on.
+    PlaceAt(Option<String>, f64),
 }
 
 /// Everything that can happen to the page.
@@ -62,10 +67,20 @@ pub enum MusicMsg {
         order: i32,
     },
     /// The search's worker is done. The second field says whether the
-    /// page asked for the next page of an existing search or a fresh one.
-    Searched(Result<Found, String>, bool),
+    /// page asked for the next page of an existing search or a fresh one;
+    /// the third is the search the answer belongs to, so an answer that
+    /// arrives after a newer search was asked is dropped rather than
+    /// laying its results over the newer one's.
+    Searched(Result<Found, String>, bool, u64),
     /// The next page of what the last search found.
     More,
+    /// A card dragged onto the lanes: fetch it if need be, then lay it
+    /// on the lane and at the moment the drop named.
+    Place {
+        id: String,
+        track_id: Option<String>,
+        start: f64,
+    },
     /// A card clicked: preview the track, fetching it first if need be.
     Preview(String),
     /// A card's plus: lay the track at the playhead, fetching it first.
@@ -92,6 +107,11 @@ pub struct MusicPane {
     pub total: u64,
     /// A search or its next page is running.
     pub searching: bool,
+    /// The searches asked so far, counted up as each is sent: the number
+    /// an answer must still carry to be the current search's, so one
+    /// that arrives late - the workers are a pool, not a queue - is
+    /// dropped rather than laid over a newer search's results.
+    epoch: u64,
     /// The last search, as it was asked: what More asks more of.
     last: Option<Query>,
     /// Fetches running, by card id: what the bytes are for.
@@ -121,6 +141,7 @@ impl MusicPane {
             results: Vec::new(),
             total: 0,
             searching: false,
+            epoch: 0,
             last: None,
             fetching: HashMap::new(),
             categories: Vec::new(),
@@ -133,6 +154,15 @@ impl MusicPane {
     /// The library this pane reads, when it has folders to read from.
     fn library(&self) -> Option<&'static library::Library> {
         self.dirs.as_ref().map(library::shared)
+    }
+
+    /// One result's title and seconds, for the ghost a drag shows while
+    /// it crosses the lanes. `None` when the id is not on the page.
+    pub fn summary(&self, id: &str) -> Option<(String, f64)> {
+        self.results
+            .iter()
+            .find(|track| track.id == id)
+            .map(|track| (track.title.clone(), track.duration))
     }
 
     /// Both shelves' own groupings, as the filter lists them: the
@@ -232,13 +262,24 @@ impl MusicPane {
                 self.search(search, false);
             }
             MusicMsg::More => {
+                if self.searching {
+                    return;
+                }
                 let Some(mut search) = self.last.clone() else {
                     return;
                 };
                 search.offset += search.limit;
+                // The bumped query is kept, not cloned away: More asks
+                // more of *it*, and a query thrown away after the bump
+                // re-fetches the second page on every press after the
+                // first.
+                self.last = Some(search.clone());
                 self.search(search, true);
             }
-            MusicMsg::Searched(result, appended) => {
+            MusicMsg::Searched(result, appended, epoch) => {
+                if epoch != self.epoch {
+                    return; // A newer search was asked; this answer is late.
+                }
                 self.searching = false;
                 match result {
                     Ok(found) => {
@@ -254,6 +295,11 @@ impl MusicPane {
             }
             MusicMsg::Preview(id) => self.take(id, Then::Preview, studio),
             MusicMsg::Add(id) => self.take(id, Then::Place, studio),
+            MusicMsg::Place {
+                id,
+                track_id,
+                start,
+            } => self.take(id, Then::PlaceAt(track_id, start), studio),
             MusicMsg::Download => {
                 let Some(dirs) = self.dirs.clone() else {
                     return;
@@ -337,6 +383,9 @@ impl MusicPane {
                     Ok(path) => match then {
                         Then::Preview => studio.preview_file(&id, &name, &path),
                         Then::Place => studio.place_bgm(&name, &id, &path),
+                        Then::PlaceAt(track_id, start) => {
+                            studio.place_bgm_at(&name, &id, &path, track_id, start)
+                        }
                     },
                     Err(error) if error == "cancelled" => {}
                     Err(error) => studio.notify(&tf("bgm.fetchFailed", &[&name, &error]), true),
@@ -381,10 +430,12 @@ impl MusicPane {
             return;
         }
         self.searching = true;
+        self.epoch += 1;
+        let epoch = self.epoch;
         crate::host::spawn(
             move || library.search(&query),
             move |studio, _, _, result| {
-                studio.handle(Msg::Music(MusicMsg::Searched(result, appended)));
+                studio.handle(Msg::Music(MusicMsg::Searched(result, appended, epoch)));
             },
         );
     }
@@ -406,14 +457,21 @@ impl MusicPane {
             match then {
                 Then::Preview => studio.preview_file(&id, &name, &path),
                 Then::Place => studio.place_bgm(&name, &id, &path),
+                Then::PlaceAt(track_id, start) => {
+                    studio.place_bgm_at(&name, &id, &path, track_id, start)
+                }
             }
             return;
         }
         if self.fetching.contains_key(&id) {
             return;
         }
-        self.fetching.insert(id.clone(), then);
-        let cancel = AtomicBool::new(false);
+        self.fetching.insert(id.clone(), then.clone());
+        // The pane's own flag, not a private one nothing can ever set: a
+        // track the person asked to stop downloading (or a window
+        // closing) stops the fetch at its next chunk instead of running
+        // to the end of the file.
+        let cancel = Arc::clone(&self.cancel);
         // The worker takes its own copy of the id: the completion's copy
         // is the one the message carries.
         let fetching = id.clone();
@@ -483,6 +541,7 @@ impl Default for MusicPane {
             results: Vec::new(),
             total: 0,
             searching: false,
+            epoch: 0,
             last: None,
             fetching: HashMap::new(),
             categories: Vec::new(),
@@ -500,6 +559,18 @@ impl Studio {
     /// room at the playhead. Selects what it made, as laying a sound or a
     /// stock clip does.
     pub fn place_bgm(&mut self, name: &str, id: &str, path: &PathBuf) {
+        self.place_bgm_at(name, id, path, None, f64::from(self.playhead.max(0.0)));
+    }
+
+    /// [`Studio::place_bgm`], where a drag dropped the track.
+    pub fn place_bgm_at(
+        &mut self,
+        name: &str,
+        id: &str,
+        path: &PathBuf,
+        track_id: Option<String>,
+        start: f64,
+    ) {
         let media_id = match self.adopt_bgm(name, id, path) {
             Ok(id) => id,
             Err(error) => {
@@ -508,12 +579,21 @@ impl Studio {
             }
         };
         self.close_source();
-        let start = f64::from(self.playhead.max(0.0));
-        let created = self.apply(concat_project::Command::AddClipAtFirstFree {
-            media_id,
-            start,
-            above: false,
-        });
+        let created = match track_id {
+            // A track dragged onto a lane never ripples it - a bed is
+            // layered over the picture, the way a sound card is.
+            Some(track_id) => self.apply(concat_project::Command::AddClip {
+                media_id,
+                track_id,
+                start,
+                ripple: false,
+            }),
+            None => self.apply(concat_project::Command::AddClipAtFirstFree {
+                media_id,
+                start,
+                above: false,
+            }),
+        };
         if let Some(id) = created {
             self.selection = vec![id];
         }

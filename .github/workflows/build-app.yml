@@ -34,12 +34,54 @@ name: Build app
 # The two targets are a matrix so one fails without taking the other down;
 # `fail-fast` is off for the same reason.
 on:
+  # Build and smoke-test installable Linux artifacts from every main commit,
+  # so a green source tree also has a runnable application bundle.
+  push:
+    branches: [main]
+  # The window binary links the workspace crates, including concat-mcp
+  # and concat-director. Before merge, a pull request pays for this lane
+  # only when it touches the packaging surface itself - the recipe, the
+  # pinned dependencies, the toolchain, the manifests. A crate change is
+  # still compiled and tested before merge by ci.yml's engine lane; the
+  # two-architecture bundle is built on every main commit, where a broken
+  # package is found by the next push rather than by the merge queue it
+  # would have stalled.
+  pull_request:
+    paths:
+      - ".github/workflows/build-app.yml"
+      - ".github/workflows/release.yml"
+      - "packaging/**"
+      - "assets/**"
+      - "scripts/ci/deps.lock"
+      - "scripts/ci/fetch.sh"
+      - "scripts/ci/apt-retry.sh"
+      - "scripts/ci/smoke-linux.sh"
+      - "scripts/ci/isa-scan.sh"
+      - "scripts/ci/isa-allow.txt"
+      - "scripts/setup-build-env.sh"
+      - "scripts/funcut-env.sh"
+      - "install-linux.sh"
+      - "src/rust-toolchain.toml"
+      - "src/Cargo.toml"
+      - "src/Cargo.lock"
   workflow_call:
     inputs:
       ref:
         description: The ref to build, when it is not the one this runs on
         type: string
         default: ""
+
+# The bundles read the tree and fetch their pinned dependencies; the
+# token has nothing to write until the release workflow's own publish
+# job says otherwise.
+
+# No `concurrency` block on purpose: every run gets its own lane, so a
+# run never waits behind another run of the same ref and none is
+# cancelled to make room. The account's concurrent-job limit is the
+# only throttle.
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -53,7 +95,7 @@ env:
   # ONNX Runtime, for the Linux bundles: the version the ort crate is
   # built against (see ort-sys's dist table), as Microsoft's own shared
   # build.
-  ORT_VERSION: 1.28.0
+  ORT_VERSION: 1.30.1
   # ggml (whisper.cpp's kernels) tunes itself to the machine it is built
   # on unless told otherwise, and these bundles run on other machines: a
   # runner with AVX-512 or SVE would leave a binary that faults on a CPU
@@ -72,9 +114,15 @@ jobs:
         include:
           # `ffmpeg` and `sherpa` name the target the way each project's
           # release archives do.
-          # 22.04, not latest: the binary links the build machine's glibc,
-          # so the oldest supported runner is what keeps it runnable on
-          # older distributions.
+          # The oldest image that still runs, per arch. x86_64 keeps its
+          # ubuntu-22.04 label - GitHub retired that image, and the label
+          # now serves the current one, so the binary links whatever glibc
+          # that image carries. aarch64 moved onto 24.04-arm outright: the
+          # 22.04-arm fleet is being drained, and one afternoon shut four
+          # builds of this job down by itself before any of them finished -
+          # "The runner has received a shutdown signal", exit 143, each
+          # at the same minute of the same step. The glibc floor moves with
+          # it, the way x86_64's already had.
           - platform: linux
             arch: x86_64
             os: ubuntu-22.04
@@ -87,7 +135,7 @@ jobs:
             ggml: variants
           - platform: linux
             arch: aarch64
-            os: ubuntu-22.04-arm
+            os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             ffmpeg: linuxarm64
             sherpa: linux-aarch64
@@ -156,14 +204,33 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Building Concat $version for ${{ matrix.target }}"
 
+      # The version this build must call itself, the same arithmetic the
+      # build step's FUNCUT_ITERATION case uses: a ref cut from one of the
+      # fork's own tags - v0.2.8-funcut.6 - answers `0.2.8-funcut.6`, any
+      # other ref answers the bare number. The smoke steps assert this
+      # string against every bundle's own `--version`, so a bundle that
+      # answers as anything else - a stale binary, an untagged build -
+      # fails the release instead of shipping.
+      - name: The version this build must answer with
+        id: answers
+        shell: bash
+        env:
+          BUILD_REF: ${{ inputs.ref || github.ref_name }}
+        run: |
+          suffix=""
+          case "$BUILD_REF" in
+            v[0-9]*-funcut.[0-9]*) suffix="-funcut.${BUILD_REF##*-funcut.}" ;;
+          esac
+          echo "version=${{ steps.version.outputs.version }}${suffix}" >> "$GITHUB_OUTPUT"
+
       # ── Linux ──────────────────────────────────────────────────────────
       # Slint's Skia renderer links fontconfig and freetype; cpal links
       # ALSA; bindgen needs libclang; whisper.cpp is built by cmake; the
       # file dialogs link GTK.
       - name: System libraries (Linux)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          bash scripts/ci/apt-retry.sh update
+          bash scripts/ci/apt-retry.sh install -y \
             libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libgl1-mesa-dev \
             libgtk-3-dev libasound2-dev libclang-dev cmake libxkbcommon-x11-0
 
@@ -238,6 +305,59 @@ jobs:
           test -d "sherpa/$stem/lib"
           echo "SHERPA_ONNX_LIB_DIR=$PWD/sherpa/$stem/lib" >> "$GITHUB_ENV"
 
+      # Thin LTO and sixteen codegen units for the ARM lane, in place of
+      # the app profile's fat LTO and one unit. Every run since the
+      # director power-pass merge - four in one afternoon, the lane's own
+      # two cure attempts among them - was stopped by the runner itself,
+      # "The runner has received a shutdown signal", exit 143, always in
+      # the same stretch of the compile of the `concat` window, while the
+      # x86_64 lane, on the same 16 GB, linked the same tree green in
+      # nineteen minutes. Fat LTO re-optimises the whole program - slint,
+      # skia, winit, every crate - as one unit in one rustc, and that one
+      # process alone does not fit the machine; one crate at a time
+      # (tried, reverted) cannot cure a single link that is itself too
+      # big. Thin LTO splits that work into per-crate modules, for a
+      # binary a few per cent slower on the lane with the fewest users.
+      # The x86_64 lane kept the profile as Cargo.toml wrote it, and the
+      # tree has since grown a third LTO binary (`voice-signals`) beside
+      # the window; the lane began dying the same death in the same
+      # stretch - the runner's shutdown signal mid-compile, exit 143, the
+      # same signature the ARM lane left - so the lane takes the same
+      # cure the ARM lane proved, and the swap below pays for the room
+      # the one process still needs. Set before the cache step, so these
+      # are part of its key (CARGO is in env-vars).
+      - name: Thin LTO (Linux)
+        if: matrix.platform == 'linux'
+        run: |
+          {
+            echo "CARGO_PROFILE_APP_LTO=thin"
+            echo "CARGO_PROFILE_APP_CODEGEN_UNITS=16"
+          } >> "$GITHUB_ENV"
+      # The same room the nix and engine lanes pay for: the link step's
+      # peak is one process on a 16 GB machine, and the image's ~3 GB of
+      # swap does not cover a thin-LTO link of the window binary either.
+      # Sixteen gigabytes beside the build turns the death into a slow
+      # link.
+      - name: Room for the build
+        if: matrix.platform == 'linux'
+        run: |
+          set -euo pipefail
+          echo "== memory =="; free -h
+          swap_kib() { awk 'NR>1 { sum += $3 } END { print sum + 0 }' /proc/swaps; }
+          had_kib=$(swap_kib)
+          if [ "$had_kib" -lt 16777216 ]; then
+            for where in /mnt /; do
+              if sudo fallocate -l 16G "$where/swapfile" 2>/dev/null; then
+                sudo chmod 600 "$where/swapfile"
+                sudo mkswap "$where/swapfile"
+                sudo swapon "$where/swapfile"
+                echo "swap on at $where/swapfile, beside the ${had_kib} KiB already there"
+                break
+              fi
+            done
+          fi
+          echo "== swap after =="; swapon --show || true
+
       # ── Build ──────────────────────────────────────────────────────────
       # The cache comes after the environment is set, not before: its key
       # is made from the compiler and linker variables in force (RUSTFLAGS,
@@ -249,6 +369,12 @@ jobs:
           workspaces: src
           key: ${{ matrix.target }}
           env-vars: CARGO CC CFLAGS CXX CMAKE RUST GGML ORT
+          # Saved even when the job fails, for the reason ci.yml's engine
+          # lane gives: a cache saved only by a green run is never saved
+          # while the lane is red, and every red lane then compiles the
+          # Slint-and-wgpu window whole, from nothing, on a runner that
+          # keeps dying under exactly that build.
+          cache-on-failure: true
 
       # The shipping profile: fat LTO, panic=abort, stripped. See the
       # workspace Cargo.toml for what each knob costs.
@@ -260,9 +386,30 @@ jobs:
         timeout-minutes: 60
         shell: bash
         working-directory: src
+        env:
+          # The ref this build was asked for, in through the environment
+          # the way the release workflow's own scripts take a tag: never
+          # pasted into the shell's text.
+          BUILD_REF: ${{ inputs.ref || github.ref_name }}
         run: |
           set -o pipefail
-          cargo build --profile app -p concat --target ${{ matrix.target }} 2>&1 | tee build.log
+          # A build cut from one of the fork's own tags - v0.2.8-funcut.5 -
+          # carries that iteration in its own version, read at compile
+          # time by option_env! in concat-host's updates.rs; without it a
+          # .5 install reads itself as the bare 0.2.8 and sits forever
+          # behind the .5 it already is. Any other ref - a branch, a
+          # plain version tag - leaves it unset.
+          case "$BUILD_REF" in
+            v[0-9]*-funcut.[0-9]*) export FUNCUT_ITERATION="${BUILD_REF##*-funcut.}" ;;
+          esac
+          # voice-signals is the sense layer's Rust ear (prosody,
+          # forensics, speakers, NER): the Python side looks for that
+          # binary beside the app's own executable (FUNCUT_APP_DIR) and
+          # then on PATH, and a bundle without it answers those readings
+          # from the pure-Python regex ear alone. Building it here is
+          # what lets the stage step below ship it; see
+          # docs/VOICE-SIGNALS.md.
+          cargo build --profile app -p concat -p concat-motion -p voice-signals --target ${{ matrix.target }} 2>&1 | tee build.log
 
       - name: Build log to the summary (failure only)
         if: failure()
@@ -278,6 +425,30 @@ jobs:
           fi
 
       # ── Package: Linux ─────────────────────────────────────────────────
+      # The motion sidecar. install-linux.sh used to be the ONLY thing that
+      # fetched geneva, so a .deb / .rpm / AppImage install had no motion
+      # engine and motion_bake failed until the user ran an extra installer.
+      # Geneva::discover looks beside the executable first, so ship the
+      # pinned, checksum-checked binary there: the two rows in
+      # scripts/ci/deps.lock are the same builds install-linux.sh checks
+      # (verified 2026-10-27), fetched through scripts/ci/fetch.sh so this
+      # download gets the same five-attempt backoff against the CDN's 504s
+      # as every other one.
+      - name: Geneva motion sidecar (Linux)
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="geneva-$( [ "${{ matrix.arch }}" = x86_64 ] && echo linux64 || echo linuxarm64 )"
+          scripts/ci/fetch.sh "$name" geneva.tar.gz
+          mkdir -p geneva-out
+          tar -xzf geneva.tar.gz -C geneva-out
+          bin=$(find geneva-out -type f -name geneva | head -n 1)
+          test -n "$bin"
+          cp "$bin" geneva
+          chmod +x geneva
+          ./geneva --version
+
       # The binary, the FFmpeg runtime libraries it loads from lib/ beside
       # it (the rpath above), a desktop entry and an icon, in one folder.
       - name: Stage (Linux)
@@ -288,8 +459,34 @@ jobs:
           name="Concat-${VERSION}-linux-${{ matrix.arch }}"
           mkdir -p "stage/$name/lib"
           cp "src/target/${{ matrix.target }}/app/concat" "stage/$name/concat"
+          cp geneva "stage/$name/geneva"
+          chmod +x "stage/$name/geneva"
+          # The motion CLI agents and shell scripts call: same folder, same
+          # libraries, one more door into the engine (see docs/MOTION.md).
+          cp "src/target/${{ matrix.target }}/app/concat-motion-agent" "stage/$name/concat-motion-agent"
+          # The sense layer's Rust ear (the Build step says why): it ships
+          # beside the executable, where the sense Python's own lookup
+          # finds it without a PATH entry.
+          cp "src/target/${{ matrix.target }}/app/voice-signals" "stage/$name/voice-signals"
           cp -a ffmpeg-dev/lib/*.so* "stage/$name/lib/"
           cp -a "$ORT_DIR"/lib/libonnxruntime.so* "stage/$name/lib/"
+          # Sound, from the machine that built the binary, on the ARM
+          # lane only. The window asks the dynamic linker for ALSA's
+          # htstamp symbol (alsa-sys declares it unconditionally), and
+          # the ARM runner's own smoke answers it; a clean noble
+          # container of the same release has not answered it, while the
+          # x86_64 lane, on the 22.04 image, never had the question.
+          # Every libasound2t64 in the noble archive carries the symbol
+          # - checked, readelf on each - so what the clean machine
+          # actually loaded is a question the swallowed apt log cannot
+          # answer. The cure is the one the bundle already takes for
+          # FFmpeg and ONNX Runtime: the library beside the binary, the
+          # one it was linked against, found by the rpath before any
+          # machine's own. The x86_64 lane keeps the system's: its
+          # floor has held since the first release.
+          if [ "${{ matrix.arch }}" = aarch64 ]; then
+            cp -a /usr/lib/aarch64-linux-gnu/libasound.so.2* "stage/$name/lib/"
+          fi
           # whisper's shared libraries and its CPU modules, one per x86_64
           # generation (the job's `env` says why), from where whisper-rs-sys
           # installed them: libraries in lib/, modules in bin/. Its build
@@ -309,6 +506,19 @@ jobs:
             done
           fi
           cp assets/icons/concat_logo_256.png "stage/$name/concat.png"
+          # Every size the desktop looks for, not one: a tray, a dock and
+          # a start menu each ask for a different one, and a missing size
+          # is a blurry upscale of the nearest. The packages and the
+          # AppImage both install this tree as-is.
+          for size in 16 32 64 128 256 512; do
+            mkdir -p "stage/$name/icons/hicolor/${size}x${size}/apps"
+            cp "assets/icons/concat_logo_${size}.png" "stage/$name/icons/hicolor/${size}x${size}/apps/concat.png"
+          done
+          # The AppStream metainfo, so GNOME Software and Discover show
+          # the app with a description and a release note instead of a
+          # bare icon.
+          mkdir -p "stage/$name/metainfo"
+          cp assets/linux/concat.metainfo.xml "stage/$name/metainfo/concat.metainfo.xml"
           cat > "stage/$name/concat.desktop" <<DESKTOP
           [Desktop Entry]
           Type=Application
@@ -347,9 +557,10 @@ jobs:
         timeout-minutes: 15
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          EXPECT_VERSION: ${{ steps.answers.outputs.version }}
         run: |
           set -euo pipefail
-          sudo apt-get install -y xvfb xauth strace libgl1-mesa-dri mesa-vulkan-drivers
+          bash scripts/ci/apt-retry.sh install -y xvfb xauth strace libgl1-mesa-dri mesa-vulkan-drivers
           args=()
           if [ "${{ matrix.arch }}" = x86_64 ]; then
             scripts/ci/fetch.sh sde-lin sde.tar.xz
@@ -369,7 +580,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          sudo apt-get install -y llvm
+          bash scripts/ci/apt-retry.sh install -y llvm
           scripts/ci/isa-scan.sh "stage/Concat-${VERSION}-linux-${{ matrix.arch }}"
 
       # Arch Linux package, from the same folder as the .deb and .rpm.
@@ -434,6 +645,10 @@ jobs:
           mkdir -p "$STAGE/pkg"
           printf '#!/bin/sh\nexec /opt/concat/concat "$@"\n' > "$STAGE/pkg/concat"
           chmod +x "$STAGE/pkg/concat"
+          printf '#!/bin/sh\nexec /opt/concat/concat-motion-agent "$@"\n' > "$STAGE/pkg/concat-motion-agent"
+          chmod +x "$STAGE/pkg/concat-motion-agent"
+          printf '#!/bin/sh\nexec /opt/concat/voice-signals "$@"\n' > "$STAGE/pkg/voice-signals"
+          chmod +x "$STAGE/pkg/voice-signals"
           sed 's|^Exec=concat|Exec=/opt/concat/concat %U|' "$STAGE/concat.desktop" > "$STAGE/pkg/concat.desktop"
 
           scripts/ci/fetch.sh "nfpm-$( [ "${{ matrix.arch }}" = x86_64 ] && echo x86_64 || echo arm64 )" nfpm.tar.gz
@@ -450,8 +665,13 @@ jobs:
           # the tool wants them; AppRun is the binary.
           appdir="$PWD/Concat.AppDir"
           rm -rf "$appdir"
-          mkdir -p "$appdir/usr/bin" "$appdir/usr/share/icons/hicolor/256x256/apps" "$appdir/usr/share/applications"
+          mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" "$appdir/usr/share/metainfo"
           cp "$STAGE/concat" "$appdir/usr/bin/concat"
+          cp "$STAGE/geneva" "$appdir/usr/bin/geneva"
+          chmod +x "$appdir/usr/bin/geneva"
+          cp "$STAGE/concat-motion-agent" "$appdir/usr/bin/concat-motion-agent"
+          cp "$STAGE/voice-signals" "$appdir/usr/bin/voice-signals"
+          chmod +x "$appdir/usr/bin/voice-signals"
           cp -a "$STAGE/lib" "$appdir/usr/bin/lib"
           # The X11 keyboard library the window opens by name at start, the
           # core library under it, and the xcb extension under that: a machine
@@ -471,7 +691,19 @@ jobs:
           cp "$STAGE/concat.desktop" "$appdir/concat.desktop"
           cp "$STAGE/concat.desktop" "$appdir/usr/share/applications/concat.desktop"
           cp "$STAGE/concat.png" "$appdir/concat.png"
-          cp "$STAGE/concat.png" "$appdir/usr/share/icons/hicolor/256x256/apps/concat.png"
+          # The whole hicolor tree the stage built - every size, the same
+          # files the packages install - plus the metainfo beside it.
+          cp -a "$STAGE/icons" "$appdir/usr/share/icons"
+          cp "$STAGE/metainfo/concat.metainfo.xml" "$appdir/usr/share/metainfo/concat.metainfo.xml"
+          # The fork's own menu identity beside Concat's: packaging/ holds
+          # the FUNCUT desktop entry (Name=FUNCUT, Icon=funcut) and the
+          # 256x256 icon it names, and both go where a menu looks - the
+          # AppDir root for the AppImage tool, usr/share for the desktop
+          # itself. Same files for every architecture this matrix builds.
+          cp packaging/funcut.desktop "$appdir/funcut.desktop"
+          cp packaging/funcut.desktop "$appdir/usr/share/applications/funcut.desktop"
+          cp packaging/icons/hicolor/256x256/apps/funcut.png "$appdir/funcut.png"
+          cp packaging/icons/hicolor/256x256/apps/funcut.png "$appdir/usr/share/icons/hicolor/256x256/apps/funcut.png"
           ln -s concat.png "$appdir/.DirIcon"
           ln -s usr/bin/concat "$appdir/AppRun"
           # The tool and the runtime it puts at the head of the AppImage,
@@ -495,13 +727,25 @@ jobs:
       # declares, and both start (`--version`, and `--smoke` under Xvfb).
       # A library the package forgot to depend on fails here rather than
       # on somebody's machine. See scripts/ci/smoke-linux.sh.
+      #
+      # The oldest clean distribution is the oldest the binary can run
+      # on: a binary links the glibc of the machine that built it, and
+      # the ARM lane builds on 24.04-arm - the 22.04-arm fleet is gone -
+      # so its floor is the glibc 2.39 of Ubuntu 24.04, and the Debian
+      # of that era is 13. x86_64 still builds on the 22.04 image, so
+      # its floor is unchanged: Ubuntu 22.04 and Debian 12.
       - name: Smoke test in clean distributions (Linux)
         timeout-minutes: 25
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          EXPECT_VERSION: ${{ steps.answers.outputs.version }}
         run: |
           set -euo pipefail
-          for image in ubuntu:22.04 debian:12; do
+          case "${{ matrix.arch }}" in
+            x86_64) images="ubuntu:22.04 debian:12" ;;
+            aarch64) images="ubuntu:24.04 debian:13" ;;
+          esac
+          for image in $images; do
             scripts/ci/smoke-linux.sh --container "$image" \
               "stage/Concat-${VERSION}-linux-${{ matrix.arch }}.deb" \
               "stage/Concat-${VERSION}-${{ matrix.arch }}.AppImage"

@@ -37,7 +37,23 @@ use ffmpeg_the_third::util::frame::video::Video;
 use crate::error::{Error, Result};
 use crate::feed;
 use crate::ffi;
-use crate::hardware::{self, Device, HwDevice, HwPolicy, Seat};
+use crate::hardware::{self, Device, HwDevice, HwPolicy};
+
+/// Whether the linked FFmpeg's `scale` filter knows the colour-management
+/// terms - `in_primaries`, `in_transfer`, `intent` - that carry a wide
+/// picture into BT.709 whole: FFmpeg 8's swscale rewrite, libavfilter 11.
+/// The README's floor is FFmpeg 7, whose `scale` has the matrix and range
+/// terms only, so the wide conversion there names what 7 takes and
+/// converts the curve as if it were BT.709's, rather than refusing the
+/// graph outright on an option 7 has never heard of.
+const COLOR_TERMS: bool = ffmpeg::ffi::LIBAVFILTER_VERSION_MAJOR >= 11;
+
+/// The `scale` filter's one spelling of BT.2020's matrix that FFmpeg 7
+/// and 8 both accept: `bt2020`. FFmpeg 8 also reads `bt2020nc`; 7's
+/// option table knows no such constant and answers `Invalid argument`
+/// to the whole graph. `bt2020c`, the CL matrix, is refused as an input
+/// by both - CL is a matrix swscale does not take.
+const BT2020_MATRIX: &str = "bt2020";
 
 /// How [`Decoder::open_codec`] opens the codec.
 enum Codec<'a> {
@@ -45,8 +61,8 @@ enum Codec<'a> {
     Software,
     /// libavcodec's own decoder, with this hwaccel device attached.
     On(&'a Device),
-    /// A decoder by name in place of the built-in one: the platform's
-    /// decoder wrapped as a codec, MediaCodec's.
+    /// A decoder by name in place of the built-in one: libvpx, for a
+    /// WebM track with an alpha layer.
     Named(&'static str),
 }
 
@@ -55,16 +71,12 @@ enum OnChip {
     /// A hwaccel: frames arrive in the device's memory, in this format,
     /// and are copied back.
     Accel(HwDevice, Pixel),
-    /// The platform's own decoder behind a codec of its own: frames arrive
-    /// in memory already. Holds its seat on the chip for as long as it
-    /// lasts; see [`hardware::MEDIACODEC_READERS`].
-    Wrapped { device: HwDevice, _seat: Seat },
 }
 
 impl OnChip {
     fn device(&self) -> HwDevice {
         match self {
-            OnChip::Accel(device, _) | OnChip::Wrapped { device, .. } => *device,
+            OnChip::Accel(device, _) => *device,
         }
     }
 }
@@ -444,6 +456,30 @@ impl ColorSignal {
     /// since FFmpeg 7.1, so it costs no library the bundles lack.
     fn bt709_args(self) -> String {
         use ffmpeg::color::{Primaries, Range, Space, TransferCharacteristic as Transfer};
+        let matrix = match self.matrix {
+            Space::BT2020NCL | Space::BT2020CL => BT2020_MATRIX,
+            Space::BT709 => "bt709",
+            _ => "auto",
+        };
+        let range = match self.range {
+            Range::MPEG => "tv",
+            Range::JPEG => "pc",
+            _ => "auto",
+        };
+        if !COLOR_TERMS {
+            // FFmpeg 7, the README's floor: `scale` has the matrix and
+            // range terms only - `in_primaries`, `in_transfer` and
+            // `intent` are the swscale rewrite of FFmpeg 8 - and it
+            // spells BT.2020's matrix `bt2020`, not `bt2020nc`, a
+            // constant its option table has never heard of. The wide
+            // picture still comes across - matrix and range named,
+            // BT.709 out - but its curve is converted as if it were
+            // BT.709's: no perceptual tone map, where 8 maps it whole.
+            return format!(
+                ":in_color_matrix={matrix}:in_range={range}\
+                 :out_color_matrix=bt709:out_range=tv"
+            );
+        }
         let primaries = match self.primaries {
             Primaries::BT2020 => "bt2020",
             Primaries::BT709 => "bt709",
@@ -456,17 +492,6 @@ impl ColorSignal {
             Transfer::BT2020_10 => "bt2020-10",
             Transfer::BT2020_12 => "bt2020-12",
             Transfer::BT709 => "bt709",
-            _ => "auto",
-        };
-        let matrix = match self.matrix {
-            Space::BT2020NCL => "bt2020nc",
-            Space::BT2020CL => "bt2020c",
-            Space::BT709 => "bt709",
-            _ => "auto",
-        };
-        let range = match self.range {
-            Range::MPEG => "tv",
-            Range::JPEG => "pc",
             _ => "auto",
         };
         format!(
@@ -495,10 +520,14 @@ impl ColorSignal {
     /// transfer are left as they are, for the GPU to convert.
     fn native_args(self) -> String {
         use ffmpeg::color::{Range, Space};
+        // `bt2020` is the one spelling FFmpeg 7 and 8 both take for the
+        // NCL matrix - 8 also reads `bt2020nc`, 7 has never heard of it -
+        // and CL has no spelling at all: swscale refuses it as an input
+        // matrix on both, so it rides NCL's, a matrix no encoder emits.
         let matrix = match self.matrix {
-            Space::BT2020CL => "bt2020c",
+            Space::BT2020CL | Space::BT2020NCL => BT2020_MATRIX,
             Space::BT709 => "bt709",
-            _ => "bt2020nc",
+            _ => BT2020_MATRIX,
         };
         let range = match self.range {
             Range::JPEG => "pc",
@@ -526,9 +555,40 @@ fn deep_output(options: &DecodeOptions, color: Option<&ColorSignal>) -> Option<S
 /// resolution (cheaper than filtering the source size, and parameters mean
 /// the same thing at every export size); then the guard scale that pins the
 /// frame size the caller was promised; then RGBA.
+///
+/// The scale filter's flags follow the direction of the resize (A5-3):
+/// a DOWNSCALE - target smaller than the rotated source in either
+/// dimension - is lanczos, because swscale's bilinear visibly aliases
+/// when it throws pixels away (a 4K master read at 1080p came off soft
+/// and shimmery on every push-in); an upscale or a same-size pass keeps
+/// bilinear, the cheap and honest choice when there are no pixels to
+/// give away. The guard scale is pinned the same way: its input is the
+/// chain's own output, whose size the graph cannot know here, so it
+/// takes the same decision against the same source - and a chain that
+/// kept the size (the common case) makes it a no-op either way.
+fn scale_flags(source: (u32, u32), width: u32, height: u32) -> &'static str {
+    if width < source.0 || height < source.1 {
+        "lanczos"
+    } else {
+        "bilinear"
+    }
+}
+
+/// The source's own size as the scale filter sees it: a rotated stream's
+/// transpose swaps the axes before the scale, so the comparison for the
+/// flags is made against the rotated pair.
+fn rotated(source: (u32, u32), rotation: i64) -> (u32, u32) {
+    if rotation % 180 != 0 {
+        (source.1, source.0)
+    } else {
+        source
+    }
+}
+
 fn video_filter(
     rotation: i64,
     options: &DecodeOptions,
+    source: (u32, u32),
     width: u32,
     height: u32,
     color: Option<&ColorSignal>,
@@ -537,6 +597,8 @@ fn video_filter(
     if let Some(turn) = ffi::rotation_filters(rotation) {
         parts.push(turn.to_owned());
     }
+    let source = rotated(source, rotation);
+    let flags = scale_flags(source, width, height);
     if let Some(pre) = &options.pre_chain {
         parts.push(pre.clone());
     }
@@ -557,10 +619,10 @@ fn video_filter(
         }
         _ => String::new(),
     };
-    parts.push(format!("scale={width}:{height}:flags=bilinear{convert}"));
+    parts.push(format!("scale={width}:{height}:flags={flags}{convert}"));
     if let Some(chain) = &options.filter_chain {
         parts.push(chain.clone());
-        parts.push(format!("scale={width}:{height}:flags=bilinear"));
+        parts.push(format!("scale={width}:{height}:flags={flags}"));
     }
     parts.push(
         if deep.is_some() {
@@ -596,6 +658,43 @@ fn alpha_decoder(stream: &ffmpeg::format::stream::Stream<'_>) -> Option<&'static
     }
 }
 
+/// Opens a media path for demuxing, both the decode and the probe way.
+///
+/// An `.ffconcat` script - the carrier a motion bake's PNG sequence travels
+/// in, written by the export flattener beside the frames it names - has to
+/// be opened with the concat demuxer's `safe` guard off, or the per-file
+/// `option framerate` lines that carry the bake's own rate are refused and
+/// every frame would read at the image demuxer's default 25 fps, playing
+/// the comp slow and cutting its tail. The script is the editor's own
+/// writing - entries relative, inside the bake they describe - so relaxing
+/// the guard for it opens nothing a project did not put there itself.
+pub(crate) fn open_input(
+    path: &Path,
+) -> std::result::Result<format::context::Input, ffmpeg::Error> {
+    let script = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ffconcat"));
+    if !script {
+        return ffmpeg::format::input(path);
+    }
+    let mut options = ffmpeg::util::dictionary::Dictionary::new();
+    options.set("format", "concat");
+    options.set("safe", "0");
+    ffmpeg::format::input_with_dictionary(path, options)
+}
+
+/// Where a container seek was asked to land, until the first picture after
+/// it shows whether it did.
+#[derive(Clone, Copy, Debug)]
+struct Landing {
+    /// The instant the caller wants, measured from the stream's first frame.
+    target: Rational,
+    /// The instant the container was last asked for: the target itself, or
+    /// a point before it once the container has overshot.
+    asked: Rational,
+}
+
 /// One decoded picture, before the filtergraph.
 struct Source {
     frame: Video,
@@ -608,9 +707,9 @@ pub struct Decoder {
     input: format::context::Input,
     stream: usize,
     time_base: ffmpeg::Rational,
-    /// Where the stream's timestamps start; every timestamp read has this
+    /// Where the file's timestamps start; every timestamp read has this
     /// taken off and every seek has it put back, so the file reads from
-    /// its own first frame. See `ffi::start_of`.
+    /// its own first frame, in step with its sound. See `ffi::origin`.
     start: Rational,
     decoder: decoder::Video,
     rotation: i64,
@@ -627,6 +726,15 @@ pub struct Decoder {
     /// that moved to software mid-file picks up, after the frame the
     /// device last gave it.
     discard_through: Option<Rational>,
+    /// The seek whose landing is still to be checked; see
+    /// [`Decoder::retreat`].
+    landing: Option<Landing>,
+    /// The last picture short of a seek's target, kept back in case none
+    /// lands on the target itself; see [`Decoder::next_source`].
+    short: Option<Video>,
+    /// A picture already out of the codec, to be handed on next: the one
+    /// past the target that sent the kept-back picture out first.
+    stashed: Option<Video>,
     /// Where the codec runs when it is not on the CPU, or `None` in
     /// software, which is also where a failed device ends.
     hardware: Option<OnChip>,
@@ -641,6 +749,10 @@ pub struct Decoder {
     fed: bool,
     /// The last picture's timestamp, for picking up in software after it.
     last_pts: Option<Rational>,
+    /// The stream's own coded size, as the scale filter's input: the pair
+    /// the downscale-or-not decision for the resize flags is made against
+    /// (A5-3).
+    coded: (u32, u32),
     /// The output frame instant the pacer is at, when pacing.
     tick: u64,
     origin: Rational,
@@ -668,7 +780,7 @@ impl Decoder {
         // An SVG is read as its drawing, which FFmpeg can open; see svg.rs.
         let drawn = crate::svg::readable(path.as_ref())?;
         let path = drawn.as_path();
-        let input = ffmpeg::format::input(path).map_err(|error| ffi::fail("open", path, error))?;
+        let input = open_input(path).map_err(|error| ffi::fail("open", path, error))?;
         let stream = input
             .streams()
             .best(ffmpeg::media::Type::Video)
@@ -677,8 +789,10 @@ impl Decoder {
             })?;
         let stream_index = stream.index();
         let time_base = stream.time_base();
-        let start = ffi::start_of(&stream);
+        let start = ffi::origin(&input);
         let rotation = ffi::rotation(&stream);
+        // Wide pixels are shown square: see `ffi::sample_aspect`.
+        let aspect = ffi::sample_aspect(&stream);
         let coded = {
             let parameters = stream.parameters();
             (parameters.width(), parameters.height())
@@ -718,49 +832,6 @@ impl Decoder {
                     software()?
                 }
             },
-            // MediaCodec: its own decoder, by name, when a seat is free.
-            // Not for a keyframes-only reader: the wrapper ignores
-            // `skip_frame`, so a filmstrip tile would decode its whole
-            // group of pictures instead of one frame, and its pipeline
-            // holds the first picture back until several packets are in -
-            // a one-frame grab is the chip's worst case and the CPU's best.
-            (None, Some(device @ HwDevice::MediaCodec)) => {
-                let wrapped = hardware::mediacodec_decoder(codec, format)
-                    .filter(|_| !options.keyframes_only)
-                    .filter(|&name| {
-                        hardware::mediacodec_works(name, || {
-                            first_picture_within(path, name, hardware::MEDIACODEC_FIRST_PICTURE)
-                        })
-                    })
-                    .and_then(|name| hardware::mediacodec_seat().map(|seat| (name, seat)));
-                match wrapped {
-                    Some((name, seat)) => {
-                        match Self::open_codec(path, &stream, options, Codec::Named(name)) {
-                            Ok((decoder, _)) => {
-                                hardware::note_wrapped(device, name);
-                                (
-                                    decoder,
-                                    Some(OnChip::Wrapped {
-                                        device,
-                                        _seat: seat,
-                                    }),
-                                )
-                            }
-                            Err(error) => {
-                                // Most often the phone's sessions are all
-                                // taken, by this app or another.
-                                hardware::note_fallback(
-                                    device,
-                                    "open the decoder",
-                                    &error.to_string(),
-                                );
-                                software()?
-                            }
-                        }
-                    }
-                    None => software()?,
-                }
-            }
             (None, Some(device)) => match hardware::device(device) {
                 Some(device) => {
                     match Self::open_codec(path, &stream, options, Codec::On(&device)) {
@@ -782,10 +853,9 @@ impl Decoder {
         // The caller's word over the file's, where the caller has one: the
         // file's tag is what the override exists to correct. Where neither
         // says, the codec's convention does; see `ColorRange::implied`.
-        // Read off the stream, not the opened codec: MediaCodec's wrapper
-        // writes the chip's own idea of the colour into the codec as it
-        // starts - limited range on a stream that says nothing, NV12 for
-        // the pixels - which is not what the file says.
+        // Read off the stream, not the opened codec, so what a decoder
+        // writes into the codec as it starts is never mistaken for what
+        // the file says.
         // SAFETY: a live stream's codec parameters; plain enum fields.
         let (tagged, primaries, transfer, matrix) = unsafe {
             let raw = stream.parameters().as_ptr();
@@ -811,7 +881,7 @@ impl Decoder {
 
         let (width, height) = match options.size {
             Some(size) => size,
-            None => ffi::displayed(coded.0, coded.1, rotation),
+            None => ffi::displayed(coded.0, coded.1, aspect, rotation),
         };
         if width == 0 || height == 0 {
             return Err(Error::Probe {
@@ -831,9 +901,13 @@ impl Decoder {
             options: options.clone(),
             width,
             height,
+            coded,
             graph: None,
             discard_before: None,
             discard_through: None,
+            landing: None,
+            short: None,
+            stashed: None,
             hardware: accelerated,
             held: None,
             fed: false,
@@ -946,12 +1020,14 @@ impl Decoder {
             Self::open_codec(&self.path, &stream, &self.options, Codec::Software)?.0
         };
         let at = from.unwrap_or(self.origin);
-        self.seek_input(ffi::av_ticks(at + self.start))?;
+        self.seek_to(at)?;
         self.decoder = decoder;
         // The old codec, and its seat on the chip, go now.
         self.hardware = None;
         self.held = None;
         self.fed = false;
+        self.short = None;
+        self.stashed = None;
         if !self.options.keyframes_only {
             if after {
                 self.discard_through = Some(at);
@@ -983,9 +1059,123 @@ impl Decoder {
             .map_err(|error| ffi::fail("seek", &self.path, error))
     }
 
+    /// Back to the first packet of the file.
+    ///
+    /// A stream whose clock may jump - MPEG-TS and MPEG-PS, which say so
+    /// with `AVFMT_TS_DISCONT` - goes back by byte. Its first timestamp is
+    /// 1.4 s or more in, and a seek to it by time is a search over the
+    /// file's timestamps that, asked for the very first one (or for a
+    /// microsecond short of it, which is where rounding `start` down to
+    /// whole microseconds puts the request), finds nothing at or before it
+    /// and leaves the demuxer at the end of the file: no picture at all.
+    /// Everything else seeks by time to its own first timestamp.
+    fn seek_top(&mut self) -> Result<()> {
+        // SAFETY: the input is open for the decoder's lifetime, so its
+        // format pointer is valid; `flags` is a plain integer.
+        let by_byte = unsafe {
+            let format = (*self.input.as_ptr()).iformat;
+            !format.is_null() && {
+                let flags = (*format).flags;
+                flags & ffmpeg::sys::AVFMT_TS_DISCONT != 0
+                    && flags & ffmpeg::sys::AVFMT_NO_BYTE_SEEK == 0
+            }
+        };
+        if by_byte {
+            // SAFETY: an open input; a byte seek to offset 0 of every
+            // stream.
+            let done = unsafe {
+                ffmpeg::sys::av_seek_frame(
+                    self.input.as_mut_ptr(),
+                    -1,
+                    0,
+                    ffmpeg::sys::AVSEEK_FLAG_BYTE,
+                )
+            };
+            if done >= 0 {
+                return Ok(());
+            }
+        }
+        self.seek_input(ffi::av_ticks(self.start))
+    }
+
+    /// The container seek to `at`, measured from the stream's first frame,
+    /// with its landing left for the first picture after it to check. The
+    /// start of the stream is the top of the file, which needs no check.
+    fn seek_to(&mut self, at: Rational) -> Result<()> {
+        if at <= Rational::ZERO {
+            self.landing = None;
+            return self.seek_top();
+        }
+        self.landing = Some(Landing {
+            target: at,
+            asked: at,
+        });
+        self.seek_input(ffi::av_ticks(at + self.start))
+    }
+
+    /// Seeks again, further back, after the container landed past the
+    /// picture `landing` wanted - or past the end of the picture stream.
+    ///
+    /// A seek asks for the keyframe at or before the target, and MP4, MOV
+    /// and Matroska keep an index that answers exactly. MPEG-TS and MPEG-PS
+    /// keep none: libavformat searches the file's timestamps and lands a
+    /// group of pictures late, on the next keyframe, or - with one keyframe
+    /// every few seconds - at the end of the file. A camera's MTS showed
+    /// the wrong moment, or no picture at all, wherever a scrub or a
+    /// clip's in-point sought to, and an MPEG-2 .mpg started twelve frames
+    /// in (#457). The first picture after a seek tells: one timestamped
+    /// after the target means the picture on screen at the target was
+    /// skipped. The retry asks for a point a second before the target, then
+    /// four, then sixteen and so on, and for the top of the file once that
+    /// passes the start, which always lands; the frames short of the target
+    /// are decoded and dropped as after any seek.
+    fn retreat(&mut self, landing: Landing) -> Result<()> {
+        let short = landing.target - landing.asked;
+        let step = if short.is_zero() {
+            Rational::from_int(1)
+        } else {
+            short * Rational::from_int(4)
+        };
+        let back = landing.target - step;
+        log::debug!(
+            "{}: a seek for {:.3} s landed past it; seeking from {:.3} s",
+            self.path.display(),
+            landing.target.as_f64(),
+            back.as_f64().max(0.0)
+        );
+        if back <= Rational::ZERO {
+            self.landing = None;
+            self.seek_top()?;
+        } else {
+            self.landing = Some(Landing {
+                target: landing.target,
+                asked: back,
+            });
+            self.seek_input(ffi::av_ticks(back + self.start))?;
+        }
+        if self.fed {
+            self.decoder.flush();
+            self.fed = false;
+        }
+        self.held = None;
+        self.short = None;
+        self.stashed = None;
+        Ok(())
+    }
+
+    /// One tick of the stream's clock, and never more than a millisecond:
+    /// how far past an instant a frame meant for it can be stamped by a
+    /// container that rounds - Matroska, WebM, FLV and ASF to whole
+    /// milliseconds - without being taken for the frame after it.
+    fn slack(&self) -> Rational {
+        ffi::seconds(1, self.time_base)
+            .unwrap_or(Rational::ZERO)
+            .min(Rational::new(1, 1000))
+    }
+
     /// The container seek, and the state reset that goes with it.
     fn jump(&mut self, to: Rational) -> Result<()> {
-        self.seek_input(ffi::av_ticks(to + self.start))?;
+        self.seek_to(to)?;
         // Every picture and packet the codec holds is from before the
         // seek: out, and so is the packet it refused. For MediaCodec this
         // is the codec's own flush, which it needs before a jump.
@@ -994,6 +1184,8 @@ impl Decoder {
             self.fed = false;
         }
         self.held = None;
+        self.short = None;
+        self.stashed = None;
         // Keyframes only: the picture the container landed on is the one
         // wanted, and discarding up to the target would throw it away and
         // wait for the *next* keyframe, a whole group of pictures late.
@@ -1010,18 +1202,41 @@ impl Decoder {
     }
 
     /// The next picture out of the codec, or `None` at the end of the file.
-    /// Frames before the discard point never come out of here, and a frame
-    /// from a hwaccel device is copied back to memory before it does.
+    /// After a seek the first is the picture on screen at the target: the
+    /// one stamped there, or the last one before it when none is - frames
+    /// before that never come out of here. A frame from a hwaccel device is
+    /// copied back to memory before it does.
     fn next_source(&mut self) -> Result<Option<Source>> {
         loop {
             // Packets for other streams are skipped; the end of the file
             // drains the codec so its last few frames come out at all; a
             // packet the codec refuses while full is kept and sent again.
-            self.fed = true;
-            let read = || feed::read_packet(&mut self.input, self.stream);
-            let mut frame = match feed::next_frame(&mut self.decoder, &mut self.held, read) {
+            let decoded = match self.stashed.take() {
+                Some(frame) => Ok(Some(frame)),
+                None => {
+                    self.fed = true;
+                    let read = || feed::read_packet(&mut self.input, self.stream);
+                    feed::next_frame(&mut self.decoder, &mut self.held, read)
+                }
+            };
+            let mut frame = match decoded {
                 Ok(Some(frame)) => frame,
-                Ok(None) => return Ok(None),
+                // Nothing at all after a seek: the container landed past
+                // the end of the picture stream, not on the keyframe asked
+                // for.
+                Ok(None) => match (self.landing.take(), self.short.take()) {
+                    (Some(landing), _) => {
+                        self.retreat(landing)?;
+                        continue;
+                    }
+                    // The picture ended short of the target: its last frame
+                    // is the one on screen there.
+                    (None, Some(short)) => {
+                        self.discard_before = None;
+                        short
+                    }
+                    (None, None) => return Ok(None),
+                },
                 Err(feed::Stall::Read(error)) => return Err(ffi::fail("read", &self.path, error)),
                 Err(stall) if self.hardware.is_some() => {
                     // The device choked on a stream it had accepted.
@@ -1039,19 +1254,49 @@ impl Decoder {
                 }
                 Err(stall) => return Err(feed::fail(stall, &self.path)),
             };
-            let pts = frame
-                .timestamp()
-                .and_then(|ticks| ffi::seconds(ticks, self.time_base))
-                .map(|pts| pts - self.start);
+            let stamp = |frame: &Video| {
+                frame
+                    .timestamp()
+                    .and_then(|ticks| ffi::seconds(ticks, self.time_base))
+                    .map(|pts| pts - self.start)
+            };
+            let mut pts = stamp(&frame);
+            // The first picture after a seek is the keyframe it landed on.
+            // One later than the target - by more than a tick of the
+            // stream's clock, which a container that rounds to milliseconds
+            // can put a frame past its true instant, and never more than a
+            // millisecond, which a clock as coarse as the frames would be -
+            // means the picture on screen at the target was skipped.
+            if let Some(landing) = self.landing.take()
+                && pts.is_some_and(|pts| pts > landing.target + self.slack())
+            {
+                self.retreat(landing)?;
+                continue;
+            }
             // A frame short of a seek's target is let go before it is copied
             // off the chip: a seek decodes from the keyframe before it, up
             // to a second or more of frames, and a full-size copy back of
             // each one it throws away made every scrub on a Windows GPU
-            // decoder wait for all of them (#472).
-            if let (Some(before), Some(pts)) = (self.discard_before, pts)
-                && pts < before
-            {
-                continue;
+            // decoder wait for all of them (#472). The last of them is kept
+            // back, uncopied: when the next frame is past the target, no
+            // frame sits on it - a variable-rate recording that holds a
+            // still screen for seconds, a phone clip whose frames drift off
+            // the grid - and the picture on screen there is the one before.
+            // Handing on the next instead showed, after any seek into such
+            // a pause, the picture from after it, seconds early (#457).
+            if let (Some(before), Some(at)) = (self.discard_before, pts) {
+                if at < before {
+                    self.short = Some(frame);
+                    continue;
+                }
+                if at > before + self.slack()
+                    && let Some(short) = self.short.take()
+                {
+                    self.stashed = Some(frame);
+                    frame = short;
+                    pts = stamp(&frame);
+                }
+                self.short = None;
             }
             if let (Some(through), Some(pts)) = (self.discard_through, pts)
                 && pts <= through
@@ -1172,6 +1417,7 @@ impl Decoder {
         let spec = video_filter(
             self.rotation,
             &self.options,
+            self.coded,
             self.width,
             self.height,
             Some(&self.color),
@@ -1219,12 +1465,21 @@ impl Decoder {
 
         // Advance until `pending` is the first frame after the target, so
         // `current` is the one on screen at it. A frame with no timestamp
-        // counts as the next one in line.
+        // counts as the next one in line. A frame within a tick of the
+        // stream's clock past the target is the one meant for it: Matroska,
+        // WebM, FLV and ASF stamp in whole milliseconds, so the 30 fps
+        // frame due at 1.4667 s says 1.467, and taken at its word every
+        // exported frame from MKV, WebM, FLV or WMV footage was the one
+        // before the picture the preview showed (#457). Never more than a
+        // quarter of an output frame, so a clock as coarse as the frames
+        // themselves does not pull the next one in early.
+        let tick = ffi::seconds(1, self.time_base).unwrap_or(Rational::ZERO);
+        let due = target + tick.min(rate.frame_duration() / Rational::from_int(4));
         while !self.source_done
             && self
                 .pending
                 .as_ref()
-                .is_none_or(|next| next.pts.is_none_or(|pts| pts <= target))
+                .is_none_or(|next| next.pts.is_none_or(|pts| pts <= due))
         {
             if let Some(next) = self.pending.take() {
                 self.current = Some(next);
@@ -1245,9 +1500,11 @@ impl Decoder {
         };
         if self.source_done && self.pending.is_none() && !self.options.looping {
             // Past the last frame. It has already shown once at its own
-            // instant; the file is over.
+            // instant; the file is over. Its stamp is read with the same
+            // tick of slack as above: a last frame stamped late would
+            // otherwise be held for one output frame more than it lasts.
             if let Some(pts) = current.pts
-                && pts + rate.frame_duration() <= target
+                && pts + rate.frame_duration() <= due
             {
                 return Ok(None);
             }
@@ -1298,51 +1555,6 @@ impl FrameSource for Decoder {
     }
 }
 
-/// Whether MediaCodec's decoder `name` gives the first picture of
-/// `path`'s video within `wait` - [`hardware::MEDIACODEC_FIRST_PICTURE`] for a
-/// reader; see [`hardware::Verdicts`] for why a decoder is asked before it
-/// is trusted.
-///
-/// The try runs on a thread of its own, with its own demuxer and codec,
-/// because a decoder that wedges never returns control to the caller; a
-/// wedged try is left behind on its thread, and the reader never waits on
-/// it past the deadline. A try that answers late still has its say, for
-/// the readers that come after.
-fn first_picture_within(path: &Path, name: &'static str, wait: std::time::Duration) -> bool {
-    let path = path.to_path_buf();
-    let (answer, answered) = std::sync::mpsc::channel();
-    let tried = std::thread::Builder::new()
-        .name("mediacodec-first-picture".to_owned())
-        .spawn(move || {
-            let attempt = || -> Option<()> {
-                let mut input = ffmpeg::format::input(&path).ok()?;
-                let (mut codec, index) = {
-                    let stream = input.streams().best(ffmpeg::media::Type::Video)?;
-                    let (codec, _) = Decoder::open_codec(
-                        &path,
-                        &stream,
-                        &DecodeOptions::default(),
-                        Codec::Named(name),
-                    )
-                    .ok()?;
-                    (codec, stream.index())
-                };
-                let mut held = None;
-                let read = || feed::read_packet(&mut input, index);
-                feed::next_frame(&mut codec, &mut held, read)
-                    .ok()?
-                    .map(|_| ())
-            };
-            let works = attempt().is_some();
-            let _ = answer.send(works);
-            // Late or not, what it found is the verdict from now on: a
-            // decoder that was only slow to start is not written off for
-            // the life of the process.
-            hardware::mediacodec_answered(name, works);
-        });
-    tried.is_ok() && answered.recv_timeout(wait).unwrap_or(false)
-}
-
 /// A second reference to `frame`'s picture: the same buffers, counted,
 /// so a graph that takes the reference (`buffersrc` does) takes nothing
 /// from the frame's owner. `Video::clone` copies the pixels - fifty
@@ -1388,6 +1600,76 @@ mod tests {
             (0.45..0.65).contains(&at),
             "after a seek to 0.5 s the frame is at {at}"
         );
+    }
+
+    /// A picture coded with wide pixels - HDV and AVCHD's 1440 across, DV's
+    /// 720 - is probed and decoded at the width a player shows it, not
+    /// squeezed into a pillarbox. The fixture codes 48 by 32 with pixels a
+    /// third wider than tall, its left third white: shown 64 by 32, the
+    /// white still a third of the width (#457).
+    #[test]
+    fn a_picture_of_wide_pixels_is_decoded_at_its_shown_width() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/wide-pixels-hdv.m2ts");
+        let video = crate::probe(path)
+            .expect("probes")
+            .video
+            .expect("a picture");
+        assert_eq!((video.width, video.height), (64, 32));
+        let mut decoder = Decoder::open(path, &DecodeOptions::default()).expect("opens");
+        assert_eq!((decoder.width(), decoder.height()), (64, 32));
+        let frame = decoder.next_frame().expect("decodes").expect("a frame");
+        assert_eq!((frame.width(), frame.height()), (64, 32));
+        let row: Vec<u8> = frame.pixels()[..64 * 4]
+            .chunks_exact(4)
+            .map(|pixel| pixel[0])
+            .collect();
+        let white = row.iter().filter(|&&level| level > 128).count();
+        assert!(
+            (19..=24).contains(&white),
+            "{white} of 64 columns are white, not a third"
+        );
+    }
+
+    /// A variable-rate recording that holds a still screen has no frame
+    /// for the length of the pause. A seek into it lands on the picture on
+    /// screen there - the last one before the pause - and not on the first
+    /// one after it, seconds early. The fixture is white to 0.3 s, then has
+    /// no frame until black starts at 2 s (#457).
+    #[test]
+    fn a_seek_into_a_still_screen_shows_the_picture_held_there() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/vfr-still-screen.mp4");
+        let brightness = |frame: &Frame| frame.pixels()[0];
+        let at = Rational::from_int(1);
+        let options = DecodeOptions::default().in_software();
+        let mut opened = Decoder::open(path, &options.clone().starting_at(at)).expect("opens");
+        let held = opened.next_frame().expect("decodes").expect("a frame");
+        assert!(
+            brightness(&held) > 200,
+            "the pause shows the white before it"
+        );
+        assert_eq!(opened.position(), Some(Rational::new(8, 30)));
+        let next = opened.next_frame().expect("decodes").expect("a frame");
+        assert!(brightness(&next) < 50, "and the black after it comes next");
+        assert_eq!(opened.position(), Some(Rational::from_int(2)));
+
+        let mut paced = Decoder::open(
+            path,
+            &options.clone().starting_at(at).at_rate(FrameRate::THIRTY),
+        )
+        .expect("opens paced");
+        let frames = drain(&mut paced);
+        assert_eq!(frames.len(), 39, "1 s to 2.3 s at 30 fps");
+        let white = frames
+            .iter()
+            .take_while(|(_, frame)| brightness(frame) > 200);
+        assert_eq!(white.count(), 30, "white until the black starts at 2 s");
+
+        // Past the last frame, the last frame is the one on screen.
+        let mut late =
+            Decoder::open(path, &options.starting_at(Rational::from_int(5))).expect("opens");
+        let last = late.next_frame().expect("decodes").expect("the last frame");
+        assert!(brightness(&last) < 50);
+        assert_eq!(late.position(), Some(Rational::new(68, 30)));
     }
 
     /// A WebM alpha layer is a second plane the built-in decoders do not
@@ -1454,16 +1736,49 @@ mod tests {
             .scaled_to(640, 360)
             .filtered("hue=s=0");
         assert_eq!(
-            video_filter(0, &options, 640, 360, None),
+            video_filter(0, &options, (640, 360), 640, 360, None),
             "scale=640:360:flags=bilinear,hue=s=0,scale=640:360:flags=bilinear,format=rgba",
+        );
+    }
+
+    /// A downscale is lanczos and an upscale keeps bilinear (A5-3): the
+    /// flags follow the direction of the resize against the rotated
+    /// source - a 4K frame read at 640x360 was bilinear all the way down,
+    /// which aliases on every push-in, and a small frame blown up gains
+    /// nothing from paying lanczos for it.
+    #[test]
+    fn a_downscale_is_lanczos_and_an_upscale_keeps_bilinear() {
+        let options = DecodeOptions::default().scaled_to(640, 360);
+        assert_eq!(
+            video_filter(0, &options, (3840, 2160), 640, 360, None),
+            "scale=640:360:flags=lanczos,format=rgba",
+            "a 4K frame read at 640x360 throws pixels away: lanczos",
+        );
+        assert_eq!(
+            video_filter(0, &options, (320, 180), 640, 360, None),
+            "scale=640:360:flags=bilinear,format=rgba",
+            "an upscale adds no pixels to weigh: bilinear",
+        );
+        // A rotated stream's transpose swaps the axes before the scale,
+        // so the decision is made against the rotated pair: a portrait
+        // read of a landscape 4K frame is a downscale in both axes once
+        // the transpose is through with it.
+        let portrait = DecodeOptions::default().scaled_to(1080, 1920);
+        assert_eq!(
+            video_filter(90, &portrait, (3840, 2160), 1080, 1920, None),
+            "transpose=clock,scale=1080:1920:flags=lanczos,format=rgba",
+            "the rotated source is the pair the flags are decided against",
         );
     }
 
     #[test]
     fn rotation_comes_first() {
         let options = DecodeOptions::default();
-        assert!(video_filter(90, &options, 1080, 1920, None).starts_with("transpose=clock,"));
-        assert!(video_filter(0, &options, 1920, 1080, None).starts_with("scale="));
+        assert!(
+            video_filter(90, &options, (1920, 1080), 1080, 1920, None)
+                .starts_with("transpose=clock,")
+        );
+        assert!(video_filter(0, &options, (1920, 1080), 1920, 1080, None).starts_with("scale="));
     }
 
     #[test]
@@ -1479,7 +1794,7 @@ mod tests {
         };
         assert!(!sdr.is_wide());
         assert_eq!(
-            video_filter(0, &options, 640, 360, Some(&sdr)),
+            video_filter(0, &options, (640, 360), 640, 360, Some(&sdr)),
             "scale=640:360:flags=bilinear,format=rgba"
         );
         let hdr = ColorSignal {
@@ -1490,9 +1805,22 @@ mod tests {
             implied: false,
         };
         assert!(hdr.is_wide() && hdr.is_hdr());
-        let spec = video_filter(0, &options, 640, 360, Some(&hdr));
-        assert!(spec.starts_with("scale=640:360:flags=bilinear:in_primaries=bt2020:in_transfer=smpte2084:in_color_matrix=bt2020nc:in_range=tv:out_primaries=bt709"), "{spec}");
-        assert!(spec.contains("intent=perceptual,format=rgba"), "{spec}");
+        let spec = video_filter(0, &options, (640, 360), 640, 360, Some(&hdr));
+        if COLOR_TERMS {
+            assert!(spec.starts_with("scale=640:360:flags=bilinear:in_primaries=bt2020:in_transfer=smpte2084:in_color_matrix=bt2020:in_range=tv:out_primaries=bt709"), "{spec}");
+            assert!(spec.contains("intent=perceptual,format=rgba"), "{spec}");
+        } else {
+            // FFmpeg 7's floor: matrix and range named, BT.709 out, and
+            // no primaries, transfer or intent terms - `scale` there has
+            // none of the three.
+            assert!(
+                spec.starts_with(
+                    "scale=640:360:flags=bilinear:in_color_matrix=bt2020:in_range=tv\
+                     :out_color_matrix=bt709:out_range=tv"
+                ),
+                "{spec}"
+            );
+        }
         // wide gamut with an SDR curve converts too, and the untagged
         // half of it is left to the frames
         let wide = ColorSignal {
@@ -1503,10 +1831,15 @@ mod tests {
             implied: false,
         };
         assert!(wide.is_wide() && !wide.is_hdr());
-        assert!(
-            video_filter(0, &options, 64, 64, Some(&wide))
+        assert!(if COLOR_TERMS {
+            video_filter(0, &options, (64, 64), 64, 64, Some(&wide))
                 .contains(":in_transfer=auto:in_color_matrix=auto:in_range=auto:")
-        );
+        } else {
+            video_filter(0, &options, (64, 64), 64, 64, Some(&wide))
+                .contains(":in_color_matrix=auto:in_range=auto:")
+                && !video_filter(0, &options, (64, 64), 64, 64, Some(&wide))
+                    .contains("in_primaries")
+        });
     }
 
     /// With no tag and no override, the codec's convention names the
@@ -1567,20 +1900,48 @@ mod tests {
             implied,
         };
         assert_eq!(
-            video_filter(0, &options, 640, 360, Some(&signal(Range::JPEG, true))),
+            video_filter(
+                0,
+                &options,
+                (640, 360),
+                640,
+                360,
+                Some(&signal(Range::JPEG, true))
+            ),
             "scale=640:360:flags=bilinear:in_range=pc,format=rgba"
         );
         assert_eq!(
-            video_filter(0, &options, 640, 360, Some(&signal(Range::MPEG, true))),
+            video_filter(
+                0,
+                &options,
+                (640, 360),
+                640,
+                360,
+                Some(&signal(Range::MPEG, true))
+            ),
             "scale=640:360:flags=bilinear,format=rgba"
         );
         assert_eq!(
-            video_filter(0, &options, 640, 360, Some(&signal(Range::JPEG, false))),
+            video_filter(
+                0,
+                &options,
+                (640, 360),
+                640,
+                360,
+                Some(&signal(Range::JPEG, false))
+            ),
             "scale=640:360:flags=bilinear,format=rgba"
         );
         let limited = options.clone().in_range(Some(ColorRange::Limited));
         assert_eq!(
-            video_filter(0, &limited, 640, 360, Some(&signal(Range::JPEG, true))),
+            video_filter(
+                0,
+                &limited,
+                (640, 360),
+                640,
+                360,
+                Some(&signal(Range::JPEG, true))
+            ),
             "scale=640:360:flags=bilinear:in_range=tv,format=rgba"
         );
     }
@@ -1604,19 +1965,19 @@ mod tests {
             .scaled_to(640, 360)
             .in_range(Some(ColorRange::Full));
         assert_eq!(
-            video_filter(0, &full, 640, 360, Some(&sdr)),
+            video_filter(0, &full, (640, 360), 640, 360, Some(&sdr)),
             "scale=640:360:flags=bilinear:in_range=pc,format=rgba"
         );
         let limited = DecodeOptions::default()
             .scaled_to(640, 360)
             .in_range(Some(ColorRange::Limited));
         assert_eq!(
-            video_filter(0, &limited, 640, 360, Some(&sdr)),
+            video_filter(0, &limited, (640, 360), 640, 360, Some(&sdr)),
             "scale=640:360:flags=bilinear:in_range=tv,format=rgba"
         );
         let untold = DecodeOptions::default().scaled_to(640, 360);
         assert_eq!(
-            video_filter(0, &untold, 640, 360, Some(&sdr)),
+            video_filter(0, &untold, (640, 360), 640, 360, Some(&sdr)),
             "scale=640:360:flags=bilinear,format=rgba",
             "with no override the filter says nothing about range"
         );
@@ -1631,7 +1992,7 @@ mod tests {
             implied: false,
         };
         assert!(
-            video_filter(0, &full, 640, 360, Some(&hdr_full)).contains(":in_range=pc:"),
+            video_filter(0, &full, (640, 360), 640, 360, Some(&hdr_full)).contains(":in_range=pc:"),
             "a wide picture carries the range among its conversion terms"
         );
         assert_eq!(ColorRange::parse("PC"), Some(ColorRange::Full));
@@ -1660,12 +2021,14 @@ mod tests {
         let options = EncodeOptions {
             codec: VideoCodec::Hevc,
             preset: "ultrafast".to_owned(),
+            keyint: None,
             crf: 20,
             rate_mode: RateMode::Vbr,
             bitrate_kbps: 0,
             ten_bit: true,
             color_range: ColorRange::Limited,
             hardware: false,
+            vaapi_first: false,
             threads: 0,
         };
         let mut encoder = Encoder::create_tagged(
@@ -1822,12 +2185,80 @@ mod tests {
         assert!(Decoder::open("does-not-exist.mp4", &DecodeOptions::default()).is_err());
     }
 
+    /// An MPEG-TS seek lands on the picture asked for. The container has no
+    /// index, and FFmpeg's search over its timestamps lands past the
+    /// keyframe wanted - here, with the only keyframe at the top, past the
+    /// end of the file - and the stream's first timestamp is 1.4 s in, so
+    /// a seek to its very start found nothing either. A camera's MTS showed
+    /// no picture anywhere in the paused preview, and an MPEG-2 .mpg began
+    /// a group of pictures late (#457).
+    #[test]
+    fn a_transport_stream_seek_lands_on_the_picture_asked_for() {
+        let path = grey_steps_in("transport", "ts");
+        let options = DecodeOptions::default().scaled_to(64, 64).in_software();
+        let walked = drain(&mut Decoder::open(&path, &options).expect("opens"));
+        assert_eq!(walked.len(), 30, "every frame from the top");
+        let mut reused = Decoder::open(&path, &options).expect("opens");
+        for index in [15usize, 27, 0, 1, 15] {
+            let at = Rational::new(index as i64, 30);
+            let mut opened =
+                Decoder::open(&path, &options.clone().starting_at(at)).expect("opens there");
+            reused.seek(at).expect("seeks");
+            for (how, decoder) in [("opened at", &mut opened), ("sought to", &mut reused)] {
+                let landed = decoder
+                    .next_frame()
+                    .expect("decodes")
+                    .unwrap_or_else(|| panic!("{how} frame {index}: no picture"));
+                assert_eq!(decoder.position(), Some(at), "{how} frame {index}");
+                let difference = worst_difference(&walked[index].1, &landed);
+                assert!(
+                    difference <= 2,
+                    "{how} frame {index}: {difference} levels off the picture there"
+                );
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Matroska stamps frames in whole milliseconds, so most 30 fps frames
+    /// say a fraction of a millisecond past their true instant - 67 ms for
+    /// the one due at 66.7. The paced reader the export draws from still
+    /// gives each output frame its own source frame, not the one before
+    /// (#457).
+    #[test]
+    fn a_paced_read_of_millisecond_stamps_keeps_every_frame_in_its_place() {
+        let path = grey_steps_in("milliseconds", "mkv");
+        let options = DecodeOptions::default().scaled_to(64, 64).in_software();
+        let walked = drain(&mut Decoder::open(&path, &options).expect("opens"));
+        let paced = drain(
+            &mut Decoder::open(&path, &options.clone().at_rate(FrameRate::THIRTY))
+                .expect("opens paced"),
+        );
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(walked.len(), 30, "every frame");
+        assert_eq!(paced.len(), 30, "a frame for every output instant");
+        for (index, ((_, want), (_, got))) in walked.iter().zip(&paced).enumerate() {
+            let difference = worst_difference(want, got);
+            assert!(
+                difference <= 2,
+                "output frame {index} is {difference} levels off source frame {index}"
+            );
+        }
+    }
+
     /// A thirty-frame H.264 file whose every frame is its own flat grey,
     /// for telling frames apart.
     fn grey_steps(name: &str) -> PathBuf {
+        grey_steps_in(name, "mp4")
+    }
+
+    /// [`grey_steps`] in the container `extension` names.
+    fn grey_steps_in(name: &str, extension: &str) -> PathBuf {
         use crate::{EncodeOptions, Encoder, FrameSink};
-        let path =
-            std::env::temp_dir().join(format!("concat-decode-{name}-{}.mp4", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "concat-decode-{name}-{}.{extension}",
+            std::process::id()
+        ));
         let mut encoder = Encoder::create(
             &path,
             64,
@@ -1936,127 +2367,6 @@ mod tests {
         );
     }
 
-    /// On a phone or the emulator, with a real file in
-    /// `CONCAT_DEVICE_SAMPLE`: MediaCodec decodes it to the frames the CPU
-    /// does - every frame of the first `CONCAT_DEVICE_FRAMES` (default 90)
-    /// at the same instant, within the rounding of a colour conversion -
-    /// and a seek forward, back and to the very start lands on the frame
-    /// the CPU's seek lands on. Prints how long each took, which on the
-    /// emulator measures its software MediaCodec and nothing a phone
-    /// does. With `CONCAT_DEVICE_OUT`, writes the chip's frame at each
-    /// seek there as a JPEG to look at.
-    ///
-    /// Built with `cargo test -p concat-media --no-run --target
-    /// aarch64-linux-android`, pushed with the file to /data/local/tmp,
-    /// and run there with `--ignored mediacodec`.
-    #[test]
-    #[ignore = "needs Android and a sample in CONCAT_DEVICE_SAMPLE"]
-    fn mediacodec_decodes_a_real_file_as_the_cpu_does() {
-        use std::time::Instant;
-        let Some(path) = std::env::var_os("CONCAT_DEVICE_SAMPLE").map(PathBuf::from) else {
-            return;
-        };
-        let count: usize = std::env::var("CONCAT_DEVICE_FRAMES")
-            .ok()
-            .and_then(|count| count.parse().ok())
-            .unwrap_or(90);
-        let out = std::env::var_os("CONCAT_DEVICE_OUT").map(PathBuf::from);
-        let chip = DecodeOptions::default().accelerated(HwDevice::MediaCodec);
-        let cpu = DecodeOptions::default().in_software();
-
-        let take = |options: &DecodeOptions| {
-            let started = Instant::now();
-            let mut decoder = Decoder::open(&path, options).expect("opens");
-            let mut frames = Vec::new();
-            while frames.len() < count {
-                let Some(frame) = decoder.next_frame().expect("decodes") else {
-                    break;
-                };
-                frames.push((decoder.position(), frame));
-            }
-            (decoder.hardware(), frames, started.elapsed())
-        };
-        // How long the platform's decoder takes to its first picture, the
-        // number the first-picture deadline is measured against.
-        {
-            let started = Instant::now();
-            let name = hardware::mediacodec_decoder(
-                ffmpeg::format::input(&path)
-                    .expect("opens")
-                    .streams()
-                    .best(ffmpeg::media::Type::Video)
-                    .expect("a video stream")
-                    .parameters()
-                    .id(),
-                Pixel::YUV420P,
-            )
-            .expect("a codec MediaCodec takes");
-            let answered = first_picture_within(&path, name, std::time::Duration::from_secs(60));
-            eprintln!(
-                "{name}: first picture {} in {:?}",
-                if answered { "came" } else { "did not come" },
-                started.elapsed()
-            );
-        }
-        let (on_chip, chip_frames, chip_took) = take(&chip);
-        let (_, cpu_frames, cpu_took) = take(&cpu);
-        assert_eq!(
-            on_chip,
-            Some(HwDevice::MediaCodec),
-            "still on the chip at the end"
-        );
-        eprintln!(
-            "{} frames of {}x{}: MediaCodec {chip_took:?}, CPU {cpu_took:?}",
-            chip_frames.len(),
-            chip_frames[0].1.width(),
-            chip_frames[0].1.height()
-        );
-        assert_eq!(chip_frames.len(), cpu_frames.len());
-        for (index, ((chip_at, chip_frame), (cpu_at, cpu_frame))) in
-            chip_frames.iter().zip(&cpu_frames).enumerate()
-        {
-            assert_eq!(chip_at, cpu_at, "frame {index} at the same instant");
-            let difference = worst_difference(chip_frame, cpu_frame);
-            assert!(difference <= 8, "frame {index} differs by {difference}");
-        }
-
-        // Seeks on one open reader each, the way the pool's warm readers
-        // take them: forward, back, forward again, and to the start.
-        let mut chip_reader = Decoder::open(&path, &chip).expect("opens");
-        let mut cpu_reader = Decoder::open(&path, &cpu).expect("opens");
-        for (step, to) in [(7, 3), (1, 1), (5, 2), (0, 1), (11, 4)]
-            .into_iter()
-            .enumerate()
-        {
-            let to = Rational::new(to.0, to.1);
-            let started = Instant::now();
-            chip_reader.seek(to).expect("seeks");
-            let landed = chip_reader.next_frame().expect("decodes").expect("a frame");
-            let took = started.elapsed();
-            cpu_reader.seek(to).expect("seeks");
-            let wanted = cpu_reader.next_frame().expect("decodes").expect("a frame");
-            assert_eq!(
-                chip_reader.position(),
-                cpu_reader.position(),
-                "seek to {to:?}"
-            );
-            let difference = worst_difference(&landed, &wanted);
-            eprintln!(
-                "seek to {to:?} landed at {:?} in {took:?}, {difference} levels off",
-                chip_reader.position()
-            );
-            assert!(
-                difference <= 8,
-                "the seek to {to:?} landed {difference} levels off"
-            );
-            if let Some(out) = &out {
-                let jpeg = crate::encode::jpeg(&landed, 90).expect("encodes");
-                std::fs::write(out.join(format!("seek-{step}.jpg")), jpeg).expect("writes");
-            }
-        }
-        assert_eq!(chip_reader.hardware(), Some(HwDevice::MediaCodec));
-    }
-
     /// The pacer sits on top of the device exactly as it does the CPU: a
     /// file paced to twice its rate gives the same frames either way.
     #[test]
@@ -2091,23 +2401,24 @@ mod tests {
         }
     }
 
-    /// A codec the device has no decoder for - a JPEG still, here - opens
-    /// in software straight away, with the device asked for, and decodes.
+    /// A codec the device has no decoder for - a PNG still, here, which
+    /// neither VAAPI nor NVDEC takes (a JPEG is MJPEG, which both can) -
+    /// opens in software straight away, with the device asked for, and
+    /// decodes.
     #[test]
     fn a_codec_the_device_lacks_decodes_in_software() {
         let path =
-            std::env::temp_dir().join(format!("concat-decode-jpeg-{}.jpg", std::process::id()));
-        let mut frame = Frame::black(64, 64);
-        frame.fill([200, 40, 40, 255]);
-        let bytes = crate::encode::jpeg(&frame, 90).expect("a jpeg");
-        std::fs::write(&path, bytes).expect("writes the still");
-        let device = HwDevice::platform_default().unwrap_or(HwDevice::VideoToolbox);
+            std::env::temp_dir().join(format!("concat-decode-png-{}.png", std::process::id()));
+        let mut dot = resvg::tiny_skia::Pixmap::new(64, 64).expect("a picture");
+        dot.fill(resvg::tiny_skia::Color::from_rgba8(200, 40, 40, 255));
+        std::fs::write(&path, dot.encode_png().expect("a png")).expect("writes the still");
+        let device = HwDevice::platform_default().unwrap_or(HwDevice::Vaapi);
         let mut decoder = Decoder::open(&path, &DecodeOptions::default().accelerated(device))
             .expect("the still opens whatever the device says");
         assert_eq!(
             decoder.hardware(),
             None,
-            "a JPEG is not the device's to decode"
+            "a PNG is not the device's to decode"
         );
         let decoded = decoder.next_frame().expect("decodes").expect("the picture");
         let _ = std::fs::remove_file(&path);

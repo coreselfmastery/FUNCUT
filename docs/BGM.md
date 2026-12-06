@@ -1,13 +1,14 @@
 # The background-music library
 
-The library's **Music** page (#71) puts two shelves of whole CC0 tracks
+The library's **Music** page (#71) puts two shelves of whole tracks
 beside the stock clips: **FreePD** - the Internet Archive's mirror of
-Kevin MacLeod's CC0 library, ~1,000 tracks grouped the way freepd.com
-grouped them (upbeat, epic, romantic, comedy, electronic, horror,
-scoring, world, misc, page2) - and **Lo-Fi** - Moby's MobyGratis
+Kevin MacLeod's CC0 library, 1,025 whole-track CC0 tracks (the Archive's
+own count at the time of writing) grouped the
+way freepd.com grouped them (upbeat, epic, romantic, comedy, electronic,
+horror, scoring, world, misc, page2) - and **Lo-Fi** - Moby's MobyGratis
 instrumentals, republished as the
 [OpenLo-Fi](https://github.com/btahir/open-lofi) pack (166 tracks, 10
-categories).
+categories, **free for non-commercial use only**).
 
 Nothing ships inside the app and nothing ships inside the repository. A
 shelf's catalog arrives the first time someone asks for it (a "Load the
@@ -98,9 +99,22 @@ nothing to refresh.
 
 ## Licences
 
-Everything on both shelves is **CC0 1.0** (public domain). FreePD's
-artists are named on each card (Kevin MacLeod, Frank Nora, Alexander
-Nakarada, Rafael Krux, Bryan Teoh, Komiku, Monplaisir, and others) - CC0
-owes no attribution, but it is kind to keep one, and the Lo-Fi pack's
-tracks are credited to Moby (MobyGratis) in the same place. See
-`THIRD_PARTY_NOTICES.md` for the full notice.
+The two shelves carry two licences. **FreePD is CC0 1.0** (public
+domain) - no attribution is required, and its artists are named on each
+card anyway (Kevin MacLeod, Frank Nora, Alexander Nakarada, Rafael Krux,
+Bryan Teoh, Komiku, Monplaisir, and others). **Lo-Fi is MobyGratis** -
+free for **non-commercial use only**: MobyGratis's own licence governs
+what Moby granted, so never put one of its 166 tracks in monetized or
+client work; the pack's tracks are credited to Moby (MobyGratis) in the
+same place. See `THIRD_PARTY_NOTICES.md` for the full notice.
+
+Every track every `bgm` method hands back says which of the two it
+carries, in its `license` field: `CC0-1.0` or `MobyGratis-NonCommercial`.
+Since `v0.2.8-funcut.13` the non-commercial rule is enforced, not
+advised: `bgm_import` takes a `monetized` flag (true when the edit's
+`creativeBrief.monetized` is `true`) and refuses MobyGratis tracks when
+it is set; the AUTO EDIT runner shops a monetized bed on the FreePD
+shelf only and refuses a plan that names a `lofi-` track as its bed; and
+`plan_validate` blocks a monetized plan whose bed names one. A
+non-monetized edit is unchanged - the shelves answer as they always
+did.

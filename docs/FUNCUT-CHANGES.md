@@ -4079,3 +4079,32 @@ refused and holds the line: no assumed surface, no later call.
 the loop could turn, and a negative interval did the same with a
 negative sleep. The argument is validated now (positive and finite;
 NaN included), with the reason in the refusal's own words.
+
+## 92. The audit's design risks, answered
+
+The audit of 2026-12-06 named three structural risks. Answered here,
+in the same order:
+
+- **One 2 MB Rust file.** `director_program.rs` is 2,097,045 bytes -
+  beyond review, hostile to incremental compilation and rust-analyzer,
+  with the members-count guard pattern (family table, schema enum,
+  modelId enum, magic number, all hand-synced) a symptom of
+  invariants maintained by hand across one file. Splitting it into
+  modules with the enums generated from one source is real work that
+  belongs to its own change; nothing in this audit pass touched it,
+  and the count guards keep holding the line until then.
+- **Two parallel pipeline implementations.** The Python watcher and
+  the Rust runner share a contract the comments claimed was "kept
+  word for word" and had already drifted twice. The seam now carries
+  its own guard: the watcher's self-test reads both tables out of
+  error.rs and fails on any drift (ledger 80) - the third drift is a
+  test failure, not a production surprise.
+- **Phantom-skip.** VERIFY-15's detect_ai_voice was the permanently
+  skipped check a mock pretended ran; that one is fixed (the call now
+  rides sense_captions' family door and skips loudly with its reason
+  when the door is absent). Re-audited the rest of the Verify stage
+  the same way: no other permanently-skipped gate counted as present.
+  The 06/07 numbering gap the audit flagged is deliberate - folded
+  into 03 and 13 by PR #119 - and the module docstring now says so
+  where it counts them (and catches up to 15 and 16, which the
+  docstring had also missed).

@@ -81,14 +81,18 @@ silently, and the Verify stage's own report. All three ride the run
 history the run writes.
 
 Steps 18-19 are the Verify stage, and the stage keeps its own record
-(VERIFY-01..05, 08..14): every check the finished export must answer -
-black frames, captions present and on-frame, transcript sync, visual
-quality, media availability, duplicate clips on a lane, codec, frame
-size, frame rate, the true-peak ceiling, the post-final-edit timeline
-hash - each one a structured entry, and the whole record written beside
-the export as `verification-report.json` for the acceptance read. A
-failed check stops the run naming its ids; a check the environment
-cannot run is skipped with its reason written down.
+(VERIFY-01..05, 08..16 - the 06/07 gap is deliberate, the two gates
+they stood for, transcript similarity and loudness, were folded into
+03 and 13 by design in PR #119; 15 and 16 joined after, the ai-voice
+disclosure read and the both-streams check): every check the finished
+export must answer - black frames, captions present and on-frame,
+transcript sync, visual quality, media availability, duplicate clips
+on a lane, codec, frame size, frame rate, the true-peak ceiling, the
+post-final-edit timeline hash, the export's own speech, both streams
+present - each one a structured entry, and the whole record written
+beside the export as `verification-report.json` for the acceptance
+read. A failed check stops the run naming its ids; a check the
+environment cannot run is skipped with its reason written down.
 
 The watcher is an execution layer, not a topic-to-plan author: the Director
 agent must supply a validated canonical edit plan. A craft score below 7

@@ -771,6 +771,19 @@ impl Speech {
         if text.is_empty() {
             return Err("nothing to say: the text is empty".to_owned());
         }
+        // A model id this build does not carry is refused here, before a
+        // job is booked. The folder on disk is not the question: a bundle
+        // can sit in `tts-models/` with the feature that reads it compiled
+        // out (Chatterbox on a default build), and a job booked for one
+        // used to fail later with "voice 0 does not belong to
+        // chatterbox-turbo-q8" - a message that names the voice and never
+        // the reason. `models_list` is the list of what this build reads.
+        if known(&request.model_id).is_none() {
+            return Err(format!(
+                "this build carries no voice model {:?} - models_list names the ones it does",
+                request.model_id
+            ));
+        }
         let family = family_of(&request.model_id);
         log::info!(
             "tts: {} reading {} characters with voice {} ({}), speed {:.2}, pauses {:?}, steps {:?}{}",
@@ -1318,10 +1331,15 @@ fn load_kokoro(dir: &Path, accelerated: bool) -> Result<OfflineTts, String> {
                 model: Some(network.to_string_lossy().into_owned()),
                 voices: existing("voices.bin"),
                 tokens: existing("tokens.txt"),
-                data_dir: {
-                    let data = dir.join("espeak-ng-data");
-                    data.is_dir().then(|| data.to_string_lossy().into_owned())
-                },
+                // `data_dir` is deliberately not set. sherpa-onnx 2.0 -
+                // the version this build pins - deprecates it and ignores
+                // it outright ("--kokoro-data-dir is deprecated and
+                // ignored in sherpa-onnx >= v2.0.0"), printing that line
+                // to stderr on every engine load while the bundle's
+                // `espeak-ng-data` sits unread. The lexicons below are
+                // what v2 actually phonemizes with; setting a directory
+                // that is thrown away only ever produced a warning that
+                // read like a broken install.
                 dict_dir: {
                     let dict = dir.join("dict");
                     dict.is_dir().then(|| dict.to_string_lossy().into_owned())

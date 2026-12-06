@@ -674,13 +674,11 @@ def _chat_config(spec):
     model = str(spec.get("chatModel") or "").strip()
     if base and model:
         return (base, str(spec.get("llmKey") or "").strip(), model)
-    for prefix, fallback_prefix in (("FUNCUT_LLM_", "OPENAI_"),):
-        base = _env(prefix + "BASE_URL") or _env(fallback_prefix + "BASE_URL")
-        key = _env(prefix + "API_KEY") or _env(fallback_prefix + "API_KEY")
-        model = _env(prefix + "MODEL") or _env(fallback_prefix + "MODEL")
-        if base and key and model:
-            return (base.rstrip("/"), key, model)
-        break
+    base = _env("FUNCUT_LLM_BASE_URL") or _env("OPENAI_BASE_URL")
+    key = _env("FUNCUT_LLM_API_KEY") or _env("OPENAI_API_KEY")
+    model = _env("FUNCUT_LLM_MODEL") or _env("OPENAI_MODEL")
+    if base and key and model:
+        return (base.rstrip("/"), key, model)
     key = _env("GEMINI_API_KEY")
     if key:
         return (GEMINI_OPENAI_ROOT, key, _env("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL)

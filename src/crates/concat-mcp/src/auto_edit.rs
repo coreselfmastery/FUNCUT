@@ -410,6 +410,26 @@ fn groundwork(args: &Arguments) -> Result<Groundwork, ApiError> {
     } else if args.copy {
         (copy_project(&source)?, true)
     } else {
+        // An in-place re-edit is the one shape that eats a reel. The
+        // previous run's clips still sit on the timeline the new run
+        // re-cuts, so the tighten's ripple sweeps nothing it did not
+        // place, an orphaned picture clip is left past the end, and the
+        // watch stage re-renders a mostly-black contact sheet - measured
+        // at 9 of 12 near-black frames against 2 of 12 for the copy run
+        // of the same script on the same machine (KNOWN_ISSUES 21). The
+        // receipt is the folder's own statement that a run finished here,
+        // so the second in-place run is refused by name - pointing at the
+        // copy run and at `resumeFrom` - rather than paid for and
+        // rendered.
+        if source.join("auto-edit-receipt.json").is_file() {
+            return Err(ApiError::invalid(format!(
+                "{} already carries a finished edit, so an in-place re-edit would cut over \
+                 the clips that edit placed - the stragglers that render a mostly-black \
+                 reel. Edit a copy (the default) or continue the finished folder with \
+                 `resumeFrom`.",
+                args.path
+            )));
+        }
         (source, false)
     };
     let project_path = project.to_string_lossy().into_owned();

@@ -24,7 +24,23 @@ follows the same read.
 | engine | when | confidence | what it sees |
 | --- | --- | --- | --- |
 | `lexicon` | always | 0.55 | a curated stem lexicon over the 7 edit labels, negation windows, amplifiers, hedges, caps and punctuation intensity — **English-only** |
-| `model+lexicon` | `FUNCUT_EMOTION_API_KEY` or `HF_TOKEN` set | 0.85 | `tabularisai/multilingual-emotion-classification` (XLM-RoBERTa, **23 languages**, 11 labels folded onto the edit's 7) on HuggingFace's free Inference API (75% weight) blended with the lexicon (25%) |
+| `model` | a chat model armed (`FUNCUT_LLM_*`, `OPENAI_*`, `GEMINI_API_KEY`, or `apiBase`+`chatModel` on the call) with `lexicon: false` / `require: model` | 0.85 | the model the run already talks to, asked for the read per line: primary label + intensity, runner-up + its share, validated against the seven and refused if it strays |
+| `model+lexicon` | a chat model armed, or `FUNCUT_EMOTION_API_KEY` / `HF_TOKEN` | 0.85 | the model's read (the connected chat model, else `tabularisai/multilingual-emotion-classification` on HuggingFace's free Inference API) at 75% blended with the lexicon's 25% |
+
+**No HuggingFace token is required.** The read comes from the chat model the
+run already talks to, through the same door `src/llm.rs` walks — the
+`FUNCUT_LLM_*` / `OPENAI_*` exports, or the one `GEMINI_API_KEY` the Forge
+page arms. The HuggingFace classifier is still there as an optional second
+door (`engine: "hf"`, or any run that exports `FUNCUT_EMOTION_API_KEY` /
+`HF_TOKEN`), and the ONNX model shelf downloads from public repos with no
+token at all.
+
+The model is the read. A run that has a model armed is **never answered by
+the stem lexicon instead**: if the model cannot answer, the call fails with
+the reason (`require: model` is the default whenever a model is armed), and
+`FUNCUT_EMOTION_ALLOW_LEXICON=1` is the explicit opt-out for a machine that
+would rather have a weak read than none. The lexicon remains the engine only
+when nothing is armed at all, and the reply's note names it.
 
 The hosted model reads the narration in whatever language it was written
 in — English, Bengali, Hindi, Urdu, Arabic, Chinese, Spanish and sixteen

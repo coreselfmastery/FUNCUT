@@ -155,6 +155,11 @@ jobs:
       # Keep the Director's human-readable signal matrix in exact sync
       # with the runtime catalogue: no invented aliases, missing readings
       # or stale family counts can reach a creative run.
+      # The brief's own ledger: which of auto_edit's fourteen brief fields
+      # the fixed run reads. A field that stops being spent, or a claim that
+      # it is spent when nothing reads it, fails here.
+      - run: python3 scripts/check-brief-spend.py --check
+      - run: python3 scripts/check-agent-signals.py --check
       - run: python3 scripts/check-signal-matrix.py
         if: ${{ !cancelled() }}
       # The coverage ledger: every sense reading is taught in the matrix,
@@ -169,6 +174,10 @@ jobs:
       # The voice-signal reader's own selftest: the catalogue's measured
       # readings, their sources and the conservative fallbacks on a synthetic take.
       - run: python3 src/crates/concat-mcp/sense/voice_signals.py selftest
+      # The platform loudness table both audio doors read: a name the table
+      # does not know keeps the door's default, and the names callers
+      # actually write (reels, tiktok, broadcast) must resolve.
+      - run: python3 src/crates/concat-mcp/sense/platforms.py
         if: ${{ !cancelled() }}
       # The consumption layer's family selftests: discourse (the script
       # as language), voiceq (the take's health), prosody (the delivery),

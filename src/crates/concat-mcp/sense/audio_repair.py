@@ -395,22 +395,67 @@ def _enhance_speech(spec):
     after_i, after_lra, after_tp = _vs._integrated(ff, out_path)
     snr_before = _measure_snr(spec, audio)
     snr_after = _measure_snr(spec, out_path)
+    # Do no harm. The gate and the loudness target carry the repair; the
+    # compressor is the one stage that can cost silence its depth, because
+    # its makeup gain lifts the take's own floor along with the words.
+    # Measured on the same take both ways: 29.7 dB in, 27.5 dB out with
+    # the compressor, 31.0 dB without it - and a real take measured 24.0
+    # dB in against 20.5 dB out, which is the residue this tool recorded
+    # against itself. A chain that leaves the speech noisier than it found
+    # it is not an enhancement, so when the measurement says the chain
+    # lost signal-to-noise the same chain is rendered without the
+    # compressor and the better render is the one kept.
+    dropped = None
+    if (snr_before is not None and snr_after is not None
+            and snr_after < snr_before - 0.5):
+        plain_filters = [item for item in filters
+                         if not item.startswith("acompressor=")]
+        plain_path = str(Path(out_path).with_name(
+            Path(out_path).stem + "-uncompressed" + Path(out_path).suffix))
+        plain_args = (["-i", str(audio)] + _encode_args(plain_path, ",".join(plain_filters))
+                      + _source_rate_args(probe, audio))
+        plain_good, plain_why = _write_atomic(ff, plain_args, plain_path)
+        plain_snr = _measure_snr(spec, plain_path) if plain_good else None
+        if plain_snr is not None and plain_snr > snr_after + 0.2:
+            os.replace(plain_path, out_path)
+            dropped = (f"the compressor cost {snr_before - snr_after:.1f} dB of "
+                       f"signal-to-noise ({snr_before:.1f} dB in, {snr_after:.1f} dB "
+                       f"with it, {plain_snr:.1f} dB without); the chain was re-rendered "
+                       f"without it rather than ship a noisier take")
+            after_i, after_lra, after_tp = _vs._integrated(ff, out_path)
+            snr_after = plain_snr
+        elif plain_good:
+            try:
+                Path(plain_path).unlink()
+            except OSError:
+                pass
+    # The chain the reply reports is the one the file was made with: a
+    # dropped compressor that is still listed is the tool describing a
+    # render it did not perform.
+    chain_reply = [
+        {"filter": "highpass=75", "why": "voice lives above 75 Hz; the room lives below"},
+        {"filter": "lowpass=14000", "why": "nothing a phone speaker can use above 14 kHz"},
+        {"filter": "deesser", "why": "sibilance tamed before compression so it does not pump"},
+    ]
+    if dropped is None:
+        chain_reply.append({
+            "filter": f"acompressor@{threshold_db:.1f}dB",
+            "why": "measured 6 dB under the take's speech level",
+        })
+    chain_reply.extend([
+        {"filter": f"agate@{gate_db:.1f}dB", "why": f"8 dB over the measured {floor_db:.1f} dBFS floor"},
+        {"filter": "alimiter", "why": f"true-peak ceiling {target_tp} dBTP"},
+        {"filter": f"loudnorm I={target_lufs}", "why": "the requested platform target"},
+    ])
     return _ok(
         "enhance_speech",
         file=out_path,
         before={"integratedLufs": integrated, "truePeakDbfs": tp, "snrDb": snr_before},
         after={"integratedLufs": after_i, "truePeakDbfs": after_tp, "snrDb": snr_after},
-        chain=[
-            {"filter": "highpass=75", "why": "voice lives above 75 Hz; the room lives below"},
-            {"filter": "lowpass=14000", "why": "nothing a phone speaker can use above 14 kHz"},
-            {"filter": "deesser", "why": "sibilance tamed before compression so it does not pump"},
-            {"filter": f"acompressor@{threshold_db:.1f}dB", "why": "measured 6 dB under the take's speech level"},
-            {"filter": f"agate@{gate_db:.1f}dB", "why": f"8 dB over the measured {floor_db:.1f} dBFS floor"},
-            {"filter": "alimiter", "why": f"true-peak ceiling {target_tp} dBTP"},
-            {"filter": f"loudnorm I={target_lufs}", "why": "the requested platform target"},
-        ],
+        chain=chain_reply,
         duration=_probe_duration(ff, out_path),
-        note="the input file was not touched",
+        note=("the input file was not touched" if dropped is None
+              else f"the input file was not touched; {dropped}"),
         source="ffmpeg (measured filter chain) + ebur128 before/after",
     )
 
@@ -884,13 +929,15 @@ def _negative_findings(diag):
 # 5. normalize_loudness
 # ---------------------------------------------------------------------------
 
-_PLATFORMS = {
-    "youtube": (-14.0, -1.0), "spotify": (-14.0, -1.0),
-    "streaming": (-14.0, -1.0), "podcast": (-16.0, -1.5),
-    "apple-podcast": (-16.0, -1.0), "broadcast-eu": (-23.0, -1.0),
-    "broadcast-atsc": (-24.0, -2.0), "reels-tiktok": (-14.0, -1.0),
-    "quiet": (-20.0, -2.0),
-}
+# The platform loudness table lives in `platforms.py` so the mastering door
+# and the measuring door answer to one set of numbers: this module used to
+# carry its own copy while `sense.loudness` carried none, so a brief naming
+# `podcast` was mastered to -16 and judged against -14.
+try:
+    from platforms import TARGETS as _PLATFORMS, describe as _platform_says
+except ImportError:  # pragma: no cover
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from platforms import TARGETS as _PLATFORMS, describe as _platform_says
 
 # The corrective peak shave's own bounds: the measured overshoot plus a
 # tenth of a dB of headroom, and never more than a shave's worth - a peak
@@ -1736,6 +1783,69 @@ def selftest(only=None):
                 "error": hum_read.get("error"),
                 "extra": "the baked 50 Hz hum is detected and notched",
             })
+            # And the chain must not hand back a take noisier than it
+            # found. The compressor's makeup used to lift the take's own
+            # floor along with the words, and the tool measured itself
+            # worse than its input (24.0 dB in against 20.5 dB out on a
+            # real take; 29.7 against 27.5 on a synthetic one). Both
+            # numbers ride the reply, so the guarantee is checkable.
+            harm_read = _enhance_speech(
+                {"audio": speech, "out": str(Path(tmp) / "enhanced-check.wav"),
+                 "overwrite": True})
+            before_snr = (harm_read.get("before") or {}).get("snrDb")
+            after_snr = (harm_read.get("after") or {}).get("snrDb")
+            un_harmed = (before_snr is None or after_snr is None
+                         or after_snr >= before_snr - 0.5)
+            checks.append({
+                "tool": "enhance_speech (do no harm)",
+                "ok": bool(harm_read.get("ok")) and un_harmed,
+                "error": harm_read.get("error"),
+                "extra": f"snr {before_snr} dB in, {after_snr} dB out",
+            })
+            # The clean synthetic take cannot trip the guard (its floor is
+            # already at the noise-free end), so the take the guard exists
+            # for is mixed here: the same words under pink noise at a
+            # level a phone microphone actually returns. That is the take
+            # the compressor used to hand back noisier than it found it.
+            # The noisy take is synthesised here rather than mixed by
+            # ffmpeg: a filter graph that silently fails hands back the
+            # clean file and the check then proves nothing.
+            noisy = str(Path(tmp) / "noisy-speech.wav")
+            import random as _noise_random
+            import wave as _noise_wave
+            _rng = _noise_random.Random(11)
+            _frames = []
+            for _phrase in range(6):
+                _n = int(0.7 * RATE)
+                _f0 = 150 + 40 * ((_phrase % 3) - 1)
+                for _i in range(_n):
+                    _t = _i / RATE
+                    _v = (0.4 * math.sin(2 * math.pi * _f0 * _t) +
+                          0.2 * math.sin(4 * math.pi * _f0 * _t)) * (
+                              0.6 + 0.4 * math.sin(2 * math.pi * 4 * _t))
+                    _frames.append(0.5 * _v + _rng.gauss(0.0, 0.02))
+                _frames += [_rng.gauss(0.0, 0.02)] * int(0.35 * RATE)
+            with _noise_wave.open(noisy, "wb") as _h:
+                _h.setnchannels(1)
+                _h.setsampwidth(2)
+                _h.setframerate(RATE)
+                _h.writeframes(b"".join(
+                    int(max(-1, min(1, _s)) * 32000).to_bytes(2, "little", signed=True)
+                    for _s in _frames))
+            if True:
+                noisy_read = _enhance_speech(
+                    {"audio": noisy, "out": str(Path(tmp) / "noisy-enhanced.wav"),
+                     "overwrite": True})
+                noisy_before = (noisy_read.get("before") or {}).get("snrDb")
+                noisy_after = (noisy_read.get("after") or {}).get("snrDb")
+                checks.append({
+                    "tool": "enhance_speech (noisy take keeps its silence)",
+                    "ok": (bool(noisy_read.get("ok"))
+                           and (noisy_before is None or noisy_after is None
+                                or noisy_after >= noisy_before - 0.5)),
+                    "error": noisy_read.get("error"),
+                    "extra": f"snr {noisy_before} dB in, {noisy_after} dB out",
+                })
             # A non-WAV audio hand-in must come back in its own
             # container: the old chain wrote pcm_s16le into whatever
             # suffix the input had, and the mp3 muxer refused it - the

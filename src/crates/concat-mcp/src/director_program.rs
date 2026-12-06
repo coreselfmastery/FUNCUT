@@ -10149,6 +10149,8 @@ fn title_concepts(
     subjects: &[String],
     brief: &serde_json::Map<String, Value>,
     shorts: &[Value],
+    hook_rewrite: Option<&str>,
+    hook_why: Option<&str>,
 ) -> Value {
     let subject = subjects.first().map(String::as_str).unwrap_or("this story");
     let thesis = brief_text(brief, "thesis");
@@ -10180,6 +10182,21 @@ fn title_concepts(
             "honest": true,
         }));
     };
+    // The layer's own rewrite first: a title it would actually ship, not a
+    // template the code filled. Its basis is the layer's, and it is marked
+    // as such so a reader can tell the model's words from the templates'.
+    if let Some(hook) = hook_rewrite {
+        // The layer's stated reason, when it gave one: the card can then
+        // say WHY the opening was rewritten, which is the difference
+        // between "a model changed this" and "a model changed this
+        // because the first line promised nothing". Asked for, clamped
+        // and - until now - thrown away.
+        let basis = match hook_why.map(str::trim).filter(|why| !why.is_empty()) {
+            Some(why) => format!("the layer rewrote the opening line: {why}"),
+            None => "the layer rewrote the opening line".to_owned(),
+        };
+        push(hook.to_owned(), "hook", &basis);
+    }
     push(
         format!("Why {subject} is not what you think"),
         "curiosity",
@@ -10560,6 +10577,8 @@ fn youtube_package(
     findings: &Value,
     variety: &Value,
     profile_plan: &Value,
+    hook_rewrite: Option<&str>,
+    hook_why: Option<&str>,
 ) -> Value {
     let profile = (
         profile_plan["profile"].as_str().unwrap_or("general"),
@@ -10592,7 +10611,7 @@ fn youtube_package(
             "text": text,
         }));
     }
-    let titles = title_concepts(subjects, brief, &shorts);
+    let titles = title_concepts(subjects, brief, &shorts, hook_rewrite, hook_why);
     if let Some(list) = titles.as_array() {
         for (index, short) in shorts.iter_mut().enumerate() {
             if let Some(title) = list.get(index % list.len()) {
@@ -10999,6 +11018,185 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
     let signal_brief_value = signal_brief(log);
     let signal_evidence_value = signal_evidence(log);
     let measured_value = measured_values(log);
+    // The narrative readings: what each line DOES (the speech acts), what
+    // the script argues (the claim graph), the shape of the argument (the
+    // topic tiles) and how hard it is to follow (the readability grade).
+    // The spine spends all four - the cards cite acts, the chapter cards
+    // come from the topics, the critic judges claims - and the layer that
+    // writes the plan was handed none of them, so it could not tell a
+    // question from a claim or a dense script from a plain one.
+    let narrative = {
+        let mut acts: BTreeMap<String, usize> = BTreeMap::new();
+        let mut topics: Vec<String> = Vec::new();
+        let mut claims = 0usize;
+        let mut unsupported_claims = 0usize;
+        let mut readability: Option<f64> = None;
+        let mut reading_level = String::new();
+        for reply in log {
+            match reply
+                .get("tool")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+            {
+                "detect_speech_acts" => {
+                    if let Some(counts) = reply.get("counts").and_then(Value::as_object) {
+                        for (act, count) in counts {
+                            if let Some(count) = count.as_u64() {
+                                *acts.entry(act.clone()).or_default() += count as usize;
+                            }
+                        }
+                    }
+                }
+                "segment_topics" => {
+                    for row in reply["segments"].as_array().into_iter().flatten() {
+                        if let Some(headline) = row.get("headline").and_then(Value::as_str) {
+                            let headline = headline.trim();
+                            if !headline.is_empty() && topics.len() < 8 {
+                                topics.push(headline.to_owned());
+                            }
+                        }
+                    }
+                }
+                "extract_claim_graph" => {
+                    if let Some(summary) = reply.get("summary") {
+                        claims =
+                            summary.get("claims").and_then(Value::as_u64).unwrap_or(0) as usize;
+                        let supported = summary
+                            .get("supportedClaims")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0) as usize;
+                        unsupported_claims = claims.saturating_sub(supported);
+                    }
+                }
+                "score_readability" => {
+                    if let Some(grade) = reply.get("grades") {
+                        readability = grade.get("fleschReadingEase").and_then(Value::as_f64);
+                        reading_level = grade
+                            .get("readingLevel")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                    }
+                }
+                _ => {}
+            }
+        }
+        if acts.is_empty() && topics.is_empty() && claims == 0 && readability.is_none() {
+            Value::Null
+        } else {
+            json!({
+                "speechActs": acts,
+                "topics": topics,
+                "claims": claims,
+                "unsupportedClaims": unsupported_claims,
+                "fleschReadingEase": readability,
+                "readingLevel": reading_level,
+            })
+        }
+    };
+    // What the picture is made of, as the gather measured it. The sheet's
+    // readings reached the layer only as a family name and a confidence:
+    // the scale mix, the camera travel, the quality verdicts, the scene
+    // cuts and the grade's own temperature split were invisible, so a
+    // judgment like "the B-roll is a slideshow of close-ups" could not be
+    // made from the numbers the run actually took. This is that block.
+    let shots = {
+        let reads = crate::visual_read::visual_reads(log);
+        if reads.is_empty() {
+            Value::Null
+        } else {
+            let mut scales: BTreeMap<&str, usize> = BTreeMap::new();
+            let mut cameras: BTreeMap<&str, usize> = BTreeMap::new();
+            let mut verdicts: BTreeMap<&str, usize> = BTreeMap::new();
+            let mut temperatures: BTreeMap<&str, usize> = BTreeMap::new();
+            let mut stills = 0usize;
+            let mut blurred = 0usize;
+            let mut cuts = 0usize;
+            let mut scores: Vec<f64> = Vec::new();
+            for read in &reads {
+                if !read.scale.is_empty() && read.scale != "unknown" {
+                    *scales.entry(read.scale.as_str()).or_default() += 1;
+                }
+                if !read.camera.is_empty() && read.camera != "static" {
+                    *cameras.entry(read.camera.as_str()).or_default() += 1;
+                }
+                if !read.verdict.is_empty() && read.verdict != "unknown" {
+                    *verdicts.entry(read.verdict.as_str()).or_default() += 1;
+                }
+                if let Some(temperature) = read.temperature.as_deref()
+                    && !temperature.is_empty()
+                {
+                    *temperatures.entry(temperature).or_default() += 1;
+                }
+                stills += usize::from(read.still);
+                blurred += usize::from(read.blurred);
+                cuts += read.scene_cuts;
+                if let Some(score) = read.visual_score {
+                    scores.push(score);
+                }
+            }
+            let mean = |values: &[f64]| -> Option<f64> {
+                (!values.is_empty()).then(|| {
+                    let total: f64 = values.iter().sum();
+                    (total / values.len() as f64 * 1000.0).round() / 1000.0
+                })
+            };
+            json!({
+                "clips": reads.len(),
+                "stills": stills,
+                "blurred": blurred,
+                "sceneCuts": cuts,
+                "scales": scales,
+                "cameraMoves": cameras,
+                "quality": verdicts,
+                "palette": temperatures,
+                "meanScore": mean(&scores),
+            })
+        }
+    };
+    // The dialogue's own boundaries, as the footage planner proposed them:
+    // a J-cut before each stretch of speech, an L-cut after. The planner
+    // has computed these since it was written and no stage in this program
+    // ever read one - the split-edit craft the skills teach was measured
+    // and dropped. They ride to the layer, which chooses entrances and
+    // pattern breaks; nothing is applied blind, because a J-cut means an
+    // audio lead the timeline does not yet place.
+    let split_edits = {
+        let mut j_cuts: Vec<f64> = Vec::new();
+        let mut l_cuts: Vec<f64> = Vec::new();
+        for reply in log {
+            for cut in reply["cuts"].as_array().into_iter().flatten() {
+                let (Some(at), Some(kind)) = (
+                    cut.get("atS").and_then(Value::as_f64),
+                    cut.get("type").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                let bucket = match kind {
+                    "j_cut" => &mut j_cuts,
+                    "l_cut" => &mut l_cuts,
+                    _ => continue,
+                };
+                if !bucket.iter().any(|known| (known - at).abs() < 0.01) {
+                    bucket.push(at);
+                }
+            }
+        }
+        if j_cuts.is_empty() && l_cuts.is_empty() {
+            Value::Null
+        } else {
+            j_cuts.sort_by(f64::total_cmp);
+            l_cuts.sort_by(f64::total_cmp);
+            j_cuts.truncate(12);
+            l_cuts.truncate(12);
+            json!({
+                "jCuts": j_cuts.iter().map(|at| round3(*at)).collect::<Vec<f64>>(),
+                "lCuts": l_cuts.iter().map(|at| round3(*at)).collect::<Vec<f64>>(),
+                "why": "the planner's split edits: audio leads the picture on a \
+                        J-cut, trails it on an L-cut",
+            })
+        }
+    };
     json!({
         "transcript": transcript.join("\n"),
         "lines": lines,
@@ -11010,6 +11208,9 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
         "signalBrief": signal_brief_value,
         "signalEvidence": signal_evidence_value,
         "measured": measured_value,
+        "shots": shots,
+        "splitEdits": split_edits,
+        "narrative": narrative,
     })
 }
 
@@ -11034,6 +11235,73 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
 /// pattern-break times join the measured interruption ladder, and its
 /// risk note is kept in the same signal log a reviewer reads after export.
 /// Invalid or out-of-runtime times are ignored rather than steering a cut.
+/// The layer's cut calls, spent. A shot enters on one of five moves -
+/// punch, whip, pop, slide, dissolve - and until now only the act
+/// heuristic chose it: a model could write the hook, pick the cards and
+/// name the pattern breaks, but could not say "this shot cuts in on a
+/// whip". A judgment's `cuts` entry lands on the nearest segment start
+/// within half a second; a word outside the five, or a time that belongs
+/// to no entrance, is ignored rather than mapped onto a guess.
+fn apply_llm_cuts(enriched: Option<&Value>, segments: &mut [Value], signal_log: &mut Vec<Value>) {
+    let Some(judgment) = enriched else {
+        return;
+    };
+    let Some(cuts) = judgment.get("cuts").and_then(Value::as_array) else {
+        return;
+    };
+    for cut in cuts {
+        let (Some(at), Some(anim)) = (
+            cut.get("at").and_then(Value::as_f64),
+            cut.get("anim").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        if map_plan_entrance_to_transition(anim).is_none() {
+            continue;
+        }
+        let mut best: Option<(f64, usize)> = None;
+        for (index, segment) in segments.iter().enumerate() {
+            let Some(start) = segment.get("start").and_then(Value::as_f64) else {
+                continue;
+            };
+            let distance = (start - at).abs();
+            if best.is_none_or(|(known, _)| distance < known) {
+                best = Some((distance, index));
+            }
+        }
+        let Some((distance, index)) = best else {
+            continue;
+        };
+        if distance > 0.5 {
+            continue;
+        }
+        if let Some(segment) = segments.get_mut(index) {
+            segment["in"] = json!({ "anim": anim });
+            // Why the layer cut in here, when it said so: the pattern
+            // breaks next door have always logged their reason, and the
+            // entrance the model chose could not - so the receipt showed
+            // a punch a model picked and never what it was for.
+            let why = cut
+                .get("why")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|why| !why.is_empty());
+            if let Some(why) = why {
+                signal_log.push(json!({
+                    "signal": "llm_cut",
+                    "tool": "llm",
+                    "at": round3(at),
+                    "anim": anim,
+                    "note": format!("the layer cut in on {anim}: {why}")
+                        .chars()
+                        .take(240)
+                        .collect::<String>(),
+                }));
+            }
+        }
+    }
+}
+
 fn apply_llm_retention(
     enriched: Option<&Value>,
     runtime: f64,
@@ -11475,6 +11743,14 @@ fn auto_plan(
         })
         .collect();
 
+    // The layer's cut calls land before anything reads the entrances: the
+    // sections snap to the cut times below, and a shot that cuts in on the
+    // move the model named is the entrance the sections then honour.
+    // The decisions log opens before the first decision lands in it: the
+    // layer's cut calls are the earliest thing this run records.
+    let mut signal_log: Vec<Value> = Vec::new();
+    apply_llm_cuts(enriched, &mut segments, &mut signal_log);
+
     // The story skeleton: hook, curiosity gap, progression, payoff and
     // ending. The turn is the strongest measured act, the payoff is the
     // last spoken line, and a longform cut gets the intro and the re-hook
@@ -11636,6 +11912,24 @@ fn auto_plan(
     apply_profile_queries(&mut segments, &profile_plan);
     let retention_findings = retention_analysis(&spoken, &segments, &read, runtime);
     let variety = visual_variety(&segments);
+    // The layer's rewritten hook. `llm.rs` sanitises it and every stage
+    // after that looked past it: the one creative answer no measurement can
+    // reach - a better opening line - was thrown away, so the model could
+    // rewrite the hook and change nothing. It leads the title concepts now,
+    // where a rewrite is spent as words rather than as a spoken line the
+    // export's own transcript would then fail to verify.
+    let hook_rewrite: Option<String> = enriched
+        .and_then(|reply| reply.pointer("/hook/rewritten"))
+        .and_then(Value::as_str)
+        .map(|hook| hook.trim().chars().take(120).collect::<String>())
+        .filter(|hook| !hook.is_empty());
+    // Why it rewrote it: the same object's `why`, which the schema asks
+    // for and `clamp_judgment` clamps - and which no reader ever spent.
+    let hook_why: Option<String> = enriched
+        .and_then(|reply| reply.pointer("/hook/why"))
+        .and_then(Value::as_str)
+        .map(|why| why.trim().chars().take(200).collect::<String>())
+        .filter(|why| !why.is_empty());
     let youtube = youtube_package(
         mode,
         aspect,
@@ -11649,6 +11943,8 @@ fn auto_plan(
         &retention_findings,
         &variety,
         &profile_plan,
+        hook_rewrite.as_deref(),
+        hook_why.as_deref(),
     );
     brief.insert(
         "platform".to_owned(),
@@ -11750,7 +12046,6 @@ fn auto_plan(
     let measured_turns = reads
         .iter()
         .any(|read| !read.take_wide.speaker_turns.is_empty());
-    let mut signal_log: Vec<Value> = Vec::new();
     // The retention pass is a decision, not a report: the plan's pattern
     // breaks moved to the stretches the analysis flagged, and the critic
     // is told which signals found them.
@@ -14316,6 +14611,164 @@ fn measured_values(log: &[Value]) -> Value {
                     )
                 }),
         );
+        // The profile's own verdicts and the delivery facts its stages
+        // spend, which the layer that writes the plan could not see: how
+        // the take says it wants to be cut, the bed it asked for, the
+        // silences it kept and the ones it marked dead, the phrases it
+        // repeats, and the forensics a "the mix sounds small" judgment
+        // needs. A critic told only a crest factor cannot tell a take that
+        // wants holding shots from one that wants cutting on every onset.
+        if let Some(read) = VoiceRead::of(reply) {
+            let text =
+                |value: &str| -> Option<Value> { (!value.trim().is_empty()).then(|| json!(value)) };
+            insert("cutStyle", text(&read.take_wide.cut_style));
+            insert("cutRule", text(&read.take_wide.cut_rule));
+            insert("musicGenre", text(&read.take_wide.music_genre));
+            insert(
+                "bgmDecision",
+                read.take_wide
+                    .bgm_decision
+                    .clone()
+                    .and_then(|decision| (!decision.trim().is_empty()).then(|| json!(decision))),
+            );
+            insert("bgmReason", text(&read.take_wide.bgm_reason));
+            insert("font", text(&read.take_wide.font));
+            insert(
+                "longestSilenceSec",
+                read.take_wide.longest_silence_sec.map(|v| json!(v)),
+            );
+            // The pauses, as the three facts a pacing decision turns on:
+            // how many the profile kept (the breathing), how many it
+            // called dead air (the cuts waiting to happen), and where the
+            // longest of those sits.
+            let kept = read.pauses.iter().filter(|pause| pause.keep).count();
+            let dead: Vec<_> = read
+                .pauses
+                .iter()
+                .filter(|pause| pause.class == "dead_air" && !pause.keep)
+                .collect();
+            insert("keptPauses", (kept > 0).then(|| json!(kept)));
+            insert(
+                "deadAirPauses",
+                (!dead.is_empty()).then(|| json!(dead.len())),
+            );
+            insert(
+                "longestDeadAirSec",
+                dead.iter()
+                    .map(|pause| (pause.end - pause.start).max(0.0))
+                    .fold(None::<f64>, |worst, span| {
+                        Some(worst.map_or(span, |known: f64| known.max(span)))
+                    })
+                    // A reported duration, not a float artefact: 6.4 - 4.8
+                    // is 1.5999999999999996 in binary and "1.6 s of dead
+                    // air" in every plan and receipt that reads it.
+                    .map(|v| json!(round3(v))),
+            );
+            insert(
+                "motifs",
+                (!read.motifs.is_empty()).then(|| {
+                    json!(
+                        read.motifs
+                            .iter()
+                            .take(6)
+                            .map(|motif| json!({
+                                "phrase": motif.phrase,
+                                "count": motif.count,
+                            }))
+                            .collect::<Vec<Value>>()
+                    )
+                }),
+            );
+            insert(
+                "questionLines",
+                (!read.take_wide.questions.is_empty())
+                    .then(|| json!(read.take_wide.questions.len())),
+            );
+            insert(
+                "phrases",
+                (!read.take_wide.phrases.is_empty()).then(|| json!(read.take_wide.phrases.len())),
+            );
+            insert(
+                "reverbTailSec",
+                read.take_wide.reverb_tail_sec.map(|v| json!(v)),
+            );
+            insert(
+                "clippingRatio",
+                read.take_wide.clipping_ratio.map(|v| json!(v)),
+            );
+            insert(
+                "musicLikelihood",
+                read.take_wide.music_likelihood.map(|v| json!(v)),
+            );
+            insert(
+                "loudnessRangeLu",
+                read.take_wide.loudness_range_lu.map(|v| json!(v)),
+            );
+            insert(
+                "samplePeakDbfs",
+                read.take_wide.sample_peak_dbfs.map(|v| json!(v)),
+            );
+            insert(
+                "truePeakDbfs",
+                whole
+                    .pointer("/loudness/truePeakDbfs")
+                    .and_then(Value::as_f64)
+                    .map(|v| json!(v)),
+            );
+            insert(
+                "onsetRatePerMin",
+                read.take_wide.onset_rate_per_min.map(|v| json!(v)),
+            );
+            // What the delivery stressed, and what it padded with. The
+            // brief already carried the stressed WORDS, bare; it never
+            // carried where each one lands or how hard the energy peaked on
+            // it, which is what a caption highlight and a motion hit are
+            // timed by - and it never carried the fillers at all, the words
+            // a cut may drop. Gathered per take from the line reads.
+            let mut emphasis: Vec<(f64, String, f64)> = Vec::new();
+            let mut fillers: Vec<String> = Vec::new();
+            let mut sentences: std::collections::BTreeMap<String, usize> =
+                std::collections::BTreeMap::new();
+            for line in &read.lines {
+                for mark in &line.emphasis {
+                    emphasis.push((mark.strength, mark.word.clone(), mark.at));
+                }
+                for filler in &line.fillers {
+                    if !fillers.iter().any(|known| known == &filler.word) {
+                        fillers.push(filler.word.clone());
+                    }
+                }
+                if !line.sentence_type.trim().is_empty() {
+                    *sentences.entry(line.sentence_type.clone()).or_default() += 1;
+                }
+            }
+            emphasis.sort_by(|left, right| right.0.total_cmp(&left.0));
+            insert(
+                "emphasisWords",
+                (!emphasis.is_empty()).then(|| {
+                    json!(
+                        emphasis
+                            .iter()
+                            .take(8)
+                            .map(|(strength, word, at)| json!({
+                                "word": word,
+                                "at": (at * 1000.0).round() / 1000.0,
+                                "strength": (strength * 100.0).round() / 100.0,
+                            }))
+                            .collect::<Vec<Value>>()
+                    )
+                }),
+            );
+            insert(
+                "fillers",
+                (!fillers.is_empty())
+                    .then(|| json!(fillers.iter().take(6).collect::<Vec<&String>>())),
+            );
+            insert(
+                "sentenceTypes",
+                (!sentences.is_empty()).then(|| json!(sentences)),
+            );
+        }
     }
     if !take.is_empty() {
         out.insert("take".to_owned(), Value::Object(take));
@@ -16213,6 +16666,59 @@ fn census_door_warning(log: &[Value]) -> Result<Option<ToolCall>, ToolError> {
 /// Only the fields the spine spends are read through the accessors below;
 /// the whole object travels to the placement gate, which enforces the
 /// taboos against every stock candidate.
+/// The words a brief says it does not want to see - its `avoid` list - as
+/// lowercase terms. The author's own guard, and the one brief field that
+/// can change what the run SHOP rather than what a prompt says about it.
+fn avoid_terms(project: &str) -> Vec<String> {
+    let Ok(text) =
+        std::fs::read_to_string(std::path::Path::new(project).join("creative-brief.json"))
+    else {
+        return Vec::new();
+    };
+    let Ok(brief) = serde_json::from_str::<Value>(&text) else {
+        return Vec::new();
+    };
+    brief
+        .get("avoid")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(Value::as_str)
+                .map(|term| term.trim().to_lowercase())
+                // A term must name something: one character guards
+                // nothing, and dropping it silently would be worse than
+                // the floor itself.
+                .filter(|term| !term.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether a shelf caption names one of the brief's avoided terms. Case
+/// folded: the shelf writes "Handshake", the brief "generic handshake".
+///
+/// A phrase is matched as a run of words; a single word is matched as a
+/// WHOLE word. Substring matching would let a two-letter term - "AI", which
+/// an author may well write - empty the shelf on "said" and "plain", and a
+/// guard that over-fires is a guard authors turn off.
+fn avoided(terms: &[String], text: &str) -> bool {
+    if terms.is_empty() || text.trim().is_empty() {
+        return false;
+    }
+    let low = text.to_lowercase();
+    let words: Vec<&str> = low
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    terms.iter().any(|term| {
+        if term.contains(' ') {
+            low.contains(term.as_str())
+        } else {
+            words.iter().any(|word| *word == term)
+        }
+    })
+}
+
 fn brand_kit(project: &str) -> Option<Value> {
     let text =
         std::fs::read_to_string(std::path::Path::new(project).join("creative-brief.json")).ok()?;
@@ -16354,6 +16860,21 @@ const CAPTION_STYLE_PACKS: [CaptionStylePack; 4] = [
         width_wide: 0.72,
     },
 ];
+
+/// The platform the author named in the project's brief, if any.
+///
+/// The numbers are not repeated here: `sense/platforms.py` is the one
+/// table the mastering door and the measuring door both read, so a
+/// platform name travels to them and they answer with its target. A brief
+/// with no platform keeps every default the doors shipped with (-14 LUFS,
+/// -1 dBTP).
+fn brief_platform(project: &str) -> Option<String> {
+    let text =
+        std::fs::read_to_string(std::path::Path::new(project).join("creative-brief.json")).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let word = value.get("platform")?.as_str()?.trim();
+    (!word.is_empty()).then(|| word.to_owned())
+}
 
 /// The caption style the brief asks for, by name. A brief that carries
 /// no `captions.style` - or a blank or null one - keeps the default
@@ -17431,7 +17952,20 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
         // reply says is installed, so a checkpoint nobody downloaded is
         // a door the run does not pretend to open, and one that is there
         // is never left shut for want of a question.
-        call("sense_visual", json!({ "action": "models" })),
+        // The same call also WARMS the doors this run is about to open:
+        // the CLIP rerank the gather scores every candidate with, the
+        // scene-cut detector and the shot-scale classifier load here, at
+        // the start, where a second of loading costs nothing - instead of
+        // mid-gather, where it stalls the first frame of every clip. A
+        // door that is not on disk lands in `refused` and the stage reads
+        // that family the classical way, exactly as before.
+        call(
+            "sense_visual",
+            json!({
+                "action": "models",
+                "warm": ["clip-vit-b32", "transnetv2", "film-shot-classifier"],
+            }),
+        ),
         call("project_open", json!({ "path": project.clone() })),
     ];
     // The orientation the run was handed lands before anything else
@@ -18925,9 +19459,26 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "lines": lines.clone(),
                                 }),
                             ));
+                            // The read comes from a MODEL or not at all.
+                            // `require: "model"` is the standing
+                            // instruction made checkable: the connected
+                            // chat model (FUNCUT_LLM_* / OPENAI_* /
+                            // GEMINI_API_KEY - the door llm.rs walks) or
+                            // the hosted classifier, never the English
+                            // stem list standing silently in for either.
+                            // A machine with no model armed gets a named
+                            // refusal in the log and an arc with no
+                            // emotion read, which the plan and the critic
+                            // both say out loud, instead of a lexicon
+                            // pretending to be a model.
                             calls.push(call(
                                 "emotion",
-                                json!({ "action": "extract", "audio": take.take, "lines": lines }),
+                                json!({
+                                    "action": "extract",
+                                    "audio": take.take,
+                                    "lines": lines,
+                                    "require": "model",
+                                }),
                             ));
                         }
                         calls
@@ -19891,6 +20442,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     };
     let gather_hook_hot = memory.hook_hot();
     let gather_brand = brand.clone();
+    // The brief's `avoid` terms, read once where the shopping begins.
+    let gather_avoid = avoid_terms(&project);
     let gather_provider = source.stock_provider.clone();
     // The licence word: the open shelf is the research licence's own, and
     // a monetized run does not shop it - the licensed live shelf is the
@@ -20577,6 +21130,16 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // sheet and the gate: the sheet judged one
                             // frame per candidate, and the frames a clip
                             // actually plays are the ones the cut spends.
+                            // The brief's own guard, spent: a candidate
+                            // whose caption names a word the author said
+                            // to avoid is not a candidate for this slot,
+                            // whatever the sheet scored it and however
+                            // well it fits the beat. Until now `avoid`
+                            // only travelled in the prose the layer read.
+                            let candidates: Vec<_> = candidates
+                                .into_iter()
+                                .filter(|candidate| !avoided(&gather_avoid, &candidate.caption))
+                                .collect();
                             pending_gate = candidates;
                             phase = GatherPhase::Visual;
                             continue;
@@ -28355,10 +28918,15 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         }
                         if phase == 3 {
                             phase = 4;
-                            return Some(call(
-                                "measure_loudness",
-                                json!({ "path": rendered.clone() }),
-                            ));
+                            // The platform the brief named decides what this
+                            // measurement is judged against: a podcast mix
+                            // measured against -14 passes the gate while
+                            // shipping 2 LU hot.
+                            let mut measured = json!({ "path": rendered.clone() });
+                            if let Some(platform) = brief_platform(&export_project) {
+                                measured["platform"] = json!(platform);
+                            }
+                            return Some(call("measure_loudness", measured));
                         }
                         if phase == 4 {
                             // The mix the measure just read: a file that
@@ -28396,17 +28964,22 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     })
                                     .to_string_lossy()
                                     .into_owned();
-                                return Some(call(
-                                    "sense_audio_repair",
-                                    json!({
-                                        "action": "normalize_loudness",
-                                        "audio": rendered.clone(),
-                                        "out": master,
-                                        "overwrite": true,
-                                        "targetLufs": -14.0,
-                                        "targetTruePeakDbtp": -1.0,
-                                    }),
-                                ));
+                                // -14 stays the fallback the doors ship
+                                // with; a named platform wins in the door's
+                                // own table, so a broadcast brief is mastered
+                                // to -23 rather than 11 LU hot.
+                                let mut master_args = json!({
+                                    "action": "normalize_loudness",
+                                    "audio": rendered.clone(),
+                                    "out": master,
+                                    "overwrite": true,
+                                    "targetLufs": -14.0,
+                                    "targetTruePeakDbtp": -1.0,
+                                });
+                                if let Some(platform) = brief_platform(&export_project) {
+                                    master_args["platform"] = json!(platform);
+                                }
+                                return Some(call("sense_audio_repair", master_args));
                             }
                         }
                         if phase == 5 {
@@ -28430,10 +29003,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 rendered = file.to_owned();
                             }
                             phase = 6;
-                            return Some(call(
-                                "measure_loudness",
-                                json!({ "path": rendered.clone() }),
-                            ));
+                            let mut re_measured = json!({ "path": rendered.clone() });
+                            if let Some(platform) = brief_platform(&export_project) {
+                                re_measured["platform"] = json!(platform);
+                            }
+                            return Some(call("measure_loudness", re_measured));
                         }
                         if phase == 6 {
                             phase = 7;
@@ -28876,6 +29450,34 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         return Some(call("project_open", json!({ "path": deliver_project })));
                     }
                     return None;
+                }
+            }),
+        )
+        .warn()
+        .into(),
+    );
+    // The last thing the run does with the machine: give it back. Every
+    // ONNX door the gather opened is still resident in the sidecar - up to
+    // four sessions, and a CLIP or detector graph is hundreds of megabytes
+    // of arena - so the next run, or the window's own preview render, pays
+    // for this one in swap or in an OOM kill. The release lands after the
+    // deliverable exists and before the process idles; it is warned, never
+    // gated: a machine that cannot report its release has still shipped
+    // the file.
+    steps.push(
+        DerivedStep::react(
+            Stage::Deliver,
+            Box::new({
+                let mut asked = false;
+                move |_log| {
+                    if asked {
+                        return None;
+                    }
+                    asked = true;
+                    Some(call(
+                        "sense_visual",
+                        json!({ "action": "models", "release": true }),
+                    ))
                 }
             }),
         )
@@ -30739,7 +31341,14 @@ mod tests {
             vec![
                 ToolCall {
                     tool: "sense_visual".to_owned(),
-                    arguments: json!({ "action": "models" }),
+                    // The capability ask warms the three doors this run is
+                    // about to open; a door that is not on disk lands in
+                    // `refused`, so warming changes nothing a reader of
+                    // the reply can see.
+                    arguments: json!({
+                        "action": "models",
+                        "warm": ["clip-vit-b32", "transnetv2", "film-shot-classifier"],
+                    }),
                 },
                 ToolCall {
                     tool: "project_open".to_owned(),
@@ -31401,6 +32010,11 @@ mod tests {
                 "watch",
                 "export",
                 "deliver",
+                // The delivery's own second step: the shelf the run
+                // warmed at the handoff is released once the deliverable
+                // exists, so the next press starts from a clean machine
+                // rather than an arena that grew with the last run.
+                "deliver",
             ]
         );
         // Stage::ALL is the complete register, in the program's own
@@ -31453,6 +32067,10 @@ mod tests {
                 "preview",
                 "revise",
                 "watch",
+                // The delivery rides two steps here as well: its own
+                // render, then the release that hands the warmed shelf's
+                // memory back once the deliverable exists.
+                "deliver",
                 "deliver"
             ]
         );
@@ -33607,6 +34225,272 @@ mod tests {
         // A reading the profile never returned stays out of the brief.
         assert!(measured["take"].get("spectralCentroidHz").is_none());
         assert!(measured["lines"].get("pitchSlopeSemitonesPerSec").is_none());
+    }
+
+    /// The brief's `avoid` list is a guard on the shopping, not a sentence
+    /// in a prompt: a shelf caption that names an avoided word never
+    /// becomes a candidate.
+    #[test]
+    fn the_briefs_avoid_list_actually_keeps_clips_out() {
+        let dir = std::env::temp_dir().join(format!(
+            "funcut-avoid-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("creative-brief.json"),
+            r#"{ "avoid": ["generic handshake", "AI", "  "] }"#,
+        )
+        .unwrap();
+        let terms = avoid_terms(dir.to_str().unwrap());
+        assert_eq!(
+            terms,
+            vec!["generic handshake".to_string(), "ai".to_string()]
+        );
+        assert!(avoided(&terms, "Business people in a Generic Handshake"));
+        assert!(!avoided(&terms, "A river at dawn"));
+        // "AI" is a whole word here, so it matches; it must not fire on the
+        // "ai" inside ordinary words.
+        assert!(avoided(&terms, "AI avatar reading a script"));
+        assert!(!avoided(&terms, "She said it plainly"));
+        // An empty caption is never a match: there is nothing to name.
+        assert!(!avoided(&terms, "   "));
+        // No brief, no terms, nothing filtered.
+        assert!(avoid_terms("/nonexistent/funcut/project").is_empty());
+        assert!(!avoided(&[], "generic handshake"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The narrative readings reach the layer: what each line does, what
+    /// the script argues, how the argument is shaped and how hard it is to
+    /// follow. The spine spends all four; the layer saw none of them.
+    #[test]
+    fn the_layer_sees_what_the_lines_do_and_what_they_argue() {
+        let log = vec![
+            json!({ "tool": "detect_speech_acts",
+                    "counts": { "question": 2, "statement": 5 } }),
+            json!({ "tool": "segment_topics",
+                    "segments": [ { "headline": "The dam that never was" },
+                                  { "headline": "Who paid" } ] }),
+            json!({ "tool": "extract_claim_graph",
+                    "summary": { "claims": 4, "supportedClaims": 3 } }),
+            json!({ "tool": "score_readability",
+                    "grades": { "fleschReadingEase": 71.5, "readingLevel": "easy" } }),
+        ];
+        let context = enrich_arguments(&log, &[], "/project", true);
+        let narrative = &context["narrative"];
+        assert_eq!(narrative["speechActs"]["question"], json!(2));
+        assert_eq!(narrative["topics"][0], json!("The dam that never was"));
+        assert_eq!(narrative["claims"], json!(4));
+        assert_eq!(narrative["unsupportedClaims"], json!(1));
+        assert_eq!(narrative["fleschReadingEase"], json!(71.5));
+        assert_eq!(narrative["readingLevel"], json!("easy"));
+        // No narrative reading at all leaves it absent, not empty.
+        assert_eq!(
+            enrich_arguments(&[], &[], "/project", true)["narrative"],
+            Value::Null
+        );
+    }
+
+    /// The layer's cut calls are spent: a model could write the hook, pick
+    /// the cards and name the pattern breaks, but could not say how a shot
+    /// ENTERS - the five moves the timeline speaks were the act
+    /// heuristic's alone.
+    #[test]
+    fn the_layers_cut_calls_land_on_the_nearest_entrance() {
+        let mut segments = vec![
+            json!({ "start": 0.0, "in": { "anim": "pop" } }),
+            json!({ "start": 4.0, "in": { "anim": "slide" } }),
+        ];
+        let judgment = json!({ "cuts": [
+            { "at": 4.2, "anim": "whip", "why": "the tension turns here" },
+            { "at": 4.1, "anim": "fade", "why": "not a move the timeline speaks" },
+        ] });
+        let mut log = Vec::new();
+        apply_llm_cuts(Some(&judgment), &mut segments, &mut log);
+        assert_eq!(segments[1]["in"]["anim"], json!("whip"));
+        // The neighbouring entrance is untouched.
+        assert_eq!(segments[0]["in"]["anim"], json!("pop"));
+        // The model's reason is recorded, the way a pattern break's is.
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0]["signal"], json!("llm_cut"));
+        assert_eq!(log[0]["anim"], json!("whip"));
+        assert_eq!(
+            log[0]["note"],
+            json!("the layer cut in on whip: the tension turns here")
+        );
+        // A time that belongs to no entrance within half a second is
+        // ignored, not snapped onto whatever shot is closest - and it
+        // records nothing, because nothing happened.
+        let far = json!({ "cuts": [
+            { "at": 6.0, "anim": "punch", "why": "nowhere near a cut" },
+        ] });
+        apply_llm_cuts(Some(&far), &mut segments, &mut log);
+        assert_eq!(segments[1]["in"]["anim"], json!("whip"));
+        assert_eq!(log.len(), 1);
+    }
+
+    /// The layer that writes the plan can see what the picture is made of.
+    /// Every visual reading reached it as a family name and a confidence -
+    /// never a count of close-ups, a still, or a noisy clip - so no
+    /// judgment about the B-roll could be made from the numbers the run
+    /// actually took.
+    #[test]
+    fn the_layer_sees_the_picture_the_gather_measured() {
+        let log = vec![json!({ "clips": [
+            { "path": "/cache/a.mp4", "ok": true,
+              "motion": { "mean": 0.02, "still": false },
+              "camera": { "kind": "pan" },
+              "shotScale": { "scale": "close_up" },
+              "quality": { "verdict": "noisy" },
+              "palette": { "temperature": "cool" },
+              "visualScore": 61.0 },
+            { "path": "/cache/b.mp4", "ok": true,
+              "motion": { "mean": 0.0, "still": true },
+              "camera": { "kind": "static" },
+              "shotScale": { "scale": "close_up" },
+              "quality": { "verdict": "pass" },
+              "palette": { "temperature": "warm" },
+              "visualScore": 81.0 },
+        ] })];
+        let context = enrich_arguments(&log, &[], "/project", true);
+        let shots = &context["shots"];
+        assert_eq!(shots["clips"], json!(2));
+        assert_eq!(shots["stills"], json!(1));
+        assert_eq!(shots["scales"]["close_up"], json!(2));
+        assert_eq!(shots["quality"]["noisy"], json!(1));
+        assert_eq!(shots["palette"]["cool"], json!(1));
+        assert_eq!(shots["cameraMoves"]["pan"], json!(1));
+        assert_eq!(shots["meanScore"], json!(71.0));
+        // No visual reading at all leaves the block absent, not empty.
+        assert_eq!(
+            enrich_arguments(&[], &[], "/project", true)["shots"],
+            Value::Null
+        );
+        // The planner's split edits reach the layer too: they were computed
+        // by a tool the spine calls and then never read by any stage.
+        let planner = vec![json!({ "cuts": [
+            { "atS": 4.0, "type": "j_cut", "confidence": 0.8 },
+            { "atS": 4.0, "type": "j_cut", "confidence": 0.7 },
+            { "atS": 9.5, "type": "l_cut", "confidence": 0.6 },
+            { "atS": 12.0, "type": "hard", "confidence": 0.9 },
+        ] })];
+        let context = enrich_arguments(&planner, &[], "/project", true);
+        assert_eq!(context["splitEdits"]["jCuts"], json!([4.0]));
+        assert_eq!(context["splitEdits"]["lCuts"], json!([9.5]));
+    }
+
+    /// The layer's rewritten hook is spent, not sanitised and dropped. The
+    /// model could rewrite the opening line - the one creative answer no
+    /// measurement reaches - and change nothing on the way out.
+    #[test]
+    fn the_layers_rewritten_hook_leads_the_titles() {
+        let brief = serde_json::Map::new();
+        let titles = title_concepts(
+            &["the dam".to_owned()],
+            &brief,
+            &[],
+            Some("The dam was never finished, and the valley knows why"),
+            Some("the first line opened on a fact the viewer already knows"),
+        );
+        assert_eq!(
+            titles[0]["title"],
+            json!("The dam was never finished, and the valley knows why")
+        );
+        assert_eq!(titles[0]["angle"], json!("hook"));
+        // The model's own reason rides on the card's basis: the schema asks
+        // for `hook.why`, `clamp_judgment` clamps it and nothing spent it,
+        // so a rewrite could only ever say that it happened.
+        assert_eq!(
+            titles[0]["basis"],
+            json!(
+                "the layer rewrote the opening line: the first line opened on a fact the viewer already knows"
+            )
+        );
+        // A rewrite with no stated reason keeps the plain basis.
+        let quiet = title_concepts(
+            &["the dam".to_owned()],
+            &brief,
+            &[],
+            Some("The dam was never finished"),
+            None,
+        );
+        assert_eq!(
+            quiet[0]["basis"],
+            json!("the layer rewrote the opening line")
+        );
+        // Without a rewrite the templates lead, exactly as they did before.
+        let plain = title_concepts(&["the dam".to_owned()], &brief, &[], None, None);
+        assert_eq!(plain[0]["angle"], json!("curiosity"));
+    }
+
+    /// The layer that writes the plan sees the readings the cut is made
+    /// on - the profile's own verdicts on how the take wants to be cut and
+    /// what bed it wants, the silences it kept and called dead, the phrases
+    /// it repeats, and the forensics a "the mix sounds small" judgment
+    /// needs. Sixteen numbers were all it had before this; the ones that
+    /// drive pacing, the bed and the mix were measured and invisible.
+    #[test]
+    fn the_plan_layer_sees_the_readings_the_cut_spends() {
+        let log = vec![json!({
+            "audio": { "path": "/t/a.wav", "durationSec": 40.0 },
+            "directorHints": {
+                "cutStyle": "building",
+                "cutRule": "hold the first two, then cut on every onset",
+                "language": { "font": "Inter", "musicGenre": "minimal ambient" },
+                "bgm": { "recommendation": "duck_only", "reason": "dense speech" },
+                "questions": [1],
+            },
+            "wholeTake": {
+                "forensic": { "reverbTailSec": 0.8, "clippingRatio": 0.002,
+                              "musicLikelihood": 0.12, "onsetRatePerMin": 84.0,
+                              "samplePeakDbfs": -1.2 },
+                "loudness": { "loudnessRangeLu": 7.5 },
+                "phrases": [ { "startSec": 0.0, "endSec": 3.0, "label": "claim" },
+                             { "startSec": 3.0, "endSec": 6.0, "label": "evidence" } ],
+            },
+            "pauses": [
+                { "start": 4.0, "end": 4.3, "class": "breath", "keep": true },
+                { "start": 9.0, "end": 10.6, "class": "dead_air", "keep": false },
+            ],
+            "motifs": [ { "phrase": "the rain", "count": 3, "lineIndices": [0, 2, 5] } ],
+            "lines": [ {
+                "start": 0.0, "end": 3.0, "text": "the rain dissolves the rock",
+                "sentence": { "type": "statement" },
+                "prosody": { "emphasisWords": [
+                    { "word": "rock", "t": 2.4, "strength": 0.82 } ] },
+                "fillers": [ { "word": "um", "kind": "safe", "start": 1.1 } ],
+            } ],
+        })];
+        let measured = measured_values(&log);
+        let take = &measured["take"];
+        assert_eq!(take["cutStyle"], json!("building"));
+        assert_eq!(take["musicGenre"], json!("minimal ambient"));
+        assert_eq!(take["bgmDecision"], json!("duck_only"));
+        assert_eq!(take["bgmReason"], json!("dense speech"));
+        assert_eq!(take["font"], json!("Inter"));
+        assert_eq!(take["keptPauses"], json!(1));
+        assert_eq!(take["deadAirPauses"], json!(1));
+        assert_eq!(take["longestDeadAirSec"], json!(1.6));
+        assert_eq!(take["motifs"][0]["phrase"], json!("the rain"));
+        assert_eq!(take["phrases"], json!(2));
+        assert_eq!(take["questionLines"], json!(1));
+        assert_eq!(take["reverbTailSec"], json!(0.8));
+        assert_eq!(take["musicLikelihood"], json!(0.12));
+        assert_eq!(take["loudnessRangeLu"], json!(7.5));
+        // The words the delivery stressed and the ones it padded with: the
+        // caption highlight and the words a cut may drop, both per line
+        // before this and invisible to the layer.
+        assert_eq!(take["emphasisWords"][0]["word"], json!("rock"));
+        assert_eq!(take["emphasisWords"][0]["strength"], json!(0.82));
+        assert_eq!(take["fillers"][0], json!("um"));
+        assert_eq!(take["sentenceTypes"]["statement"], json!(1));
+        // A reading the reply never carried stays out, exactly as before.
+        assert!(take.get("dominantPeriodSec").is_none(), "{take:?}");
     }
 
     /// The critic's structured fixes are spent, not ignored: a fix that

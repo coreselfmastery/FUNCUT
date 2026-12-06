@@ -243,7 +243,7 @@ jobs:
       - name: The styles, inspected
         run: python3 scripts/motion/inspect-styles.py check
 
-      # The scene-quality regression: ten reference scenes, each rendered
+      # The scene-quality regression: eleven reference scenes, each rendered
       # through the same sidecar at sampled instants, measured with the
       # sense layer's own pixel metrics, scored with the critic's own
       # heuristic, and held to a floor recorded in the manifest. The one

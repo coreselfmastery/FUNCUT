@@ -247,6 +247,12 @@ fn system_prompt() -> String {
         "  'close up', 'aerial', 'macro', 'slow motion') for lines that stay footage.",
         "- Pattern breaks: the moments (seconds) where the edit should interrupt",
         "  itself - a zoom punch, a freeze, a music dropout - and why.",
+        "- Cuts: where a shot ENTERS on a move you choose instead of the one the",
+        "  act heuristic would pick, and which of exactly these five: punch (hard",
+        "  zoom-blur, for a reveal), whip (fast pan, for tension), pop (cross-pop,",
+        "  for the first shot), slide (social slice, for a lateral change) or",
+        "  dissolve (for a landing). The seconds must be a shot's own entrance",
+        "  within half a second; anything else is ignored, not obeyed.",
         "",
         "Answer with STRICT JSON only, no prose before or after, matching:",
         "{\"hook\":{\"rewritten\":\"...\",\"why\":\"...\"},",
@@ -255,6 +261,7 @@ fn system_prompt() -> String {
         " \"payoff\":\"what the ending delivers\",",
         " \"treatments\":[{\"index\":0,\"treatment\":\"counter\",\"words\":\"90%|editors quit in year one\",\"query\":\"...\",\"why\":\"...\"}],",
         " \"patternBreaks\":[{\"at\":12.5,\"why\":\"...\"}],",
+        " \"cuts\":[{\"at\":3.0,\"anim\":\"punch\",\"why\":\"...\"}],",
         " \"retentionNotes\":\"two sentences of real risk analysis\"}",
         "",
         "Rules: a treatment's words are the exact short text the card shows - a",
@@ -610,6 +617,35 @@ fn clamp_judgment(judgment: &mut Value) {
                 }
             }
             breaks.truncate(12);
+        }
+        if let Some(cuts) = object.get_mut("cuts").and_then(Value::as_array_mut) {
+            // The five the timeline translates into effects; a sixth word
+            // is the model inventing a transition the renderer cannot
+            // play, and it is dropped rather than mapped onto a guess.
+            const ANIMS: [&str; 5] = ["punch", "whip", "pop", "slide", "dissolve"];
+            cuts.retain(|entry| {
+                entry.get("at").and_then(Value::as_f64).is_some()
+                    && entry
+                        .get("anim")
+                        .and_then(Value::as_str)
+                        .map(|anim| ANIMS.contains(&anim.trim()))
+                        .unwrap_or(false)
+            });
+            for entry in cuts.iter_mut() {
+                let why: Value = json!(
+                    entry
+                        .get("why")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .chars()
+                        .take(240)
+                        .collect::<String>()
+                );
+                if let Some(object) = entry.as_object_mut() {
+                    object.insert("why".to_owned(), why);
+                }
+            }
+            cuts.truncate(12);
         }
     }
 }

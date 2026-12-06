@@ -2591,7 +2591,10 @@ def overlay(spec):
     out = spec.get("out")
     if not frames_dir or not out:
         return {"ok": False, "error": "overlay needs `frames` (the bake's frames/ dir) and `out`"}
-    names = sorted(glob.glob(os.path.join(frames_dir, "[0-9][0-9][0-9][0-9].png")))
+    names = sorted(
+        glob.glob(os.path.join(frames_dir, "[0-9][0-9][0-9][0-9].png"))
+        + glob.glob(os.path.join(frames_dir, "[0-9][0-9][0-9][0-9][0-9].png"))
+    )
     if not names:
         return {"ok": False, "error": f"no 0001.png-style frames in {frames_dir}"}
     fps = max(1.0, min(120.0, float(spec.get("fps", 30))))

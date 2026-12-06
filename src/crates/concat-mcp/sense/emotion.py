@@ -1276,7 +1276,7 @@ def gate(spec):
         act_hits = tokens & act_register
         if act_hits:
             matched.append({"check": "act", "via": sorted(act_hits)[:5]})
-        if semantic is not None and not (emotion_hits or act_hits):
+        if semantic is not None and semantic >= 0.20 and not (emotion_hits or act_hits):
             # The first rescue rung: both lexical checks missed on a
             # candidate whose frames the CLIP pair already measured
             # against this slot's words (the spine's rank_frames cosine
@@ -1286,10 +1286,10 @@ def gate(spec):
             # for the pair as one match, so the lexical double-hit still
             # outranks it and the preference the register sets survives.
             matched.append({"check": "semantic", "via": [f"rerank {semantic:.2f}"]})
-        if not emotion_hits and semantic is None:
+        if not emotion_hits and (semantic is None or semantic < 0.20):
             failed.append("emotion: the caption/keywords carry none of this beat's "
                           f"{emotion} visual register")
-        if not act_hits and semantic is None:
+        if not act_hits and (semantic is None or semantic < 0.20):
             failed.append(f"act: no {act} shot semantics "
                           f"({', '.join(ACT_PROFILE[act]['shot'])})")
         taboo_hits = [t for t in taboos if t and t in blob]

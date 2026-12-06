@@ -784,9 +784,19 @@ def _quality_frame(grey, w, h):
                 noise += delta
                 noise_count += 1
     noise = noise / max(1, noise_count)
-    dark_rows = sum(
-        1 for y in range(h) if sum(grey[y * w : (y + 1) * w]) / w < 16
-    )
+    # Letterbox is a CONTIGUOUS dark band at the frame's edge, not any
+    # dark row anywhere: night scenes, shadows and dark backgrounds put
+    # dark rows mid-frame without ever being letterboxed. Count the bands
+    # growing inward from the top and bottom edges only.
+    def _edge_band(rows):
+        band = 0
+        for y in rows:
+            if sum(grey[y * w : (y + 1) * w]) / w < 16:
+                band += 1
+            else:
+                break
+        return band
+    dark_rows = _edge_band(range(h)) + _edge_band(range(h - 1, -1, -1))
     blown = sum(1 for value in grey if value > 250) / n
     return {
         "sharpness": _r(sharpness, 2),
@@ -1323,13 +1333,19 @@ def rank_frames(spec):
             frames.append({"id": index, "path": path, "at": round(duration * 0.35, 3)})
             frames.append({"id": index, "path": path, "at": round(duration * 0.65, 3)})
         else:
-            frames.append({"id": index, "path": path, "at": 0.0})
+            # Mid-clip, never 0.0: a clip's first frame is the fade-in
+            # and is frequently black.
+            frames.append({"id": index, "path": path,
+                           "at": round((duration or 0.6) * 0.5, 3)})
     if not frames:
         return {"ok": False, "error": "no candidate path could be asked for"}
     reply = rerank.rerank({
         "query": query,
         "frames": frames,
-        "candidates": [{"id": frame["id"]} for frame in frames],
+        # One candidate per clip: two sampled frames share an id, and a
+        # duplicated id double-counts the same clip in the rerank.
+        "candidates": [{"id": index}
+                       for index in sorted({frame["id"] for frame in frames})],
         **{key: spec[key] for key in ("ffmpeg", "autoSetup") if key in spec},
     })
     reply["tool"] = "rank_frames"

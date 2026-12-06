@@ -2231,6 +2231,12 @@ fn render_picture(
     // output frame keeps each of them in step with the plan's source times
     // without any seeking - including retimed clips.
     let mut decoders: HashMap<ClipId, Decoder> = HashMap::new();
+    // The last frame each finite source produced: a motion card's PNG
+    // sequence ends where the bake ended, and a card placed longer than
+    // its bake went black after ~2.5-3s when the layer simply stopped
+    // compositing. The held frame keeps the card's final picture on
+    // screen for the rest of its span.
+    let mut held: HashMap<ClipId, std::sync::Arc<Frame>> = HashMap::new();
     // A clip whose speed changes, or runs backwards, cannot be followed by a
     // paced decoder: each of its frames is sought by its own source time,
     // through a pool that keeps the reader rolling where it can. Sized to
@@ -2332,22 +2338,40 @@ fn render_picture(
                 }
             };
 
-            // A source that has run out contributes nothing rather than
-            // aborting the export - a clip trimmed past its media's end is a
-            // mistake in the edit, not a failure of the renderer.
-            if let Some(frame) = decoder.next_frame().map_err(|error| error.to_string())? {
+            // A source that has run out holds its last frame rather
+            // than dropping the layer to black - a motion card whose bake
+            // ran shorter than its placement (or a clip trimmed past its
+            // media's end) keeps its final picture for the rest of the
+            // span. A source that never yielded a frame at all still
+            // contributes nothing rather than aborting the export.
+            // A baked motion card is a finite PNG sequence: a card placed
+            // longer than its bake ran the decoder dry and the layer went
+            // black for the rest of its span (the multi-second holes in
+            // TEST_EVIDENCE). For those sources the last decoded frame is
+            // held and kept on screen to EOF; an ordinary video trimmed
+            // past its end still contributes nothing, as it always did.
+            let holds_last = layer.media.to_string_lossy().ends_with(".ffconcat");
+            let decoded = decoder
+                .next_frame()
+                .map_err(|error| error.to_string())?
+                .map(std::sync::Arc::new)
+                .or_else(|| held.get(&layer.clip).cloned());
+            if let Some(frame) = decoded {
+                if holds_last {
+                    held.insert(layer.clip, frame.clone());
+                }
                 // The cutout, on the decoded picture before it is placed:
                 // the same frame both compositors then draw.
                 let frame = match cutouts
                     .get(&layer.clip)
                     .and_then(|job| job.cut(&frame, layer.source_time))
                 {
-                    Some(cut) => cut,
+                    Some(cut) => std::sync::Arc::new(cut),
                     None => frame,
                 };
                 layers.push(filled(
                     layer,
-                    std::sync::Arc::new(frame),
+                    frame,
                     tracks.get(&layer.clip).copied().unwrap_or(0),
                     passes_at(&chains, &reveal_maps, &timeline, layer.clip, time),
                     geometry.get(&layer.clip),

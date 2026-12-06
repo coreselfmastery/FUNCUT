@@ -14649,7 +14649,7 @@ fn interrupt_clip<'a>(
             covering = Some(clip);
             break;
         }
-        let distance = (at - start).abs();
+        let distance = (at - start).abs().min((at - (start + duration)).abs());
         if nearest.as_ref().is_none_or(|(best, _)| distance < *best) {
             nearest = Some((distance, clip));
         }
@@ -17032,9 +17032,11 @@ fn coverage_repair_plan(log: &[Value], takes: &[TakePaths]) -> (Vec<Value>, Vec<
     };
     let media = media_paths(view);
     let pictures = coverage_pictures(view);
-    if pictures.is_empty() {
-        return (Vec::new(), Vec::new());
-    }
+    // Zero picture clips is not a pass: it is the whole timeline one
+    // uncovered hole (every stock search refused or rejected), and the
+    // card rung exists for exactly that. Fall through - the empty stretch
+    // walk hands every take span to `leave_a_hole`, and Verify's card
+    // queue bakes the designed cover instead of shipping black.
     // Every lane's clips, for the room a stretched edge has: a plain trim
     // stops at the next clip on its own lane, so a stretch that would run
     // into one is not issued - the trim would clamp it short of the hole
@@ -17062,7 +17064,7 @@ fn coverage_repair_plan(log: &[Value], takes: &[TakePaths]) -> (Vec<Value>, Vec<
     let mut gaps: Vec<CoverageGap> = Vec::new();
     let mut leave_a_hole =
         |take: &TakePaths, source_in: f64, speed: f64, start: f64, from: f64, to: f64| {
-            if to - from > 0.4 {
+            if to - from > 0.3 {
                 gaps.push(CoverageGap {
                     take: take.take.clone(),
                     file_from: source_in + (from - start) * speed,
@@ -17218,7 +17220,7 @@ fn coverage_card_bake(
     // A hole NaN wide is no hole a card can sit in, and a span under
     // the minimum bake is no card at all.
     let span = to - at;
-    if span.is_nan() || span <= 0.4 {
+    if span.is_nan() || span <= 0.3 {
         return None;
     }
     let lines = emotion_lines(log, takes);
@@ -17757,7 +17759,20 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         json!({
                                             "project": script_voice_project,
                                             "text": sections[at],
-                                            "voice": speaker,
+                                            // The same CJK read the first
+                                            // take makes: a Chinese line in
+                                            // the house English reader is
+                                            // garbage audio, and the bake-off
+                                            // must not change voices
+                                            // mid-hook.
+                                            "voice": if sections[at]
+                                                .chars()
+                                                .any(|c| matches!(c as u32, 0x2E80..=0x9FFF))
+                                            {
+                                                47
+                                            } else {
+                                                speaker
+                                            },
                                             "delivery": hook_words[hook_takes.len()],
                                         }),
                                     )));
@@ -17943,7 +17958,20 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 json!({
                                     "project": script_voice_project,
                                     "text": sections[at],
-                                    "voice": script_voice_voice.map(|voice| voice as i32).unwrap_or(speaker),
+                                    // The caller's pick, else the CJK read
+                                    // a Chinese section needs, else the
+                                    // brand kit's speaker.
+                                    "voice": script_voice_voice.map(|voice| voice as i32)
+                                        .unwrap_or(
+                                            if sections[at]
+                                                .chars()
+                                                .any(|c| matches!(c as u32, 0x2E80..=0x9FFF))
+                                            {
+                                                47
+                                            } else {
+                                                speaker
+                                            },
+                                        ),
                                     "delivery": delivery,
                                 }),
                             ))
@@ -21101,6 +21129,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             })
                             .into_iter()
                             .filter(|index| visual.contains(index))
+                            .filter(|index| !brand_taboo(*index))
                             .filter(|index| !any_picture_ok || picture_ok(*index))
                             .collect();
                             if let Some(chosen) = chosen {
@@ -21427,10 +21456,26 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         }
                                     }
                                     // A category run: the gate's own
-                                    // remedy is the treatment's, and the
-                                    // treatment the program has is the
-                                    // hold - the A-roll covers the span.
-                                    "monotony" => shop.held = true,
+                                    // remedy is a different picture. The
+                                    // hold only ever made sense over A-roll
+                                    // the timeline already plays - on a
+                                    // faceless cut a held slot is a black
+                                    // span no coverage repair may fill (the
+                                    // 40.9s hole in TEST_EVIDENCE). Spend an
+                                    // unspent alternate first; only a slot
+                                    // with no alternate left holds.
+                                    "monotony" => {
+                                        if let Some((id, hash)) =
+                                            shop.swap_past(&used_ids, &used_hashes)
+                                        {
+                                            used_ids.push(id);
+                                            if !hash.is_empty() {
+                                                used_hashes.push(hash);
+                                            }
+                                        } else {
+                                            shop.held = true;
+                                        }
+                                    }
                                     // A travel reversal or a repeated
                                     // scale: the alternate is the search's
                                     // own remedy - a different picture,
@@ -21563,7 +21608,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 timeline_at_or_before(view, &media, &slot.take, slot.to)
                             });
                             match (media_id, at, to) {
-                                (Some(media_id), Some(at), Some(to)) if to - at > 0.4 => {
+                                (Some(media_id), Some(at), Some(to)) if to - at > 0.3 => {
                                     pending_media = Some(media_id.clone());
                                     pending_len = round3(to - at);
                                     // The delivery over the gap sets how
@@ -21809,6 +21854,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 view["timeline"]["clips"]
                                     .as_array()?
                                     .iter()
+                                    // The most recent placement of the
+                                    // media: a reused media id's earlier
+                                    // placements shadow the clip the import
+                                    // just added.
+                                    .rev()
                                     .find(|clip| clip["media"].as_str() == media_id.as_deref())
                                     .map(|clip| {
                                         (
@@ -22140,8 +22190,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "clipId": clip_id,
                                     "curve": [
                                         { "at": 0.0, "speed": 1.0 },
-                                        { "at": 0.3, "speed": 1.22 },
-                                        { "at": 0.7, "speed": 0.82 },
+                                        { "at": 0.3, "speed": 1.20 },
+                                        { "at": 0.7, "speed": 0.80 },
                                         { "at": 1.0, "speed": 1.0 },
                                     ],
                                     "ripple": false,
@@ -22517,10 +22567,17 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             }) else {
                                 continue;
                             };
+                            // Case-insensitive: the cleaner capitalizes
+                            // sentence starts ("the" -> "The"), and a
+                            // byte-exact contains threw the whole cleaned
+                            // cue away for that one capital.
+                            let cleaned_lower = cleaned.2.to_lowercase();
                             let words_still_fit = group
                                 .words
                                 .iter()
-                                .all(|word| cleaned.2.contains(word.text.trim()));
+                                .all(|word| {
+                                    cleaned_lower.contains(&word.text.trim().to_lowercase())
+                                });
                             if !words_still_fit {
                                 continue;
                             }
@@ -24345,6 +24402,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 if fraction <= 0.0 || fraction >= 1.0 {
                                     continue;
                                 }
+                                let duck_share = duck_share.clamp(0.0, 1.0);
                                 let depth = (duck_share - (level - reference) * 0.02)
                                     .clamp(duck_share * 0.55, 1.0)
                                     * lift;
@@ -25180,8 +25238,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 points
                                     .iter()
                                     .copied()
-                                    .filter(|point| *point >= runtime)
-                                    .reduce(f64::min)
+                                    // At or before the runtime: a cut point
+                                    // past it ships black screen with the
+                                    // bed still playing. The largest point
+                                    // that fits, else the runtime itself.
+                                    .filter(|point| *point <= runtime)
+                                    .reduce(f64::max)
                             })
                             .unwrap_or(runtime);
                         if cut_end > 0.5 && bed_duration > cut_end + 0.05 {
@@ -27993,9 +28055,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // the queue empties, the final read-back the
                         // receipt and the export read is next.
                         if card_at >= card_queue.len() {
+                            // The repair is spent: collisions the repair
+                            // itself created (a stretch into a neighbour, a
+                            // card on an occupied lane) were never
+                            // re-checked - the phase-0 read predates every
+                            // command this stage issued.
                             phase = 4;
                             return Some(call(
-                                "timeline_read",
+                                "collision_check",
                                 json!({ "path": verify_project.clone() }),
                             ));
                         }
@@ -28049,7 +28116,17 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         phase = 2;
                         continue;
                     }
-                    // Phase 4: the read-back was the stage's last call, and
+                    if phase == 4 {
+                        // The post-repair collision verdict is in: the
+                        // final read-back the receipt and the export read
+                        // is the stage's last ask.
+                        phase = 6;
+                        return Some(call(
+                            "timeline_read",
+                            json!({ "path": verify_project.clone() }),
+                        ));
+                    }
+                    // Phase 6: the read-back was the stage's last call, and
                     // the timeline it landed is the one the export renders.
                     return None;
                 }
@@ -28847,6 +28924,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             .unwrap_or_default()
                             .to_owned();
                         if job.is_empty() {
+                            // A companion whose export never started is
+                            // skipped, never spun on: phase 15 with the
+                            // same reply in the log would loop forever.
+                            phase = 10;
                             continue;
                         }
                         let state = log

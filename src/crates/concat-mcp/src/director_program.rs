@@ -10149,6 +10149,7 @@ fn title_concepts(
     subjects: &[String],
     brief: &serde_json::Map<String, Value>,
     shorts: &[Value],
+    hook_rewrite: Option<&str>,
 ) -> Value {
     let subject = subjects.first().map(String::as_str).unwrap_or("this story");
     let thesis = brief_text(brief, "thesis");
@@ -10180,6 +10181,12 @@ fn title_concepts(
             "honest": true,
         }));
     };
+    // The layer's own rewrite first: a title it would actually ship, not a
+    // template the code filled. Its basis is the layer's, and it is marked
+    // as such so a reader can tell the model's words from the templates'.
+    if let Some(hook) = hook_rewrite {
+        push(hook.to_owned(), "hook", "the layer rewrote the opening line");
+    }
     push(
         format!("Why {subject} is not what you think"),
         "curiosity",
@@ -10560,6 +10567,7 @@ fn youtube_package(
     findings: &Value,
     variety: &Value,
     profile_plan: &Value,
+    hook_rewrite: Option<&str>,
 ) -> Value {
     let profile = (
         profile_plan["profile"].as_str().unwrap_or("general"),
@@ -10592,7 +10600,7 @@ fn youtube_package(
             "text": text,
         }));
     }
-    let titles = title_concepts(subjects, brief, &shorts);
+    let titles = title_concepts(subjects, brief, &shorts, hook_rewrite);
     if let Some(list) = titles.as_array() {
         for (index, short) in shorts.iter_mut().enumerate() {
             if let Some(title) = list.get(index % list.len()) {
@@ -11636,6 +11644,17 @@ fn auto_plan(
     apply_profile_queries(&mut segments, &profile_plan);
     let retention_findings = retention_analysis(&spoken, &segments, &read, runtime);
     let variety = visual_variety(&segments);
+    // The layer's rewritten hook. `llm.rs` sanitises it and every stage
+    // after that looked past it: the one creative answer no measurement can
+    // reach - a better opening line - was thrown away, so the model could
+    // rewrite the hook and change nothing. It leads the title concepts now,
+    // where a rewrite is spent as words rather than as a spoken line the
+    // export's own transcript would then fail to verify.
+    let hook_rewrite: Option<String> = enriched
+        .and_then(|reply| reply.pointer("/hook/rewritten"))
+        .and_then(Value::as_str)
+        .map(|hook| hook.trim().chars().take(120).collect::<String>())
+        .filter(|hook| !hook.is_empty());
     let youtube = youtube_package(
         mode,
         aspect,
@@ -11649,6 +11668,7 @@ fn auto_plan(
         &retention_findings,
         &variety,
         &profile_plan,
+        hook_rewrite.as_deref(),
     );
     brief.insert(
         "platform".to_owned(),
@@ -33787,6 +33807,28 @@ mod tests {
         // A reading the profile never returned stays out of the brief.
         assert!(measured["take"].get("spectralCentroidHz").is_none());
         assert!(measured["lines"].get("pitchSlopeSemitonesPerSec").is_none());
+    }
+
+    /// The layer's rewritten hook is spent, not sanitised and dropped. The
+    /// model could rewrite the opening line - the one creative answer no
+    /// measurement reaches - and change nothing on the way out.
+    #[test]
+    fn the_layers_rewritten_hook_leads_the_titles() {
+        let brief = serde_json::Map::new();
+        let titles = title_concepts(
+            &["the dam".to_owned()],
+            &brief,
+            &[],
+            Some("The dam was never finished, and the valley knows why"),
+        );
+        assert_eq!(
+            titles[0]["title"],
+            json!("The dam was never finished, and the valley knows why")
+        );
+        assert_eq!(titles[0]["angle"], json!("hook"));
+        // Without a rewrite the templates lead, exactly as they did before.
+        let plain = title_concepts(&["the dam".to_owned()], &brief, &[], None);
+        assert_eq!(plain[0]["angle"], json!("curiosity"));
     }
 
     /// The layer that writes the plan sees the readings the cut is made

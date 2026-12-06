@@ -13588,16 +13588,34 @@ fn beat_snap_commands(view: &Value, beats: &[f64]) -> Vec<Value> {
     }
     for (_lane, clips) in lanes.iter_mut() {
         clips.sort_by(|a, b| a.1.total_cmp(&b.1));
-        if clips.len() < 3 {
+        // Partition the lane into genuinely butt-joined contiguous runs so a
+        // ripple inside one run never shifts spaced B-roll islands off their
+        // spoken words. Only a trailing contiguous run of 3+ touching clips can
+        // safely ripple without moving later isolated clips.
+        let mut runs: Vec<Vec<(String, f64, f64)>> = Vec::new();
+        for clip in clips.drain(..) {
+            let joins = runs.last().and_then(|run| run.last()).is_some_and(|prev| {
+                (clip.1 - (prev.1 + prev.2)).abs() <= 0.05
+            });
+            if joins {
+                runs.last_mut().expect("run exists").push(clip);
+            } else {
+                runs.push(vec![clip]);
+            }
+        }
+        let Some(run) = runs.last() else {
+            continue;
+        };
+        if run.len() < 3 {
             continue;
         }
         // The interior boundaries, walked in play order with the
-        // accumulated ripple the earlier snaps already moved the lane
+        // accumulated ripple the earlier snaps already moved the run
         // by: each boundary is judged where the previous trims left it,
         // and its own delta joins the same walk.
         let mut acc = 0.0_f64;
         let mut snaps = 0usize;
-        for (id, start, duration) in clips.iter().take(clips.len().saturating_sub(2)) {
+        for (id, start, duration) in run.iter().take(run.len().saturating_sub(2)) {
             let boundary = start + duration + acc;
             let nearest = beats
                 .iter()
@@ -13605,7 +13623,7 @@ fn beat_snap_commands(view: &Value, beats: &[f64]) -> Vec<Value> {
                 .min_by(|a, b| (a - boundary).abs().total_cmp(&(b - boundary).abs()))
                 .unwrap_or(boundary);
             let delta = nearest - boundary;
-            if delta.abs() > 0.35 || delta.abs() < 0.08 {
+            if delta.abs() > 0.35 || delta.abs() < 0.08 || duration + delta < 0.5 {
                 continue;
             }
             acc += delta;
@@ -13618,21 +13636,20 @@ fn beat_snap_commands(view: &Value, beats: &[f64]) -> Vec<Value> {
                 "ripple": true,
             }));
         }
-        // The lane's tail: the snaps moved the last clip by `acc`; one
-        // trim against its own end restores the absolute end the lane
-        // always had, so the coverage the gather tiled is the coverage
-        // the export plays. A drift larger than half a second drops the
-        // tail trim and clamps the run at the last boundary instead -
-        // honesty over reach.
+        // The run's tail: the snaps moved the last clip by `acc`; one
+        // trim against its own end restores the absolute end the run
+        // always had, provided the tail keeps at least 0.5 s.
         if snaps > 0 && acc.abs() > 0.02 && acc.abs() <= 0.5 {
-            let (id, _, _) = clips.last().expect("the lane has clips");
-            commands.push(json!({
-                "op": "trimClip",
-                "clipId": id,
-                "edge": "end",
-                "delta": round3(-acc),
-                "ripple": false,
-            }));
+            let (id, _, last_dur) = run.last().expect("the run has clips");
+            if *last_dur - acc >= 0.5 {
+                commands.push(json!({
+                    "op": "trimClip",
+                    "clipId": id,
+                    "edge": "end",
+                    "delta": round3(-acc),
+                    "ripple": false,
+                }));
+            }
         }
     }
     commands

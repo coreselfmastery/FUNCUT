@@ -585,10 +585,16 @@ impl Speech {
                     avatar: None,
                 }))
                 // Chatterbox's stock voices are Pocket's recordings, and are
-                // only offered while the bundle holding them is here.
+                // only offered while the bundle holding them is here - and
+                // only in a build that carries the engine: the ids exist as
+                // constants either way, so without that first filter a
+                // default build advertised two voices no model it lists can
+                // read with, which a caller only discovered by spending a
+                // job on one.
                 .chain(
                     CHATTERBOX_VOICES
                         .iter()
+                        .filter(|_| cfg!(feature = "chatterbox"))
                         .filter(|(_, _, file)| file.is_none() || model_downloaded(dirs, POCKET_ID))
                         .map(|(id, name, _)| VoiceInfo {
                             id: *id,
@@ -1439,6 +1445,78 @@ mod tests {
             never,
         );
         assert_eq!(result, Err("refused".to_owned()));
+    }
+
+    #[test]
+    fn a_model_this_build_does_not_carry_is_refused_before_it_is_loaded() {
+        // An id no build carries, and - on a build without the engine - the
+        // Chatterbox bundle that can be on disk with its feature compiled
+        // out. Both used to be a job that failed later with "voice 0 does
+        // not belong to ...", which blames the voice; the refusal now names
+        // the model and the list that has the ones this build reads with.
+        let dirs = AppDirs {
+            config: std::env::temp_dir(),
+            data: std::env::temp_dir(),
+        };
+        let mut ids = vec!["no-such-voice-model"];
+        if !cfg!(feature = "chatterbox") {
+            ids.push("chatterbox-turbo-q8");
+        }
+        for model_id in ids {
+            let request = SpeakRequest {
+                model_id: model_id.to_owned(),
+                voice: 8,
+                reference: None,
+                text: "A line no engine will read.".to_owned(),
+                speed: 1.0,
+                pauses: None,
+                steps: None,
+                project: std::env::temp_dir().to_string_lossy().into_owned(),
+            };
+            let error = Speech::new()
+                .speak(&dirs, &request, |_| {})
+                .expect_err("a model the build does not carry is refused");
+            assert!(
+                error.contains("carries no voice model"),
+                "{model_id}: the refusal names the model it cannot load: {error}"
+            );
+            assert!(
+                error.contains("models_list"),
+                "{model_id}: the refusal points at the list of ones it can: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_voice_table_publishes_no_engine_this_build_does_not_carry() {
+        // The published table is what `speech.generate` takes its ids from,
+        // so a voice whose family no listed model reads with is a job spent
+        // to learn nothing. The Chatterbox ids are constants in every
+        // build; only a build with the feature may advertise them.
+        let dirs = AppDirs {
+            config: std::env::temp_dir(),
+            data: std::env::temp_dir(),
+        };
+        let status = Speech::status(&dirs).expect("a status");
+        for voice in &status.voices {
+            assert!(
+                KNOWN_MODELS
+                    .iter()
+                    .any(|model| family_of(model.id) == voice.family),
+                "voice {} ({}) belongs to {:?}, which no listed model reads with",
+                voice.id,
+                voice.name,
+                voice.family
+            );
+        }
+        assert_eq!(
+            status
+                .voices
+                .iter()
+                .any(|voice| voice.family == Family::Chatterbox),
+            cfg!(feature = "chatterbox"),
+            "the Chatterbox voices are offered exactly when the engine is built"
+        );
     }
 
     #[test]

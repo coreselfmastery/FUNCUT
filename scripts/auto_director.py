@@ -6670,6 +6670,57 @@ def selftest_media() -> bool:
     return rendered
 
 
+_DOC_COUNT_PATTERNS = (
+    # Every shape a count-shaped claim takes in the guarded documents:
+    # "**121 tools**", "113-tool", "121 MCP tools",
+    # "113 (are) served to a director".
+    re.compile(r"\*\*(\d+) tools?\*\*"),
+    re.compile(r"(\d+)-tool\b"),
+    re.compile(r"(\d+) MCP tools\b"),
+    re.compile(r"(\d+)\**\s*(?:are\s+)?served to a director"),
+)
+
+
+def _doc_tool_counts() -> tuple[dict[str, set[int]], int, int] | None:
+    """The tool counts every guarded document claims, beside the two
+    numbers the catalogue itself carries - or None when this script
+    stands alone, without its repository around it. The documents an
+    agent budgets a token plan from (README.md, the Director skill's
+    SKILL.md) say how many tools the server serves; those claims are
+    read here and held, in the self-test below, to the catalogue's own
+    counts - read out of .forge/mcp.toml's allowlists, the same lists
+    the Rust side's own test holds to `catalogue()`, comma for comma,
+    so the chain of custody never leaves the tree."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    forge = os.path.normpath(os.path.join(here, os.pardir, ".forge", "mcp.toml"))
+    if not os.path.isfile(forge):
+        return None
+    with open(forge, encoding="utf-8") as handle:
+        lines = handle.read().splitlines()
+    paste_ready = [
+        line.removeprefix("# CONCAT_MCP_ALLOW=") for line in lines
+        if line.startswith("# CONCAT_MCP_ALLOW=")
+    ]
+    active = [line for line in lines if line.startswith("CONCAT_MCP_ALLOW")]
+    if not paste_ready or not active:
+        return None
+    catalogue = len(paste_ready[-1].split(","))
+    surface = len(active[0].split('"')[1].split(","))
+    claimed: dict[str, set[int]] = {}
+    for name in ("README.md", os.path.join(".claude", "skills", "funcut-director", "SKILL.md")):
+        path = os.path.normpath(os.path.join(here, os.pardir, name))
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+        claimed[name] = {
+            int(match)
+            for pattern in _DOC_COUNT_PATTERNS
+            for match in pattern.findall(text)
+        }
+    return claimed, catalogue, surface
+
+
 def _rust_retry_tables() -> tuple[set[str], set[str]] | None:
     """The Rust runner's own two retry tables, read out of
     concat-director/src/error.rs - or None when this script stands
@@ -6745,6 +6796,37 @@ def self_test() -> int:
         print("FAIL: 'the connection was reset' stopped reading as retryable")
         return 1
     print("retry markers ok: the numeric markers match on word boundaries")
+
+    # The tool counts the guarded documents claim are the catalogue's
+    # own: an agent budgets its token plan on the numbers being true,
+    # and the four count-bearing claims have already drifted once in
+    # this fork's history (95 -> 99 -> 105 -> 109 -> 110 -> 117 -> 121,
+    # the schema.rs guard's own log). The Rust side's test holds
+    # docs/FUNCUT.md and the Forge architecture doc; this holds the
+    # README and the Director skill to the same counts.
+    doc_counts = _doc_tool_counts()
+    if doc_counts is None:
+        log("tool counts: .forge/mcp.toml not found (a standalone script); the documents go unchecked")
+    else:
+        claimed, catalogue, surface = doc_counts
+        for name, said in claimed.items():
+            bad = said - {catalogue, surface}
+            if bad:
+                print(
+                    f"FAIL: {name} claims tool count(s) {sorted(said)}; the "
+                    f"catalogue carries {catalogue} ({surface} served to a director by default)"
+                )
+                return 1
+            if catalogue not in said or surface not in said:
+                print(
+                    f"FAIL: {name} must state both counts - the {catalogue}-tool "
+                    f"catalogue and the {surface} served to a director by default"
+                )
+                return 1
+        print(
+            f"tool counts ok: the guarded documents say {catalogue} tools "
+            f"({surface} served to a director by default), the catalogue's own numbers"
+        )
 
     # The minimal server env keeps the keys the server itself reads and
     # drops the caller's accidents: the hosted emotion key's other

@@ -4011,3 +4011,21 @@ pass to stack, and the DEG-10 record stays a chain of one. The
 self-test now guards the construction it stands on: a repair write
 whose `out` equals its `audio` fails the test, so the idempotency
 cannot be regressed away one refactor at a time.
+
+## 87. The README and the Director skill, held to the catalogue's own counts
+
+The audit of 2026-12-06 reported four different tool counts across the
+docs - "109 tools (99 served by default)" in the README against the
+SKILL's "113-tool surface (121-tool catalogue minus eight)". Re-counted
+against the tree: the current docs agree. The README says 121 tools
+(113 served to a director by default), the SKILL says the 113-tool
+creative surface of the 121-tool catalogue, and both match
+`.forge/mcp.toml`'s allowlists (121 in the paste-ready whole-catalogue
+list, 113 in the active director surface, eight off by default) -
+the same lists the Rust side's own test holds to `catalogue()` comma
+for comma. The 109/99 figures are the fork's own history, kept
+deliberately in the schema.rs guard's log. What was missing is the
+guard: the Rust test covers docs/FUNCUT.md and the Forge architecture
+doc only. The watcher's self-test now holds the README and the
+Director skill to the same two numbers, so the next tool added cannot
+ship with yesterday's counts.

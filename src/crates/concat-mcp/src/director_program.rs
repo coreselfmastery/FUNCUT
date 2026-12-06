@@ -4762,10 +4762,7 @@ fn argument_pivots(log: &[Value], takes: &[TakePaths]) -> Vec<ArgumentPivot> {
             let enumerates = following.iter().any(|next| {
                 next["markers"].as_array().is_some_and(|markers| {
                     markers.iter().any(|marker| {
-                        matches!(
-                            marker["relation"].as_str(),
-                            Some("temporal" | "expansion")
-                        )
+                        matches!(marker["relation"].as_str(), Some("temporal" | "expansion"))
                     })
                 })
             });
@@ -4814,10 +4811,7 @@ fn curiosity_gaps(log: &[Value], takes: &[TakePaths]) -> Vec<(String, f64, Strin
             if line["curiosity"] != json!(true) {
                 continue;
             }
-            let (Some(at), Some(text)) = (
-                line["start"].as_f64(),
-                line["text"].as_str(),
-            ) else {
+            let (Some(at), Some(text)) = (line["start"].as_f64(), line["text"].as_str()) else {
                 continue;
             };
             gaps.push((take.take.clone(), at, text.to_owned()));
@@ -4826,15 +4820,15 @@ fn curiosity_gaps(log: &[Value], takes: &[TakePaths]) -> Vec<(String, f64, Strin
     // The speech acts' rhetorical questions: an asked question nobody
     // answers in the same breath is the loop the curiosity cue only
     // hints at.
-    for (take, reply) in asked.iter().zip(discourse_replies(log, "detect_speech_acts")) {
+    for (take, reply) in asked
+        .iter()
+        .zip(discourse_replies(log, "detect_speech_acts"))
+    {
         for line in reply["perLine"].as_array().into_iter().flatten() {
             if line["primary"].as_str() != Some("rhetorical_question") {
                 continue;
             }
-            let (Some(at), Some(text)) = (
-                line["start"].as_f64(),
-                line["text"].as_str(),
-            ) else {
+            let (Some(at), Some(text)) = (line["start"].as_f64(), line["text"].as_str()) else {
                 continue;
             };
             if !gaps
@@ -6045,9 +6039,7 @@ fn motion_specs(
             ),
         };
         ranked.push((
-            (chapter.confidence.unwrap_or(0.75)
-                + if turn.is_some() { 0.1 } else { 0.0 })
-                .min(1.0),
+            (chapter.confidence.unwrap_or(0.75) + if turn.is_some() { 0.1 } else { 0.0 }).min(1.0),
             MotionSpec {
                 take: chapter.take.clone(),
                 at: chapter.at,
@@ -6078,9 +6070,9 @@ fn motion_specs(
     // and inside the same spacing floor, so a pivot beside a chapter
     // never double-cards the same turn.
     for turn in argument {
-        let beside_a_chapter = chapters.iter().any(|chapter| {
-            chapter.take == turn.take && (chapter.at - turn.at).abs() <= 0.5
-        });
+        let beside_a_chapter = chapters
+            .iter()
+            .any(|chapter| chapter.take == turn.take && (chapter.at - turn.at).abs() <= 0.5);
         if beside_a_chapter {
             continue;
         }
@@ -9094,9 +9086,7 @@ fn short_candidates(
         // timed a curiosity cue or a rhetorical question here, and a
         // window holding the question the viewer is actually asking is
         // the window that keeps them.
-        let opens_loop = open_loops
-            .iter()
-            .any(|at| *at >= *start && *at <= end);
+        let opens_loop = open_loops.iter().any(|at| *at >= *start && *at <= end);
         let intensity = read
             .iter()
             .filter(|line| line.start >= *start && line.start <= end)
@@ -12012,7 +12002,8 @@ fn auto_plan(
         .take(3)
         .collect();
     loops.push(
-        brief.get("payoff")
+        brief
+            .get("payoff")
             .and_then(Value::as_str)
             .unwrap_or("what proves it?")
             .to_owned(),
@@ -12020,7 +12011,8 @@ fn auto_plan(
     if loops.len() < 2 {
         loops.insert(
             0,
-            brief.get("curiosityGap")
+            brief
+                .get("curiosityGap")
                 .and_then(Value::as_str)
                 .unwrap_or("what is the claim?")
                 .to_owned(),
@@ -24040,17 +24032,20 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // mix will actually play. A run with no voice to
                         // carve for spends no notch, and a notch already
                         // spent never asks again.
-                        if !notched && !notch_asked && listened && !reads.is_empty() {
-                            if let Some(file) = bed_file.clone() {
-                                notch_asked = true;
-                                return Some(call(
-                                    "sense_audio_repair",
-                                    json!({
-                                        "action": "notch_bed",
-                                        "audio": file,
-                                    }),
-                                ));
-                            }
+                        if !notched
+                            && !notch_asked
+                            && listened
+                            && !reads.is_empty()
+                            && let Some(file) = bed_file.clone()
+                        {
+                            notch_asked = true;
+                            return Some(call(
+                                "sense_audio_repair",
+                                json!({
+                                    "action": "notch_bed",
+                                    "audio": file,
+                                }),
+                            ));
                         }
                         // The kept bed's own structure, asked once
                         // before the trim that can land on its bars: the
@@ -31368,7 +31363,8 @@ mod tests {
             false,
             &crate::creative::DirectorNotes::default(),
             1.0,
-            "/edits/Reel",);
+            "/edits/Reel",
+        );
         let card = specs
             .iter()
             .find(|spec| spec.earned_by == "claims")
@@ -31432,7 +31428,8 @@ mod tests {
             false,
             &crate::creative::DirectorNotes::default(),
             1.0,
-            "/edits/Reel",);
+            "/edits/Reel",
+        );
         assert!(
             specs
                 .iter()
@@ -31979,7 +31976,11 @@ mod tests {
             (0.0, 3.0, "The harbour kept its ledgers.".to_owned()),
             (3.0, 8.0, "The crates were still aboard at dawn.".to_owned()),
             (8.0, 14.0, "The next ship left before the storm.".to_owned()),
-            (14.0, 20.0, "The recording was erased that night.".to_owned()),
+            (
+                14.0,
+                20.0,
+                "The recording was erased that night.".to_owned(),
+            ),
         ];
         let plain = short_candidates(&moments, &[], 20.0, "9:16", &[]);
         let looped = short_candidates(&moments, &[], 20.0, "9:16", &[4.5]);
@@ -41313,10 +41314,16 @@ mod tests {
         // that follow), the second a bare abrupt transition.
         let turns = argument_pivots(&log, &takes);
         assert_eq!(turns.len(), 2, "two argumentative turns: {turns:?}");
-        assert!((turns[0].at - 4.0).abs() < 1e-9, "the comparison opens the first turn");
+        assert!(
+            (turns[0].at - 4.0).abs() < 1e-9,
+            "the comparison opens the first turn"
+        );
         assert_eq!(
             turns[0].items,
-            vec!["first the ferries came back".to_owned(), "then the cranes woke".to_owned()],
+            vec![
+                "first the ferries came back".to_owned(),
+                "then the cranes woke".to_owned()
+            ],
             "the enumerating turn carries its rows"
         );
         assert!(turns[1].items.is_empty(), "the abrupt turn carries no list");
@@ -41371,13 +41378,19 @@ mod tests {
             .iter()
             .find(|spec| spec.earned_by == "argument" && spec.preset == "funcut.chapter.numbered")
             .expect("the turn the tiling missed earns its own signpost");
-        assert!((mid_turn.at - 16.0).abs() < 1e-9, "the abrupt turn's own moment");
+        assert!(
+            (mid_turn.at - 16.0).abs() < 1e-9,
+            "the abrupt turn's own moment"
+        );
         let plain = specs
             .iter()
             .find(|spec| spec.earned_by == "topics")
             .expect("a boundary no turn measured keeps its chapter");
         assert_eq!(plain.preset, "funcut.chapter.numbered");
-        assert_eq!(plain.slots[0].0, "Number", "the plain chapter keeps its number");
+        assert_eq!(
+            plain.slots[0].0, "Number",
+            "the plain chapter keeps its number"
+        );
     }
 
     /// The budget's front row belongs to the cards the reading believed
@@ -41867,7 +41880,8 @@ mod tests {
             false,
             &crate::creative::DirectorNotes::default(),
             1.0,
-            "/edits/Reel",);
+            "/edits/Reel",
+        );
         assert_eq!(specs.len(), 1);
         assert_eq!(specs[0].at, 2.5, "the card opens on the stressed word");
         assert_eq!(specs[0].pitch_range, Some(8.0));
@@ -42011,7 +42025,8 @@ mod tests {
                 false,
                 &crate::creative::DirectorNotes::default(),
                 1.0,
-                project,)
+                project,
+            )
             .into_iter()
             .map(|spec| spec.preset)
             .collect::<Vec<&'static str>>()
@@ -42173,7 +42188,8 @@ mod tests {
             false,
             &crate::creative::DirectorNotes::default(),
             1.0,
-            "/edits/Reel",);
+            "/edits/Reel",
+        );
         assert_eq!(
             specs.len(),
             1,
@@ -42198,7 +42214,8 @@ mod tests {
             true,
             &crate::creative::DirectorNotes::default(),
             1.0,
-            "/edits/Reel",);
+            "/edits/Reel",
+        );
         assert!(
             with_captions.is_empty(),
             "a captions-on run keeps the centre band for its captions"
@@ -45861,7 +45878,8 @@ mod tests {
             false,
             &director,
             1.0,
-            "/edits/Reel",);
+            "/edits/Reel",
+        );
         assert_eq!(specs.len(), 2, "the named line and the bare span both ship");
         let named = specs
             .iter()
@@ -45892,7 +45910,8 @@ mod tests {
             false,
             &crate::creative::DirectorNotes::default(),
             1.0,
-            "/edits/Reel",);
+            "/edits/Reel",
+        );
         assert!(without.iter().all(|spec| spec.earned_by != "director"));
     }
 

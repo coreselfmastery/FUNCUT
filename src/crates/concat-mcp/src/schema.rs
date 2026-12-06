@@ -959,9 +959,7 @@ mod tests {
         assert!(check(&tenths, &json!(0.3), &tenths, "tenths").is_ok());
 
         let filled = json!({ "type": "object", "minProperties": 2 });
-        assert!(
-            check(&filled, &json!({ "one": 1, "two": 2 }), &filled, "filled").is_ok()
-        );
+        assert!(check(&filled, &json!({ "one": 1, "two": 2 }), &filled, "filled").is_ok());
         assert!(
             check(&filled, &json!({ "one": 1 }), &filled, "filled")
                 .is_err_and(|why| why.contains("fewer than 2 properties")),

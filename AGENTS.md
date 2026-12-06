@@ -26,7 +26,7 @@ tuned for small low-memory Linux laptops and extended with:
   finished video;
 - **maestro** and **clip-skills** (`.claude/skills/{maestro,clip-skills}/`):
   read-only judgment shelves the director reads phase by phase;
-- the **Geneva** motion engine (`src/crates/concat-motion` + an external
+- the **chromium** motion engine (`src/crates/concat-motion` + the `chromium-engine/` tree
   sidecar binary): JSON comps, 33 presets, kinetic typography, reels.
 
 ## Routing: which skill to use
@@ -37,7 +37,7 @@ tuned for small low-memory Linux laptops and extended with:
 - `maestro` and `clip-skills` are judgment shelves, not entry points:
   a request that arrives at one of them should be handed to
   `funcut-director` rather than answered with an interview.
-- `motion` is the Geneva engine's own manual — read it when composing
+- `motion` is the chromium engine's own manual — read it when composing
   or debugging a comp, a reel, kinetic captions or a pulse.
 - `run-concat` is dev-only: building and testing the editor itself.
 
@@ -54,7 +54,7 @@ tuned for small low-memory Linux laptops and extended with:
 | [docs/SOUND-SENSE.md](docs/SOUND-SENSE.md) | What a sound file measures, the six roles it is scored for, and where the shelf's metadata lies |
 | [docs/SOUND-GENERATION.md](docs/SOUND-GENERATION.md) | The three text-to-audio models (TinyAudio-MF, Stable Audio Open Small, TinyMusician): download, the `generate` action, and how AUTO EDIT spends them |
 | [docs/YOUTUBE.md](docs/YOUTUBE.md) | The YouTube package on an AUTO EDIT plan: profile, titles, thumbnail frames, Shorts and the retention map |
-| [docs/MOTION.md](docs/MOTION.md) | The Geneva comp document, its ops, presets, storyboard, farm |
+| [docs/MOTION.md](docs/MOTION.md) | The motion comp document, its ops, presets, scenes, storyboard, farm |
 | [docs/MAESTRO.md](docs/MAESTRO.md) · [docs/CLIPSKILLS.md](docs/CLIPSKILLS.md) | The two judgment shelves |
 | [docs/STOCK_LICENSING.md](docs/STOCK_LICENSING.md) | What the stock shelf's clips are licensed as (read before publishing) |
 | [docs/FUNCUT-CHANGES.md](docs/FUNCUT-CHANGES.md) | The fork's change ledger, newest findings first |

@@ -395,18 +395,23 @@ the conversion (the manifest carries each sound's `syncAt`). The
 manifest's `source` line on every one of them points back at the dataset.
 
 
-## The motion sidecar (Geneva)
+## The chromium motion engine
 
-`motion_bake`, `motion_frame` and the sequence tools use **Geneva**
-(https://github.com/geneva-render/geneva), a browserless HTML/CSS
-renderer distributed under the **MIT licence**. The Linux `.deb`, `.rpm`
-and AppImage built by `build-app.yml` carry the unmodified pinned v1.6.0
-binary beside the Concat executable (which is where
-`Geneva::discover` looks first), checksum-checked against the same
-SHA-256 digests `install-linux.sh` uses. Source installs and tarball
-users get it from `install-linux.sh` instead. Concat's own sources are
-AGPL-3.0-or-later; Geneva is a separate executable invoked as a process,
+The motion engine (`motion_bake`, `motion_frame`, the sequence tools and
+the auto edit pipeline's Motion stage) is **geneva-chromium**
+(`chromium-engine/` in this repository): this project's own Python +
+JavaScript engine driving **chrome-headless-shell** (Google's
+Chrome-for-Testing headless build, distributed under the
+Chrome-for-Testing terms) over the DevTools protocol. The vendored
+JavaScript shelf under `chromium-engine/vendor/` carries its own pinned,
+checksummed copies of React, three.js, GSAP, PixiJS, D3, Tone.js, Babel
+and friends - each library's licence is its own, and
+`chromium-engine/vendor/manifest.json` records what is pinned. The
+closed-source `geneva` sidecar this tree once shipped is retired: no
+binary is downloaded, bundled or discovered any more. Concat's own
+sources are AGPL-3.0-or-later; the engine runs as a separate process,
 not linked into Concat.
+
 
 ## The maestro skill (design, motion and video judgment for agents)
 

@@ -4047,3 +4047,15 @@ answers the ask out loud (a log line) and in the run record's plan
 audit (`aspects 9:16/1:1 refused: this watcher ships the master frame
 only - companions are the Rust runner's platform pack`), and the
 self-test runs a plan that asks and holds the answer in the record.
+
+## 89. The clip finder's docstring says what the code does again
+
+`_clip_for_media`'s docstring still narrated the pre-SRC-10 behaviour
+("Among the rest, the nearest start wins") while the code beneath it
+accepts exact-start matches only (to the millisecond) and returns None
+when none answers - the exact change SRC-10 made, with its own comment
+saying why. A docstring that describes removed behaviour is an
+invitation for the next maintainer to "fix" the code back to the bug.
+The docstring now tells the whole SRC-10 story: exact start wins,
+nothing else can, no answer is the caller's to handle loudly, and the
+clip id only breaks ties among exact matches.

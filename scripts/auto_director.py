@@ -660,11 +660,16 @@ def _walk_dicts(value: Any):
 def _clip_for_media(view: Any, media_id: str, start: float) -> dict[str, Any] | None:
     """The clip a placement made, found by its media and where it starts.
 
-    A clip whose start is the placement's own start wins outright - the
-    media may sit on the timeline several times, and the one that begins
-    exactly here is the one this import just placed. Among the rest, the
-    nearest start wins, and equal distances break on the clip id, so the
-    answer never depends on the order the view happened to list them in.
+    A clip whose start is the placement's own start wins outright, and
+    nothing else can (SRC-10, to the millisecond): the media may sit on
+    the timeline several times, and the one that begins exactly here is
+    the one this import just placed. A clip found by proximity is a
+    guess about which import landed where, and a wrong guess places
+    somebody else's media on the beat - so only an exact-start match
+    answers, no clip answering is the caller's to handle loudly, and
+    among several exact answers the clip id breaks the tie, so the
+    answer never depends on the order the view happened to list them
+    in.
     """
     candidates = [
         item for item in _walk_dicts(view)

@@ -81,14 +81,18 @@ silently, and the Verify stage's own report. All three ride the run
 history the run writes.
 
 Steps 18-19 are the Verify stage, and the stage keeps its own record
-(VERIFY-01..05, 08..14): every check the finished export must answer -
-black frames, captions present and on-frame, transcript sync, visual
-quality, media availability, duplicate clips on a lane, codec, frame
-size, frame rate, the true-peak ceiling, the post-final-edit timeline
-hash - each one a structured entry, and the whole record written beside
-the export as `verification-report.json` for the acceptance read. A
-failed check stops the run naming its ids; a check the environment
-cannot run is skipped with its reason written down.
+(VERIFY-01..05, 08..16 - the 06/07 gap is deliberate, the two gates
+they stood for, transcript similarity and loudness, were folded into
+03 and 13 by design in PR #119; 15 and 16 joined after, the ai-voice
+disclosure read and the both-streams check): every check the finished
+export must answer - black frames, captions present and on-frame,
+transcript sync, visual quality, media availability, duplicate clips
+on a lane, codec, frame size, frame rate, the true-peak ceiling, the
+post-final-edit timeline hash, the export's own speech, both streams
+present - each one a structured entry, and the whole record written
+beside the export as `verification-report.json` for the acceptance
+read. A failed check stops the run naming its ids; a check the
+environment cannot run is skipped with its reason written down.
 
 The watcher is an execution layer, not a topic-to-plan author: the Director
 agent must supply a validated canonical edit plan. A craft score below 7
@@ -114,8 +118,10 @@ import copy
 import hashlib
 import itertools
 import json
+import math
 import os
 import re
+import select
 import shlex
 import shutil
 import subprocess
@@ -126,6 +132,35 @@ from fractions import Fraction
 from typing import Any
 
 POLL_SECONDS = 2.0
+
+#: How long one `tools/call` may run before the watcher gives up on it,
+#: in seconds. A hung server must not hold an unattended run forever:
+#: initialize, tools/list and every tools/call read runs under a
+#: deadline, and a deadline that fires names the call it waited on. The
+#: budget is deliberately generous - the longest legitimate call is
+#: `analysis_wait` under a 590 s server-side budget, and the deadline
+#: is a backstop behind the server's own timeouts, not a promise about
+#: how fast any tool is. `FUNCUT_MCP_TIMEOUT` (a positive number)
+#: changes it per deployment.
+MCP_CALL_TIMEOUT = 900.0
+
+#: The initialize handshake and `tools/list`, under their own shorter
+#: budget: a server that cannot say its name in a minute is not going
+#: to answer an export. `FUNCUT_MCP_HANDSHAKE_TIMEOUT` (a positive
+#: number) changes it per deployment.
+MCP_HANDSHAKE_TIMEOUT = 60.0
+
+
+def _env_seconds(name: str, default: float) -> float:
+    """One timeout knob, read from the operator's env when the call it
+    governs is made: a value that is absent, unparseable, zero or
+    negative is the default, never a deadline of zero seconds (a zero
+    deadline would fail every call the moment it is made)."""
+    try:
+        value = float(os.environ.get(name, ""))
+    except ValueError:
+        return default
+    return value if value > 0 else default
 
 # The tools this pipeline cannot run without. The handshake fails fast,
 # naming every one that is missing, instead of letting the run die three
@@ -197,6 +232,18 @@ RETRYABLE_TOOLS = frozenset({
     # under a long encode - a blip there must retry the wait, not
     # rebuild the sibling project from scratch.
     "motion_probe", "export_wait",
+    # The chromium engine's own spine, the Rust table's own tail
+    # (error.rs): a prepared shelf answers the same questions asked
+    # again, a caption bake and a motion bake render the same frames
+    # from the same ask, and the open and the save are the run's own
+    # bookkeeping - a retried open finds the project where it was, and
+    # a retried save writes the state the first one was already
+    # writing. The watcher itself spends the first two (the BGM
+    # library's prepare, the kinetic captions reel); the last three
+    # are parity with the runner the table is kept word for word
+    # with, held there by the self-test's own parity check.
+    "bgm_prepare", "captions_animate", "motion_bake",
+    "project_open", "project_save",
 })
 
 _RETRYABLE_MARKERS = (
@@ -221,8 +268,29 @@ class PipelineError(RuntimeError):
 
 
 def _is_retryable(message: str) -> bool:
+    """Whether a failure sounds like the network's side of the
+    contract, decided the way the Rust runner decides it
+    (concat-director/src/error.rs): the numeric markers keep a word
+    boundary, because a "connection reset" is the network's, but
+    "clip 815024 not found" is a clip's - a plain substring scan
+    would buy a permanent refusal two useless retries (2 s + 4 s of
+    sleep) on a "502" that happened to sit inside an id. The two
+    deciders are held to the same tables by the self-test's parity
+    check."""
     lowered = message.lower()
-    return any(marker in lowered for marker in _RETRYABLE_MARKERS)
+    for marker in _RETRYABLE_MARKERS:
+        if not marker.isdigit():
+            if marker in lowered:
+                return True
+            continue
+        at = lowered.find(marker)
+        while at != -1:
+            before = at > 0 and lowered[at - 1].isdigit()
+            after = at + len(marker) < len(lowered) and lowered[at + len(marker)].isdigit()
+            if not (before or after):
+                return True
+            at = lowered.find(marker, at + len(marker))
+    return False
 
 
 def log(message: str) -> None:
@@ -243,9 +311,12 @@ def _server_env() -> dict[str, str]:
     variables that make downloads fail differently on a machine that never
     needed them. What the server needs is a PATH to find python3 and
     ffmpeg, a HOME that exists (model discovery dies without one), a locale
-    that Whisper's language detection can rely on, and every FUNCUT_*
-    pin the operator set. FUNCUT_KEEP_ENV=1 keeps the caller's environment
-    whole, for the operator who means it.
+    that Whisper's language detection can rely on, every FUNCUT_*
+    pin the operator set, and the keys the server itself reads: the
+    HuggingFace spellings the skill documents (SKILL.md phase 3:
+    "FUNCUT_EMOTION_API_KEY (or HF_TOKEN)") and the CA bundles a
+    corporate proxy's TLS needs. FUNCUT_KEEP_ENV=1 keeps the caller's
+    environment whole, for the operator who means it.
     """
     if os.environ.get("FUNCUT_KEEP_ENV"):
         return dict(os.environ)
@@ -277,6 +348,22 @@ def _server_env() -> dict[str, str]:
     for name in ("PEXELS_API_KEY", "PIXABAY_API_KEY"):
         if os.environ.get(name):
             env[name] = os.environ[name]
+    # The keys the server itself reads, every documented spelling: the
+    # hosted emotion key resolves FUNCUT_EMOTION_API_KEY (already passed
+    # as a FUNCUT_* pin), then HF_TOKEN, then HUGGINGFACE_API_KEY
+    # (sense/emotion.py), and the vision shelf reads HF_TOKEN
+    # (sense/visual_sense.py) - so a watcher run started with only the
+    # spelling the SKILL documents must still reach the sharpened
+    # multilingual emotion read, not silently lose it. The CA bundles
+    # are the corporate proxy's TLS: the same minimal env without them
+    # turns every hosted call into a certificate failure that looks
+    # like the server's own.
+    for name in (
+        "HF_TOKEN", "HUGGINGFACE_API_KEY",
+        "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE",
+    ):
+        if os.environ.get(name):
+            env[name] = os.environ[name]
     return env
 
 
@@ -291,6 +378,18 @@ class McpStdio:
             stdout=subprocess.PIPE,
             text=True,
             bufsize=1,
+            # The wire is UTF-8 by the JSON-RPC contract (and by the
+            # child's own LANG=C.UTF-8); the PARENT's locale is not the
+            # wire. On a POSIX/ASCII locale, text=True alone decodes the
+            # server's bytes with the locale's codec, and any non-ASCII
+            # reply - a multilingual caption, a non-English transcript -
+            # raised UnicodeDecodeError, which is not a PipelineError:
+            # it escaped the retry logic and, in watch mode, surfaced as
+            # a raw traceback. Decoding as UTF-8 with replacement can
+            # never crash the run; a truly broken byte degrades to a
+            # logged unparseable line instead.
+            encoding="utf-8",
+            errors="replace",
             env=_server_env(),
         )
 
@@ -299,9 +398,32 @@ class McpStdio:
         self._child.stdin.write(json.dumps(payload) + "\n")
         self._child.stdin.flush()
 
-    def _receive(self, want_id: int) -> dict[str, Any]:
+    def _receive(
+        self, want_id: int, label: str, timeout: float | None = None,
+    ) -> dict[str, Any]:
+        """One reply, waited for under a deadline: `select` says when
+        bytes are ready without blocking, so a server that stops
+        answering - a dead child, a hung stdio, a network share that
+        swallowed the pipe - fails the run naming the call it stalled
+        on, instead of holding an unattended watch forever. Only
+        `export_wait`/`analysis_wait` carried server-side timeouts
+        before; every read on this transport is deadline-bound now.
+        `timeout` of None waits the way the old reader did, forever:
+        the deadline is a budget, not a promise."""
         assert self._child.stdout is not None
-        for line in self._child.stdout:
+        stream = self._child.stdout
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([stream], [], [], remaining)[0]:
+                    raise PipelineError(
+                        f"{label}: the server did not answer within "
+                        f"{timeout:g}s (timed out)"
+                    )
+            line = stream.readline()
+            if not line:
+                raise PipelineError("the MCP server closed its stdout")
             line = line.strip()
             if not line:
                 continue
@@ -315,7 +437,6 @@ class McpStdio:
             # A notification (export progress, and friends) between the
             # replies: noted and stepped over, never mistaken for one.
             log(f"notification: {reply.get('method', line[:80])}")
-        raise PipelineError("the MCP server closed its stdout")
 
     def start(self) -> None:
         """The initialize handshake every MCP session opens with."""
@@ -336,7 +457,10 @@ class McpStdio:
                 },
             }
         )
-        reply = self._receive(reply_id)
+        reply = self._receive(
+            reply_id, "initialize",
+            _env_seconds("FUNCUT_MCP_HANDSHAKE_TIMEOUT", MCP_HANDSHAKE_TIMEOUT),
+        )
         if "error" in reply:
             raise PipelineError(f"initialize refused: {reply['error']}")
         self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -348,7 +472,10 @@ class McpStdio:
         self._next_id += 1
         self._send({"jsonrpc": "2.0", "id": reply_id, "method": method,
                     "params": params})
-        reply = self._receive(reply_id)
+        reply = self._receive(
+            reply_id, method,
+            _env_seconds("FUNCUT_MCP_HANDSHAKE_TIMEOUT", MCP_HANDSHAKE_TIMEOUT),
+        )
         if "error" in reply:
             raise PipelineError(f"{method}: {reply['error'].get('message')}")
         return reply.get("result")
@@ -356,17 +483,18 @@ class McpStdio:
     def available_tools(self) -> frozenset[str]:
         """The names the server actually serves, straight from tools/list.
 
-        The contract this pipeline runs on is the server's own list, not a
-        count remembered from a build: a tool that is not served is a
+        The contract this pipeline runs on is the server's own list, not
+        a count remembered from a build: a tool that is not served is a
         phase that is skipped with a logged line (or, where the plan needs
         it, a refusal that names it), never a call that fails three
-        phases later for a reason the handshake could have said.
+        phases later for a reason the handshake could have said. A
+        tools/list the server refuses is the same refusal, taken early:
+        the run stops here naming it - it must not assume a surface it
+        never saw and die mid-run on a call that never had a chance
+        (the handshake's own promise: fail fast, naming every one that
+        is missing).
         """
-        try:
-            result = self.request("tools/list", {})
-        except PipelineError as error:
-            log(f"tools/list refused ({error}); assuming the full surface")
-            return frozenset(REQUIRED_TOOLS | ENRICHMENT_TOOLS)
+        result = self.request("tools/list", {})
         names: set[str] = set()
         for tool in (result or {}).get("tools", []):
             if isinstance(tool, dict) and isinstance(tool.get("name"), str):
@@ -384,7 +512,10 @@ class McpStdio:
                 "params": {"name": tool, "arguments": arguments},
             }
         )
-        reply = self._receive(reply_id)
+        reply = self._receive(
+            reply_id, tool,
+            _env_seconds("FUNCUT_MCP_TIMEOUT", MCP_CALL_TIMEOUT),
+        )
         if "error" in reply:
             raise PipelineError(f"{tool}: {reply['error'].get('message')}")
         result = reply.get("result", {})
@@ -535,11 +666,16 @@ def _walk_dicts(value: Any):
 def _clip_for_media(view: Any, media_id: str, start: float) -> dict[str, Any] | None:
     """The clip a placement made, found by its media and where it starts.
 
-    A clip whose start is the placement's own start wins outright - the
-    media may sit on the timeline several times, and the one that begins
-    exactly here is the one this import just placed. Among the rest, the
-    nearest start wins, and equal distances break on the clip id, so the
-    answer never depends on the order the view happened to list them in.
+    A clip whose start is the placement's own start wins outright, and
+    nothing else can (SRC-10, to the millisecond): the media may sit on
+    the timeline several times, and the one that begins exactly here is
+    the one this import just placed. A clip found by proximity is a
+    guess about which import landed where, and a wrong guess places
+    somebody else's media on the beat - so only an exact-start match
+    answers, no clip answering is the caller's to handle loudly, and
+    among several exact answers the clip id breaks the tie, so the
+    answer never depends on the order the view happened to list them
+    in.
     """
     candidates = [
         item for item in _walk_dicts(view)
@@ -2851,9 +2987,33 @@ def run_pipeline(
     # at the plan's own contract first and again at each import call.
     brief = plan.get("creativeBrief")
     monetized = bool(brief.get("monetized")) if isinstance(brief, dict) else False
+    # The brief's companion frames (the Director skill's phase 1b:
+    # `aspects: ["9:16", "1:1"]` asks AUTO EDIT to ship companion exports
+    # beside the master). The platform pack that ships them - each its own
+    # editable project copy, re-filled to the new frame - is the Rust
+    # runner's own stage (director_program.rs). This watcher ships the
+    # master frame only, and the ask is answered here, out loud and in
+    # the audit, instead of dropped silently on a field the run's
+    # "nothing dropped silently" contract would otherwise never mention.
+    brief_aspects = (
+        [str(aspect).strip() for aspect in brief["aspects"] if str(aspect).strip()]
+        if isinstance(brief, dict) and isinstance(brief.get("aspects"), list) else []
+    )
+    if brief_aspects:
+        log(
+            "companion aspects " + ", ".join(brief_aspects)
+            + ": the watcher ships the master frame only; the Rust runner's"
+            " platform pack ships companion exports"
+        )
     _audit("creativeBrief", "executed",
            "validated: the creative gate answered ready against it"
-           + ("; monetized: the stock and BGM licence gates are armed" if monetized else ""))
+           + ("; monetized: the stock and BGM licence gates are armed" if monetized else "")
+           + (
+               "; aspects " + "/".join(brief_aspects)
+               + " refused: this watcher ships the master frame only - companions"
+                 " are the Rust runner's platform pack"
+               if brief_aspects else ""
+           ))
     _audit("aspect", "executed", "validated: the frame the plan promises")
     _audit("mode", "executed", "validated: the shape the plan is cut to")
     _audit("sections", "executed", "validated: the acts and their spans")
@@ -6545,8 +6705,283 @@ def selftest_media() -> bool:
     return rendered
 
 
+_DOC_COUNT_PATTERNS = (
+    # Every shape a count-shaped claim takes in the guarded documents:
+    # "**121 tools**", "113-tool", "121 MCP tools",
+    # "113 (are) served to a director".
+    re.compile(r"\*\*(\d+) tools?\*\*"),
+    re.compile(r"(\d+)-tool\b"),
+    re.compile(r"(\d+) MCP tools\b"),
+    re.compile(r"(\d+)\**\s*(?:are\s+)?served to a director"),
+)
+
+
+def _doc_tool_counts() -> tuple[dict[str, set[int]], int, int] | None:
+    """The tool counts every guarded document claims, beside the two
+    numbers the catalogue itself carries - or None when this script
+    stands alone, without its repository around it. The documents an
+    agent budgets a token plan from (README.md, the Director skill's
+    SKILL.md) say how many tools the server serves; those claims are
+    read here and held, in the self-test below, to the catalogue's own
+    counts - read out of .forge/mcp.toml's allowlists, the same lists
+    the Rust side's own test holds to `catalogue()`, comma for comma,
+    so the chain of custody never leaves the tree."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    forge = os.path.normpath(os.path.join(here, os.pardir, ".forge", "mcp.toml"))
+    if not os.path.isfile(forge):
+        return None
+    with open(forge, encoding="utf-8") as handle:
+        lines = handle.read().splitlines()
+    paste_ready = [
+        line.removeprefix("# CONCAT_MCP_ALLOW=") for line in lines
+        if line.startswith("# CONCAT_MCP_ALLOW=")
+    ]
+    active = [line for line in lines if line.startswith("CONCAT_MCP_ALLOW")]
+    if not paste_ready or not active:
+        return None
+    catalogue = len(paste_ready[-1].split(","))
+    surface = len(active[0].split('"')[1].split(","))
+    claimed: dict[str, set[int]] = {}
+    for name in ("README.md", os.path.join(".claude", "skills", "funcut-director", "SKILL.md")):
+        path = os.path.normpath(os.path.join(here, os.pardir, name))
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+        claimed[name] = {
+            int(match)
+            for pattern in _DOC_COUNT_PATTERNS
+            for match in pattern.findall(text)
+        }
+    return claimed, catalogue, surface
+
+
+def _rust_retry_tables() -> tuple[set[str], set[str]] | None:
+    """The Rust runner's own two retry tables, read out of
+    concat-director/src/error.rs - or None when this script stands
+    alone, without its repository around it. The two deciders answer
+    one seam; this is the watcher reading the other side's tables
+    straight off the tree it ships beside, so the parity check below
+    fails on the next drift instead of shipping it."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.normpath(os.path.join(
+        here, os.pardir, "src", "crates", "concat-director", "src", "error.rs",
+    ))
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as handle:
+        source = handle.read()
+
+    def table(const: str) -> set[str] | None:
+        at = source.find(f"const {const}")
+        if at < 0:
+            return None
+        start = source.find("= [", at)
+        end = source.find("];", start)
+        if start < 0 or end < 0:
+            return None
+        return set(re.findall(r'"([^"]+)"', source[start:end]))
+
+    tools = table("RETRYABLE_TOOLS")
+    markers = table("RETRYABLE_MARKERS")
+    if tools is None or markers is None:
+        return None
+    return tools, markers
+
+
 def self_test() -> int:
     """A synthetic canonical plan exercises the real execution contract."""
+    # The two retry deciders, held to the same two tables before
+    # anything else runs: the watcher's (this file) and the Rust
+    # runner's (concat-director/src/error.rs). The seam has drifted
+    # twice already - the five dead sense action names, then the
+    # word-boundary fix the Rust side took and the Python side missed -
+    # so the parity check is the guard that makes the third drift a
+    # test failure instead of a production surprise.
+    rust_tables = _rust_retry_tables()
+    if rust_tables is None:
+        log("retry parity: error.rs not found (a standalone script); the tables go unchecked")
+    else:
+        rust_tools, rust_markers = rust_tables
+        if set(RETRYABLE_TOOLS) != rust_tools:
+            print(
+                "FAIL: the retry tables drifted between the watcher and "
+                f"the Rust runner: only in Python {sorted(set(RETRYABLE_TOOLS) - rust_tools)}; "
+                f"only in Rust {sorted(rust_tools - set(RETRYABLE_TOOLS))}"
+            )
+            return 1
+        if set(_RETRYABLE_MARKERS) != rust_markers:
+            print(
+                "FAIL: the retry markers drifted: "
+                f"python {sorted(_RETRYABLE_MARKERS)}; rust {sorted(rust_markers)}"
+            )
+            return 1
+        print("retry parity ok: the watcher and the Rust runner retry the same calls on the same sounds")
+    # The word boundary the Rust side ported and a substring scan
+    # forgets: a permanent "not found" that happens to carry "502"
+    # inside a clip id must not buy two useless retries, and a real
+    # "502" alone on its word still must.
+    if _is_retryable("transcribe: clip 815024 not found"):
+        print("FAIL: 'clip 815024 not found' read as retryable - a '502' matched inside an id")
+        return 1
+    if not _is_retryable("transcribe: the shelf answered 502"):
+        print("FAIL: a plain '502' stopped reading as retryable")
+        return 1
+    if not _is_retryable("transcribe: the connection was reset"):
+        print("FAIL: 'the connection was reset' stopped reading as retryable")
+        return 1
+    print("retry markers ok: the numeric markers match on word boundaries")
+
+    # The tool counts the guarded documents claim are the catalogue's
+    # own: an agent budgets its token plan on the numbers being true,
+    # and the four count-bearing claims have already drifted once in
+    # this fork's history (95 -> 99 -> 105 -> 109 -> 110 -> 117 -> 121,
+    # the schema.rs guard's own log). The Rust side's test holds
+    # docs/FUNCUT.md and the Forge architecture doc; this holds the
+    # README and the Director skill to the same counts.
+    doc_counts = _doc_tool_counts()
+    if doc_counts is None:
+        log("tool counts: .forge/mcp.toml not found (a standalone script); the documents go unchecked")
+    else:
+        claimed, catalogue, surface = doc_counts
+        for name, said in claimed.items():
+            bad = said - {catalogue, surface}
+            if bad:
+                print(
+                    f"FAIL: {name} claims tool count(s) {sorted(said)}; the "
+                    f"catalogue carries {catalogue} ({surface} served to a director by default)"
+                )
+                return 1
+            if catalogue not in said or surface not in said:
+                print(
+                    f"FAIL: {name} must state both counts - the {catalogue}-tool "
+                    f"catalogue and the {surface} served to a director by default"
+                )
+                return 1
+        print(
+            f"tool counts ok: the guarded documents say {catalogue} tools "
+            f"({surface} served to a director by default), the catalogue's own numbers"
+        )
+
+    # The minimal server env keeps the keys the server itself reads and
+    # drops the caller's accidents: the hosted emotion key's other
+    # documented spellings must survive the filter, while a PYTHONPATH
+    # the server never asked for must not.
+    _env_saved = {
+        name: os.environ.get(name)
+        for name in ("FUNCUT_KEEP_ENV", "HF_TOKEN", "PYTHONPATH", "REQUESTS_CA_BUNDLE")
+    }
+    os.environ.pop("FUNCUT_KEEP_ENV", None)
+    os.environ["HF_TOKEN"] = "hf-selftest-token"
+    os.environ["REQUESTS_CA_BUNDLE"] = "/tmp/selftest-ca.pem"
+    os.environ["PYTHONPATH"] = "/accidents/happen"
+    try:
+        served_env = _server_env()
+    finally:
+        for name, value in _env_saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+    for expected in ("HF_TOKEN", "REQUESTS_CA_BUNDLE"):
+        if expected not in served_env:
+            print(f"FAIL: {expected} was stripped from the server's env - the SKILL documents the key, the server reads it")
+            return 1
+    if "PYTHONPATH" in served_env:
+        print("FAIL: the caller's PYTHONPATH leaked into the server's minimal env")
+        return 1
+    print("env ok: the minimal env keeps the keys the server reads and drops the caller's accidents")
+
+    # A server that never answers must be named and failed, not waited on
+    # forever: the handshake's own deadline, shrunk to a test-sized one,
+    # refuses the silent child by name. A real spawned child, a real
+    # pipe, a real select - the transport this run depends on, not a
+    # mock answering a mock.
+    os.environ["FUNCUT_MCP_HANDSHAKE_TIMEOUT"] = "0.3"
+    try:
+        silent = McpStdio('python3 -c "import time; time.sleep(60)"')
+        try:
+            silent.start()
+        except PipelineError as error:
+            if "initialize" not in str(error):
+                print(f"FAIL: the stalled handshake did not name its call: {error}")
+                return 1
+            print("deadline ok: a silent server fails the handshake, named, not hung")
+        else:
+            print("FAIL: a silent server answered initialize; the deadline never fired")
+            return 1
+        finally:
+            silent.close()
+    finally:
+        os.environ.pop("FUNCUT_MCP_HANDSHAKE_TIMEOUT", None)
+
+    # A non-ASCII reply must read on every parent locale: the wire is
+    # UTF-8 by contract, and a POSIX/ASCII parent must decode a café as
+    # a café, not raise UnicodeDecodeError out past the retry logic.
+    # The reply is real bytes from a real child through a real pipe.
+    utf8 = McpStdio(
+        'python3 -c "import json; print(json.dumps({'
+        "'jsonrpc': '2.0', 'id': 1, 'result': {'serverInfo': {'name': 'café'}}"
+        '}, ensure_ascii=False), flush=True); import time; time.sleep(60)"'
+    )
+    try:
+        utf8.start()
+    except UnicodeDecodeError as error:
+        print(f"FAIL: the server's UTF-8 reply did not decode on this locale: {error}")
+        return 1
+    except PipelineError as error:
+        print(f"FAIL: the UTF-8 test server never answered: {error}")
+        return 1
+    else:
+        print("utf-8 ok: a non-ASCII reply decoded - the wire is UTF-8, not the locale")
+    finally:
+        utf8.close()
+
+    # A handshake the server refuses must not leak the child: close() on
+    # a transport whose handshake died must still reap the spawned
+    # server - the pattern main() runs, proven on a child that reads the
+    # initialize request, then dies without answering it.
+    dying = McpStdio(
+        'python3 -c "import sys; sys.stdin.readline(); '
+        'sys.stdout.close(); sys.exit(7)"'
+    )
+    try:
+        try:
+            dying.start()
+        except PipelineError:
+            pass
+    finally:
+        dying.close()
+    if dying._child.poll() is None:
+        print("FAIL: a refused handshake left the spawned server child running")
+        return 1
+    print("reap ok: a refused handshake still reaps the spawned server")
+
+    # A tools/list the server refuses fails the handshake then and
+    # there, naming itself - never an assumed full surface that dies
+    # mid-run on a call the handshake could have said was missing (the
+    # REQUIRED_TOOLS comment's own promise, taken literally).
+    class _NoToolListTransport:
+        """A transport whose tools/list is refused, and nothing else
+        exists to ask: the run must stop at the handshake."""
+
+        def request(self, method: str, params: dict[str, Any]) -> Any:
+            raise PipelineError(f"{method}: refused (as arranged)")
+
+        def call(self, tool: str, arguments: dict[str, Any]) -> Any:
+            raise AssertionError("a refused tools/list must stop the run before any call")
+
+    try:
+        McpStdio.available_tools(_NoToolListTransport())  # type: ignore[arg-type]
+    except PipelineError as error:
+        if "tools/list" not in str(error):
+            print(f"FAIL: the refused tools/list did not name itself: {error}")
+            return 1
+        print("fail-fast ok: a refused tools/list stops the handshake, named")
+    else:
+        print("FAIL: a refused tools/list was answered with an assumed surface")
+        return 1
+
     # The world lives under this invocation's own private root first
     # (P2): every mock path and assertion below it is re-rooted in one
     # pass, before the media is rendered under the same root and any
@@ -6622,6 +7057,50 @@ def self_test() -> int:
         print(f"FAIL: the glossary was not handed to the recogniser: {transcribed}")
         return 1
     print("repair ok: the readings and the timeline both run on the repaired, cleaned take")
+
+    # The repair chain is idempotent by construction, and this guard
+    # holds the construction: every repair WRITE reads an input the
+    # call itself never writes and lands on its own fresh out path
+    # (-enhanced/-cleaned/-normalized, never the take in place), so a
+    # retry re-reads the untouched input and overwrites the same output
+    # once - it can never stack a filter on an already-filtered take.
+    # An in-place call (out == audio) would break exactly that, and
+    # the DEG-10 provenance with it (a chain recorded as one pass that
+    # actually ran two).
+    for repair_tool, repair_args in by_tool:
+        if repair_tool != "sense_audio_repair" or not repair_args.get("out"):
+            continue
+        if str(repair_args.get("out")) == str(repair_args.get("audio")):
+            print(f"FAIL: a repair write went in place: {repair_args}")
+            return 1
+    print("repair idempotent ok: every repair write targets its own out path, never the take")
+
+    # A plan that asks the brief for companion exports (SKILL phase 1b:
+    # `aspects: ["9:16", "1:1"]`) is answered by this watcher, not
+    # silently dropped: the companions are the Rust runner's platform
+    # pack to ship, and the watcher's own "nothing dropped silently"
+    # audit must say so in the run record a later session reads.
+    aspects_plan = copy.deepcopy(SELF_TEST_PLAN)
+    aspects_plan["creativeBrief"] = {
+        **(aspects_plan.get("creativeBrief") or {}),
+        "aspects": ["9:16", "1:1"],
+    }
+    aspects_project = selftest_path("project-aspects")
+    os.makedirs(aspects_project, exist_ok=True)
+    _scenario_state_clear(aspects_project)
+    run_pipeline(MockMcp(selftest_world()), aspects_project, audio, aspects_plan)
+    with open(
+        os.path.join(aspects_project, ".auto-director-runs.jsonl"), encoding="utf-8"
+    ) as handle:
+        aspects_record = json.loads(handle.read().strip().splitlines()[-1])
+    aspects_note = (
+        aspects_record.get("planAudit", {}).get("fields", {})
+        .get("creativeBrief", {}).get("note", "")
+    )
+    if "9:16" not in aspects_note or "master frame only" not in aspects_note:
+        print(f"FAIL: the brief's companion aspects were dropped silently: {aspects_note!r}")
+        return 1
+    print("aspects ok: a plan that asks for companions is answered in the audit, not dropped")
 
     rank = next(args for tool, args in by_tool if tool == "openvid_rank_for_slot")
     if rank["description"] != "A slow aerial drift across a dense city skyline at dusk":
@@ -8382,11 +8861,33 @@ def main() -> int:
         return revision_self_test()
     if not args.project or not args.plan:
         parser.error("--project and --plan are required unless --self-test")
+    # A zero, negative or NaN poll interval is a busy-loop hammering the
+    # server's own project_get on every loop turn (project_get is itself
+    # a retried call), or a sleep that never sleeps: the watcher's
+    # reaction time is a positive, finite number of seconds.
+    if not math.isfinite(args.poll) or args.poll <= 0:
+        parser.error(
+            f"--poll must be a positive number of seconds, not {args.poll!r} "
+            "(a 0 or negative poll busy-loops the server's own project_get)"
+        )
 
     command = args.mcp_command or os.environ.get("FUNCUT_MCP_COMMAND") or "concat --mcp auto"
-    transport = McpStdio(command)
-    transport.start()
     try:
+        transport = McpStdio(command)
+    except (OSError, ValueError) as error:
+        # The server could not even be spawned: a missing binary is an
+        # OSError, a --mcp-command that does not parse is a ValueError
+        # (shlex). A clean stop for the unattended run, not a traceback.
+        log(f"STOP: the MCP server could not be started ({error})")
+        return 1
+    try:
+        # The handshake runs INSIDE the try: an initialize the server
+        # refuses - or a server that dies mid-handshake - must still
+        # close the transport that spawned it. Before, start() stood
+        # outside this try, and a refused handshake left the spawned
+        # `concat --mcp` child running with nobody to reap it: a leak
+        # every unattended Forge attempt paid for.
+        transport.start()
         plan = load_plan(args.plan)
         if args.audio:
             try:
@@ -8414,10 +8915,35 @@ def main() -> int:
                 })
                 return 1
             return 0
-        watch(transport, args.project, plan, args.poll)
+        try:
+            watch(transport, args.project, plan, args.poll)
+        except PipelineError as error:
+            # The watch could not start - its one baseline read of the
+            # bin was refused - which is a stopped watch, not a failed
+            # run: every failure INSIDE the loop (a run that stops, an
+            # unexpected exception) is already recorded there beside
+            # the run it belonged to, and no run record is invented for
+            # a watch that never began. The log line is the record.
+            log(f"STOP: {error}")
+            return 1
+        except Exception as error:  # noqa: BLE001 - a watch that cannot watch says so, cleanly
+            log(f"STOP: unexpected {type(error).__name__}: {error}")
+            return 1
     except KeyboardInterrupt:
         log("interrupted: the run stopped where it stood; the run log is the record")
         return 130
+    except PipelineError as error:
+        # A failure before any run began - a handshake the server
+        # refused, a plan file that is not a plan - stops with a clean
+        # word, not a traceback: there is no run to record beside it,
+        # and the log line is the record.
+        log(f"STOP: {error}")
+        return 1
+    except (OSError, ValueError) as error:
+        # load_plan's own failures - a missing file, JSON that does not
+        # parse - are the same clean stop.
+        log(f"STOP: {type(error).__name__}: {error}")
+        return 1
     finally:
         transport.close()
     return 0

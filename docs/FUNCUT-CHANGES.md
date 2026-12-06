@@ -3904,3 +3904,207 @@ render, between the browser and an Actions runner.
   [`docs/FUNCUT-WEB.md`](FUNCUT-WEB.md): cloud-side `zoom`/`pop` entrances
   degrade to fades, cloud text wrap is measured by average character width,
   and the local render is a real-time capture.
+
+## 80. The retry seam, read off the other side's own tables
+
+The audit of 2026-12-06 caught the Python watcher's `_is_retryable`
+matching numeric markers by plain substring, so a permanent "clip
+815024 not found" bought two useless retries (2 s + 4 s of sleep) on a
+"502" sitting inside an id - while the Rust runner
+(`concat-director/src/error.rs`) had already fixed exactly that with a
+word-boundary match whose own comment claimed the watcher was "kept
+word for word". It was not, and neither was the tool table: the Rust
+side had grown five entries (`bgm_prepare`, `captions_animate`,
+`motion_bake`, `project_open`, `project_save`) the watcher never got,
+two of which the watcher itself spends (the BGM library's prepare, the
+kinetic captions reel). The boundary match is ported, the five entries
+are in, and the self-test now reads both tables out of `error.rs` and
+fails on any drift between the two deciders - the third drift will be
+a test failure, not a production surprise.
+
+## 81. The minimal env keeps the keys the server itself reads
+
+The watcher's `_server_env` rebuilds a deliberately minimal environment
+for the spawned MCP server, but the filter only passed `FUNCUT_*`,
+`CONCAT_*` and the two stock keys - so `HF_TOKEN`, the exact spelling
+the Director skill's own phase 3 documents ("FUNCUT_EMOTION_API_KEY (or
+HF_TOKEN)") and the second spelling `sense/emotion.py` resolves, never
+reached the server unless the operator set `FUNCUT_KEEP_ENV=1`: the
+sharpened multilingual emotion read silently never ran in watcher and
+Forge deployments, and a corporate proxy's `SSL_CERT_FILE` /
+`REQUESTS_CA_BUNDLE` were stripped the same way, turning every hosted
+call into a certificate failure that reads like the server's own. The
+four keys are passed through now (still only when set), and the
+self-test holds the line in both directions: the keys survive the
+filter, a caller's `PYTHONPATH` still does not.
+
+## 82. Every read on the transport runs under a deadline
+
+The watcher's `McpStdio._receive` iterated the server's stdout with no
+deadline at all, so `initialize`, `tools/list` and every `tools/call`
+could hang forever - only `export_wait` and `analysis_wait` carried
+server-side timeouts, and an unattended Forge watch had no recovery
+path from a dead or hung stdio. Every read now waits under
+`select.select` with a generous budget (60 s for the handshake,
+900 s for calls - deliberately wider than the 590 s server-side
+budget the longest legitimate wait carries), and a deadline that fires
+fails the run naming the stalled call. `FUNCUT_MCP_HANDSHAKE_TIMEOUT`
+and `FUNCUT_MCP_TIMEOUT` (positive numbers) tune the two budgets per
+deployment; a self-test spawns a genuinely silent child and holds the
+line: the handshake refuses, named, not hung.
+
+## 83. The wire is UTF-8 on every parent locale
+
+The watcher spawned the MCP server with `text=True` and no encoding,
+so the PARENT's locale decided how the server's bytes decoded - and
+only the child got `LANG=C.UTF-8`. On a POSIX/ASCII parent, any
+non-ASCII reply (a multilingual caption, a non-English transcript)
+raised `UnicodeDecodeError`, which is not a `PipelineError`: it
+escaped the retry logic and, in watch mode, surfaced as a raw
+traceback. The transport decodes as UTF-8 with replacement now - the
+JSON-RPC contract's own codec, never the locale's - and a self-test
+reads a real `café` through a real pipe both ways, including under
+`LC_ALL=C`.
+
+## 84. A refused handshake no longer leaks the spawned server
+
+`main()` called `transport.start()` outside the try/finally whose
+`finally` closes the transport, so an initialize the server refused -
+or a server that died mid-handshake - escaped the cleanup and left the
+spawned `concat --mcp` child running with nobody to reap it: one leak
+per failed attempt for every unattended Forge run. The handshake now
+runs inside the try, and the self-test proves the pattern on a child
+that reads the request and dies without answering: close() reaps it.
+
+## 85. Watch failures were recorded all along - and the failures before any run stops cleanly now
+
+The audit of 2026-12-06 claimed watch-mode failures were not recorded,
+breaking the IDEM resume contract for unattended runs. Re-verified
+against the whole file (the audit could not fetch `watch()`): the
+claim is false. `watch()` records every failed run itself, both a
+`PipelineError` and an unexpected exception, as a `failed` entry with
+the run id and the stages the state file says completed - the exact
+record the one-shot path writes, the exact evidence a resume reads.
+The real gap was one call earlier: the watch's baseline `project_get`
+before the loop escaped as a raw traceback, and so did a spawn or
+handshake that never got going (a missing binary, a refused
+initialize, a plan file that is not a plan). All of those stop with a
+clean `STOP:` line and exit 1 now - no run record is invented for a
+run that never began, and the log line is the record. Verified
+end-to-end against a real spawned server that answers the handshake
+and then hangs the baseline call.
+
+## 86. The audio-repair retry is idempotent by construction - verified, and now guarded
+
+The audit of 2026-12-06 claimed the audio-repair retry stacked
+processing ("overwrite-in-place on the take ... cumulative processing
+the DEG provenance then misrecords as a single chain"). Re-verified
+against both implementations: the premise is false. Neither side ever
+writes the take in place. The watcher's chain reads the untouched take
+into `<stem>-enhanced.wav`, the enhanced file into
+`<stem>-cleaned.wav`, and the loudness remedy into
+`-normalized.mp4`; the Rust program's chain is the same shape with
+its own intermediate paths (proven by the runner's own tests at
+`runner.rs:2784ff`). A retry re-reads an input the call itself never
+writes and overwrites the same out file once - there is no second
+pass to stack, and the DEG-10 record stays a chain of one. The
+self-test now guards the construction it stands on: a repair write
+whose `out` equals its `audio` fails the test, so the idempotency
+cannot be regressed away one refactor at a time.
+
+## 87. The README and the Director skill, held to the catalogue's own counts
+
+The audit of 2026-12-06 reported four different tool counts across the
+docs - "109 tools (99 served by default)" in the README against the
+SKILL's "113-tool surface (121-tool catalogue minus eight)". Re-counted
+against the tree: the current docs agree. The README says 121 tools
+(113 served to a director by default), the SKILL says the 113-tool
+creative surface of the 121-tool catalogue, and both match
+`.forge/mcp.toml`'s allowlists (121 in the paste-ready whole-catalogue
+list, 113 in the active director surface, eight off by default) -
+the same lists the Rust side's own test holds to `catalogue()` comma
+for comma. The 109/99 figures are the fork's own history, kept
+deliberately in the schema.rs guard's log. What was missing is the
+guard: the Rust test covers docs/FUNCUT.md and the Forge architecture
+doc only. The watcher's self-test now holds the README and the
+Director skill to the same two numbers, so the next tool added cannot
+ship with yesterday's counts.
+
+## 88. The brief's companion aspects are answered, not dropped
+
+The audit of 2026-12-06 suspected the runner did not implement the
+brief's `aspects` companion exports at all (the runner is the one
+file the audit could not fetch). Re-verified against the whole tree:
+the Rust runner ships them - `companion_aspects`
+(director_program.rs) reads the brief's ask and the platform pack
+renders each companion as its own editable project copy, re-filled to
+the new frame, skipped loudly when a copy cannot be made. What was
+actually missing is on the watcher's side: a plan handed to the
+Python watcher that asks for companions got the master frame and
+never a word about the rest - a plan field dropped silently, against
+the run's own "nothing dropped silently" contract. The watcher now
+answers the ask out loud (a log line) and in the run record's plan
+audit (`aspects 9:16/1:1 refused: this watcher ships the master frame
+only - companions are the Rust runner's platform pack`), and the
+self-test runs a plan that asks and holds the answer in the record.
+
+## 89. The clip finder's docstring says what the code does again
+
+`_clip_for_media`'s docstring still narrated the pre-SRC-10 behaviour
+("Among the rest, the nearest start wins") while the code beneath it
+accepts exact-start matches only (to the millisecond) and returns None
+when none answers - the exact change SRC-10 made, with its own comment
+saying why. A docstring that describes removed behaviour is an
+invitation for the next maintainer to "fix" the code back to the bug.
+The docstring now tells the whole SRC-10 story: exact start wins,
+nothing else can, no answer is the caller's to handle loudly, and the
+clip id only breaks ties among exact matches.
+
+## 90. A refused tools/list fails the handshake, not the run
+
+The pipeline's own contract - "The handshake fails fast, naming every
+one that is missing, instead of letting the run die three phases
+later inside a call the plan never could have made" - was contradicted
+by `available_tools()` itself: on a tools/list the server refused, it
+logged and assumed the FULL surface, converting a clean early refusal
+into exactly the mid-run death the promise refuses to ship. A
+tools/list refusal now stops the run at the handshake, naming the
+refused call; the self-test drives a transport whose tools/list is
+refused and holds the line: no assumed surface, no later call.
+
+## 91. --poll answers a positive, finite number of seconds
+
+`--poll` took any float and never checked it: `--poll 0` busy-looped
+`project_get` - itself a retried call - against the server as fast as
+the loop could turn, and a negative interval did the same with a
+negative sleep. The argument is validated now (positive and finite;
+NaN included), with the reason in the refusal's own words.
+
+## 92. The audit's design risks, answered
+
+The audit of 2026-12-06 named three structural risks. Answered here,
+in the same order:
+
+- **One 2 MB Rust file.** `director_program.rs` is 2,097,045 bytes -
+  beyond review, hostile to incremental compilation and rust-analyzer,
+  with the members-count guard pattern (family table, schema enum,
+  modelId enum, magic number, all hand-synced) a symptom of
+  invariants maintained by hand across one file. Splitting it into
+  modules with the enums generated from one source is real work that
+  belongs to its own change; nothing in this audit pass touched it,
+  and the count guards keep holding the line until then.
+- **Two parallel pipeline implementations.** The Python watcher and
+  the Rust runner share a contract the comments claimed was "kept
+  word for word" and had already drifted twice. The seam now carries
+  its own guard: the watcher's self-test reads both tables out of
+  error.rs and fails on any drift (ledger 80) - the third drift is a
+  test failure, not a production surprise.
+- **Phantom-skip.** VERIFY-15's detect_ai_voice was the permanently
+  skipped check a mock pretended ran; that one is fixed (the call now
+  rides sense_captions' family door and skips loudly with its reason
+  when the door is absent). Re-audited the rest of the Verify stage
+  the same way: no other permanently-skipped gate counted as present.
+  The 06/07 numbering gap the audit flagged is deliberate - folded
+  into 03 and 13 by PR #119 - and the module docstring now says so
+  where it counts them (and catches up to 15 and 16, which the
+  docstring had also missed).

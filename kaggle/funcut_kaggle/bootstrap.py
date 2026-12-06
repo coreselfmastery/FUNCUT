@@ -119,9 +119,10 @@ def install_chromium_engine(lay: Layout | None = None,
     pinned OFL fonts into the repo (which `/kaggle/working` keeps, so a
     saved session never pays twice).
 
-    Best-effort by design: when the fetch refuses, the stock geneva binary
-    the install already laid down keeps answering, and the returned None
-    leaves the env unwired rather than lying about it.
+    Best-effort by design: when the fetch refuses, the returned None
+    leaves the env unwired rather than lying about it - a run without
+    the engine bakes every non-markup comp on the native engine and
+    names the install instructions in the markup refusal.
     """
     lay = lay or layout()
     engine_dir = os.path.join(lay.repo, "chromium-engine")
@@ -292,16 +293,25 @@ def _stage_binary(lay: Layout, env: dict[str, str]) -> str:
     # whisper's own shared objects live in the build script's out dir.
     for out_dir in _glob_dirs(os.path.join(target, "app", "build", "whisper-rs-sys-*", "out")):
         _copy_libs(out_dir, stage)
-    # Geneva, beside the executable where discovery looks first.
-    geneva = os.path.join(lay.bin_dir, "geneva")
-    if not os.path.exists(geneva):
+    # The chromium motion engine, beside the executable where discovery
+    # looks first: the engine's own tree (the closed-source geneva binary
+    # is retired, and its rows are gone from deps.lock).
+    engine_tree = os.path.join(lay.repo, "chromium-engine")
+    if os.path.isdir(engine_tree) and not os.path.exists(
+        os.path.join(engine_tree, "chromium_motion.py")
+    ):
+        pass  # nothing to stage: the checkout carries no engine
+    elif os.path.isdir(engine_tree):
         try:
-            sh("bash scripts/ci/fetch.sh geneva-linux64 geneva.tar.gz", cwd=lay.repo,
-               env=env, timeout=1200)
-            sh(f"tar -xzf geneva.tar.gz && cp -f geneva {geneva!r} && "
-               f"cp -f geneva {os.path.join(stage, 'geneva')!r}", cwd=lay.repo, env=env, timeout=300)
-        except RuntimeError:
-            pass  # best-effort, as the installer itself says
+            dest = os.path.join(stage, "chromium-engine")
+            if os.path.isdir(dest):
+                shutil.rmtree(dest)
+            shutil.copytree(engine_tree, dest,
+                            ignore=shutil.ignore_patterns("kaggle", "fonts",
+                                                          "chrome-headless-shell-*"))
+            os.chmod(os.path.join(dest, "geneva-chromium"), 0o755)
+        except (OSError, RuntimeError):
+            pass  # best-effort: the engine's install.sh also runs at first use
     launcher = os.path.join(lay.bin_dir, "concat")
     with open(launcher, "w", encoding="utf-8") as handle:
         handle.write(
@@ -423,7 +433,7 @@ def setup(mode: str = "source", models: str = "core", ref: str = "main",
     else:
         info = install_release(lay, models=models, verbose=verbose)
     engine = geneva_chromium_bin(lay)
-    info["motion_engine"] = engine or "stock geneva sidecar"
+    info["motion_engine"] = engine or "native engine only (chromium engine not staged)"
     banner(f"concat is ready — {info.get('version')}"
            + (f" · motion: chromium engine" if engine else ""))
     return info

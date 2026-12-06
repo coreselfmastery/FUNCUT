@@ -14,7 +14,13 @@ stage=${CONCAT_STAGE:?CONCAT_STAGE must point at the staged folder}
 
 package() {
   install -Dm755 "$stage/concat" "$pkgdir/opt/concat/concat"
-  install -Dm755 "$stage/geneva" "$pkgdir/opt/concat/geneva"
+  # The chromium motion engine, beside the executable where its discovery
+  # looks: the whole tree (python engine, runtimes, templates, the vendored
+  # shelf, the geneva-chromium wrapper) minus chrome-headless-shell and the
+  # fonts, which the engine's own install.sh fetches on the target.
+  install -d "$pkgdir/opt/concat/chromium-engine"
+  cp -a "$stage"/chromium-engine/. "$pkgdir/opt/concat/chromium-engine/"
+  chmod 755 "$pkgdir/opt/concat/chromium-engine/geneva-chromium"
   install -Dm755 "$stage/concat-motion-agent" "$pkgdir/opt/concat/concat-motion-agent"
   install -Dm755 "$stage/voice-signals" "$pkgdir/opt/concat/voice-signals"
   install -d "$pkgdir/opt/concat/lib"
@@ -27,8 +33,8 @@ package() {
   chmod 755 "$pkgdir/usr/bin/concat-motion-agent"
   printf '#!/bin/sh\nexec /opt/concat/voice-signals "$@"\n' > "$pkgdir/usr/bin/voice-signals"
   chmod 755 "$pkgdir/usr/bin/voice-signals"
-  # The motion sidecar beside the executable, where Geneva::discover looks.
-  ln -s /opt/concat/geneva "$pkgdir/usr/bin/geneva"
+  # The chromium engine's wrapper on PATH, where its discovery also looks.
+  ln -s /opt/concat/chromium-engine/geneva-chromium "$pkgdir/usr/bin/geneva-chromium"
   install -Dm644 "$stage/concat.desktop" "$pkgdir/usr/share/applications/concat.desktop"
   sed -i 's|^Exec=concat|Exec=/opt/concat/concat %U|' "$pkgdir/usr/share/applications/concat.desktop"
   # Every icon size the stage carries (assets/icons is the source), so a

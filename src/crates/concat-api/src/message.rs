@@ -1140,6 +1140,13 @@ pub enum Reply {
 pub struct ModelsState {
     /// The voice models, as the settings panel shows them.
     pub tts: Vec<concat_speech::tts::ModelStatus>,
+    /// Every voice this build reads with: the id `tts_generate` takes as
+    /// `voice`, the name it is called by, and the family whose model must
+    /// be on disk before it can speak. Published because it never was:
+    /// the settings panel's own voice table was built on every status
+    /// read and thrown away by this reply, so an agent that wanted to
+    /// speak had to guess that 8 meant af_river - or read the source.
+    pub voices: Vec<concat_speech::tts::VoiceInfo>,
     /// The transcriber models.
     pub transcriber: Vec<concat_speech::transcribe::ModelStatus>,
     /// The sound sets: CLAP and YAMNet, and the three generators. The ids

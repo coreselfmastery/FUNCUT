@@ -5501,84 +5501,6 @@ fn entity_graphics(log: &[Value], takes: &[TakePaths]) -> Vec<Entity> {
             })
         }
     };
-    // The narrative readings: what each line DOES (the speech acts), what
-    // the script argues (the claim graph), the shape of the argument (the
-    // topic tiles) and how hard it is to follow (the readability grade).
-    // The spine spends all four - the cards cite acts, the chapter cards
-    // come from the topics, the critic judges claims - and the layer that
-    // writes the plan was handed none of them, so it could not tell a
-    // question from a claim or a dense script from a plain one.
-    let narrative = {
-        let mut acts: BTreeMap<String, usize> = BTreeMap::new();
-        let mut topics: Vec<String> = Vec::new();
-        let mut claims = 0usize;
-        let mut unsupported_claims = 0usize;
-        let mut readability: Option<f64> = None;
-        let mut reading_level = String::new();
-        for reply in log {
-            match reply.get("tool").and_then(Value::as_str).unwrap_or_default() {
-                "detect_speech_acts" => {
-                    if let Some(counts) = reply.get("counts").and_then(Value::as_object) {
-                        for (act, count) in counts {
-                            if let Some(count) = count.as_u64() {
-                                *acts.entry(act.clone()).or_default() += count as usize;
-                            }
-                        }
-                    }
-                }
-                "segment_topics" => {
-                    for row in reply["segments"].as_array().into_iter().flatten() {
-                        if let Some(headline) = row.get("headline").and_then(Value::as_str) {
-                            let headline = headline.trim();
-                            if !headline.is_empty() && topics.len() < 8 {
-                                topics.push(headline.to_owned());
-                            }
-                        }
-                    }
-                }
-                "extract_claim_graph" => {
-                    if let Some(summary) = reply.get("summary") {
-                        claims = summary
-                            .get("claims")
-                            .and_then(Value::as_u64)
-                            .unwrap_or(0) as usize;
-                        let supported = summary
-                            .get("supportedClaims")
-                            .and_then(Value::as_u64)
-                            .unwrap_or(0) as usize;
-                        unsupported_claims = claims.saturating_sub(supported);
-                    }
-                }
-                "score_readability" => {
-                    if let Some(grade) = reply.get("grades") {
-                        readability = grade.get("fleschReadingEase").and_then(Value::as_f64);
-                        reading_level = grade
-                            .get("readingLevel")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned();
-                    }
-                }
-                _ => {}
-            }
-        }
-        if acts.is_empty()
-            && topics.is_empty()
-            && claims == 0
-            && readability.is_none()
-        {
-            Value::Null
-        } else {
-            json!({
-                "speechActs": acts,
-                "topics": topics,
-                "claims": claims,
-                "unsupportedClaims": unsupported_claims,
-                "fleschReadingEase": readability,
-                "readingLevel": reading_level,
-            })
-        }
-    };
     let runtime = latest_view(log)
         .and_then(|view| view["timeline"]["clips"].as_array())
         .map(|clips| {
@@ -11188,6 +11110,84 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
     let signal_brief_value = signal_brief(log);
     let signal_evidence_value = signal_evidence(log);
     let measured_value = measured_values(log);
+    // The narrative readings: what each line DOES (the speech acts), what
+    // the script argues (the claim graph), the shape of the argument (the
+    // topic tiles) and how hard it is to follow (the readability grade).
+    // The spine spends all four - the cards cite acts, the chapter cards
+    // come from the topics, the critic judges claims - and the layer that
+    // writes the plan was handed none of them, so it could not tell a
+    // question from a claim or a dense script from a plain one.
+    let narrative = {
+        let mut acts: BTreeMap<String, usize> = BTreeMap::new();
+        let mut topics: Vec<String> = Vec::new();
+        let mut claims = 0usize;
+        let mut unsupported_claims = 0usize;
+        let mut readability: Option<f64> = None;
+        let mut reading_level = String::new();
+        for reply in log {
+            match reply.get("tool").and_then(Value::as_str).unwrap_or_default() {
+                "detect_speech_acts" => {
+                    if let Some(counts) = reply.get("counts").and_then(Value::as_object) {
+                        for (act, count) in counts {
+                            if let Some(count) = count.as_u64() {
+                                *acts.entry(act.clone()).or_default() += count as usize;
+                            }
+                        }
+                    }
+                }
+                "segment_topics" => {
+                    for row in reply["segments"].as_array().into_iter().flatten() {
+                        if let Some(headline) = row.get("headline").and_then(Value::as_str) {
+                            let headline = headline.trim();
+                            if !headline.is_empty() && topics.len() < 8 {
+                                topics.push(headline.to_owned());
+                            }
+                        }
+                    }
+                }
+                "extract_claim_graph" => {
+                    if let Some(summary) = reply.get("summary") {
+                        claims = summary
+                            .get("claims")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0) as usize;
+                        let supported = summary
+                            .get("supportedClaims")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0) as usize;
+                        unsupported_claims = claims.saturating_sub(supported);
+                    }
+                }
+                "score_readability" => {
+                    if let Some(grade) = reply.get("grades") {
+                        readability = grade.get("fleschReadingEase").and_then(Value::as_f64);
+                        reading_level = grade
+                            .get("readingLevel")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                    }
+                }
+                _ => {}
+            }
+        }
+        if acts.is_empty()
+            && topics.is_empty()
+            && claims == 0
+            && readability.is_none()
+        {
+            Value::Null
+        } else {
+            json!({
+                "speechActs": acts,
+                "topics": topics,
+                "claims": claims,
+                "unsupportedClaims": unsupported_claims,
+                "fleschReadingEase": readability,
+                "readingLevel": reading_level,
+            })
+        }
+    };
     json!({
         "transcript": transcript.join("\n"),
         "lines": lines,

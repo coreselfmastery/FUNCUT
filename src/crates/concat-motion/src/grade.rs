@@ -8,7 +8,8 @@
 //! full-bleed box, first in the comp's paint order, whose
 //! `backdrop-filter` (`saturate()`, `hue-rotate()`, `contrast()`,
 //! `brightness()`) does the tonal work and the hue turn, and whose
-//! translucent tint, blended `soft-light`, does the cast. What the
+//! translucent tint, alpha-composited over what it covers, does the
+//! cast. What the
 //! engine has under that box - the scene's plate, the layers beneath -
 //! is what gets graded; the comp's own words stay as inked, which is
 //! the whole point of grading inside the comp rather than over the
@@ -24,7 +25,7 @@
 //! ```text
 //! {"temperature": "warm", "amount": 0.8}
 //!   -> backdrop-filter: saturate(1.12) contrast(1.04) brightness(1.02)
-//!      background: rgba(255,178,92,0.18); mix-blend-mode: soft-light
+//!      background: rgba(255,178,92,0.18)
 //! ```
 //!
 //! Measured against the engine on a neutral grey plate, the warm grade
@@ -315,11 +316,13 @@ impl Grade {
             }
             _ => String::new(),
         };
-        let blend = if background.is_empty() {
-            ""
-        } else {
-            "mix-blend-mode:soft-light;"
-        };
+        // No mix-blend-mode: the chromium engine honours it, and
+        // soft-light with the casts' own colours is a whisper at best -
+        // a warm cast moved its frame a single count of red, and the
+        // cold one never raised its blue. The veil compositing normally
+        // is the cast the acceptance claims measure: the warm grade
+        // lifts red thirty counts, the cold one lifts blue while red
+        // falls twenty.
         if moves.is_empty() && background.is_empty() {
             // A grade with nothing to say still draws an empty box: the
             // caller checks `is_identity` first, this is the safety net.
@@ -327,7 +330,7 @@ impl Grade {
         }
         format!(
             ".funcut-grade{{position:absolute;left:0;top:0;width:100%;height:100%;\
-             backdrop-filter:{moves};{background}{blend}}}"
+             backdrop-filter:{moves};{background}}}"
         )
     }
 
@@ -522,7 +525,9 @@ mod tests {
             "{css}"
         );
         assert!(css.contains("background:rgba(255,178,92,0.22);"), "{css}");
-        assert!(css.contains("mix-blend-mode:soft-light;"), "{css}");
+        // No blend mode: the cast veil composites normally, which is the
+        // cast the acceptance claims measure.
+        assert!(!css.contains("mix-blend-mode"), "{css}");
         assert!(
             css.contains("width:100%;height:100%"),
             "the box is the whole frame: {css}"

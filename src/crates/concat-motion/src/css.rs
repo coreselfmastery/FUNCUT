@@ -4,7 +4,7 @@
 //! A stylesheet read for the two things the markup engine stays quiet
 //! about - or says too late.
 //!
-//! Geneva animates `transform` - and the individual `translate`,
+//! Chromium animates `transform` - and the individual `translate`,
 //! `rotate`, `scale` and `perspective` properties - only inside
 //! `@keyframes`. A transform set as a
 //! base style is silently skipped: the layer is reported by name and drawn

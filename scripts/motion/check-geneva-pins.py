@@ -72,10 +72,10 @@ def main() -> int:
         encoding="utf-8"
     )
     wrapper = re.search(r'ENGINE_VERSION = "([^"]+)"', engine_py)
-    geneva_rs = (ROOT / "src" / "crates" / "concat-motion" / "src" / "geneva.rs").read_text(
+    engine_rs = (ROOT / "src" / "crates" / "concat-motion" / "src" / "chromium.rs").read_text(
         encoding="utf-8"
     )
-    tested = re.search(r'pub const TESTED_VERSION: &str = "([^"]+)"', geneva_rs)
+    tested = re.search(r'pub const TESTED_VERSION: &str = "([^"]+)"', engine_rs)
     if not wrapper or not tested:
         raise SystemExit("could not read the wrapper's or the crate's engine version")
     if wrapper.group(1).split(".")[0] != tested.group(1).split(".")[0]:
@@ -87,6 +87,23 @@ def main() -> int:
         f"the wrapper ({wrapper.group(1)}) and the crate "
         f"({tested.group(1)}) agree on the protocol major"
     )
+
+    # 5. No closed-source binary anywhere in the shipping tree: the
+    #    packages stage the chromium engine, and a `geneva` file (or a
+    #    download row for one) would be the retired sidecar sneaking
+    #    back into an install.
+    for holder in (
+        ROOT / ".github" / "workflows" / "build-app.yml",
+        ROOT / "assets" / "linux" / "nfpm.yaml",
+        ROOT / "assets" / "arch" / "PKGBUILD",
+    ):
+        text = holder.read_text(encoding="utf-8")
+        if re.search(r"/opt/concat/geneva\b|cp .*\bgeneva\b|src: geneva\b", text):
+            raise SystemExit(
+                f"{holder.name} still stages a geneva binary beside the executable; "
+                "the chromium engine tree is what ships now"
+            )
+    print("no workflow or package stages the retired geneva binary")
 
     print("Motion engine installer policy: fail closed")
     return 0

@@ -9,7 +9,7 @@
 //! them and a bed of music under the lot - and it is the reason a motion layer
 //! is worth having rather than a folder of GIFs.
 //!
-//! The document this builds is an ordinary Geneva timeline: every scene
+//! The document this builds is an ordinary Chromium timeline: every scene
 //! contributes its layers, shifted to its own start time; the scene's own
 //! layers - plates under the comp, overlays over it, each drifting on its own
 //! clock, which is what makes a stack of stills read as depth - stack around
@@ -19,13 +19,13 @@
 //!
 //! ```no_run
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! use concat_motion::{authoring, geneva::Geneva, presets, sequence};
+//! use concat_motion::{authoring, chromium::Chromium, presets, sequence};
 //!
 //! let mut reel = sequence::Sequence::new(1920, 1080, 30.0);
 //! reel.push(sequence::Scene::new(presets::build("funcut.sting.wordmark").expect("a preset")));
 //! reel.push(sequence::Scene::new(presets::build("funcut.caption.kinetic").expect("a preset")));
 //!
-//! let geneva = Geneva::discover(None).expect("the sidecar");
+//! let geneva = Chromium::discover(None).expect("the sidecar");
 //! let plan = sequence::plan(&geneva, &reel)?;
 //! plan.render(&geneva, std::path::Path::new("cache/reel"), std::path::Path::new("reel.mp4"))?;
 //! # Ok(())
@@ -42,7 +42,7 @@ use crate::authoring::{self, Op};
 use crate::comp::{Asset, Blend, Comp, Fit, Rgba};
 use crate::curve::Curve;
 use crate::engine::{BakeRequest, MotionError};
-use crate::geneva::Geneva;
+use crate::chromium::Chromium;
 
 /// One comp placed in a sequence.
 #[derive(Clone, Debug)]
@@ -715,7 +715,7 @@ impl AudioBed {
 /// A sequence: every scene, in order, with the assets they share.
 #[derive(Clone, Debug)]
 pub struct Plan {
-    /// The Geneva timeline document.
+    /// The Chromium timeline document.
     pub document: Json,
     /// Where each asset's bytes come from, by the path the document uses.
     pub files: BTreeMap<String, PathBuf>,
@@ -780,7 +780,7 @@ impl Plan {
     /// The engine runs with the render directory as its own, so a relative
     /// `out` would land inside it: the file is named in full before it is
     /// asked for, and the answer's `written` is the path the caller meant.
-    pub fn render(&self, geneva: &Geneva, dir: &Path, out: &Path) -> Result<Json, MotionError> {
+    pub fn render(&self, geneva: &Chromium, dir: &Path, out: &Path) -> Result<Json, MotionError> {
         self.write(dir)?;
         let out = absolute(out);
         let args: Vec<String> = vec![
@@ -807,7 +807,7 @@ impl Plan {
     /// pays for.
     pub fn render_parts(
         &self,
-        geneva: &Geneva,
+        geneva: &Chromium,
         dir: &Path,
         out: &Path,
         parts: u32,
@@ -832,7 +832,7 @@ impl Plan {
     /// the whole thing.
     pub fn frame(
         &self,
-        geneva: &Geneva,
+        geneva: &Chromium,
         dir: &Path,
         at: f64,
         out: &Path,
@@ -1112,7 +1112,7 @@ fn layer_clip(
             && cut.from != (0.0, 0.0)
         {
             // The exit's curve rides the key that starts the exit's segment -
-            // Geneva's `ease` shapes the segment starting at its keyframe, so a
+            // Chromium's `ease` shapes the segment starting at its keyframe, so a
             // curve on the boundary's last key would shape nothing and the
             // sweep would travel a straight line.
             position_marks.push((span - exit_seconds, drift_end, Some(&cut.curve)));
@@ -1133,7 +1133,7 @@ fn layer_clip(
             json!({ "keyframes": position_marks
                 .iter()
                 .map(|(at, (x, y), curve)| match curve {
-                    Some(curve) => json!([seconds(*at), placed(*x, *y), crate::geneva::ease(curve)]),
+                    Some(curve) => json!([seconds(*at), placed(*x, *y), crate::chromium::ease(curve)]),
                     None => json!([seconds(*at), placed(*x, *y)]),
                 })
                 .collect::<Vec<Json>>() }),
@@ -1174,7 +1174,7 @@ fn layer_clip(
             json!({ "keyframes": scale_marks
                 .iter()
                 .map(|(at, value, curve)| match curve {
-                    Some(curve) => json!([seconds(*at), round(*value), crate::geneva::ease(curve)]),
+                    Some(curve) => json!([seconds(*at), round(*value), crate::chromium::ease(curve)]),
                     None => json!([seconds(*at), round(*value)]),
                 })
                 .collect::<Vec<Json>>() }),
@@ -1213,7 +1213,7 @@ fn layer_clip(
                 "radius": { "keyframes": blur_marks
                     .iter()
                     .map(|(at, value, curve)| match curve {
-                        Some(curve) => json!([seconds(*at), round(*value), crate::geneva::ease(curve)]),
+                        Some(curve) => json!([seconds(*at), round(*value), crate::chromium::ease(curve)]),
                         None => json!([seconds(*at), round(*value)]),
                     })
                     .collect::<Vec<Json>>() },
@@ -1305,7 +1305,7 @@ fn fade_keys(layer: &SceneLayer, span: f64) -> Option<Json> {
         }
         let key = match (&layer.fade_curve, starts_a_fade) {
             (Some(curve), true) => {
-                json!([seconds(at.max(0.0)), value, crate::geneva::ease(curve)])
+                json!([seconds(at.max(0.0)), value, crate::chromium::ease(curve)])
             }
             _ => json!([seconds(at.max(0.0)), value]),
         };
@@ -1346,13 +1346,13 @@ fn plate_velocity(sequence: &Sequence, index: usize) -> (f64, f64) {
     (-0.03 / span, 0.0)
 }
 
-/// Lay a sequence out as one Geneva timeline.
+/// Lay a sequence out as one Chromium timeline.
 ///
 /// Every scene's comp is validated and its operations applied first: a shot
 /// that does not make sense stops the plan and names the scene, rather than
 /// reaching a render. The layers keep the comp's own ids, prefixed with the
 /// scene's index, so two scenes using the same template never collide.
-pub fn plan(geneva: &Geneva, sequence: &Sequence) -> Result<Plan, MotionError> {
+pub fn plan(geneva: &Chromium, sequence: &Sequence) -> Result<Plan, MotionError> {
     plan_with_chain(geneva, sequence, &[])
 }
 
@@ -1360,7 +1360,7 @@ pub fn plan(geneva: &Geneva, sequence: &Sequence) -> Result<Plan, MotionError> {
 /// one: `chain` names them, and a scene that places one of them is a
 /// cycle, not a composition.
 fn plan_with_chain(
-    geneva: &Geneva,
+    geneva: &Chromium,
     sequence: &Sequence,
     chain: &[String],
 ) -> Result<Plan, MotionError> {
@@ -2107,7 +2107,7 @@ fn plan_with_chain(
     )?;
 
     let mut document = Map::new();
-    document.insert("geneva".into(), json!(crate::geneva::TIMELINE_VERSION));
+    document.insert("geneva".into(), json!(crate::chromium::TIMELINE_VERSION));
     document.insert("output".into(), Json::Object(output));
     if !assets.is_empty() {
         document.insert("assets".into(), Json::Object(assets));
@@ -2145,7 +2145,7 @@ fn plan_with_chain(
 /// segment door does not, so the composition's references resolve at
 /// both.
 fn collect_compositions(
-    geneva: &Geneva,
+    geneva: &Chromium,
     sequence: &Sequence,
     cards: &[crate::storyboard::SceneCard],
     chain: &[String],
@@ -2301,9 +2301,9 @@ fn staged_name(id: &str, src: &str) -> String {
     format!("assets/{safe}.{name}")
 }
 
-/// The Geneva asset kind for an asset, from its kind or its extension.
+/// The Chromium asset kind for an asset, from its kind or its extension.
 fn asset_kind(asset: &Asset) -> &'static str {
-    crate::geneva::geneva_kind(asset).unwrap_or("image")
+    crate::chromium::geneva_kind(asset).unwrap_or("image")
 }
 
 /// Seconds as the timeline writes them: `2s`, `0.5s`, `7.2s` - three
@@ -2325,7 +2325,7 @@ fn unsupported(what: &str) -> MotionError {
     MotionError::Unsupported {
         node: "sequence".into(),
         what: what.into(),
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     }
 }
 
@@ -2334,9 +2334,9 @@ mod tests {
     use super::*;
     use crate::presets;
 
-    fn geneva() -> Geneva {
+    fn geneva() -> Chromium {
         // The document mapping never runs the binary, so a name is enough.
-        Geneva::at("geneva")
+        Chromium::at("geneva")
     }
 
     fn reel(scenes: Vec<Scene>) -> Sequence {
@@ -3465,7 +3465,7 @@ mod tests {
         // Scene 0's plate sweeps out to the left over its last 0.24s:
         // the exit key sits at the scene's end (4s), its position left
         // of centre. The accelerating curve rides the key that *starts*
-        // the exit's segment - Geneva's `ease` shapes the segment
+        // the exit's segment - Chromium's `ease` shapes the segment
         // starting at its keyframe, so a curve on the boundary's own
         // last key would shape nothing and the sweep would run straight.
         let outgoing = read("s0.plate");
@@ -4366,7 +4366,7 @@ mod tests {
         .expect("the stub is written");
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
             .expect("the stub is executable");
-        let geneva = Geneva::at(&stub);
+        let geneva = Chromium::at(&stub);
         let log = dir.path().join("calls.log");
 
         let sequence = reel(vec![

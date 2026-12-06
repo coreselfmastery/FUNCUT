@@ -41,7 +41,7 @@ use serde_json::{Value as Json, json};
 
 use crate::cache;
 use crate::engine::MotionError;
-use crate::geneva::Geneva;
+use crate::chromium::Chromium;
 use crate::progress;
 use crate::sequence::Plan;
 
@@ -98,7 +98,7 @@ fn marker_key(text: &str) -> Option<String> {
 /// asked for is a ceiling, not a promise - the report that comes back is
 /// the truth.
 fn ask_for_parts(
-    geneva: &Geneva,
+    geneva: &Chromium,
     dir: &Path,
     parts: u32,
     out: &Path,
@@ -148,7 +148,7 @@ fn ask_for_parts(
 /// A part is never visible half-written, so a worker that reads the farm
 /// mid-render sees whole parts or missing ones, and nothing else.
 fn render_part(
-    geneva: &Geneva,
+    geneva: &Chromium,
     dir: &Path,
     from: u32,
     to: u32,
@@ -189,7 +189,7 @@ fn render_part(
 /// plan verb decides the real split, and a timeline too short to split
 /// is one part, honestly reported.
 pub fn render(
-    geneva: &Geneva,
+    geneva: &Chromium,
     plan: &Plan,
     dir: &Path,
     farm_dir: &Path,
@@ -390,14 +390,14 @@ mod tests {
         use tempfile::TempDir;
 
         fn serial() -> std::sync::MutexGuard<'static, ()> {
-            let guard = crate::geneva::BREAKER_TEST_LOCK
+            let guard = crate::chromium::BREAKER_TEST_LOCK
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
-            crate::geneva::reset_breaker_for_tests();
+            crate::chromium::reset_breaker_for_tests();
             guard
         }
 
-        fn stub_geneva(dir: &TempDir) -> Geneva {
+        fn stub_geneva(dir: &TempDir) -> Chromium {
             let path = dir.path().join("geneva-stub");
             std::fs::write(
                 &path,
@@ -428,10 +428,10 @@ mod tests {
             .expect("the stub is written");
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
                 .expect("the stub is executable");
-            Geneva::at(&path)
+            Chromium::at(&path)
         }
 
-        fn plan(geneva: &Geneva) -> Plan {
+        fn plan(geneva: &Chromium) -> Plan {
             let mut reel = Sequence::new(320, 180, 30.0);
             let comp = crate::presets::build("funcut.sting.wordmark").expect("a preset");
             let mut scene = sequence::Scene::new(comp);

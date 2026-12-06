@@ -97,6 +97,10 @@ pub enum Action {
     PreviewFrame,
     /// The motion library, with the engine's own availability.
     MotionPresets,
+    /// The chromium engine's scene catalog: the templates and the
+    /// framework presets it can draw, in its own words - the AI's door
+    /// onto the scene system.
+    MotionScenes,
     /// One comp summarised, ops applied first when given.
     MotionInspect,
     /// One comp read as an engineer reads it: census, timing, text,
@@ -945,6 +949,17 @@ pub fn catalogue() -> Vec<Tool> {
             action: Action::MotionPresets,
         },
         Tool {
+            name: "motion_scenes",
+            title: "List the chromium engine's scenes",
+            description: "The chromium motion engine's creative catalog: every scene \
+             template and framework preset it can draw, with each one's params - \
+             the ids `motion_bake {scene}` bakes.",
+            read_only: true,
+            destructive: false,
+            idempotent: true,
+            action: Action::MotionScenes,
+        },
+        Tool {
             name: "motion_inspect",
             title: "Inspect a motion comp",
             description: "What is in a comp before it is touched: nodes, spans, animated properties, slots, validation problems.",
@@ -1274,7 +1289,7 @@ impl Tool {
     /// a whole render, a reel or a bake or a watch is a sidecar render -
     /// and everything else is a document read or an edit, which has no
     /// business taking a minute. The engine's own calls are bounded a
-    /// second time, per call, by the Geneva guard (see docs/MOTION.md),
+    /// second time, per call, by the Chromium guard (see docs/MOTION.md),
     /// so a hanging sidecar is killed at its own limit and this table is
     /// the outer answer.
     ///
@@ -1930,6 +1945,7 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
             "additionalProperties": false,
         })),
         Action::MotionPresets
+        | Action::MotionScenes
         | Action::MotionInspect
         | Action::SceneAnalysis
         | Action::MotionFrame
@@ -2306,6 +2322,24 @@ fn motion_schema(name: &str) -> Option<Value> {
         }),
     );
     shared.insert(
+        "scene".to_owned(),
+        json!({
+            "type": "string",
+            "description": "A scene id from motion_scenes - the chromium engine's own \
+             templates and framework presets, e.g. cinematic-title, stat-counter, \
+             quote-card, three-dolly."
+        }),
+    );
+    shared.insert(
+        "params".to_owned(),
+        json!({
+            "type": "object",
+            "description": "The scene's own params, as motion_scenes lists them - the \
+             words and numbers the scene draws, e.g. {\"title\": \"The numbers\", \
+             \"kicker\": \"CHART\"}."
+        }),
+    );
+    shared.insert(
         "comp".to_owned(),
         json!({
             "type": "string",
@@ -2365,12 +2399,14 @@ fn motion_schema(name: &str) -> Option<Value> {
     let one_of_door = |mut schema: Value| {
         schema["anyOf"] = json!([
             { "required": ["preset"] },
+            { "required": ["scene"] },
             { "required": ["comp"] },
         ]);
         schema
     };
     let schema = match name {
         "motion_presets" => object(Map::new(), &[]),
+        "motion_scenes" => object(Map::new(), &[]),
         "motion_inspect" => one_of_door(object(shared, &[])),
         "scene_analysis" => one_of_door(object(shared, &[])),
         "motion_import" => {
@@ -2857,10 +2893,10 @@ fn motion_schema(name: &str) -> Option<Value> {
                 }),
             );
             properties.insert(
-                "geneva".to_owned(),
+                "engine".to_owned(),
                 json!({
                     "type": "string",
-                    "description": "The sidecar binary for `work` (CONCAT_GENEVA_BIN and PATH are the other doors)."
+                    "description": "The chromium motion engine binary for `work` (CONCAT_GENEVA_BIN and PATH are the other doors)."
                 }),
             );
             properties.insert(
@@ -3368,6 +3404,7 @@ fn run(
         ),
         Action::PreviewFrame => preview(arguments, backend),
         Action::MotionPresets => crate::motion::presets_list(),
+        Action::MotionScenes => crate::motion::scenes(arguments),
         Action::MotionInspect => crate::motion::inspect(arguments),
         Action::MotionFrame => crate::motion::frame(arguments, backend),
         Action::MotionPreview => crate::motion::preview(arguments, backend),
@@ -6200,6 +6237,7 @@ mod tests {
             ),
             ("models_list", json!({})),
             ("motion_presets", json!({})),
+            ("motion_scenes", json!({})),
             (
                 "motion_inspect",
                 json!({ "preset": "funcut.lower-third.glass" }),
@@ -6918,6 +6956,16 @@ mod tests {
                 // sidecar and a project, which a unit test has not.
                 Action::MotionPresets => {
                     crate::motion::presets_list().expect("the library lists");
+                    continue;
+                }
+                Action::MotionScenes => {
+                    // The scene catalog is the engine's own words: without
+                    // the engine there is no catalog, and the refusal is
+                    // the honest shape - the schema check above already
+                    // proved the door.
+                    if crate::motion::engine_available() {
+                        crate::motion::scenes(sample.clone()).expect("the catalog lists");
+                    }
                     continue;
                 }
                 Action::MotionInspect => {

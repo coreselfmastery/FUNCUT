@@ -469,7 +469,7 @@ mod tests {
     use super::*;
     use crate::comp::{Comp, FORMAT, Rgba};
     use crate::engine::BakeRequest;
-    use crate::geneva::Geneva;
+    use crate::chromium::Chromium;
     use std::collections::BTreeMap;
 
     fn empty_comp() -> Comp {
@@ -741,7 +741,7 @@ mod tests {
         )
         .expect("applies");
         comp.validate().into_iter().for_each(|d| panic!("{d:?}"));
-        let (_document, warnings) = Geneva::at("geneva").timeline(&comp, &BakeRequest::default());
+        let (_document, warnings) = Chromium::at("geneva").timeline(&comp, &BakeRequest::default());
         assert!(
             warnings.is_empty(),
             "a worn look is drawn, not warned about: {warnings:?}"

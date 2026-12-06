@@ -4231,10 +4231,10 @@ fn auto_director_prompt(source: &AutoEditSource, studio: &Studio) -> String {
          stock_fetch, then stock_contact_sheet with the fetched paths) and LOOKED AT \
          before choosing and gated with \
          footage_continuity before anything is imported (a flagged slot gets a different \
-         clip or holds). The live shelves in this build are VIDEO-ONLY: do not claim a stock still, and do not use a 16:9 clip unreframed in a 9:16 reel - fill and reframe it, or make a still from a clip with preview_frame, or use a generated image. If a real generator (the Higgsfield CLI) is installed, use prompts/ai_media.md: one nano_banana_2 style key first, then reference it for every still, then seedance_2_0/gemini_omni image-to-video for impossible shots; download into the project and media_import. If it is absent, say so and use footage, stills and Geneva comps - never fake a generated asset. captions cut on the measured words in groups of two to four \
+         clip or holds). The live shelves in this build are VIDEO-ONLY: do not claim a stock still, and do not use a 16:9 clip unreframed in a 9:16 reel - fill and reframe it, or make a still from a clip with preview_frame, or use a generated image. If a real generator (the Higgsfield CLI) is installed, use prompts/ai_media.md: one nano_banana_2 style key first, then reference it for every still, then seedance_2_0/gemini_omni image-to-video for impossible shots; download into the project and media_import. If it is absent, say so and use footage, stills and chromium motion comps - never fake a generated asset. captions cut on the measured words in groups of two to four \
          (punctuation, breath gaps and four words are the seams; the safe-remove fillers \
          never show; the delivery's stressed words take the accent through \
-         title_style_words), Geneva motion comps for the beats that earn them \
+         title_style_words), chromium motion comps for the beats that earn them \
          (motion_frame to check legibility before motion_bake; the ops vocabulary \
          author - set-markup included - is yours to compose with, not only the presets), \
          transitions drawn from the catalogue's full breadth and never the same move \
@@ -4257,7 +4257,7 @@ fn auto_director_prompt(source: &AutoEditSource, studio: &Studio) -> String {
          - BEAT-AWARE EDITING: match cuts, motion and sound to meaningful speech beats - the measured emphasis peaks, sentence ends, topic boundaries and the music's downbeats - not to arbitrary seconds. A cut on a beat that carries no word is a metronome, not an edit; the signalLog names the beat each one spent.\n\
          - THREE DIRECTIONS: audition three genuinely different films (for example evidence-first documentary, kinetic explainer, cinematic essay), say what each would make the viewer feel, and choose one for a stated reason. The chosen direction sets the style bible, the grade family, the caption hand and the B-roll vocabulary; the other two stay in the plan as rejected alternatives.\n\
          - TOPIC-SPECIFIC DIRECTION: the direction comes from the material, not a default. A finance claim, a history archive, a fitness tutorial and a personal story do not get the same look, pace or stock vocabulary; name the topic evidence that chose the direction.\n\n\
-         STORYBOARD AND MOTION CODE: before placement, write the scene/beat/transition map (Phase 6), the storyboard (Phase 10), the motion decision (Phase 11) and the Geneva deep design (Phase 12) for every section. Each section has a designed beat or a \
+         STORYBOARD AND MOTION CODE: before placement, write the scene/beat/transition map (Phase 6), the storyboard (Phase 10), the motion decision (Phase 11) and the chromium deep design (Phase 12) for every section. Each section has a designed beat or a \
          stated reason it does not; every number, percentage, comparison, ranking, trend or \
          process becomes a purpose-built comp (ticker, chart, triptych, compare) - never a plain \
          text card. A textCard or titleCard carries a complete visual.storyboard accepted by \
@@ -4316,7 +4316,7 @@ fn auto_director_prompt(source: &AutoEditSource, studio: &Studio) -> String {
             "The stock shelves are keyed (Settings > Stock APIs): shop them for B-roll.".to_owned()
         } else {
             "NO stock key is saved (Settings > Stock APIs), so stock_search will refuse: \
-             carry the picture with the project's own footage, Geneva motion comps and \
+             carry the picture with the project's own footage, chromium motion comps and \
              typography over the narration instead - do not leave unpictured spans."
                 .to_owned()
         },
@@ -4328,7 +4328,7 @@ fn auto_director_prompt(source: &AutoEditSource, studio: &Studio) -> String {
         } else {
             "NO generative media CLI is installed (higgsfield was not found). Do not invent a \
              generated asset: use the project's footage, licensed video stock, stills from \
-             preview_frame, Geneva comps and typography, and say which one you used."
+             preview_frame, chromium comps and typography, and say which one you used."
                 .to_owned()
         },
     )

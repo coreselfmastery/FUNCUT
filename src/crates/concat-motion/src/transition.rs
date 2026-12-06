@@ -659,7 +659,7 @@ fn slide(
                 None,
             ),
         ],
-        // The curve starts the segment - Geneva's `ease` shapes the
+        // The curve starts the segment - Chromium's `ease` shapes the
         // segment starting at its keyframe, so a curve on the segment's
         // last key shapes nothing and the exit slides a straight line.
         Side::Exit => [
@@ -897,7 +897,7 @@ mod tests {
             }
         );
         // Out accelerates away - and the curve that accelerates it rides
-        // the key the segment starts from, for Geneva's `ease` shapes the
+        // the key the segment starts from, for Chromium's `ease` shapes the
         // segment starting at its keyframe: on the exit's last key it
         // would shape nothing, and the sweep would run straight.
         let first = track.keys.first().expect("the segment's start");

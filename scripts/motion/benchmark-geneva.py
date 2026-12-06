@@ -33,10 +33,10 @@ ASSETS_SCRIPT = ROOT / "scripts" / "motion" / "layers-assets.py"
 def geneva_binary() -> Path:
     candidates = [
         os.environ.get("CONCAT_GENEVA_BIN"),
-        shutil.which("geneva"),
-        str(Path.home() / ".local" / "bin" / "geneva"),
-        str(EXAMPLE.parent / "geneva"),
-        "/opt/concat/geneva",
+        shutil.which("geneva-chromium"),
+        str(Path.home() / ".local" / "bin" / "geneva-chromium"),
+        str(EXAMPLE.parent / "geneva-chromium"),
+        str(EXAMPLE.parent.parent.parent.parent / "chromium-engine" / "geneva-chromium"),
     ]
     for candidate in candidates:
         if candidate:
@@ -44,7 +44,8 @@ def geneva_binary() -> Path:
             if path.is_file() and os.access(path, os.X_OK):
                 return path.resolve()
     raise SystemExit(
-        "Geneva was not found. Install the pinned sidecar or set CONCAT_GENEVA_BIN."
+        "The chromium motion engine was not found. Run chromium-engine/install.sh "
+        "or set CONCAT_GENEVA_BIN to the geneva-chromium wrapper's path."
     )
 
 

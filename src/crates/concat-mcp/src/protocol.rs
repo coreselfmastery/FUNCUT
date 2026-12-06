@@ -131,7 +131,7 @@ struct Incoming {
 ///   goes out at the deadline with the limit in it, and the cancel flag
 ///   every patient tool already polls is set, so the work itself stops
 ///   where it can. A sidecar render is bounded a second time, per call,
-///   by the Geneva guard.
+///   by the Chromium guard.
 #[derive(Clone, Debug, Default)]
 pub struct Serving {
     /// Refuse every tool that changes something.
@@ -269,8 +269,11 @@ pub(crate) const DIRECTOR_ALLOWLIST: &[&str] = &[
     "captions_animate",
     "template_list",
     "template_instantiate",
-    // Motion comps.
+    // Motion comps. The scene catalog rides the default surface too: it
+    // is the agent's own door onto the chromium engine's 48-template
+    // creative shelf, and motion_bake {scene} is how it spends it.
     "motion_presets",
+    "motion_scenes",
     "motion_inspect",
     "motion_frame",
     "motion_bake",

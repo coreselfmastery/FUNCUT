@@ -7358,7 +7358,7 @@ struct MotionSpec {
     at: f64,
     /// Where it ends, in file seconds.
     end: f64,
-    /// The Geneva preset the card is built from.
+    /// The Chromium preset the card is built from.
     preset: &'static str,
     /// The words the card carries: the line's, trimmed to a card's length.
     words: String,
@@ -7563,6 +7563,202 @@ fn motion_bake_arguments(
         }]);
     }
     arguments
+}
+
+/// A chromium scene the card layer bakes instead of a native preset:
+/// the engine's own template id, and the params the line's own words and
+/// slot fills wrote. The scene rides the ordinary comp door - one
+/// full-frame html node whose module is the engine's - so the proof,
+/// the bake, the placement and the trim all work the way they already
+/// do for preset cards.
+struct SceneCard {
+    /// The scene id the engine's `scene list` catalog carries.
+    id: &'static str,
+    /// The params the card's own words fill, as the template documents
+    /// them - never invented numbers, only what the line said.
+    params: Value,
+}
+
+/// The slot fill a card's own populate wrote, by label.
+fn slot_fill<'a>(slots: &'a [(&'static str, String)], label: &str) -> Option<&'a str> {
+    slots
+        .iter()
+        .find(|(fill, _)| *fill == label)
+        .map(|(_, value)| value.as_str())
+}
+
+/// The scene a card's preset upgrades to, when the chromium engine is the
+/// one baking: the TOP_TIER_CHECKLIST seam spent, the 48-template catalog
+/// driven by the director through plain JSON in place of the native
+/// preset comps whose look the scenes beat. `None` for the presets whose
+/// native comp is the better draw - the charts with measured series, the
+/// map, the device, the compare - and for every card whose words cannot
+/// fill the scene's params honestly: a stat without a number the line
+/// said is not a stat, so it keeps its native comp.
+fn scene_card(spec: &MotionSpec) -> Option<SceneCard> {
+    let words = spec.words.trim();
+    if words.is_empty() {
+        return None;
+    }
+    let fill = |label: &str| slot_fill(&spec.slots, label);
+    Some(match spec.preset {
+        // The pulled quote becomes the engine's own quote card: the
+        // line's words italic and centred, the attribution only when the
+        // read actually found one (an empty author draws nothing, never
+        // a made-up one).
+        "funcut.quote.pull" | "funcut.social.quote" => SceneCard {
+            id: "quote-card",
+            params: json!({
+                "quote": fill("Quote").unwrap_or(words),
+                "author": fill("Attribution").or(fill("Name")).unwrap_or(""),
+            }),
+        },
+        // The headline flash becomes the cinematic title: kicker over
+        // the gradient wordmark, the line as the title itself.
+        "funcut.news.headline-flash" => SceneCard {
+            id: "cinematic-title",
+            params: json!({
+                "kicker": fill("Kicker").unwrap_or(""),
+                "title": fill("Headline").unwrap_or(words),
+                "subtitle": "",
+            }),
+        },
+        // The lower third, as the engine draws it: glass bar, blur, the
+        // accent edge - name and role straight off the read.
+        "funcut.lower-third.glass" | "funcut.lower-third.minimal" => SceneCard {
+            id: "lower-third",
+            params: json!({
+                "name": fill("Name").unwrap_or(words),
+                "role": fill("Role").unwrap_or(""),
+            }),
+        },
+        // The chapter cards become the chapter chip: the number the line
+        // carried (or the two-digit default), the title beside it.
+        "funcut.chapter.numbered" | "funcut.chapter.chip" => {
+            let number = fill("Number")
+                .map(str::to_owned)
+                .or_else(|| {
+                    extract_numbers(words)
+                        .first()
+                        .and_then(|num| num.parse::<f64>().ok())
+                        .map(|num| format!("{:02}", num as i64))
+                })
+                .unwrap_or_default();
+            SceneCard {
+                id: "chapter-chip",
+                params: json!({
+                    "number": number,
+                    "label": fill("Heading").unwrap_or(words),
+                }),
+            }
+        }
+        // The wordmark sting becomes the logo sting: the initials of the
+        // line's first words on the gradient disc.
+        "funcut.sting.wordmark" => {
+            let parts: Vec<&str> = words.split_whitespace().collect();
+            let text = if parts.len() >= 2 {
+                format!("{}{}", initials(parts[0]), initials(parts[1]))
+            } else {
+                words.chars().take(2).collect::<String>()
+            };
+            SceneCard {
+                id: "logo-sting",
+                params: json!({ "text": text }),
+            }
+        }
+        // The CTA becomes the subscribe card: the call to action on the
+        // pill, no sub-line the line never said.
+        "funcut.cta.subscribe" | "funcut.cta.endcard" => SceneCard {
+            id: "cta-subscribe",
+            params: json!({ "text": words, "sub": "" }),
+        },
+        // The kinetic question card becomes kinetic type: the line's own
+        // words, one at a time, coloured by the beat.
+        "funcut.caption.kinetic" => {
+            let chunks = card_word_chunks(words, 6);
+            if chunks.is_empty() {
+                return None;
+            }
+            SceneCard {
+                id: "kinetic-type",
+                params: json!({ "words": chunks }),
+            }
+        }
+        // The terminal card becomes the typewriter: the line typed out,
+        // the blinking caret the code card always wanted.
+        "funcut.code.terminal" => SceneCard {
+            id: "typewriter",
+            params: json!({ "text": words }),
+        },
+        // The stat cards become the engine's own counters - but only
+        // when the line actually said a number: the counter's whole
+        // point is counting to the line's own figure.
+        "funcut.ticker.count" | "funcut.social.stat" => {
+            let to = fill("Number")
+                .and_then(|value| value.parse::<f64>().ok())
+                .or_else(|| extract_numbers(words).first().and_then(|n| n.parse::<f64>().ok()))?;
+            SceneCard {
+                id: "stat-counter",
+                params: json!({
+                    "label": fill("Label").unwrap_or(words),
+                    "to": to,
+                }),
+            }
+        }
+        // The triptych becomes the engine's own: three stats, but only
+        // when the line carried three numbers to fill it with.
+        "funcut.stats.triptych" => {
+            let mut stats: Vec<Value> = Vec::new();
+            for index in 1..=3u8 {
+                let value = fill(&format!("Number {index}"))
+                    .and_then(|value| value.parse::<f64>().ok())
+                    .or_else(|| {
+                        extract_numbers(words)
+                            .get(index as usize - 1)
+                            .and_then(|n| n.parse::<f64>().ok())
+                    });
+                let Some(value) = value else {
+                    break;
+                };
+                stats.push(json!({
+                    "value": value,
+                    "label": fill(&format!("Label {index}")).unwrap_or(words),
+                    "suffix": "",
+                }));
+            }
+            if stats.len() < 3 {
+                return None;
+            }
+            SceneCard {
+                id: "stats-triptych",
+                params: json!({ "stats": stats }),
+            }
+        }
+        // The 3D showcase becomes the engine's three.js dolly: the
+        // framework preset riding the same scene door.
+        "funcut.scene3d.showcase" => SceneCard {
+            id: "three-dolly",
+            params: json!({}),
+        },
+        _ => return None,
+    })
+}
+
+/// The first letters of a word, uppercased, for the logo sting's mark.
+fn initials(word: &str) -> String {
+    word.chars()
+        .next()
+        .map(|first| first.to_uppercase().to_string())
+        .unwrap_or_default()
+}
+
+/// The line's words in `per` groups, for the kinetic scene's own pacing.
+fn card_word_chunks(words: &str, per: usize) -> Vec<String> {
+    let all: Vec<&str> = words.split_whitespace().collect();
+    all.chunks(per.max(1))
+        .map(|chunk| chunk.join(" "))
+        .filter(|chunk| !chunk.is_empty())
+        .collect()
 }
 
 /// The transition an emotion earns on the cut into a B-roll shot: a
@@ -15502,7 +15698,7 @@ fn spoken_wav(output: &str) -> Option<(String, f64)> {
 
 /// The media reader's duration, used by older speech servers whose job
 /// output is only the WAV path rather than the JSON-encoded SpeakResult.
-/// The MCP media_probe wraps Geneva's report under "probe".
+/// The MCP media_probe wraps Chromium's report under "probe".
 fn probed_wav_duration(reply: &Value) -> Option<f64> {
     let probe = reply.get("probe").unwrap_or(reply);
     ["duration", "durationSeconds", "seconds", "length"]
@@ -23467,7 +23663,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     }
     // 9. The graphics, then the entrance. Two motions in one stage, in
     //    the order an editor works: the designed cards are baked through
-    //    the Geneva engine and placed on the timeline as motion clips
+    //    the Chromium engine and placed on the timeline as motion clips
     //    (linked to their comp, so the card stays editable and the export
     //    finds its bake by the comp's hash), and then the captions the
     //    previous stage landed are given their entrance.
@@ -23526,6 +23722,19 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // duration (a hold longer than the comp freezes its last
                 // frame).
                 let mut labels: Option<Vec<MotionPresetShape>> = None;
+                // Whether the chromium engine is there to bake scenes:
+                // read off the library's own availability, once. Without
+                // it the cards stay on the native presets, exactly as
+                // they always baked.
+                let mut scenes_on = false;
+                // The card in hand's scene, refused by its proof: the
+                // card falls back to its native preset, re-proved before
+                // the oven pays, and the ladder below is untouched.
+                let mut scene_refused = false;
+                // Whether the last bake was a scene, so the trim's comp
+                // ceiling is the scene's own requested duration and not
+                // the native preset's authored one.
+                let mut baked_scene = false;
                 // Where the stage is: which card, and which of its calls
                 // (the library, the proof, the bake, then the placement)
                 // is next.
@@ -23541,7 +23750,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     // The captions' entrance keys land FIRST: under the
                     // warn policy one failed bake used to abort the whole
                     // derive loop and take the entrance pass with it - a
-                    // machine without the Geneva sidecar lost every card
+                    // machine without the Chromium sidecar lost every card
                     // AND every caption entrance in one refusal.
                     if !entrances {
                         entrances = true;
@@ -23651,6 +23860,16 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 return None;
                             }
                             labels = Some(shapes);
+                            // The library's own availability row says whether
+                            // the chromium engine is on this machine: the
+                            // scene cards ride it, and a machine without it
+                            // keeps the native preset path, unchanged.
+                            scenes_on = log
+                                .last()
+                                .and_then(|reply| {
+                                    reply["engine"]["available"].as_bool()
+                                })
+                                .unwrap_or(false);
                             phase = 0;
                         }
                         2 => {
@@ -23665,8 +23884,29 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // validation findings) and `route.renderer`
                             // (the lottie engine is an importer, not a
                             // renderer - a bake would refuse it).
+                            //
+                            // The scene door: when the chromium engine is
+                            // the one baking and the card's own words
+                            // fill a scene's params honestly, the proof
+                            // reads the scene's comp instead - the same
+                            // door, the same ladder, one full-frame
+                            // module node in place of the preset comp.
                             let spec = &specs[at];
                             phase = 3;
+                            let scene = (scenes_on && !scene_refused)
+                                .then(|| scene_card(spec))
+                                .flatten();
+                            if let Some(scene) = &scene {
+                                return Some(call(
+                                    "motion_inspect",
+                                    json!({
+                                        "project": motion_project,
+                                        "scene": scene.id,
+                                        "params": scene.params,
+                                        "duration": round3(spec.hold()),
+                                    }),
+                                ));
+                            }
                             return Some(call(
                                 "motion_inspect",
                                 motion_bake_arguments(&motion_project, spec, labels.as_deref()),
@@ -23693,6 +23933,16 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     == Some("lottie");
                             if !broken {
                                 phase = 4;
+                            } else if (scenes_on && !scene_refused)
+                                .then(|| scene_card(&specs[at]))
+                                .is_some()
+                            {
+                                // The scene's own proof refused it: fall back
+                                // to the card's native preset, re-proved
+                                // before the oven pays - the ladder below
+                                // stays for the native path only.
+                                scene_refused = true;
+                                phase = 2;
                             } else {
                                 match (proof_tries < PROOF_ALTERNATES)
                                     .then(|| alternate_card(specs[at].preset))
@@ -23707,11 +23957,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         // what this one calls it.
                                         specs[at].slot = None;
                                         proof_tries += 1;
+                                        scene_refused = false;
                                         phase = 2;
                                     }
                                     None => {
                                         at += 1;
                                         proof_tries = 0;
+                                        scene_refused = false;
                                         phase = 0;
                                     }
                                 }
@@ -23723,8 +23975,28 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // at the project's own frame (no width or
                             // height, so a vertical reel bakes vertical).
                             // A preset with no text slot bakes as itself.
+                            //
+                            // The scene door again: the same scene the
+                            // proof passed, baked at the hold its line
+                            // earned - the engine's own template, the
+                            // line's own params.
                             let spec = &specs[at];
                             phase = 5;
+                            let scene = (scenes_on && !scene_refused)
+                                .then(|| scene_card(spec))
+                                .flatten();
+                            baked_scene = scene.is_some();
+                            if let Some(scene) = &scene {
+                                return Some(call(
+                                    "motion_bake",
+                                    json!({
+                                        "project": motion_project,
+                                        "scene": scene.id,
+                                        "params": scene.params,
+                                        "duration": round3(spec.hold()),
+                                    }),
+                                ));
+                            }
                             return Some(call(
                                 "motion_bake",
                                 motion_bake_arguments(&motion_project, spec, labels.as_deref()),
@@ -23787,6 +24059,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 _ => {
                                     at += 1;
                                     proof_tries = 0;
+                                    scene_refused = false;
+                                    baked_scene = false;
                                     phase = 0;
                                 }
                             }
@@ -23817,14 +24091,21 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             if let (Some(id), Some(duration)) = (&id, default) {
                                 // A hold longer than the comp's own
                                 // duration freezes the last frame; the
-                                // comp's duration is the ceiling.
-                                let comp = labels
-                                    .as_ref()
-                                    .and_then(|labels| {
-                                        labels.iter().find(|(id, ..)| id == spec.preset)
-                                    })
-                                    .map(|(.., duration)| *duration)
-                                    .unwrap_or(f64::MAX);
+                                // comp's duration is the ceiling. A scene
+                                // was baked at the hold its line earned,
+                                // so the scene's own duration is that
+                                // hold - the ceiling the bake asked for.
+                                let comp = if baked_scene {
+                                    spec.hold()
+                                } else {
+                                    labels
+                                        .as_ref()
+                                        .and_then(|labels| {
+                                            labels.iter().find(|(id, ..)| id == spec.preset)
+                                        })
+                                        .map(|(.., duration)| *duration)
+                                        .unwrap_or(f64::MAX)
+                                };
                                 let hold = spec.hold().min(comp);
                                 let delta = hold - duration;
                                 if delta.abs() > 0.05 {
@@ -23834,6 +24115,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             }
                             at += 1;
                             proof_tries = 0;
+                            scene_refused = false;
+                            baked_scene = false;
                             phase = 0;
                             if let Some(id) = &id {
                                 let mut commands = Vec::new();

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
-//! The motion layer's door on the MCP: the five verbs an agent needs to
-//! design with it - what presets exist, what is in a comp, one frame to
-//! look at, a bake to place, and a word-timed caption reel - each a thin
-//! wrapper over `concat-motion` rather than a second implementation.
+//! The motion layer's door on the MCP: the verbs an agent needs to design
+//! with it - what presets exist, what scenes the chromium engine can draw,
+//! what is in a comp, one frame to look at, a bake to place, and a
+//! word-timed caption reel - each a thin wrapper over `concat-motion`
+//! rather than a second implementation.
 //!
 //! Comps live with the project: a comp a tool makes is written to
 //! `<project>/comps/<hash>.json`, its frames bake into
@@ -16,15 +17,15 @@
 //! `addMotionClip` after the bake.
 //!
 //! The engine is chosen the way the project's own compositor would choose
-//! it: Geneva, the browserless markup renderer, when the sidecar is there
-//! and the comp is expressible in its timeline - and the native engine
-//! for everything the native path can draw whole, so a comp the sidecar
-//! would drop or approximate (an animated colour, a gradient sweep, a
-//! growing box) renders instead of being refused, and a machine without
-//! the sidecar still bakes every comp that is shapes, images and text.
-//! The honest refusal when a markup comp meets a missing sidecar names
-//! the installer. Encoding goes through Geneva's own encoder, which is
-//! 4:2:0 without an alpha
+//! it: Chromium, the headless-browser markup renderer, when the engine is
+//! there and the comp is expressible in its timeline - and the native
+//! engine for everything the native path can draw whole, so a comp the
+//! timeline would drop or approximate (an animated colour, a gradient
+//! sweep, a growing box) renders instead of being refused, and a machine
+//! without the engine still bakes every comp that is shapes, images and
+//! text. The honest refusal when a markup comp meets a missing engine
+//! names the installer. Encoding goes through the engine's own encoder,
+//! which is 4:2:0 without an alpha
 //! channel: a comp with a transparent background is opaque in the file,
 //! and the note in the bake reply says so. Overlays that must keep their
 //! alpha wait for the Motion clip, which bakes PNG frames the compositor
@@ -35,11 +36,13 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use concat_motion::authoring::{self, CompSummary};
-use concat_motion::comp::{AssetKind, Comp, NodeKind, Paint, Rgba};
+use concat_motion::comp::{
+    AssetKind, Blend, Comp, FORMAT, HtmlExtra, Length, Node, NodeKind, Paint, Rgba,
+};
 use concat_motion::engine::{
     BakeRequest, CompEngine, EngineKind, EnginePreference, Route, Sidecar,
 };
-use concat_motion::geneva::{Breaker, Geneva};
+use concat_motion::chromium::{Breaker, Chromium};
 use concat_motion::native::Native;
 use concat_motion::presets;
 use concat_motion::sequence::{self, SceneLayer};
@@ -65,8 +68,8 @@ fn motion_dir(project: &Path) -> PathBuf {
 }
 
 /// The sidecar, or the refusal that says where it comes from.
-fn geneva() -> Result<Geneva, ApiError> {
-    concat_motion::geneva::Geneva::discover(EnginePreference::default().geneva.as_deref())
+fn engine_binary() -> Result<Chromium, ApiError> {
+    concat_motion::chromium::Chromium::discover(EnginePreference::default().chromium.as_deref())
         .ok_or_else(|| {
             ApiError::failed(
                 "the chromium motion engine is not on this machine - the app's installer \
@@ -87,14 +90,14 @@ fn native() -> &'static Native {
 
 /// The engine a comp draws on, as the comp doors hold it. The choice is
 /// [`EnginePreference::choose`]'s, made on what this install can run and
-/// what the comp is made of: a markup comp keeps Geneva - only the
+/// what the comp is made of: a markup comp keeps Chromium - only the
 /// sidecar draws markup - and everything else the native path can draw
 /// whole (the shapes, images and text it always could, plus the tracks
 /// the sidecar's timeline cannot express) renders natively rather than
 /// being refused. A fallback nobody can see is a fallback nobody can
 /// trust, so the note comes with the engine and the replies carry it.
 enum Engine {
-    Geneva(Geneva),
+    Chromium(Chromium),
     Native(&'static Native),
 }
 
@@ -102,14 +105,14 @@ impl Engine {
     /// Which engine this is, as a bake manifest records it.
     fn kind(&self) -> EngineKind {
         match self {
-            Engine::Geneva(_) => EngineKind::Geneva,
+            Engine::Chromium(_) => EngineKind::Chromium,
             Engine::Native(_) => EngineKind::Native,
         }
     }
 
     fn as_dyn(&self) -> &dyn CompEngine {
         match self {
-            Engine::Geneva(engine) => engine,
+            Engine::Chromium(engine) => engine,
             Engine::Native(engine) => *engine,
         }
     }
@@ -175,7 +178,7 @@ fn engine_for(comp: &Comp) -> Result<(Engine, Route), ApiError> {
     let route = preference.route(comp, sidecar_state(&preference));
     let engine = match route.renderer {
         EngineKind::Native => Engine::Native(native()),
-        EngineKind::Geneva => Engine::Geneva(geneva()?),
+        EngineKind::Chromium => Engine::Chromium(engine_binary()?),
         EngineKind::Lottie => {
             return Err(ApiError::failed(
                 "the Lottie engine is an importer, not a renderer: bake the imported comp, \
@@ -189,7 +192,7 @@ fn engine_for(comp: &Comp) -> Result<(Engine, Route), ApiError> {
 
 /// The sidecar's state right now, for the one-engine route report.
 fn sidecar_state(preference: &EnginePreference) -> Sidecar {
-    match Geneva::discover(preference.geneva.as_deref()) {
+    match Chromium::discover(preference.chromium.as_deref()) {
         Some(engine) => match engine.breaker() {
             Breaker::Closed => Sidecar::Ready,
             Breaker::Open { failures } => Sidecar::Failing { failures },
@@ -261,24 +264,34 @@ fn project_of(fields: &Map<String, Value>, backend: &dyn Backend) -> Result<Path
     Ok(PathBuf::from(path))
 }
 
-/// The comp an argument set names: a preset id, or a file under the
-/// project's `comps/` - rendered through the template preprocessor when
-/// `vars` is given, then optionally edited by one batch of operations.
+/// The comp an argument set names: a preset id, a scene id the chromium
+/// engine resolves, or a file under the project's `comps/` - rendered
+/// through the template preprocessor when `vars` is given, then
+/// optionally edited by one batch of operations.
 fn resolve_comp(fields: &Map<String, Value>) -> Result<(Comp, Option<PathBuf>), ApiError> {
     let preset = fields.get("preset").and_then(Value::as_str);
+    let scene = fields.get("scene").and_then(Value::as_str);
     let comp = fields.get("comp").and_then(Value::as_str);
     let project = fields
         .get("project")
         .and_then(Value::as_str)
         .map(PathBuf::from);
-    let (mut comp, file) = match (preset, comp) {
-        (Some(id), _) => (
+    let (mut comp, file) = match (preset, scene, comp) {
+        (Some(id), _, _) => (
             presets::build(id).ok_or_else(|| {
                 ApiError::new(ErrorCode::NotFound, format!("no preset called {id:?}"))
             })?,
             None,
         ),
-        (None, Some(name)) => {
+        (None, Some(scene), _) => {
+            // The chromium engine's own scene, as a comp: one full-frame
+            // html node whose module is the scene's code. The engine is
+            // asked for the clip it bakes, so the catalog, the params and
+            // the module stay the engine's own truth - this side never
+            // re-implements a template.
+            (scene_comp(scene, fields)?, None)
+        }
+        (None, None, Some(name)) => {
             if name.contains("..") || name.starts_with('/') {
                 return Err(ApiError::invalid(
                     "invalid arguments: `comp` is a file name under the project's comps/, \
@@ -307,9 +320,9 @@ fn resolve_comp(fields: &Map<String, Value>) -> Result<(Comp, Option<PathBuf>), 
                 .map_err(|error| ApiError::failed(format!("{}: {error}", file.display())))?;
             (comp, Some(file))
         }
-        (None, None) => {
+        (None, None, None) => {
             return Err(ApiError::invalid(
-                "invalid arguments: name a `preset` or a `comp` file",
+                "invalid arguments: name a `preset`, a `scene` or a `comp` file",
             ));
         }
     };
@@ -318,6 +331,139 @@ fn resolve_comp(fields: &Map<String, Value>) -> Result<(Comp, Option<PathBuf>), 
             .map_err(|error| ApiError::failed(error.to_string()))?;
     }
     Ok((comp, file))
+}
+
+/// The comp a chromium scene id becomes, through the engine's own
+/// `scene clip` door: one full-frame html node whose module is the
+/// scene's code, carrying the caller's params. The canvas is the
+/// authored 1920x1080 the scene templates draw against; a bake's own
+/// width/height request (or the project's frame) overrides it, and the
+/// node's box is `100%`, so the scene always owns the frame it is
+/// baked at.
+fn scene_comp(scene: &str, fields: &Map<String, Value>) -> Result<Comp, ApiError> {
+    let engine = engine_binary()?;
+    let params = fields.get("params").cloned().unwrap_or(Value::Null);
+    if !params.is_null() && !params.is_object() {
+        return Err(ApiError::invalid(
+            "invalid arguments: `params` is an object of scene parameters, e.g. \
+             {\"title\": \"The numbers\", \"kicker\": \"CHART\"}",
+        ));
+    }
+    // The scene's own length: the placed clip's `duration` when the caller
+    // named one (the director names the span its sentence earned), else
+    // the clip's five-second default.
+    let duration = fields
+        .get("duration")
+        .and_then(Value::as_f64)
+        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 600.0)
+        .unwrap_or(5.0);
+    let report = engine
+        .scene_clip(scene, duration, &params)
+        .map_err(|error| ApiError::failed(error.to_string()))?;
+    let clip = report.get("timelineClip").ok_or_else(|| {
+        ApiError::failed(format!(
+            "the chromium engine answered without a timeline clip for scene {scene:?}"
+        ))
+    })?;
+    let source = clip.get("source").ok_or_else(|| {
+        ApiError::failed(format!("the scene clip for {scene:?} carries no source"))
+    })?;
+    let module = source.get("module").and_then(Value::as_str).ok_or_else(|| {
+        ApiError::failed(format!("the scene clip for {scene:?} carries no module"))
+    })?;
+    let lang = source.get("lang").and_then(Value::as_str).map(str::to_owned);
+    let frameworks = source
+        .get("frameworks")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect::<Vec<String>>()
+        })
+        .unwrap_or_default();
+    let extra_params = source
+        .get("params")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let node = Node {
+        id: scene.to_owned(),
+        parent: None,
+        start: 0.0,
+        duration,
+        transform: Default::default(),
+        opacity: 1.0,
+        blend: Blend::Normal,
+        mask: None,
+        matte: None,
+        motion_blur: None,
+        effects: Vec::new(),
+        tracks: std::collections::BTreeMap::new(),
+        kind: NodeKind::Html {
+            markup: String::new(),
+            css: String::new(),
+            width: Length::Percent(100.0),
+            height: Length::Percent(100.0),
+            extra: HtmlExtra {
+                module: Some(module.to_owned()),
+                lang,
+                frameworks,
+                params: extra_params,
+            },
+        },
+    };
+    Ok(Comp {
+        format: FORMAT,
+        id: format!("scene.{scene}"),
+        name: scene.to_owned(),
+        width: 1920,
+        height: 1080,
+        fps: 30.0,
+        duration,
+        background: Rgba::new(0.0, 0.0, 0.0, 0.0),
+        assets: std::collections::BTreeMap::new(),
+        curves: std::collections::BTreeMap::new(),
+        nodes: vec![node],
+        comps: std::collections::BTreeMap::new(),
+        slots: Vec::new(),
+    })
+}
+
+/// `motion_scenes`: the chromium engine's creative catalog, in the
+/// engine's own words - the scene templates (`scene list`) and the
+/// framework presets (`scene presets`) - so an agent picks a scene by
+/// id and bakes it with `motion_bake {scene, params}`. The AI's door
+/// onto the chromium shell: what it can draw, in its own words.
+pub fn scenes(arguments: Value) -> Result<Outcome, ApiError> {
+    let fields = arguments
+        .as_object()
+        .cloned()
+        .ok_or_else(|| ApiError::invalid("invalid arguments: the arguments are an object"))?;
+    for key in fields.keys() {
+        if !["project"].contains(&key.as_str()) {
+            return Err(ApiError::invalid(format!(
+                "invalid arguments: unknown field `{key}`"
+            )));
+        }
+    }
+    let engine = engine_binary()?;
+    let templates = engine
+        .scene_catalog()
+        .map_err(|error| ApiError::failed(error.to_string()))?;
+    let presets = engine
+        .scene_presets()
+        .map_err(|error| ApiError::failed(error.to_string()))?;
+    let template_list = templates.get("templates").cloned().unwrap_or(json!([]));
+    let preset_list = presets.get("presets").cloned().unwrap_or(json!([]));
+    Ok(Outcome::json(json!({
+        "engine": "chromium",
+        "engineVersion": templates.get("engineVersion").cloned().unwrap_or(json!(null)),
+        "templates": template_list,
+        "presets": preset_list,
+        "how": "motion_bake {project, scene: <id>, params: {...}, duration: secs} bakes \
+                the scene as a motion comp; motion_inspect reads it the same way",
+    })))
 }
 
 /// The summary an agent plans with: what a comp holds, moves and can be
@@ -349,11 +495,11 @@ fn summary_of(comp: &Comp) -> Value {
 /// making the caller read the whole comp format first.
 fn capabilities() -> Value {
     json!({
-        "surface": "geneva",
-        "renderers": ["geneva", "native", "lottie"],
+        "surface": "chromium",
+        "renderers": ["chromium", "native", "lottie"],
         "nodes": {
             "both": ["group", "rect", "ellipse", "text", "image", "composition"],
-            "genevaFull": ["html", "css", "markup"],
+            "chromiumFull": ["html", "css", "markup"],
             "nativeOnly": ["path", "adjustment", "audio", "rig", "camera", "lottie"],
         },
         "animation": [
@@ -382,12 +528,17 @@ fn capabilities() -> Value {
             "a bone rig", "an adjustment layer", "an audio reaction",
             "a supported effect", "a Lottie asset"
         ],
-        "genevaLimits": [
-            "a shadow effect on a clip", "a path node", "conic-gradient",
-            "radial-gradient with two radii", "font-variation-settings",
-            "animated font-weight", "em lengths in keyframes",
-            "transform as a base style"
+        // What the chromium engine draws that the retired sidecar never
+        // could - the whole web platform, not a browserless subset.
+        "chromiumAdds": [
+            "conic-gradient", "radial-gradient with two radii",
+            "font-variation-settings", "animated font-weight",
+            "em and rem lengths in keyframes", "blend modes", "clip-path",
+            "backdrop-filter", "3D CSS transforms", "SVG",
+            "deterministic JavaScript modules", "the 22-library shelf"
         ],
+        "scenes": "motion_scenes lists the engine's own 48-template catalog; \
+                   motion_bake {scene} bakes any of them",
     })
 }
 
@@ -395,7 +546,7 @@ fn capabilities() -> Value {
 /// duration, slots and whether the sidecar is there to bake it.
 pub fn presets_list() -> Result<Outcome, ApiError> {
     let preference = EnginePreference::default();
-    let engine = Geneva::discover(preference.geneva.as_deref());
+    let engine = Chromium::discover(preference.chromium.as_deref());
     let sidecar = match &engine {
         Some(geneva) => match geneva.breaker() {
             Breaker::Closed => Sidecar::Ready,
@@ -433,13 +584,18 @@ pub fn presets_list() -> Result<Outcome, ApiError> {
         "policy": "one engine surface; native-only comps are delegated to the native \
                    rasterizer and the reply's route says why",
         "capabilities": capabilities(),
-        "geneva": match &engine {
-            Some(geneva) => {
-                let version = geneva.version().unwrap_or_default();
-                json!({ "available": true, "version": version })
+        "engine": match &engine {
+            Some(engine) => {
+                let version = engine.version().unwrap_or_default();
+                json!({ "available": true, "name": "chromium", "version": version })
             }
-            None => json!({ "available": false }),
+            None => json!({ "available": false, "name": "chromium" }),
         },
+        "scenes": json!({
+            "tool": "motion_scenes",
+            "how": "motion_bake {project, scene: <id>, params: {...}, duration: secs} bakes \
+                    the engine's own scenes as motion comps",
+        }),
     })))
 }
 
@@ -451,7 +607,7 @@ pub fn inspect(arguments: Value) -> Result<Outcome, ApiError> {
         .as_object()
         .cloned()
         .ok_or_else(|| ApiError::invalid("invalid arguments: the arguments are an object"))?;
-    let known = ["preset", "comp", "project", "ops", "vars"];
+    let known = ["preset", "scene", "params", "comp", "project", "ops", "vars"];
     for key in fields.keys() {
         if !known.contains(&key.as_str()) {
             return Err(ApiError::invalid(format!(
@@ -489,7 +645,7 @@ pub fn scene_analysis(arguments: Value) -> Result<Outcome, ApiError> {
         .as_object()
         .cloned()
         .ok_or_else(|| ApiError::invalid("invalid arguments: the arguments are an object"))?;
-    let known = ["preset", "comp", "project", "ops", "vars"];
+    let known = ["preset", "scene", "params", "comp", "project", "ops", "vars"];
     for key in fields.keys() {
         if !known.contains(&key.as_str()) {
             return Err(ApiError::invalid(format!(
@@ -889,7 +1045,7 @@ pub fn frame(arguments: Value, backend: &dyn Backend) -> Result<Outcome, ApiErro
         // aspect, and a height the engine cannot honour is a promise the
         // tool must not make - `motion_bake` takes one because it renders
         // a whole clip at the project's frame; this draws one frame.
-        if !["preset", "comp", "project", "ops", "vars", "at", "width"].contains(&key.as_str()) {
+        if !["preset", "scene", "params", "comp", "project", "ops", "vars", "at", "width"].contains(&key.as_str()) {
             return Err(ApiError::invalid(format!(
                 "invalid arguments: unknown field `{key}`"
             )));
@@ -914,7 +1070,7 @@ pub fn frame(arguments: Value, backend: &dyn Backend) -> Result<Outcome, ApiErro
     let out_width = width.unwrap_or(comp.width);
     // The cache key carries the engine and the width as well as the comp:
     // a frame drawn by native before the sidecar was installed is not the
-    // frame Geneva would draw, and a 480px preview is not a 1080p one.
+    // frame Chromium would draw, and a 480px preview is not a 1080p one.
     let out = motion_dir(&project).join(format!(
         "frame-{:016x}-{}-{out_width}-{at:.2}.png",
         comp.hash(),
@@ -988,7 +1144,7 @@ pub fn preview(arguments: Value, backend: &dyn Backend) -> Result<Outcome, ApiEr
         .cloned()
         .ok_or_else(|| ApiError::invalid("invalid arguments: the arguments are an object"))?;
     for key in fields.keys() {
-        if !["preset", "comp", "project", "ops", "frames", "width"].contains(&key.as_str()) {
+        if !["preset", "scene", "params", "comp", "project", "ops", "frames", "width"].contains(&key.as_str()) {
             return Err(ApiError::invalid(format!(
                 "invalid arguments: unknown field `{key}`"
             )));
@@ -1412,7 +1568,7 @@ pub fn bake(arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, ApiE
         .ok_or_else(|| ApiError::invalid("invalid arguments: the arguments are an object"))?;
     for key in fields.keys() {
         if ![
-            "project", "preset", "comp", "ops", "width", "height", "fps", "crf", "encode", "name",
+            "project", "preset", "scene", "params", "comp", "ops", "width", "height", "fps", "crf", "encode", "name",
             "vars", "place", "start", "duration", "clipId",
         ]
         .contains(&key.as_str())
@@ -1782,7 +1938,7 @@ pub fn bake(arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, ApiE
         };
         let out = crate::sense::write_target(&*backend, Some(&motion_dir(&project)), &name)?;
         match &engine {
-            Engine::Geneva(engine) => encode_bake(engine, &dir, &out, crf)?,
+            Engine::Chromium(engine) => encode_bake(engine, &dir, &out, crf)?,
             Engine::Native(_) => {
                 encode_frames(&baked.dir, &out, baked.fps, crf)?;
                 // ProRes 4444 is the one container on this path that
@@ -2004,7 +2160,7 @@ fn encode_frames(frames: &Path, out: &Path, fps: f64, crf: u8) -> Result<(), Api
 /// its encode instruction switched to a video codec. The extension picks
 /// it - `.webm` VP9, `.mov` ProRes 4444, anything else the H.264 every
 /// player reads.
-fn encode_bake(engine: &Geneva, dir: &Path, out: &Path, crf: u8) -> Result<(), ApiError> {
+fn encode_bake(engine: &Chromium, dir: &Path, out: &Path, crf: u8) -> Result<(), ApiError> {
     if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)
             .map_err(|error| ApiError::failed(format!("{}: {error}", parent.display())))?;
@@ -2232,7 +2388,7 @@ pub fn captions_animate(arguments: Value, backend: &dyn Backend) -> Result<Outco
         }
     }
 
-    let engine = geneva()?;
+    let engine = engine_binary()?;
     let planned =
         sequence::plan(&engine, &reel).map_err(|error| ApiError::failed(error.to_string()))?;
     let cache = cache_dir(&project).join(format!("captions-{}x{}@{}", width, height, fps,));
@@ -2417,7 +2573,7 @@ pub fn reel(arguments: Value, backend: &dyn Backend) -> Result<Outcome, ApiError
     let board = storyboard::Storyboard::from_value(&document).map_err(ApiError::invalid)?;
     let reel = board.sequence(&project).map_err(ApiError::invalid)?;
 
-    let engine = geneva()?;
+    let engine = engine_binary()?;
     // The tool's own per-call cap, when the caller set one: a render
     // that outlives it is killed and named, and the quick calls keep
     // their 60 s unless the cap is tighter than that.
@@ -2706,7 +2862,7 @@ pub fn media_probe(arguments: Value) -> Result<Outcome, ApiError> {
             format!("no media file at {}", file.display()),
         ));
     }
-    let engine = geneva()?;
+    let engine = engine_binary()?;
     let report = engine
         .probe_media(&file)
         .map_err(|error| ApiError::failed(error.to_string()))?;
@@ -2750,7 +2906,7 @@ pub fn scene_timeline(arguments: Value, backend: &dyn Backend) -> Result<Outcome
     let board = storyboard::Storyboard::from_value(&document).map_err(ApiError::invalid)?;
     let reel = board.sequence(&project).map_err(ApiError::invalid)?;
 
-    let engine = geneva()?;
+    let engine = engine_binary()?;
     let planned =
         sequence::plan(&engine, &reel).map_err(|error| ApiError::failed(error.to_string()))?;
     // The plan is staged into a scratch of its own - the engine's
@@ -2844,7 +3000,7 @@ pub fn geneva_explain(arguments: Value) -> Result<Outcome, ApiError> {
                 )
             })?
     };
-    let engine = geneva()?;
+    let engine = engine_binary()?;
     let Some(meaning) = engine.explain(&code) else {
         return Err(ApiError::failed(format!(
             "the engine had nothing to say about {code:?} - a code the sidecar \
@@ -2941,7 +3097,7 @@ pub fn farm_cloud(arguments: Value) -> Result<Outcome, ApiError> {
             "staged",
             "project",
             "part",
-            "geneva",
+            "engine",
             "prefix",
             "parts",
             "timeoutSeconds",
@@ -3015,8 +3171,8 @@ pub fn farm_cloud(arguments: Value) -> Result<Outcome, ApiError> {
     if let Some(parts) = fields.get("parts").and_then(Value::as_u64) {
         spec["parts"] = json!(parts);
     }
-    if let Some(geneva) = fields.get("geneva").and_then(Value::as_str) {
-        spec["geneva"] = json!(geneva);
+    if let Some(engine) = fields.get("engine").and_then(Value::as_str) {
+        spec["engine"] = json!(engine);
     }
     if let Some(prefix) = fields.get("prefix").and_then(Value::as_str) {
         spec["prefix"] = json!(prefix);
@@ -3036,7 +3192,7 @@ pub fn farm_cloud(arguments: Value) -> Result<Outcome, ApiError> {
 /// Whether the motion tools can reach an engine at all, for the catalogue
 /// to say so in its own words.
 pub fn engine_available() -> bool {
-    Geneva::discover(EnginePreference::default().geneva.as_deref()).is_some()
+    Chromium::discover(EnginePreference::default().chromium.as_deref()).is_some()
 }
 
 /// The error a caller meets when the sidecar is missing, for the catalogue
@@ -3276,7 +3432,7 @@ mod tests {
         assert_eq!(sent["command"]["op"], "addMotionClip");
         assert_eq!(sent["command"]["start"], 2.0);
         assert_eq!(sent["command"]["duration"], 1.5);
-        // The clip records the engine the bake actually used: Geneva where
+        // The clip records the engine the bake actually used: Chromium where
         // the sidecar is installed, native where it is not. The test follows
         // the machine; the contract is that the two agree.
         let engine = reply["engine"].as_str().expect("the bake names its engine");
@@ -3325,10 +3481,10 @@ mod tests {
         );
     }
 
-    /// A markup comp keeps Geneva whatever this machine can run: only the
+    /// A markup comp keeps Chromium whatever this machine can run: only the
     /// sidecar draws markup, so a machine without one hears the honest
     /// refusal that names the installer - and a machine with one renders
-    /// on Geneva, with the reply saying so. The assertion follows the
+    /// on Chromium, with the reply saying so. The assertion follows the
     /// machine, the contract does not.
     #[test]
     fn a_markup_comp_keeps_geneva_either_way() {
@@ -3346,7 +3502,7 @@ mod tests {
             "the preset really is a markup comp"
         );
         let mut backend = Windowless;
-        if Geneva::discover(EnginePreference::default().geneva.as_deref()).is_none() {
+        if Chromium::discover(EnginePreference::default().chromium.as_deref()).is_none() {
             let refused = bake(arguments, &mut backend).expect_err("no sidecar, no markup render");
             assert!(
                 refused.to_string().contains("CONCAT_GENEVA_BIN"),

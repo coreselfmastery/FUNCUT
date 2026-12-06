@@ -363,22 +363,24 @@ def marker_key(text: str) -> str | None:
     return text.split()[0] if text.split() else None
 
 
-def find_geneva(named: str | None) -> str:
-    """The sidecar: the one the caller named, the env's own, or one on
-    PATH - the same order the agent binary discovers it."""
+def find_engine(named: str | None) -> str:
+    """The chromium motion engine: the one the caller named, the env's
+    own, or one on PATH - the same order the Rust side discovers it. The
+    closed-source `geneva` binary is retired; only the geneva-chromium
+    wrapper is probed."""
     if named:
         return named
     env = os.environ.get("CONCAT_GENEVA_BIN")
     if env:
         return env
-    found = shutil.which("geneva")
+    found = shutil.which("geneva-chromium")
     if found:
         return found
-    raise S3Error("no geneva binary: name it with `geneva`, set "
-                  "CONCAT_GENEVA_BIN, or put one on PATH")
+    raise S3Error("no chromium motion engine: name it with `engine`, set "
+                  "CONCAT_GENEVA_BIN, or put geneva-chromium on PATH")
 
 
-def ask_geneva_for_parts(geneva: str, staged: Path, parts: int) -> tuple[list[tuple[int, int]], bool]:
+def ask_engine_for_parts(geneva: str, staged: Path, parts: int) -> tuple[list[tuple[int, int]], bool]:
     """The engine's own plan verb: where the good part boundaries are.
     The same call `farm::ask_for_parts` makes, answered the same way."""
     command = [
@@ -610,8 +612,8 @@ def cmd_work(spec: dict) -> dict:
     if parts <= 0:
         raise S3Error("`work` needs `parts`, or a progress.jsonl whose plan "
                       "event says the number the orchestrator asked for")
-    geneva = find_geneva(spec.get("geneva"))
-    ranges, has_audio = ask_geneva_for_parts(geneva, staged, parts)
+    engine = find_engine(spec.get("engine"))
+    ranges, has_audio = ask_engine_for_parts(engine, staged, parts)
     timeout = float(spec.get("timeoutSeconds") or 3600.0)
     wanted = int(spec["part"]) if spec.get("part") is not None else None
 
@@ -643,7 +645,7 @@ def cmd_work(spec: dict) -> dict:
     if wanted is not None:
         chosen = next((entry for entry in missing if entry[0] == wanted), chosen)
     index, start, end, audio = chosen
-    key = render_one_part(geneva, staged, farm, index, start, end, audio,
+    key = render_one_part(engine, staged, farm, index, start, end, audio,
                           timeline, timeout)
     pushed = []
     name = "audio" if audio else f"part-{index:03d}"
@@ -656,7 +658,7 @@ def cmd_work(spec: dict) -> dict:
         "ok": True, "done": False, "part": index, "from": start, "to": end,
         "audio": audio, "key": key, "pushed": pushed,
         "remaining": len(missing) - 1, "parts": len(candidates),
-        "geneva": geneva,
+        "engine": engine,
     }
 
 

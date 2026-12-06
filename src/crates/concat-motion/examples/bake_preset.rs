@@ -12,7 +12,7 @@
 use std::path::PathBuf;
 
 use concat_motion::engine::{BakeRequest, CompEngine, EnginePreference};
-use concat_motion::geneva::Geneva;
+use concat_motion::chromium::Chromium;
 use concat_motion::presets;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -44,12 +44,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let preference = EnginePreference::default();
-    let geneva = Geneva::discover(preference.geneva.as_deref())
+    let geneva = Chromium::discover(preference.chromium.as_deref())
         .ok_or("no geneva binary: set CONCAT_GENEVA_BIN, put it on PATH, or install the sidecar")?;
     let probe = geneva.probe();
     println!("engine {} - {}", probe.available, probe.detail);
     if !probe.available {
-        return Err("geneva is present but does not run".into());
+        return Err("the chromium engine is present but does not run".into());
     }
 
     let request = BakeRequest {

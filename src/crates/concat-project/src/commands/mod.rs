@@ -462,10 +462,11 @@ pub enum Command {
         /// Bake key: 16 hex digits.
         hash: String,
         /// The engine the bake was drawn on, as `motion_bake`'s reply
-        /// says: `geneva`, `native` or `lottie`. Absent keeps `geneva`,
-        /// the engine a comp is authored for - the document records the
-        /// truth when the caller knows it, and stays compatible when it
-        /// predates the field.
+        /// says: `chromium`, `native` or `lottie` (`geneva` is the
+        /// historical spelling of `chromium` and still opens). Absent
+        /// keeps `chromium`, the engine a comp is authored for - the
+        /// document records the truth when the caller knows it, and
+        /// stays compatible when it predates the field.
         #[serde(default)]
         engine: Option<String>,
         /// The clip's length on the timeline, in seconds. Absent keeps the

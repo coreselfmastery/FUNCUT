@@ -202,7 +202,7 @@ the same matrix.
 | `aesthetic` | dover-mobile · laion-aesthetic | taste and technical quality | the ranking term - never the veto alone |
 | `video_saliency` | vinet-s | attention over time | band side, in-point |
 | `blur_mask` | smblurdetect | motion-blur probability | the veto |
-| `pose` | movenet-pose | 17 keypoints | headroom crop, gesture-timed cuts |
+| `pose` | movenet-pose | 17 keypoints | the **eye line** [`y`, `confidence`] rides `measure_clips` when the door is installed: the portrait composition puts a face's eyes on the upper third; headroom crop, gesture-timed cuts |
 | `hands` | mediapipe-hands | 21 landmarks + gesture | select (a gesture answers a beat), motion |
 | `gaze` | eyegaze · mobilegaze | where the subject looks | band side, cut on a look |
 | `face_emotion` | microexpnet | the footage's own register | select: B-roll that matches the arc's emotion |

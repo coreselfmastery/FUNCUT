@@ -1416,6 +1416,52 @@ fn reframe_offsets(tile: &Value, aspect: &str, width: f64, height: f64) -> Optio
     (x.abs() >= 0.05 || y.abs() >= 0.05).then_some((x, y))
 }
 
+/// The portrait composition a measured eye line owes the face: the
+/// scale multiplier and vertical offset that bring the clip's eyes to
+/// the upper third of a portrait frame, from wherever the fill's centre
+/// crop left them - the one grammar of a vertical face shot a centre
+/// crop never learned. The geometry is the fill's own: a source
+/// `src_w x src_h` covering a frame of aspect `aw/ah` (portrait, so
+/// narrower than it is tall) stands `P = max((aw/ah) * (src_h/src_w), 1)`
+/// frame-heights tall, the offset that lands eyes at `eye_y` on the
+/// third is `1/3 - (1 - P)/2 - eye_y * P`, and it is spendable only
+/// inside the overhang `(P - 1)/2` the picture holds above and below
+/// the frame - the two edges of which say `P * eye_y >= 1/3` (the eyes
+/// must not be pushed past the top) and `P * (1 - eye_y) >= 2/3` (the
+/// chin not past the bottom). A face the overhang cannot reach grows
+/// the picture by the smallest multiplier that reaches it, capped at
+/// 1.35: past that the crop stops composing a face and starts
+/// amputating one. `None` on a landscape frame, a face the numbers
+/// cannot place, or eyes already sitting on the third - the correction
+/// is noise, and the placement spends nothing.
+fn eye_line_placement(eye_y: f64, src_w: f64, src_h: f64, aspect: &str) -> Option<(f64, f64)> {
+    let (aw, ah) = match aspect {
+        "9:16" => (9.0_f64, 16.0),
+        "4:5" => (4.0, 5.0),
+        _ => return None,
+    };
+    if !(src_w > 0.0 && src_h > 0.0 && (0.0..=1.0).contains(&eye_y)) {
+        return None;
+    }
+    const THIRD: f64 = 1.0 / 3.0;
+    const CAP: f64 = 1.35;
+    // The picture's height in frame-height units, at the fill and per
+    // multiplier over it.
+    let base_height = ((aw / ah) * (src_h / src_w)).max(1.0);
+    // The multiplier the frame's own two edges ask for.
+    let needed = ((THIRD / eye_y.max(1.0e-6)) / base_height)
+        .max(((2.0 * THIRD) / (1.0 - eye_y).max(1.0e-6)) / base_height)
+        .max(1.0);
+    let multiplier = needed.min(CAP);
+    let picture = base_height * multiplier;
+    let overhang = (picture - 1.0) / 2.0;
+    let offset = (THIRD - (1.0 - picture) / 2.0 - eye_y * picture).clamp(-overhang, overhang);
+    if (multiplier - 1.0).abs() < 1.0e-9 && offset.abs() < 0.02 {
+        return None;
+    }
+    Some((multiplier, offset))
+}
+
 /// One word of a caption group: the word as the recogniser heard it, the
 /// times it measured for it, and the character offset the word holds in
 /// the group's own shown text - the number the title's range styling
@@ -20897,9 +20943,35 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // probed media may still land, and a
                             // 1.0-rooted key would undo it (the .18
                             // pillarbox).
-                            let base = latest_view(log).and_then(|view| {
+                            let fill_base = latest_view(log).and_then(|view| {
                                 cover_scale(view, candidate.width, candidate.height, 0.0)
                             });
+                            // The portrait composition a measured face is
+                            // owed: when the pose door read the chosen
+                            // clip's eye line and the frame is portrait,
+                            // the eyes land on the upper third - the
+                            // scale multiplier that reaches them and the
+                            // vertical offset that places them, from the
+                            // same fill geometry the ride roots at. A
+                            // clip with no measured face changes nothing:
+                            // unmeasured is not a position.
+                            let eye_third = read
+                                .and_then(|read| read.eye_line)
+                                .and_then(|eye_y| {
+                                    eye_line_placement(
+                                        eye_y,
+                                        candidate.width,
+                                        candidate.height,
+                                        &aspect,
+                                    )
+                                });
+                            let (eye_m, eye_offset) =
+                                eye_third.map_or((1.0, 0.0), |pair| pair);
+                            // Every ride roots at the fill's own base -
+                            // the composition's own multiplier included,
+                            // so the drift rides OVER the composed
+                            // framing instead of undoing it.
+                            let base = fill_base.map(|base| base * eye_m);
                             let drift_enabled = !moving && !hold_scale && base.is_some();
                             if drift_enabled
                                 && let Some(base) = base
@@ -21138,22 +21210,51 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 }));
                             }
                             placed_shots += 1;
-                            // The crop hint the sheet measured, spent on
-                            // the axis the fill actually crops: the
-                            // subject stands where the frame found it,
-                            // not where a centre crop guessed it.
-                            if let Some((offset_x, offset_y)) = reframe_offsets(
+                            // The transform the placement owes the
+                            // picture: the crop hint the sheet measured,
+                            // spent on the axis the fill actually crops
+                            // (the subject stands where the frame found
+                            // it, not where a centre crop guessed it) -
+                            // and, when the pose door read the chosen
+                            // clip's eye line on a portrait frame, the
+                            // eye-line composition beside it: the eyes
+                            // on the upper third, the offset that places
+                            // them and - when the drift keys do not own
+                            // the scale - the multiplier that reaches
+                            // them.
+                            let hint = reframe_offsets(
                                 &candidate.tile,
                                 &aspect,
                                 candidate.width,
                                 candidate.height,
-                            ) {
-                                commands.push(json!({
+                            );
+                            if hint.is_some() || eye_offset != 0.0 {
+                                let mut transform = json!({
                                     "op": "setClipTransform",
                                     "clipId": clip_id,
-                                    "offsetX": round3(offset_x),
-                                    "offsetY": round3(offset_y),
-                                }));
+                                });
+                                if let Some((offset_x, offset_y)) = hint {
+                                    transform["offsetX"] = json!(round3(offset_x));
+                                    // The hint's own vertical axis spends
+                                    // only when the eye line did not
+                                    // speak - which on a portrait frame
+                                    // it never did (the fill leaves no
+                                    // vertical overhang to follow) and
+                                    // on a landscape one the eye line
+                                    // never fires.
+                                    if eye_offset == 0.0 {
+                                        transform["offsetY"] = json!(round3(offset_y));
+                                    }
+                                }
+                                if eye_offset != 0.0 {
+                                    transform["offsetY"] = json!(round3(eye_offset));
+                                    if eye_m != 1.0 && !drift_enabled
+                                        && let Some(base) = fill_base
+                                    {
+                                        transform["scale"] = json!(round3(base * eye_m));
+                                    }
+                                }
+                                commands.push(transform);
                             }
                             let chosen = pending_transition.unwrap_or("concat.dissolve");
                             last_transition = Some(chosen);
@@ -38994,6 +39095,68 @@ mod tests {
         );
         // No hint at all: nothing to spend.
         assert_eq!(reframe_offsets(&Value::Null, "9:16", 1920.0, 1080.0), None);
+    }
+
+    /// The eye-line composition: a face measured by the pose door is
+    /// composed, not centre-cropped - the eyes land on the upper third
+    /// of a portrait frame, with the smallest zoom that reaches them and
+    /// never more than the cap a face survives.
+    #[test]
+    fn the_eyes_land_on_the_upper_third_of_a_portrait_frame() {
+        // A square source's face, eyes dead centre (0.5): the fill
+        // leaves no vertical overhang, so the third costs the classic
+        // 4/3 portrait zoom and a sixth of the frame height upward.
+        let (m, offset) =
+            eye_line_placement(0.5, 1080.0, 1080.0, "9:16").expect("a measured face answers");
+        assert!((m - 4.0 / 3.0).abs() < 1.0e-9, "the multiplier is {m}");
+        assert!(
+            (offset + 1.0 / 6.0).abs() < 1.0e-9,
+            "the offset is {offset}"
+        );
+        // The eyes really do land on the third: the picture stands
+        // `m` frame-heights tall, centred, shifted by the offset.
+        let picture = m;
+        let landed = (1.0 - picture) / 2.0 + 0.5 * picture + offset;
+        assert!(
+            (landed - 1.0 / 3.0).abs() < 1.0e-9,
+            "the eyes land at {landed}"
+        );
+        // Eyes already on the third: the correction is noise, and the
+        // placement spends nothing.
+        assert_eq!(eye_line_placement(1.0 / 3.0, 1080.0, 1080.0, "9:16"), None);
+        // Eyes just off the third: a hair of offset, no zoom at all
+        // when the source is taller than the frame and carries the
+        // overhang to spend (a 1:2 source in a 9:16 frame).
+        let (m, offset) =
+            eye_line_placement(0.38, 1080.0, 2160.0, "9:16").expect("a measured face answers");
+        assert!(
+            (m - 1.0).abs() < 1.0e-9,
+            "the tall source needs no zoom: {m}"
+        );
+        let overhang = (((9.0_f64 / 16.0) * (2160.0 / 1080.0)).max(1.0) - 1.0) / 2.0;
+        assert!(
+            offset.abs() <= overhang + 1.0e-9,
+            "the offset stays in the overhang"
+        );
+        let picture = ((9.0_f64 / 16.0) * (2160.0 / 1080.0)).max(1.0);
+        let landed = (1.0 - picture) / 2.0 + 0.38 * picture + offset;
+        assert!(
+            (landed - 1.0 / 3.0).abs() < 1.0e-9,
+            "the eyes land at {landed}"
+        );
+        // A face too low for the cap: the zoom stops at 1.35 and the
+        // offset is clamped into the overhang the cap bought - the
+        // best composition the face survives, never an amputation.
+        let (m, offset) =
+            eye_line_placement(0.75, 1080.0, 1080.0, "9:16").expect("a low face still composes");
+        assert!((m - 1.35).abs() < 1.0e-9, "the cap holds: {m}");
+        let picture = m;
+        let overhang = (picture - 1.0) / 2.0;
+        assert!(offset.abs() <= overhang + 1.0e-9, "the clamp holds");
+        // A landscape frame never composes an eye line, and neither does
+        // a face the numbers cannot place.
+        assert_eq!(eye_line_placement(0.5, 1920.0, 1080.0, "16:9"), None);
+        assert_eq!(eye_line_placement(0.5, 0.0, 1080.0, "9:16"), None);
     }
 
     /// A machine with no shelf key is not a failed edit: the licensed

@@ -128,6 +128,10 @@ CONSUMERS = {
     "models": "the enrich doors' readings, parsed from this row by the "
               "Rust reader: the film-shot word, the depth room, the "
               "action and the aesthetic score all join the stock choice",
+    "eyeLine": "the portrait composition: the chosen clip's measured eyes "
+               "land on the upper third, with the smallest zoom that "
+               "reaches them (an honest None on a machine without the "
+               "pose door, and the composition never guesses a position)",
     "visualScore": "the stock ranking: the sheet's combined score breaks "
                    "the choice within a class",
     "motion.mean": "the drift veto and the continuity gate's motion floor",
@@ -1732,6 +1736,10 @@ def measure_clips(spec):
                            if _enrich_on(spec)
                            else {"ready": [], "absent": [], "budget": 0})
             door_report["answered"] = sorted(doors)
+            # The face's own eye line, when the pose door is installed:
+            # the one reading the portrait composition spends, and an
+            # honest absence on every machine without the door.
+            eye_line = _eye_line(sub, frames)
             score = _visual_score(motion_row, quality, intent, scene_row, comp, blur,
                                   aesthetic=doors.get("aesthetic"))
             rows.append({
@@ -1750,6 +1758,7 @@ def measure_clips(spec):
                 "blur": blur,
                 "models": doors,
                 "doors": door_report,
+                "eyeLine": eye_line,
                 "visualScore": score,
                 "notes": _notes(motion_row, quality, camera, intent, scene_row,
                                 comp, blur),
@@ -1853,6 +1862,52 @@ def _enrich(spec, frames):
             top = (decoded.get("top") or [{}])[0]
             out["action"] = {"label": top.get("label"), "score": top.get("score")}
     return out
+
+
+def _eye_line(spec, frames):
+    """The face's eye line, 0..1 from the top of the frame, from the pose
+    door when it is installed: the median y of the confident eye
+    keypoints (MoveNet's 1 and 2) across the sampled frames. The plain
+    stretch the tensor helper does preserves relative height, so the
+    keypoint's y in the squared input is the eye's y in the source. None
+    when the door is absent, the runtime is not installed, or fewer than
+    two frames carried a confident face - unmeasured is not a position,
+    and the composition that spends it never guesses one.
+    """
+    if np is None or not _has_onnxruntime() or not _ready_door(spec, "movenet-pose"):
+        return None
+    path, _ = _model_file(spec, "movenet-pose")
+    if not path:
+        return None
+    try:
+        session = _onnx_session(path)
+        layer = session.get_inputs()[0]
+        door = (_model_row("movenet-pose") or {}).get("door") or {}
+        size = max(32, min(1024, _int(spec, "size", door.get("size") or 192)))
+        looked, found = min(len(frames), 4), 0
+        ys = []
+        for at, rgb, w, h in frames[:looked]:
+            tensor = _tensor([(at, rgb, w, h)], size, None, 0.0, 255.0, None)
+            raw = session.run(None, {layer.name: tensor})
+            a = np.asarray(raw[0], dtype=np.float32).reshape(-1, 3)
+            # MoveNet answers [y, x, confidence] per keypoint, y 0 at the
+            # top; 1 and 2 are the eyes. A frame where neither eye read
+            # confidently is a frame without a face to compose on.
+            eyes = [float(a[i][0]) for i in (1, 2)
+                    if float(a[i][2]) >= 0.3 and 0.0 <= float(a[i][0]) <= 1.0]
+            if not eyes:
+                continue
+            found += 1
+            ys.append(sum(eyes) / len(eyes))
+        if found < 2 or not ys:
+            return None
+        ys.sort()
+        half = len(ys) // 2
+        median = ys[half] if len(ys) % 2 else (ys[half - 1] + ys[half]) / 2.0
+        return {"y": _r(median), "confidence": _r(found / max(1, looked)),
+                "frames": found}
+    except Exception:
+        return None
 
 
 def bench(spec):

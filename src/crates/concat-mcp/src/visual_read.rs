@@ -80,6 +80,13 @@ pub struct VisualRead {
     /// where the choice can spend it, beside the sheet's combined
     /// `visual_score` it already feeds.
     pub aesthetic: Option<f64>,
+    /// The face's eye line, 0..1 from the top of the frame, when the
+    /// pose door read a confident face in the clip's sampled frames:
+    /// the one reading the portrait composition spends, so a face
+    /// fills a vertical frame with its eyes on the upper third instead
+    /// of wherever a centre crop happened to leave them. None on every
+    /// machine without the door - unmeasured is not a position.
+    pub eye_line: Option<f64>,
 }
 
 impl VisualRead {
@@ -138,6 +145,16 @@ impl VisualRead {
                 .and_then(|scene| scene["cuts"].as_u64())
                 .unwrap_or(0) as usize,
             visual_score: number(&row["visualScore"]),
+            eye_line: row
+                .get("eyeLine")
+                .filter(|eye| {
+                    eye.get("confidence")
+                        .and_then(Value::as_f64)
+                        .is_some_and(|confidence| confidence >= 0.5)
+                })
+                .and_then(|eye| eye.get("y"))
+                .and_then(Value::as_f64)
+                .filter(|y| (0.0..=1.0).contains(y)),
             blurred: row
                 .get("blur")
                 .and_then(|blur| blur.get("blurredShare"))
@@ -384,6 +401,10 @@ pub const CONSUMERS: &[(&str, &str)] = &[
     (
         "aesthetic",
         "the choice's tiebreak beside the sheet's combined score, when two candidates tie on it",
+    ),
+    (
+        "eye_line",
+        "the portrait composition: the chosen clip's measured eyes land on the upper third, with the smallest zoom that reaches them",
     ),
 ];
 

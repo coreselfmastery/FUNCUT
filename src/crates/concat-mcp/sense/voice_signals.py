@@ -1198,13 +1198,42 @@ def _decimated_momentary(series, most=256):
     return [[round(t, 3), round(m, 1)] for t, m in picked]
 
 
-def _classify_pauses(spans, lines):
+DEAD_AIR_LEGACY_SEC = 2.5
+# The spine's tighten leaves a take whole unless it holds a silence this long
+# (director_program.rs: a take whose longest silence is under 0.9 s is left
+# alone), so a threshold under it could never cut anything.
+DEAD_AIR_FLOOR_SEC = 0.9
+
+
+def _dead_air_sec(spec):
+    """How long a sentence-boundary pause must run to count as dead air.
+
+    The default is the long-standing 2.5 s, which a script-voiced take never
+    reaches - its pauses are tight and even, so the tighten never fired on
+    one. `deadAirSec` in the spec, or FUNCUT_DEAD_AIR_SEC in the environment,
+    lowers it (never below 0.9 s, never above 2.5 s). Anything that is not a
+    finite number keeps the default.
+    """
+    raw = spec.get("deadAirSec") if isinstance(spec, dict) else None
+    if raw is None:
+        raw = os.environ.get("FUNCUT_DEAD_AIR_SEC")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return DEAD_AIR_LEGACY_SEC
+    if not math.isfinite(value):
+        return DEAD_AIR_LEGACY_SEC
+    return min(DEAD_AIR_LEGACY_SEC, max(DEAD_AIR_FLOOR_SEC, value))
+
+
+def _classify_pauses(spans, lines, dead_air_sec=DEAD_AIR_LEGACY_SEC):
     """breath / beat / dramatic / scene_turn / dead_air.
 
     A pause is a dramatic hold when it sits inside a sentence (the next
     line does not start a new sentence); it is a scene turn when it does.
     Both are KEEP signals - the dead air edit must not cut a hold. Only
-    dead air (over 2.5 s, or a turn over 4 s) is a cut candidate.
+    dead air (over 2.5 s by default, or a turn over `dead_air_sec` when the
+    caller lowered it) is a cut candidate. A dramatic hold is never dead air.
     """
     timed = [(i, l) for i, l in enumerate(lines)
              if isinstance(l.get("start"), (int, float)) and isinstance(l.get("end"), (int, float))]
@@ -1228,6 +1257,8 @@ def _classify_pauses(spans, lines):
         elif dur < 2.5:
             kind, keep = "scene_turn", True
         else:
+            kind, keep = "dead_air", False
+        if kind == "scene_turn" and dur >= dead_air_sec:
             kind, keep = "dead_air", False
         out.append({
             "start": round(start, 3),
@@ -2516,7 +2547,7 @@ def extract(spec):
             sources["wordConfidence"] = "measured gate (timing, silence overlap, energy)"
         except Exception as exc:
             notes.append(f"loudness measurement failed: {exc}")
-    pauses = _classify_pauses(silence_spans, lines)
+    pauses = _classify_pauses(silence_spans, lines, _dead_air_sec(spec))
 
     # WhisperX: replace the token-timestamp words with aligned ones -
     # only when the ask needs them, so a filler read never pays for an
@@ -2861,6 +2892,40 @@ def _synth_take(path):
     return len(samples) / rate
 
 
+def _dead_air_checks():
+    """Pure-Python checks of the dead-air threshold; returns failure strings."""
+    failures = []
+    spans = [(0.0, 1.0), (5.0, 6.5), (10.0, 13.0)]
+    plain = [{"start": 0.0, "end": 0.0, "text": "A."}]
+    kinds = lambda rows: [row["class"] for row in rows]
+    if kinds(_classify_pauses(spans, plain)) != ["scene_turn", "scene_turn", "dead_air"]:
+        failures.append("the default dead-air threshold changed")
+    tight = _classify_pauses(spans, plain, 0.9)
+    if kinds(tight) != ["dead_air", "dead_air", "dead_air"] or any(r["keep"] for r in tight):
+        failures.append("a lowered threshold did not make the long boundary pauses cuttable")
+    held = [{"start": 0.0, "end": 0.0, "text": "A."}, {"start": 1.0, "end": 2.0, "text": "and then"}]
+    if _classify_pauses([(0.0, 1.0)], held, 0.9)[0]["class"] != "dramatic":
+        failures.append("a dramatic hold was lowered into dead air")
+    if _classify_pauses([(0.0, 0.5)], plain, 0.9)[0]["keep"] is not True:
+        failures.append("a short beat became cuttable")
+    for raw, want in ((None, 2.5), ("x", 2.5), (float("nan"), 2.5), (0.1, 0.9), (9, 2.5), (1.2, 1.2)):
+        spec = {} if raw is None else {"deadAirSec": raw}
+        saved = os.environ.pop("FUNCUT_DEAD_AIR_SEC", None)
+        try:
+            if _dead_air_sec(spec) != want:
+                failures.append(f"deadAirSec {raw!r} did not resolve to {want}")
+        finally:
+            if saved is not None:
+                os.environ["FUNCUT_DEAD_AIR_SEC"] = saved
+    os.environ["FUNCUT_DEAD_AIR_SEC"] = "1.5"
+    try:
+        if _dead_air_sec({}) != 1.5:
+            failures.append("FUNCUT_DEAD_AIR_SEC was not read")
+    finally:
+        del os.environ["FUNCUT_DEAD_AIR_SEC"]
+    return failures
+
+
 def selftest():
     """Prove the Python signals without the Rust ears or whisperx: a
     synthetic take, a fake transcript, and assertions on every family."""
@@ -2926,7 +2991,7 @@ def selftest():
         # Keep the selftest honest about the Rust ears: they run if the
         # binary is built, and their absence is a note, not a failure.
         result = extract(spec)
-        failures = []
+        failures = _dead_air_checks()
         # A runtime copy can be only one directory below its temporary
         # root. The checkout-root walk must then be empty, not an IndexError
         # that aborts the entire voice-signals stage when its Rust binary is

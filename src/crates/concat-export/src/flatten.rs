@@ -108,7 +108,9 @@ fn motion_sequence(
     project_dir: Option<&Path>,
     motion: &concat_project::model::MotionClip,
 ) -> Option<MotionSequence> {
-    let dir = project_dir?.join("cache").join("comps");
+    let root = project_dir?;
+    let dir = root.join("cache").join("comps");
+    let comps_dir = root.join("comps");
     let key = motion
         .hash
         .trim_end_matches(".json")
@@ -164,11 +166,11 @@ fn motion_sequence(
         // Only a RECORDED key that contradicts refuses: a manifest from
         // before the field (or a comp with no assets) has nothing to
         // compare, and refusing it would drop clips that always exported.
-        let comp_path = dir.join(format!("{key}.json"));
+        let comp_path = comps_dir.join(format!("{key}.json"));
         let assets_current = std::fs::read_to_string(&comp_path)
             .ok()
             .and_then(|text| serde_json::from_str::<concat_motion::comp::Comp>(&text).ok())
-            .and_then(|comp| concat_motion::engine::bake_assets_key(&comp, &dir));
+            .and_then(|comp| concat_motion::engine::bake_assets_key(&comp, &comps_dir));
         if let (Some(current), Some(recorded)) = (
             assets_current,
             manifest.get("assets").and_then(Json::as_u64),

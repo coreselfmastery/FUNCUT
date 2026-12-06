@@ -2803,6 +2803,10 @@ def extract(spec):
         "language": language,
         "lines": lines_out,
         "pauses": pauses,
+        # What the tighten will make of those pauses, in words: a run that
+        # cuts nothing says so here rather than leaving its silence to be
+        # read as a stage that never ran.
+        "tighten": _tighten_summary(pauses),
         "motifs": motifs_out,
         "motion": motion,
         "entities": entities,
@@ -2877,6 +2881,42 @@ def _synth_take(path):
     return len(samples) / rate
 
 
+def _tighten_summary(pauses):
+    """What the tighten stage will do with these pauses, said out loud.
+
+    The spine cuts only `dead_air`, a span of `TURN_SEC` or more. A take
+    whose longest pause sits under that line is tightened by nothing -
+    which is correct, and used to be invisible: the run cut nothing and
+    said nothing, so "the silence removal never runs" was the honest
+    reading of the run's own silence. The count, the longest pause and the
+    line answer it from the reading itself.
+    """
+    if not pauses:
+        return None
+    candidates = [p for p in pauses if p.get("keep") is not True]
+    longest = max((p["durationSec"] for p in pauses), default=0.0)
+    cuts = round(sum(p["durationSec"] for p in candidates), 3)
+    summary = {
+        "deadAirFloorSec": TURN_SEC,
+        "measuredPauses": len(pauses),
+        "longestPauseSec": round(longest, 3),
+        "candidateSpans": len(candidates),
+        "cutsSec": cuts,
+    }
+    if candidates:
+        summary["note"] = (
+            f"{len(candidates)} pause(s) reach the {TURN_SEC} s dead-air line; "
+            f"the tighten cuts {cuts} s"
+        )
+    else:
+        summary["note"] = (
+            f"no pause reaches the {TURN_SEC} s dead-air line - the longest of "
+            f"{len(pauses)} is {summary['longestPauseSec']} s - so the tighten "
+            f"cuts nothing and every hold stays"
+        )
+    return summary
+
+
 def _pause_policy_failures():
     """The classifier's own boundaries, proven with no ffmpeg.
 
@@ -2919,6 +2959,19 @@ def _pause_policy_failures():
     # The one cut candidate is the one long enough to be nobody's breath.
     if not all(p["keep"] for p in got if p["class"] != "dead_air"):
         failures.append("a keep-class pause was marked cuttable")
+    # And the reply says what the tighten will do with them, in both
+    # directions: a take with nothing to cut must not look like a stage
+    # that never ran.
+    quiet = _tighten_summary([p for p in got[:2]])
+    if quiet is None or quiet["candidateSpans"] != 0:
+        failures.append(f"the quiet take's tighten summary is wrong: {quiet}")
+    elif "cuts nothing" not in quiet["note"]:
+        failures.append(f"a tighten that cuts nothing does not say so: {quiet['note']}")
+    loud = _tighten_summary(got)
+    if loud is None or loud["candidateSpans"] != 1 or loud["cutsSec"] <= 0.0:
+        failures.append(f"the dead-air take's tighten summary is wrong: {loud}")
+    elif "cuts" not in loud["note"]:
+        failures.append(f"a tighten that cuts does not say what: {loud['note']}")
     return failures
 
 

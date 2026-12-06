@@ -4759,20 +4759,37 @@ fn argument_pivots(log: &[Value], takes: &[TakePaths]) -> Vec<ArgumentPivot> {
             // only when the turn enumerates - the connective spine
             // (temporal, expansion) a list is made of.
             let following = &lines[index + 1..(index + 5).min(lines.len())];
-            let enumerates = following.iter().any(|next| {
+            let spine = |next: &&Value| {
                 next["markers"].as_array().is_some_and(|markers| {
                     markers.iter().any(|marker| {
                         matches!(marker["relation"].as_str(), Some("temporal" | "expansion"))
                     })
                 })
-            });
+            };
+            let enumerates = following.iter().any(spine);
             let items = if enumerates {
-                following
-                    .iter()
-                    .filter_map(|next| next["text"].as_str())
-                    .map(agenda_row)
-                    .filter(|row| !row.is_empty())
-                    .collect()
+                // The rows are the spine itself: the marked lines a list
+                // is made of, contiguous from its first. A line the
+                // discourse read without a marker is not a row of this
+                // enumeration whatever window it sat in, and the first
+                // unmarked line after the list began ends it - the
+                // agenda shows the list the script actually spoke.
+                let mut rows: Vec<String> = Vec::new();
+                let mut listing = false;
+                for next in following {
+                    if spine(next) {
+                        listing = true;
+                        if let Some(text) = next["text"].as_str() {
+                            let row = agenda_row(text);
+                            if !row.is_empty() {
+                                rows.push(row);
+                            }
+                        }
+                    } else if listing {
+                        break;
+                    }
+                }
+                rows
             } else {
                 Vec::new()
             };
@@ -12635,6 +12652,70 @@ fn temperature_agreement(previous: Option<&str>, next: Option<&str>) -> u8 {
     }
 }
 
+/// The motion a stock clip carries against the motion the line under its
+/// gap asked for: the optical flow the picture read measured (magnitude
+/// and travel) matched to the delivery's own intensity and the previous
+/// placed clip's travel, so the cut that lands neither frantically pads a
+/// contemplative line nor freezes under a hyped one, and a clip that
+/// reverses the picture before it - the exact cut the continuity gate
+/// flags - never wins the slot in the first place. Both halves answer
+/// independently: the energy half is 1 minus the distance between the
+/// line's intensity (0.1..1 mapped to 0..1) and the clip's measured
+/// motion (the `motion_mean` the picture read carries, 0..0.06 of the
+/// work width a second mapped the same way); the direction half is 1 for
+/// a travel that matches the last placed clip's, 0.85 for a held frame
+/// (static agrees with everything), 0.7 for a different axis, and 0 for
+/// the reversal. `None` when neither half was measured - unmeasured is
+/// not the same answer as mismatched, and the tie falls through to the
+/// next rung untouched.
+fn motion_fit(
+    read: Option<&VisualRead>,
+    line: Option<&EmotionLine>,
+    last_travel: Option<concat_motion::continuity::TravelDirection>,
+) -> Option<f64> {
+    use concat_motion::continuity::TravelDirection as Travel;
+    // The energy half: the line's own reading against the clip's own
+    // movement. The line's intensity is 0.1..1 by the emotion engine's
+    // own contract; the clip's motion mean lives in the 0..0.06 band the
+    // picture read's own `moves()` floor (0.01) and the strongest
+    // travels the shelf serves sit inside, so the band maps both onto
+    // one 0..1 scale where 0 is a held frame under a whispered line and
+    // 1 a fast pan under a peak.
+    let energy = match (line, read.and_then(|read| read.motion_mean)) {
+        (Some(line), Some(mean)) => {
+            let wanted = ((line.intensity - 0.1) / 0.9).clamp(0.0, 1.0);
+            let carries = (mean / 0.06).clamp(0.0, 1.0);
+            Some(1.0 - (carries - wanted).abs())
+        }
+        _ => None,
+    };
+    // The direction half: the previous placed clip's travel against this
+    // candidate's. A travel the gate would flag scores 0 before the gate
+    // ever runs; the matched travel scores 1; a held frame scores just
+    // under the match (it carries no movement to disagree with); a
+    // different axis scores above the reversal and below the hold.
+    let direction = match (last_travel, read.map(|read| read.direction())) {
+        (Some(last), Some(this)) if last != Travel::Static => {
+            if last.reverses(this) {
+                Some(0.0)
+            } else if last == this {
+                Some(1.0)
+            } else if this == Travel::Static {
+                Some(0.85)
+            } else {
+                Some(0.7)
+            }
+        }
+        _ => None,
+    };
+    match (energy, direction) {
+        (Some(energy), Some(direction)) => Some(0.6 * energy + 0.4 * direction),
+        (Some(energy), None) => Some(energy),
+        (None, Some(direction)) => Some(direction),
+        (None, None) => None,
+    }
+}
+
 /// Every decision a family informs, in the profile's own decision-policy
 /// words. A family may drive more than one choice: `forensic` names the
 /// bed, the repair, the mix, the grade's tone and the accent's placement,
@@ -18911,6 +18992,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // The colour temperature of the last stock clip placed:
                 // the shelf prefers a neighbour that agrees with it.
                 let mut last_temperature: Option<String> = None;
+                // The travel of the last stock clip placed, as the
+                // picture read measured it: the shelf prefers a
+                // candidate the continuity gate would not flag, and the
+                // reversal the gate exists to catch never wins the slot
+                // in the first place.
+                let mut last_travel: Option<concat_motion::continuity::TravelDirection> = None;
                 // The delivery's regularity, from the same rhythm read:
                 // a metronomic take snaps its seam tighter.
                 let mut pending_meter: Option<String> = None;
@@ -19541,6 +19628,74 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                                             .unwrap_or(0.0)
                                                     };
                                                 beauty(right).total_cmp(&beauty(left)).then_with(|| {
+                                                    // The motion the line
+                                                    // under the gap asked
+                                                    // for and the last
+                                                    // placed clip can
+                                                    // carry: the picture
+                                                    // read's own flow -
+                                                    // magnitude and travel
+                                                    // - matched against
+                                                    // the delivery's
+                                                    // intensity and the
+                                                    // neighbour's
+                                                    // direction. A
+                                                    // candidate that
+                                                    // frantically pads a
+                                                    // contemplative line,
+                                                    // freezes under a
+                                                    // peak, or reverses
+                                                    // the clip before it
+                                                    // sinks behind one
+                                                    // the cut can keep,
+                                                    // and the continuity
+                                                    // gate's reversal
+                                                    // flag becomes the
+                                                    // rare catch it was
+                                                    // meant to be, not
+                                                    // the correction the
+                                                    // ranking forgot to
+                                                    // make. Unmeasured
+                                                    // is not mismatched:
+                                                    // a pair the reads
+                                                    // could not see ties
+                                                    // and falls through.
+                                                    let lines = emotion_lines(log, &gather_source);
+                                                    let line = emotion_at(
+                                                        &lines,
+                                                        &slots[shopping].take,
+                                                        slots[shopping].from,
+                                                    );
+                                                    let fit =
+                                                        |candidate: &StockCandidate| {
+                                                            motion_fit(
+                                                                visual_read_of(
+                                                                    &reads,
+                                                                    &candidate.local_path,
+                                                                ),
+                                                                line,
+                                                                last_travel,
+                                                            )
+                                                        };
+                                                    let fit_order =
+                                                        |left: &StockCandidate,
+                                                         right: &StockCandidate| {
+                                                            match (fit(left), fit(right)) {
+                                                                (Some(left), Some(right)) => {
+                                                                    right.total_cmp(&left)
+                                                                }
+                                                                (Some(_), None) => {
+                                                                    std::cmp::Ordering::Less
+                                                                }
+                                                                (None, Some(_)) => {
+                                                                    std::cmp::Ordering::Greater
+                                                                }
+                                                                (None, None) => {
+                                                                    std::cmp::Ordering::Equal
+                                                                }
+                                                            }
+                                                        };
+                                                    fit_order(left, right).then_with(|| {
                                                     // The action door's answer
                                                     // is the next tiebreak: a
                                                     // candidate the door could
@@ -19573,6 +19728,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                                                 )
                                                             };
                                                         warmth(right).cmp(&warmth(left))
+                                                    })
                                                     })
                                                 })
                                             })
@@ -19992,6 +20148,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 }
                                 last_temperature = visual_read_of(&reads, &best.local_path)
                                     .and_then(|read| read.temperature.clone());
+                                // The chosen clip's travel joins the
+                                // placed set the same way: the next
+                                // slot's motion match is drawn against
+                                // it.
+                                last_travel = visual_read_of(&reads, &best.local_path)
+                                    .map(|read| read.direction());
                                 // The chosen clip's own look joins the
                                 // placed set: the next slot's
                                 // near-duplicate line is drawn against it.
@@ -31278,6 +31440,96 @@ mod tests {
         assert_eq!(temperature_agreement(None, None), 1);
     }
 
+    /// The stock ranking's own motion match: the flow the picture read
+    /// measured (magnitude, travel) against the line's intensity and the
+    /// last placed clip's direction. A calm line under a frantic pan, a
+    /// peak under a held frame, and a candidate that reverses the clip
+    /// before it are the three cuts this ordering exists to prevent -
+    /// measured before the choice, not flagged after it.
+    #[test]
+    fn the_stock_ranking_matches_the_motion_the_line_asked_for() {
+        use concat_motion::continuity::TravelDirection as Travel;
+        // The picture read fixture: a clip that moves `mean` of the work
+        // width a second and travels `travel`.
+        let clip = |mean: f64, travel: &str, moving: bool| {
+            VisualRead::parse(&json!({
+                "path": "/stock/a.mp4",
+                "motion": { "peakAt": 1.0, "mean": mean },
+                "camera": { "kind": "pan", "travel": travel, "cameraMoving": moving },
+                "quality": { "verdict": "pass" },
+            }))
+        };
+        // The energy half: a whispered line (intensity 0.2) wants a
+        // held frame, and the held frame agrees with it while the fast
+        // pan fights it.
+        let calm = EmotionLine::of(
+            "/takes/a.wav",
+            &json!({ "start": 0.0, "end": 2.0, "emotion": "sad", "intensity": 0.2 }),
+            "words",
+            "",
+            None,
+        )
+        .expect("the calm line reads");
+        let held = clip(0.005, "still", false);
+        let frantic = clip(0.06, "right", true);
+        let agrees = motion_fit(held.as_ref(), Some(&calm), None).expect("a measured pair answers");
+        let fights =
+            motion_fit(frantic.as_ref(), Some(&calm), None).expect("a measured pair answers");
+        assert!(
+            agrees > fights,
+            "a held frame under a whispered line ({agrees}) must outrank the fast pan ({fights})"
+        );
+        // A peak line wants the movement the calm one refused.
+        let peak = EmotionLine::of(
+            "/takes/a.wav",
+            &json!({ "start": 0.0, "end": 2.0, "emotion": "excited", "intensity": 1.0 }),
+            "words",
+            "",
+            None,
+        )
+        .expect("the peak line reads");
+        let moves =
+            motion_fit(frantic.as_ref(), Some(&peak), None).expect("a measured pair answers");
+        assert!(
+            moves > fights,
+            "a fast pan under a peak ({moves}) must outrank the same pan under a whisper ({fights})"
+        );
+        // The direction half, with no line measured: the matched travel
+        // outranks the held frame, which outranks a different axis,
+        // which outranks the reversal the continuity gate would flag.
+        let last = Some(Travel::Right);
+        let matched = motion_fit(clip(0.0, "right", true).as_ref(), None, last);
+        let held_frame = motion_fit(clip(0.0, "still", false).as_ref(), None, last);
+        let other_axis = motion_fit(clip(0.0, "up", true).as_ref(), None, last);
+        let reversal = motion_fit(clip(0.0, "left", true).as_ref(), None, last);
+        let (matched, held_frame, other_axis, reversal) = (
+            matched.expect("a measured direction answers"),
+            held_frame.expect("a measured direction answers"),
+            other_axis.expect("a measured direction answers"),
+            reversal.expect("a measured direction answers"),
+        );
+        assert!(
+            matched > held_frame && held_frame > other_axis && other_axis > reversal,
+            "the direction ladder is match {matched} > hold {held_frame} > \
+             other axis {other_axis} > reversal {reversal}"
+        );
+        // The reversal scores nothing: the gate's own flag never wins
+        // the slot in the first place.
+        assert_eq!(reversal, 0.0);
+        // A static neighbour imposes no direction at all, and a pair
+        // nothing measured is not a mismatch.
+        assert_eq!(
+            motion_fit(clip(0.0, "left", true).as_ref(), None, Some(Travel::Static)),
+            None
+        );
+        assert_eq!(motion_fit(None, None, None), None);
+        let unread = VisualRead::parse(&json!({
+            "path": "/stock/b.mp4",
+            "quality": { "verdict": "pass" },
+        }));
+        assert_eq!(motion_fit(unread.as_ref(), None, None), None);
+    }
+
     #[test]
     fn a_stressed_word_takes_the_caption_accent() {
         let takes = vec![TakePaths {
@@ -41417,7 +41669,11 @@ mod tests {
             }),
             json!({
                 "timeline": { "clips": [
-                    { "id": "c1", "start": 0.0, "duration": 10.0 }
+                    // A clip with picture of its own, so the backdrop
+                    // pass - the designed floor for a span the timeline
+                    // shows nothing over - has no span to cover here:
+                    // this test is the two emotion cards' own tiering.
+                    { "id": "c1", "start": 0.0, "duration": 10.0, "kind": "video" }
                 ]},
             }),
         ];
@@ -45071,9 +45327,33 @@ mod tests {
                 .is_empty(),
             "the planner reads the narration's own spans: {first:?}"
         );
-        let ask = (plan.next)(&dry)
-            .expect("the plan is validated")
-            .expect("the derive owed a call");
+        let ask = {
+            // The intelligence layer, when the environment arms one, is
+            // asked once between the planner and the plan - a machine
+            // that exported a key hears the ask, CI's bare runner does
+            // not. The lock is the llm module's own: its tests write the
+            // same process-wide variables this read answers, and a
+            // clear mid-flight would flip the derive's answer between
+            // two of its asks. The ask is answered with the layer's own
+            // honest refusal, so the plan below stands on its measured
+            // local feet either way.
+            let _guard = crate::llm::ENV_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if crate::llm::LlmConfig::any().is_some_and(|config| config.ready()) {
+                let enrich = (plan.next)(&dry)
+                    .expect("the armed layer is asked")
+                    .expect("the derive owed a call");
+                assert_eq!(enrich.tool, "llm_enrich");
+                dry.push(json!({
+                    "ok": false,
+                    "reason": "this test answers no judgment",
+                }));
+            }
+            (plan.next)(&dry)
+                .expect("the plan is validated")
+                .expect("the derive owed a call")
+        };
         assert_eq!(ask.tool, "plan_validate");
         let plan = &ask.arguments["plan"];
         // The frame the project is: a 1080x1920 project is a vertical reel.

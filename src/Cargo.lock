@@ -1302,6 +1302,7 @@ dependencies = [
  "concat-server",
  "geneva-adapter",
  "png 0.17.16",
+ "regex",
  "serde_json",
  "tempfile",
  "ureq 2.12.1",

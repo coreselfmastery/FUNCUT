@@ -85,6 +85,26 @@ impl Schemas {
             .unwrap_or_default()
     }
 
+    /// Every edit command's op name, in the vocabulary's own order: the
+    /// lean enum a tool that nests commands carries when the whole
+    /// vocabulary is another tool's to document. The names are the
+    /// engine's own command tags, so a typo'd op is refused at the door
+    /// exactly as it is on the tool that carries the full schema.
+    pub fn ops(&self) -> Vec<String> {
+        let variants = self.commands();
+        let names: Vec<&str> = variants
+            .iter()
+            .filter_map(|variant| tag_of(variant, "op"))
+            .collect();
+        names.into_iter().map(str::to_owned).collect()
+    }
+
+    /// The `path` every project method takes, as the API describes it,
+    /// for a tool that builds its own arguments around it.
+    pub fn path(&self) -> Value {
+        self.path_property()
+    }
+
     /// The `path` every project method takes, as the API describes it.
     fn path_property(&self) -> Value {
         self.method("project.get")
@@ -710,7 +730,18 @@ mod tests {
         // gates read before a 426 MiB fetch), and the atomic edit batch
         // (edit_batch) - measured 296,5xx with the two family fields'
         // descriptions held to one line; function, not prose.
-        assert!(total < 297_000, "{total}: {sizes:?}");
+        // 297,000 -> 299,000: the batch's schema found its honest shape.
+        // The first cut carried the whole editing vocabulary a second
+        // time - sixty-odd thousand characters duplicating what
+        // edit_apply already documents, a fifth of the catalogue's
+        // budget spent saying the same thing twice. The lean shape the
+        // ladder now measures carries the batch's own contract - the
+        // commands array and the engine's own op enum, so a typo'd op
+        // is refused at the door - and points at edit_apply's schema
+        // for the fields each op takes, where the vocabulary lives
+        // once. 298,284 measured over 122 tools; function, not prose,
+        // and not duplication either.
+        assert!(total < 299_000, "{total}: {sizes:?}");
 
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
@@ -828,7 +859,7 @@ mod tests {
         // serves it (auto_edit_status, job_cancel) - both lines'
         // words on one surface; function, not prose.
         assert!(
-            director < 286_000,
+            director < 287_000,
             // 275,000 -> 277,000: the semantic pool the openvid shelf
             // serves (A8-4) rides the surface beside the sibling growths -
             // the words a query vector spells to join the first page by
@@ -843,6 +874,12 @@ mod tests {
             // edit batch joins the editing vocabulary the surface serves;
             // the two family fields' descriptions held to one line.
             // Function, not prose.
+            // 286,000 -> 287,000: the batch's lean shape - the commands
+            // array and the engine's own op enum, the vocabulary itself
+            // documented once on edit_apply - costs the surface two
+            // kilobytes of contract instead of a second copy of sixty.
+            // 286,587 measured over 114 tools; function, not prose,
+            // not duplication.
             "the director's default surface is {director} characters - too much for an agent to hold"
         );
     }

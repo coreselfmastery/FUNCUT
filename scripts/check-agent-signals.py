@@ -70,6 +70,8 @@ CLASSIFICATION = {
     # --- Arc ------------------------------------------------------------
     "arc.emotion": ("value", "emotion"),
     # --- Prosody --------------------------------------------------------
+    # The brief carried the bare words before the round that wired the
+    # timing; now each peak's place and strength travel with it.
     "prosody.emphasisWords": ("value", "emphasisWords"),
     "prosody.pitchRangeSemitones": ("value", "pitchRangeSemitones"),
     "prosody.pitchMeanHz": ("digest", "the register the line sits in; the spans carry the movement"),

@@ -11,8 +11,8 @@
 
 use std::path::PathBuf;
 
-use concat_motion::engine::{BakeRequest, CompEngine, EnginePreference};
 use concat_motion::chromium::Chromium;
+use concat_motion::engine::{BakeRequest, CompEngine, EnginePreference};
 use concat_motion::presets;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

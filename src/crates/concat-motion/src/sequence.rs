@@ -39,10 +39,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json, json};
 
 use crate::authoring::{self, Op};
+use crate::chromium::Chromium;
 use crate::comp::{Asset, Blend, Comp, Fit, Rgba};
 use crate::curve::Curve;
 use crate::engine::{BakeRequest, MotionError};
-use crate::chromium::Chromium;
 
 /// One comp placed in a sequence.
 #[derive(Clone, Debug)]

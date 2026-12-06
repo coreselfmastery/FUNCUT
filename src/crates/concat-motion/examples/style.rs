@@ -22,8 +22,8 @@
 
 use std::path::PathBuf;
 
-use concat_motion::comp::Asset;
 use concat_motion::chromium::Chromium;
+use concat_motion::comp::Asset;
 use concat_motion::presets;
 use concat_motion::sequence::{Scene, Sequence};
 use concat_motion::style::Style;

@@ -30,10 +30,10 @@
 use std::path::{Path, PathBuf};
 
 use concat_motion::authoring::{CompSummary, apply_json};
+use concat_motion::chromium::Chromium;
 use concat_motion::comp::{Asset, Comp};
 use concat_motion::critic::Fix;
 use concat_motion::engine::{BakeRequest, CompEngine, EnginePreference};
-use concat_motion::chromium::Chromium;
 use concat_motion::presets;
 use concat_motion::sequence::SceneLayer;
 use concat_motion::storyboard;
@@ -735,7 +735,10 @@ fn engine() -> Result<Chromium, String> {
     )?;
     let probe = engine.probe();
     if !probe.available {
-        return Err(format!("the chromium engine does not run: {}", probe.detail));
+        return Err(format!(
+            "the chromium engine does not run: {}",
+            probe.detail
+        ));
     }
     Ok(engine)
 }

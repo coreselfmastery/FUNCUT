@@ -71,6 +71,7 @@ pub mod bench;
 pub mod cache;
 pub mod camera;
 pub mod captions;
+pub mod chromium;
 pub mod comp;
 pub mod continuity;
 pub mod critic;
@@ -82,7 +83,6 @@ pub mod engine;
 pub mod farm;
 pub mod footage;
 pub mod framepipe;
-pub mod chromium;
 pub mod grade;
 pub mod graphics;
 pub mod ik;
@@ -115,6 +115,7 @@ pub mod typography;
 
 pub use authoring::{CompSummary, Op, apply};
 pub use camera::{CameraMove, apply_camera};
+pub use chromium::{Breaker, CallLimits, Chromium, Diagnostic, fix_for};
 pub use comp::{Comp, FORMAT, Node, NodeKind, Slot};
 pub use continuity::{
     AssetManifest, ContinuityRule, Discontinuity, ManifestClip, Remedy, ShotScale, TravelDirection,
@@ -127,7 +128,6 @@ pub use engine::{
     Route, RouteReason, Sidecar,
 };
 pub use footage::{FootagePlan, suggest_footage};
-pub use chromium::{Breaker, CallLimits, Diagnostic, Chromium, fix_for};
 pub use graphics::{Area, Chart, ChartKind, Counter, Datum, NumberFormat};
 pub use lint::{Finding, RULES, Rule, rule_count};
 pub use looks::Look;

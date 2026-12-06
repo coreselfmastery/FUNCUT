@@ -467,9 +467,9 @@ pub fn apply(comp: &mut Comp, look: &Look) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chromium::Chromium;
     use crate::comp::{Comp, FORMAT, Rgba};
     use crate::engine::BakeRequest;
-    use crate::chromium::Chromium;
     use std::collections::BTreeMap;
 
     fn empty_comp() -> Comp {

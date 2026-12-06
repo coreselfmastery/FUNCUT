@@ -51,9 +51,9 @@ use std::time::Instant;
 
 use serde_json::json;
 
+use crate::chromium::Chromium;
 use crate::comp::Asset;
 use crate::engine::MotionError;
-use crate::chromium::Chromium;
 use crate::sequence::{Curtain, Sequence};
 use crate::storyboard::Storyboard;
 

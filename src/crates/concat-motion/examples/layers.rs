@@ -23,8 +23,8 @@
 
 use std::path::PathBuf;
 
-use concat_motion::comp::{Asset, Blend, Fit};
 use concat_motion::chromium::Chromium;
+use concat_motion::comp::{Asset, Blend, Fit};
 use concat_motion::grade::{Grade, Temperature};
 use concat_motion::presets;
 use concat_motion::sequence::{Scene, SceneLayer, Sequence};

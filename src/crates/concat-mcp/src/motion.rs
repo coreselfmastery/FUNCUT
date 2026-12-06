@@ -36,13 +36,13 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use concat_motion::authoring::{self, CompSummary};
+use concat_motion::chromium::{Breaker, Chromium};
 use concat_motion::comp::{
     AssetKind, Blend, Comp, FORMAT, HtmlExtra, Length, Node, NodeKind, Paint, Rgba,
 };
 use concat_motion::engine::{
     BakeRequest, CompEngine, EngineKind, EnginePreference, Route, Sidecar,
 };
-use concat_motion::chromium::{Breaker, Chromium};
 use concat_motion::native::Native;
 use concat_motion::presets;
 use concat_motion::sequence::{self, SceneLayer};
@@ -368,10 +368,16 @@ fn scene_comp(scene: &str, fields: &Map<String, Value>) -> Result<Comp, ApiError
     let source = clip.get("source").ok_or_else(|| {
         ApiError::failed(format!("the scene clip for {scene:?} carries no source"))
     })?;
-    let module = source.get("module").and_then(Value::as_str).ok_or_else(|| {
-        ApiError::failed(format!("the scene clip for {scene:?} carries no module"))
-    })?;
-    let lang = source.get("lang").and_then(Value::as_str).map(str::to_owned);
+    let module = source
+        .get("module")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ApiError::failed(format!("the scene clip for {scene:?} carries no module"))
+        })?;
+    let lang = source
+        .get("lang")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let frameworks = source
         .get("frameworks")
         .and_then(Value::as_array)
@@ -607,7 +613,9 @@ pub fn inspect(arguments: Value) -> Result<Outcome, ApiError> {
         .as_object()
         .cloned()
         .ok_or_else(|| ApiError::invalid("invalid arguments: the arguments are an object"))?;
-    let known = ["preset", "scene", "params", "comp", "project", "ops", "vars"];
+    let known = [
+        "preset", "scene", "params", "comp", "project", "ops", "vars",
+    ];
     for key in fields.keys() {
         if !known.contains(&key.as_str()) {
             return Err(ApiError::invalid(format!(
@@ -645,7 +653,9 @@ pub fn scene_analysis(arguments: Value) -> Result<Outcome, ApiError> {
         .as_object()
         .cloned()
         .ok_or_else(|| ApiError::invalid("invalid arguments: the arguments are an object"))?;
-    let known = ["preset", "scene", "params", "comp", "project", "ops", "vars"];
+    let known = [
+        "preset", "scene", "params", "comp", "project", "ops", "vars",
+    ];
     for key in fields.keys() {
         if !known.contains(&key.as_str()) {
             return Err(ApiError::invalid(format!(
@@ -1045,7 +1055,11 @@ pub fn frame(arguments: Value, backend: &dyn Backend) -> Result<Outcome, ApiErro
         // aspect, and a height the engine cannot honour is a promise the
         // tool must not make - `motion_bake` takes one because it renders
         // a whole clip at the project's frame; this draws one frame.
-        if !["preset", "scene", "params", "comp", "project", "ops", "vars", "at", "width"].contains(&key.as_str()) {
+        if ![
+            "preset", "scene", "params", "comp", "project", "ops", "vars", "at", "width",
+        ]
+        .contains(&key.as_str())
+        {
             return Err(ApiError::invalid(format!(
                 "invalid arguments: unknown field `{key}`"
             )));
@@ -1144,7 +1158,11 @@ pub fn preview(arguments: Value, backend: &dyn Backend) -> Result<Outcome, ApiEr
         .cloned()
         .ok_or_else(|| ApiError::invalid("invalid arguments: the arguments are an object"))?;
     for key in fields.keys() {
-        if !["preset", "scene", "params", "comp", "project", "ops", "frames", "width"].contains(&key.as_str()) {
+        if ![
+            "preset", "scene", "params", "comp", "project", "ops", "frames", "width",
+        ]
+        .contains(&key.as_str())
+        {
             return Err(ApiError::invalid(format!(
                 "invalid arguments: unknown field `{key}`"
             )));
@@ -1568,8 +1586,8 @@ pub fn bake(arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, ApiE
         .ok_or_else(|| ApiError::invalid("invalid arguments: the arguments are an object"))?;
     for key in fields.keys() {
         if ![
-            "project", "preset", "scene", "params", "comp", "ops", "width", "height", "fps", "crf", "encode", "name",
-            "vars", "place", "start", "duration", "clipId",
+            "project", "preset", "scene", "params", "comp", "ops", "width", "height", "fps", "crf",
+            "encode", "name", "vars", "place", "start", "duration", "clipId",
         ]
         .contains(&key.as_str())
         {

@@ -40,8 +40,8 @@ use std::time::Instant;
 use serde_json::{Value as Json, json};
 
 use crate::cache;
-use crate::engine::MotionError;
 use crate::chromium::Chromium;
+use crate::engine::MotionError;
 use crate::progress;
 use crate::sequence::Plan;
 

@@ -7696,7 +7696,11 @@ fn scene_card(spec: &MotionSpec) -> Option<SceneCard> {
         "funcut.ticker.count" | "funcut.social.stat" => {
             let to = fill("Number")
                 .and_then(|value| value.parse::<f64>().ok())
-                .or_else(|| extract_numbers(words).first().and_then(|n| n.parse::<f64>().ok()))?;
+                .or_else(|| {
+                    extract_numbers(words)
+                        .first()
+                        .and_then(|n| n.parse::<f64>().ok())
+                })?;
             SceneCard {
                 id: "stat-counter",
                 params: json!({
@@ -23866,9 +23870,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // keeps the native preset path, unchanged.
                             scenes_on = log
                                 .last()
-                                .and_then(|reply| {
-                                    reply["engine"]["available"].as_bool()
-                                })
+                                .and_then(|reply| reply["engine"]["available"].as_bool())
                                 .unwrap_or(false);
                             phase = 0;
                         }

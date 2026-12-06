@@ -797,24 +797,39 @@ class Page:
 # ffmpeg helpers
 # --------------------------------------------------------------------------
 
+def ffmpeg_or_none():
+    """The ffmpeg this engine can shell out to, or None when there is
+    not one. ``FUNCUT_FFMPEG`` wins (the same override the sense sidecar
+    honours), then the pinned unpack a CI lane or an installer leaves in
+    ``FFMPEG_DIR/bin``, then anything on PATH."""
+    explicit = os.environ.get("FUNCUT_FFMPEG")
+    if explicit:
+        return explicit
+    beside = os.environ.get("FFMPEG_DIR")
+    if beside:
+        candidate = Path(beside) / "bin" / "ffmpeg"
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return shutil.which("ffmpeg")
+
+
 def ffmpeg_binary():
     """The encoder this engine shells out to.
 
     ``FUNCUT_FFMPEG`` wins (the same override the sense sidecar honours),
-    then anything on PATH. With neither, the render cannot encode: the
-    honest answer is the refusal that names the fix - the exact shape
-    the closed-source sidecar's own encoder hid, because it never left
-    the process - rather than a FileNotFoundError at the encode step
-    after every frame was already drawn.
+    then the pinned ``FFMPEG_DIR/bin`` unpack, then anything on PATH. With
+    none, the render cannot encode: the honest answer is the refusal that
+    names the fix - the exact shape the closed-source sidecar's own
+    encoder hid, because it never left the process - rather than a
+    FileNotFoundError at the encode step after every frame was already
+    drawn.
     """
-    explicit = os.environ.get("FUNCUT_FFMPEG")
-    if explicit:
-        return explicit
-    found = shutil.which("ffmpeg")
+    found = ffmpeg_or_none()
     if found:
         return found
     die("no ffmpeg on this machine: the chromium engine shells out to one to encode - "
-        "set FUNCUT_FFMPEG to an ffmpeg binary (or install one on PATH)",
+        "set FUNCUT_FFMPEG to an ffmpeg binary (or install one on PATH, or unpack one "
+        "under FFMPEG_DIR)",
         code="E504")
     return "ffmpeg"
 
@@ -992,7 +1007,7 @@ def parse_secs(value):
     return float(m.group(1)) if m else 0.0
 
 
-def probe_loudness(path):
+def probe_loudness(path, ffmpeg):
     """The integrated programme loudness of a media file, in LUFS, as
     ffmpeg's ebur128 filter measures it. None when ffmpeg cannot read
     the file: the probe's other checks name the missing file, and a
@@ -1000,7 +1015,7 @@ def probe_loudness(path):
     whole file - a bed two seconds long is two seconds of measurement."""
     try:
         proc = subprocess.run(
-            ["ffmpeg", "-nostdin", "-nostats", "-i", path,
+            [ffmpeg, "-nostdin", "-nostats", "-i", path,
              "-filter_complex", "ebur128=peak=true", "-f", "null", "-"],
             capture_output=True, text=True, timeout=120,
         )
@@ -1579,13 +1594,17 @@ def validate_timeline(timeline, stage_dir, probe=False):
                 err("E207", "the asset file is missing", str(path))
             elif path.stat().st_size == 0:
                 err("E207", "the asset file is empty", str(path))
-            elif (asset or {}).get("kind") in ("audio", "video", None) and shutil.which("ffmpeg"):
+            elif (asset or {}).get("kind") in ("audio", "video", None):
                 # The probe READS the media it was named: the bed's own
                 # loudness is measured (EBU R128, the integrated LUFS ffmpeg
                 # reports) and written as a note the caller can spend - the
                 # validator's own proof it opened the file, not a guess from
-                # its name.
-                lufs = probe_loudness(str(path))
+                # its name. The ffmpeg is the engine's own resolution: an
+                # unpack under FFMPEG_DIR counts exactly like one on PATH.
+                ffmpeg = ffmpeg_or_none()
+                if not ffmpeg:
+                    continue
+                lufs = probe_loudness(str(path), ffmpeg)
                 if lufs is not None:
                     diagnostics.append({
                         "severity": "info", "code": "W405",

@@ -43,7 +43,7 @@
 | 7 | Self-critique loop (six-axis score, concrete revisions, at least one re-watch) | ✅ craft_critique + Revise stage |
 | 8 | Word-confidence gate (never celebrate a misheard word) | ✅ (new, spent on motion too) |
 | 9 | Per-part re-direction via chat ("change this card") | ✅ (new) motion_bake clipId + timeline_read comp refs |
-| 10 | 32 premium HTML/CSS/JS scenes the AI drives with plain JSON | ✅ engine `scene list` catalog; director wiring is the .20 follow-up |
+| 10 | 48 premium HTML/CSS/JS scenes the AI drives with plain JSON | ✅ engine `scene list` catalog + `scene clip` both doors; the director's Motion stage bakes them via `motion_bake {scene}` (the .20 wiring), and `motion_scenes` is the agent's own door onto the catalog |
 
 ## 3 · The stock + motion + sound pipeline (one timeline)
 
@@ -85,12 +85,11 @@
 | 7 | TTS for Hindi/Arabic/Bengali/Japanese/Korean… | ❌ voice banks cover en/zh; voiceover input mode covers every language (whisper transcribes 99) |
 | 8 | RTL + complex shaping (Arabic/Hebrew/Indic) | ✅ native engine (rustybuzz+bidi); ✅ Chromium engine (new font set) |
 
-## 6 · The honest gaps (named, for .20+)
+## 6 · The honest gaps (named, for .21+)
 
-1. **Scene tracks in the director** — the 32-scene catalog is agent-promptable but the director's Motion stage still composes from the 33 native presets. The seam is designed (scene verb + JSON catalog); the wiring is the next PR.
-2. **Word-level plan captions** — the plan's `syncMode: segment` keeps karaoke to the captions stage; the director cannot ask for word-sync directly.
-3. **Per-sound SFX loudness normalization** — fixed −9/−12/−15 buckets today; measuring each file's LUFS is a small, honest upgrade.
-4. **OpenVid fetch on the UI thread** — the window can freeze on a large fetch; the headless paths are unaffected.
-5. **Optical-flow slow-mo, puppet warp** — the two effects top-tier suites carry that neither engine has.
-6. **TTS beyond English/Chinese** — Piper-style multilingual banks would close it; voiceover mode is today's answer.
-7. **Forge chat conversation memory** — each run is a fresh sibling; a session resume is a design decision, not a bug.
+1. **Word-level plan captions** — the plan's `syncMode: segment` keeps karaoke to the captions stage; the director cannot ask for word-sync directly.
+2. **Per-sound SFX loudness normalization** — fixed −9/−12/−15 buckets today; measuring each file's LUFS is a small, honest upgrade.
+3. **OpenVid fetch on the UI thread** — the window can freeze on a large fetch; the headless paths are unaffected.
+4. **Optical-flow slow-mo, puppet warp** — the two effects top-tier suites carry that neither engine has.
+5. **TTS beyond English/Chinese** — Piper-style multilingual banks would close it; voiceover mode is today's answer.
+6. **Forge chat conversation memory** — each run is a fresh sibling; a session resume is a design decision, not a bug.

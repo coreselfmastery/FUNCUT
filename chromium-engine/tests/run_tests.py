@@ -173,6 +173,52 @@ def main():
              "contour-lines", "hex-plexus", "bokeh-drift", "dot-wave", "bounce-stickers", "beat-pulse",
              "parallax-depth", "orbit-cards", "write-on", "morph-blob"}
     check("catalog carries the newer template families", newer <= ids, "missing: %s" % sorted(newer - ids))
+
+    # the clip door: `scene clip <id>` resolves any template AND any
+    # framework preset into the ready timeline html clip the Rust side
+    # bakes - the seam the auto edit pipeline drives. The reply needs no
+    # browser, the module must be valid JSON-embedded JS, and an unknown
+    # id is the honest refusal.
+    clip = run("scene", "clip", "cinematic-title", "--duration", "4",
+               "--params", '{"title": "CLIP DOOR", "kicker": "FUNCUT"}')
+    clip_doc = json.loads(clip.stdout or "{}")
+    clip_ok = (
+        clip_doc.get("ok")
+        and clip_doc.get("kind") == "template"
+        and clip_doc["timelineClip"]["source"]["module"]
+        and clip_doc["timelineClip"]["source"]["params"]["title"] == "CLIP DOOR"
+    )
+    check("scene clip resolves a template to a timeline clip", clip_ok, (clip.stderr or "")[-200:])
+    preset_clip = run("scene", "clip", "three-dolly", "--duration", "3")
+    preset_doc = json.loads(preset_clip.stdout or "{}")
+    check("scene clip resolves a framework preset",
+          preset_doc.get("ok") and preset_doc.get("kind") == "preset"
+          and preset_doc["timelineClip"]["source"]["frameworks"],
+          (preset_clip.stderr or "")[-200:])
+    unknown = run("scene", "clip", "no-such-scene")
+    check("scene clip refuses an unknown id", not report_ok(unknown), "")
+
+    # the clip a template resolves to must RENDER through the timeline
+    # door: the module instantiates the template inside an ordinary html
+    # clip, so the director's bake path is proven end to end.
+    clip_doc2 = json.loads(run("scene", "clip", "typewriter", "--duration", "2",
+                               "--params", '{"text": "the clip door renders"}').stdout or "{}")
+    timeline = {
+        "geneva": "1.1",
+        "output": {"width": 640, "height": 360, "fps": 24, "duration": "2s",
+                    "background": "#00000000"},
+        "layers": [{"id": "scene", "clips": [clip_doc2["timelineClip"]]}],
+    }
+    scene_clip_dir = work / "clipdoor"
+    scene_clip_dir.mkdir()
+    (scene_clip_dir / "timeline.json").write_text(json.dumps(timeline))
+    pngs = scene_clip_dir / "frames"
+    rc = run("--format", "json", "render", "timeline.json", "-o", str(pngs / "%04d.png"),
+             cwd=scene_clip_dir)
+    frames = sorted(pngs.glob("*.png")) if pngs.exists() else []
+    check("the scene clip renders through the timeline door",
+          len(frames) == 48 and report_ok(rc), (rc.stderr or "")[-300:])
+
     demo = work / "demo.json"
     run("scene", "demo", "-o", str(demo))
     # a compact 4s slice of the demo keeps the suite fast on slow machines

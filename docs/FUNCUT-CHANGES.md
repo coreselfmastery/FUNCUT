@@ -3937,3 +3937,18 @@ call into a certificate failure that reads like the server's own. The
 four keys are passed through now (still only when set), and the
 self-test holds the line in both directions: the keys survive the
 filter, a caller's `PYTHONPATH` still does not.
+
+## 82. Every read on the transport runs under a deadline
+
+The watcher's `McpStdio._receive` iterated the server's stdout with no
+deadline at all, so `initialize`, `tools/list` and every `tools/call`
+could hang forever - only `export_wait` and `analysis_wait` carried
+server-side timeouts, and an unattended Forge watch had no recovery
+path from a dead or hung stdio. Every read now waits under
+`select.select` with a generous budget (60 s for the handshake,
+900 s for calls - deliberately wider than the 590 s server-side
+budget the longest legitimate wait carries), and a deadline that fires
+fails the run naming the stalled call. `FUNCUT_MCP_HANDSHAKE_TIMEOUT`
+and `FUNCUT_MCP_TIMEOUT` (positive numbers) tune the two budgets per
+deployment; a self-test spawns a genuinely silent child and holds the
+line: the handshake refuses, named, not hung.

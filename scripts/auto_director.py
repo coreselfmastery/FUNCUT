@@ -116,6 +116,7 @@ import itertools
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import subprocess
@@ -126,6 +127,35 @@ from fractions import Fraction
 from typing import Any
 
 POLL_SECONDS = 2.0
+
+#: How long one `tools/call` may run before the watcher gives up on it,
+#: in seconds. A hung server must not hold an unattended run forever:
+#: initialize, tools/list and every tools/call read runs under a
+#: deadline, and a deadline that fires names the call it waited on. The
+#: budget is deliberately generous - the longest legitimate call is
+#: `analysis_wait` under a 590 s server-side budget, and the deadline
+#: is a backstop behind the server's own timeouts, not a promise about
+#: how fast any tool is. `FUNCUT_MCP_TIMEOUT` (a positive number)
+#: changes it per deployment.
+MCP_CALL_TIMEOUT = 900.0
+
+#: The initialize handshake and `tools/list`, under their own shorter
+#: budget: a server that cannot say its name in a minute is not going
+#: to answer an export. `FUNCUT_MCP_HANDSHAKE_TIMEOUT` (a positive
+#: number) changes it per deployment.
+MCP_HANDSHAKE_TIMEOUT = 60.0
+
+
+def _env_seconds(name: str, default: float) -> float:
+    """One timeout knob, read from the operator's env when the call it
+    governs is made: a value that is absent, unparseable, zero or
+    negative is the default, never a deadline of zero seconds (a zero
+    deadline would fail every call the moment it is made)."""
+    try:
+        value = float(os.environ.get(name, ""))
+    except ValueError:
+        return default
+    return value if value > 0 else default
 
 # The tools this pipeline cannot run without. The handshake fails fast,
 # naming every one that is missing, instead of letting the run die three
@@ -351,9 +381,32 @@ class McpStdio:
         self._child.stdin.write(json.dumps(payload) + "\n")
         self._child.stdin.flush()
 
-    def _receive(self, want_id: int) -> dict[str, Any]:
+    def _receive(
+        self, want_id: int, label: str, timeout: float | None = None,
+    ) -> dict[str, Any]:
+        """One reply, waited for under a deadline: `select` says when
+        bytes are ready without blocking, so a server that stops
+        answering - a dead child, a hung stdio, a network share that
+        swallowed the pipe - fails the run naming the call it stalled
+        on, instead of holding an unattended watch forever. Only
+        `export_wait`/`analysis_wait` carried server-side timeouts
+        before; every read on this transport is deadline-bound now.
+        `timeout` of None waits the way the old reader did, forever:
+        the deadline is a budget, not a promise."""
         assert self._child.stdout is not None
-        for line in self._child.stdout:
+        stream = self._child.stdout
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([stream], [], [], remaining)[0]:
+                    raise PipelineError(
+                        f"{label}: the server did not answer within "
+                        f"{timeout:g}s (timed out)"
+                    )
+            line = stream.readline()
+            if not line:
+                raise PipelineError("the MCP server closed its stdout")
             line = line.strip()
             if not line:
                 continue
@@ -367,7 +420,6 @@ class McpStdio:
             # A notification (export progress, and friends) between the
             # replies: noted and stepped over, never mistaken for one.
             log(f"notification: {reply.get('method', line[:80])}")
-        raise PipelineError("the MCP server closed its stdout")
 
     def start(self) -> None:
         """The initialize handshake every MCP session opens with."""
@@ -388,7 +440,10 @@ class McpStdio:
                 },
             }
         )
-        reply = self._receive(reply_id)
+        reply = self._receive(
+            reply_id, "initialize",
+            _env_seconds("FUNCUT_MCP_HANDSHAKE_TIMEOUT", MCP_HANDSHAKE_TIMEOUT),
+        )
         if "error" in reply:
             raise PipelineError(f"initialize refused: {reply['error']}")
         self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -400,7 +455,10 @@ class McpStdio:
         self._next_id += 1
         self._send({"jsonrpc": "2.0", "id": reply_id, "method": method,
                     "params": params})
-        reply = self._receive(reply_id)
+        reply = self._receive(
+            reply_id, method,
+            _env_seconds("FUNCUT_MCP_HANDSHAKE_TIMEOUT", MCP_HANDSHAKE_TIMEOUT),
+        )
         if "error" in reply:
             raise PipelineError(f"{method}: {reply['error'].get('message')}")
         return reply.get("result")
@@ -436,7 +494,10 @@ class McpStdio:
                 "params": {"name": tool, "arguments": arguments},
             }
         )
-        reply = self._receive(reply_id)
+        reply = self._receive(
+            reply_id, tool,
+            _env_seconds("FUNCUT_MCP_TIMEOUT", MCP_CALL_TIMEOUT),
+        )
         if "error" in reply:
             raise PipelineError(f"{tool}: {reply['error'].get('message')}")
         result = reply.get("result", {})
@@ -6701,6 +6762,29 @@ def self_test() -> int:
         print("FAIL: the caller's PYTHONPATH leaked into the server's minimal env")
         return 1
     print("env ok: the minimal env keeps the keys the server reads and drops the caller's accidents")
+
+    # A server that never answers must be named and failed, not waited on
+    # forever: the handshake's own deadline, shrunk to a test-sized one,
+    # refuses the silent child by name. A real spawned child, a real
+    # pipe, a real select - the transport this run depends on, not a
+    # mock answering a mock.
+    os.environ["FUNCUT_MCP_HANDSHAKE_TIMEOUT"] = "0.3"
+    try:
+        silent = McpStdio('python3 -c "import time; time.sleep(60)"')
+        try:
+            silent.start()
+        except PipelineError as error:
+            if "initialize" not in str(error):
+                print(f"FAIL: the stalled handshake did not name its call: {error}")
+                return 1
+            print("deadline ok: a silent server fails the handshake, named, not hung")
+        else:
+            print("FAIL: a silent server answered initialize; the deadline never fired")
+            return 1
+        finally:
+            silent.close()
+    finally:
+        os.environ.pop("FUNCUT_MCP_HANDSHAKE_TIMEOUT", None)
 
     # The world lives under this invocation's own private root first
     # (P2): every mock path and assertion below it is re-rooted in one

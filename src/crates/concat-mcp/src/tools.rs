@@ -204,7 +204,8 @@ pub fn catalogue() -> Vec<Tool> {
             "project.save",
             Raw,
         )
-        .idempotent(),
+        .idempotent()
+        .destroying(),
         method(
             "project_close",
             "Close a project",
@@ -399,7 +400,8 @@ pub fn catalogue() -> Vec<Tool> {
             "Applies any one edit command to an open project, as one undoable step. `command` is an object tagged by `op` - every edit the window can make is one, with the same limits and refusals; the typed tools below are the common ones. `{\"op\": \"batch\", \"commands\": [...]}` applies several commands as one atomic, undoable step: all land or none does, and `createdId` is the last id minted inside. A refusal comes back as the sentence the window would show, with nothing changed. Returns the project summary; a command that creates something puts its id in `createdId`.",
             "edit.apply",
             Summary,
-        ),
+        )
+        .destroying(),
         method(
             "edit_undo",
             "Undo",
@@ -577,7 +579,8 @@ pub fn catalogue() -> Vec<Tool> {
             "Starts rendering an open project's active timeline to `output` (an .mp4 path), as the window's Export does. Returns at once with a `job` id; follow it with `export_wait` or `export_status`. Optional: crf (quality, lower is better, 20 by default), preset (x264 speed, \"medium\"), width/height, rateNum/rateDen, codec (\"h264\", \"hevc\" or \"av1\"), tenBit, colorRange, hdr. One export runs at a time; another is refused as busy.",
             "export.run",
             Raw,
-        ),
+        )
+        .destroying(),
         method(
             "export_status",
             "Export status",
@@ -606,10 +609,10 @@ pub fn catalogue() -> Vec<Tool> {
         Tool {
             name: "preview_frame",
             title: "Preview a frame",
-            description: "Renders the true composited frame at `time` seconds on an open project's timeline and returns it as an image to look at - titles, effects and transforms included. Without `width` and `height` it fits within 1280 pixels; give both for another size (8192 at most). With `output` (a .png path) it is written there instead.",
-            read_only: true,
+            description: "Renders the true composited frame at `time` seconds on an open project's timeline and returns it as an image to look at - titles, effects and transforms included. Without `width` and `height` it fits within 1280 pixels; give both for another size (8192 at most). With `output` (a .png path) it is written as a new file; an existing file is never replaced.",
+            read_only: false,
             destructive: false,
-            idempotent: true,
+            idempotent: false,
             action: Action::PreviewFrame,
         },
     ]
@@ -1392,5 +1395,20 @@ mod tests {
             captions(json!({ "path": "/p", "captions": [{ "start": 2, "end": 1, "text": "x" }] }))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn tools_that_write_or_remove_are_not_advertised_as_safe_reads() {
+        let toolbox = Toolbox::new();
+        for name in ["project_save", "edit_apply", "export_start"] {
+            let (tool, _) = toolbox.find(name).expect("a tool");
+            assert!(!tool.read_only, "{name}");
+            assert!(tool.destructive, "{name}");
+        }
+
+        let (preview, _) = toolbox.find("preview_frame").expect("preview tool");
+        assert!(!preview.read_only);
+        assert!(!preview.idempotent);
+        assert!(!preview.destructive);
     }
 }

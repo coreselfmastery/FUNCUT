@@ -617,16 +617,17 @@ pub enum Request {
         job: String,
     },
 
-    /// Composites the true frame at one instant. Written as a PNG to
-    /// `output` when there is one, and handed back inline as a
-    /// [`Picture`] otherwise, for a caller on the far side of a socket.
+    /// Composites the true frame at one instant. Written as a new PNG to
+    /// `output` when there is one; an existing file is never replaced.
+    /// Otherwise handed back inline as a [`Picture`] for a caller on the
+    /// far side of a socket.
     #[serde(rename = "preview.frame")]
     PreviewFrame {
         /// The project folder.
         path: String,
         /// The timeline instant, in seconds.
         time: f64,
-        /// The file to write; absent means the picture comes back inline.
+        /// A new file to write; absent means the picture comes back inline.
         #[serde(default)]
         output: Option<String>,
         /// Frame width; the timeline's when absent.

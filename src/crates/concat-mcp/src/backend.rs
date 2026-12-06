@@ -117,25 +117,52 @@ fn locate() -> Result<(SocketAddr, String), String> {
     }
 }
 
-/// The window's server, over a connection that is reopened once if it
-/// drops - the window restarted its server, say.
+/// The window's server, over a connection that is reopened if it drops.
 pub struct Window {
     client: Client,
+    target: Target,
+}
+
+/// How a window connection is found again after it drops.
+enum Target {
+    Discovery,
+    Fixed {
+        address: SocketAddr,
+        token: String,
+    },
+}
+
+impl Target {
+    fn connect(&self) -> Result<Client, String> {
+        match self {
+            Self::Discovery => {
+                let (address, token) = locate()?;
+                Client::connect(address, &token, PATIENCE)
+            }
+            Self::Fixed { address, token } => Client::connect(*address, token, PATIENCE),
+        }
+    }
 }
 
 impl Window {
     /// Connects to the window's server.
     pub fn find() -> Result<Window, String> {
-        let (address, token) = locate()?;
-        let client = Client::connect(address, &token, PATIENCE)
+        let target = Target::Discovery;
+        let client = target
+            .connect()
             .map_err(|error| format!("{error} (if the window has closed, its listing is stale)"))?;
-        Ok(Window { client })
+        Ok(Window { client, target })
     }
 
     /// Connects to the server at `address` with `token`.
     pub fn connect(address: SocketAddr, token: &str) -> Result<Window, String> {
+        let target = Target::Fixed {
+            address,
+            token: token.to_owned(),
+        };
         Ok(Window {
-            client: Client::connect(address, token, PATIENCE)?,
+            client: target.connect()?,
+            target,
         })
     }
 }
@@ -148,14 +175,16 @@ impl Backend for Window {
                     .message
                     .starts_with("the connection to the Concat server") =>
             {
-                let again = Window::find().map_err(|why| {
+                self.client = self.target.connect().map_err(|why| {
                     ApiError::failed(format!(
-                        "{} - and reconnecting failed: {why}",
+                        "{}; the request's outcome is unknown, and reconnecting failed: {why}",
                         error.message
                     ))
                 })?;
-                *self = again;
-                self.client.call(&request)
+                Err(ApiError::failed(format!(
+                    "{}; the request's outcome is unknown. The connection was restored; inspect the project before retrying.",
+                    error.message
+                )))
             }
             outcome => outcome,
         }
@@ -217,5 +246,71 @@ impl Backend for Headless {
     fn finish(&mut self) {
         self.stopper.cancel_all();
         self.api.finish();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use concat_api::Request;
+    use serde_json::{Value, json};
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    fn receive(stream: &mut BufReader<std::net::TcpStream>) -> Value {
+        let mut line = String::new();
+        stream.read_line(&mut line).expect("reads request");
+        serde_json::from_str(&line).expect("request is JSON")
+    }
+
+    fn answer(stream: &mut std::net::TcpStream, request: &Value, result: Value) {
+        let id = request["id"].clone();
+        writeln!(
+            stream,
+            "{}",
+            json!({ "jsonrpc": "2.0", "id": id, "result": result })
+        )
+        .expect("writes response");
+        stream.flush().expect("flushes response");
+    }
+
+    #[test]
+    fn a_dropped_edit_reply_reconnects_without_replaying_the_edit() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+        let address = listener.local_addr().expect("address");
+        let server = std::thread::spawn(move || {
+            let (mut first, _) = listener.accept().expect("first connection");
+            let mut first_reader = BufReader::new(first.try_clone().expect("clones stream"));
+            let auth = receive(&mut first_reader);
+            answer(&mut first, &auth, json!({}));
+            let edit = receive(&mut first_reader);
+            assert_eq!(edit["method"], "project.create");
+            drop(first_reader);
+            drop(first);
+
+            let (mut second, _) = listener.accept().expect("reconnected");
+            let mut second_reader = BufReader::new(second.try_clone().expect("clones stream"));
+            let auth = receive(&mut second_reader);
+            answer(&mut second, &auth, json!({}));
+            let version = receive(&mut second_reader);
+            assert_eq!(version["method"], "version");
+            answer(&mut second, &version, json!({ "apiVersion": 1 }));
+        });
+
+        let mut window = Window::connect(address, "token").expect("connects");
+        let ambiguous = window
+            .call(Request::ProjectCreate {
+                location: "/tmp".to_owned(),
+                name: "One edit".to_owned(),
+                video: None,
+            })
+            .expect_err("the dropped reply is not retried");
+        assert!(ambiguous.message.contains("outcome is unknown"));
+
+        let recovered = window
+            .call(Request::Version)
+            .expect("the connection was restored");
+        assert_eq!(recovered["apiVersion"], 1);
+        server.join().expect("server thread");
     }
 }

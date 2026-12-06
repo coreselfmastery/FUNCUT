@@ -139,7 +139,7 @@ Tools are named for what they do, and their argument schemas are generated from 
 | Anything else | `edit_apply` (any edit command, or a batch of them as one undo step), `edit_undo`, `edit_redo` |
 | Templates | `template_list`, `template_instantiate` |
 | Export | `export_start`, `export_status`, `export_wait` (with progress), `export_cancel` |
-| Looking | `preview_frame` (the composited frame as an image) |
+| Looking | `preview_frame` (the composited frame as an image; a requested output path is created only if it does not already exist) |
 
 Edits stay in memory until `project_save`, as in the window. Times are seconds; a keyframe's position is a fraction of its clip (0 to 1); sizes and offsets are fractions of the frame.
 

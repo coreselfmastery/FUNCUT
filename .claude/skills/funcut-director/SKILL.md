@@ -378,7 +378,8 @@ reads; if they are not served, use the served scene and cut tools and say
 so. No edit tool is called in this phase.
 
 **Phase 7 — Tighten the voice.** Feed the silence spans to `clip_cut_spans`
-(the detector's own words: `-35` dB, ≥0.5 s spans) — but the Phase 4
+(the detector's own words: `-35` dB, ≥0.35 s spans, the
+`SILENCE_THRESHOLD_DB` and `SILENCE_MIN_MS` the spine sends) — but the Phase 4
 reading already classified them, and its word is the one that decides: cut
 ONLY the `dead_air` pauses, a span of 2.5 s or more, and keep every
 `breath`, `beat` and `dramatic` hold (a hold is the performance — removing

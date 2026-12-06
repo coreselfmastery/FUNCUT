@@ -322,6 +322,7 @@ pub struct Api {
 pub struct Stopper {
     book: Arc<job::Book>,
     cutouts: Arc<Cutouts>,
+    stabilizers: Arc<Stabilizers>,
 }
 
 /// How many of the most recent idempotency keys keep the recorded view
@@ -442,11 +443,10 @@ impl Stopper {
     pub fn cancel_all(&self) -> usize {
         let running = self.book.cancel_all();
         if self.book.exports_running() {
-            // A job still finding masks is in the analysis, not the
-            // render; the analysis is this API's own - and only an
-            // export of this API's is running, so the pool is this
-            // API's to cancel.
+            // Analyses have their own flags; only this API's export can
+            // be using these services.
             self.cutouts.cancel();
+            self.stabilizers.cancel();
         }
         running
     }
@@ -549,6 +549,7 @@ impl Api {
         Stopper {
             book: Arc::clone(&self.book),
             cutouts: Arc::clone(&self.cutouts),
+            stabilizers: Arc::clone(&self.stabilizers),
         }
     }
 

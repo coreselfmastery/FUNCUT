@@ -38,7 +38,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-ENGINE_VERSION = "1.10.0"          # major 1 -> passes concat-motion's gate
+ENGINE_VERSION = "1.11.0"          # major 1 -> passes concat-motion's gate
 TIMELINE_VERSION = "1.1"
 ENGINE_DIR = Path(__file__).resolve().parent
 VENDOR_DIR = ENGINE_DIR / "vendor"
@@ -992,6 +992,30 @@ def parse_secs(value):
     return float(m.group(1)) if m else 0.0
 
 
+def probe_loudness(path):
+    """The integrated programme loudness of a media file, in LUFS, as
+    ffmpeg's ebur128 filter measures it. None when ffmpeg cannot read
+    the file: the probe's other checks name the missing file, and a
+    loudness that is a guess is worse than none. EBU R128 over the
+    whole file - a bed two seconds long is two seconds of measurement."""
+    try:
+        proc = subprocess.run(
+            ["ffmpeg", "-nostdin", "-nostats", "-i", path,
+             "-filter_complex", "ebur128=peak=true", "-f", "null", "-"],
+            capture_output=True, text=True, timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    found = None
+    for line in (proc.stderr or "").splitlines():
+        m = re.search(r"I:\s*(-?\d+(?:\.\d+)?)\s*LUFS", line)
+        if m:
+            found = float(m.group(1))
+    return found
+
+
 # --------------------------------------------------------------------------
 # Rendering
 # --------------------------------------------------------------------------
@@ -1555,6 +1579,19 @@ def validate_timeline(timeline, stage_dir, probe=False):
                 err("E207", "the asset file is missing", str(path))
             elif path.stat().st_size == 0:
                 err("E207", "the asset file is empty", str(path))
+            elif (asset or {}).get("kind") in ("audio", "video", None) and shutil.which("ffmpeg"):
+                # The probe READS the media it was named: the bed's own
+                # loudness is measured (EBU R128, the integrated LUFS ffmpeg
+                # reports) and written as a note the caller can spend - the
+                # validator's own proof it opened the file, not a guess from
+                # its name.
+                lufs = probe_loudness(str(path))
+                if lufs is not None:
+                    diagnostics.append({
+                        "severity": "info", "code": "W405",
+                        "message": "assets.%s reads %.1f LUFS integrated (the probe measured the file)" % (asset_id, lufs),
+                        "path": "assets." + str(asset_id),
+                    })
 
     blocking = [d for d in diagnostics if d["code"].startswith("E")]
     return {
@@ -1569,6 +1606,7 @@ def validate_timeline(timeline, stage_dir, probe=False):
             "compositions": len(timeline.get("compositions") or {}),
             "assets": len(timeline.get("assets") or {}),
             "audioBeds": len(timeline.get("audio") or []),
+            "errors": len(blocking),
             "engine": "chromium",
             "engineVersion": ENGINE_VERSION,
         },

@@ -36,7 +36,7 @@ def geneva_binary() -> Path:
         shutil.which("geneva-chromium"),
         str(Path.home() / ".local" / "bin" / "geneva-chromium"),
         str(EXAMPLE.parent / "geneva-chromium"),
-        str(EXAMPLE.parent.parent.parent.parent / "chromium-engine" / "geneva-chromium"),
+        str(ROOT / "chromium-engine" / "geneva-chromium"),
     ]
     for candidate in candidates:
         if candidate:

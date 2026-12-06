@@ -1925,7 +1925,7 @@ mod motion_clip_tests {
         let motion = clip.motion.as_ref().expect("motion payload");
         assert_eq!(motion.comp, "lower-third");
         assert_eq!(motion.hash, hash);
-        assert_eq!(motion.engine, "geneva");
+        assert_eq!(motion.engine, "chromium");
         assert_eq!((motion.width, motion.height), (0, 0));
     }
 

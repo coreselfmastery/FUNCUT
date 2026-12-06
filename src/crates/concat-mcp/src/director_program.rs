@@ -13108,7 +13108,16 @@ fn revise_commands(log: &[Value], project: Option<&str>) -> (Vec<Value>, Vec<Acc
             if n % 2 == 1 || *keyed || *duration < 1.2 {
                 continue;
             }
+            let base = scale_ride_base(view, id, *keyed, bars_fired);
             let side = if n % 4 == 0 { -1.0 } else { 1.0 };
+            commands.push(json!({
+                "op": "setClipKey", "clipId": id, "property": "scale",
+                "at": 0.0, "value": round3(base * 1.05), "ease": ease,
+            }));
+            commands.push(json!({
+                "op": "setClipKey", "clipId": id, "property": "scale",
+                "at": 1.0, "value": round3(base * 1.05), "ease": ease,
+            }));
             commands.push(json!({
                 "op": "setClipKey", "clipId": id, "property": "offsetX",
                 "at": 0.0, "value": round3(0.02 * side), "ease": ease,
@@ -20323,22 +20332,16 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // probed media may still land, and a
                             // 1.0-rooted key would undo it (the .18
                             // pillarbox).
+                            let reframe = reframe_offsets(
+                                &candidate.tile,
+                                &aspect,
+                                candidate.width,
+                                candidate.height,
+                            );
                             let base = latest_view(log).and_then(|view| {
                                 cover_scale(view, candidate.width, candidate.height, 0.0)
                             });
                             let drift_enabled = !moving && !hold_scale && base.is_some();
-                            if drift_enabled
-                                && let Some(base) = base
-                            {
-                                commands.push(json!({
-                                    "op": "setClipKey",
-                                    "clipId": clip_id,
-                                    "property": "scale",
-                                    "at": 0.0,
-                                    "value": round3(base),
-                                    "ease": [0.0, 0.0, 0.58, 1.0],
-                                }));
-                            }
                             // The delivery over the gap sets how much the
                             // shot moves: a punchy stretch takes a livelier
                             // drift, a slow one a quieter, longer push. The
@@ -20423,7 +20426,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // ride roots at the fill's own base, the
                             // same law the first key wrote.
                             let variety = placed_shots % 4;
-                            let lateral = drift_enabled && variety == 1 && !hook_shot;
+                            let lateral = drift_enabled
+                                && variety == 1
+                                && !hook_shot
+                                && reframe.is_none_or(|(rx, _)| rx.abs() < 1e-4);
                             let pull_back = drift_enabled && variety == 3 && !hook_shot;
                             if drift_enabled
                                 && let Some(base) = base
@@ -20449,7 +20455,57 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         "value": round3(base),
                                         "ease": [0.0, 0.0, 0.58, 1.0],
                                     }));
+                                } else if lateral {
+                                    // Lateral pan: keep >= 6% overscan at
+                                    // both ends so +/-0.024 offsetX never
+                                    // exposes black edge bars.
+                                    let pan_start = drift.max(1.06);
+                                    commands.push(json!({
+                                        "op": "setClipKey",
+                                        "clipId": clip_id,
+                                        "property": "scale",
+                                        "at": 0.0,
+                                        "value": round3(base * 1.06),
+                                        "ease": [0.0, 0.0, 0.58, 1.0],
+                                    }));
+                                    commands.push(json!({
+                                        "op": "setClipKey",
+                                        "clipId": clip_id,
+                                        "property": "scale",
+                                        "at": 1.0,
+                                        "value": round3(base * pan_start),
+                                        "ease": [0.0, 0.0, 0.58, 1.0],
+                                    }));
+                                    let side = if (placed_shots / 4).is_multiple_of(2) {
+                                        -1.0
+                                    } else {
+                                        1.0
+                                    };
+                                    commands.push(json!({
+                                        "op": "setClipKey",
+                                        "clipId": clip_id,
+                                        "property": "offsetX",
+                                        "at": 0.0,
+                                        "value": round3(0.024 * side),
+                                        "ease": [0.0, 0.0, 0.58, 1.0],
+                                    }));
+                                    commands.push(json!({
+                                        "op": "setClipKey",
+                                        "clipId": clip_id,
+                                        "property": "offsetX",
+                                        "at": 1.0,
+                                        "value": round3(-0.024 * side),
+                                        "ease": [0.0, 0.0, 0.58, 1.0],
+                                    }));
                                 } else {
+                                    commands.push(json!({
+                                        "op": "setClipKey",
+                                        "clipId": clip_id,
+                                        "property": "scale",
+                                        "at": 0.0,
+                                        "value": round3(base),
+                                        "ease": [0.0, 0.0, 0.58, 1.0],
+                                    }));
                                     commands.push(json!({
                                         "op": "setClipKey",
                                         "clipId": clip_id,
@@ -20458,35 +20514,6 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         "value": round3(base * drift),
                                         "ease": [0.0, 0.0, 0.58, 1.0],
                                     }));
-                                    if lateral {
-                                        // The lateral drift: the frame
-                                        // travels across the shot rather
-                                        // than into it, the direction
-                                        // flipping every second lateral
-                                        // so the reel never leans one
-                                        // way.
-                                        let side = if (placed_shots / 4).is_multiple_of(2) {
-                                            -1.0
-                                        } else {
-                                            1.0
-                                        };
-                                        commands.push(json!({
-                                            "op": "setClipKey",
-                                            "clipId": clip_id,
-                                            "property": "offsetX",
-                                            "at": 0.0,
-                                            "value": round3(0.024 * side),
-                                            "ease": [0.0, 0.0, 0.58, 1.0],
-                                        }));
-                                        commands.push(json!({
-                                            "op": "setClipKey",
-                                            "clipId": clip_id,
-                                            "property": "offsetX",
-                                            "at": 1.0,
-                                            "value": round3(-0.024 * side),
-                                            "ease": [0.0, 0.0, 0.58, 1.0],
-                                        }));
-                                    }
                                 }
                             }
                             // The pattern-interrupt burst: one shot in
@@ -20556,8 +20583,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "clipId": clip_id,
                                     "curve": [
                                         { "at": 0.0, "speed": 1.0 },
-                                        { "at": 0.3, "speed": 1.22 },
-                                        { "at": 0.7, "speed": 0.82 },
+                                        { "at": 0.3, "speed": 1.20 },
+                                        { "at": 0.7, "speed": 0.80 },
                                         { "at": 1.0, "speed": 1.0 },
                                     ],
                                     "ripple": false,
@@ -20568,12 +20595,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // the axis the fill actually crops: the
                             // subject stands where the frame found it,
                             // not where a centre crop guessed it.
-                            if let Some((offset_x, offset_y)) = reframe_offsets(
-                                &candidate.tile,
-                                &aspect,
-                                candidate.width,
-                                candidate.height,
-                            ) {
+                            if let Some((offset_x, offset_y)) = reframe {
                                 commands.push(json!({
                                     "op": "setClipTransform",
                                     "clipId": clip_id,

@@ -22693,7 +22693,6 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 _ => merged.push((at, to)),
                             }
                         }
-                        const MOST_KEYS: usize = 28;
                         // The verdict's own share of the lift the duck
                         // sinks to: the same recording-quality word that
                         // set the base - 0.30 for a floor graded clean
@@ -22765,7 +22764,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             keyed.push((1.0, last_depth.max(lift * 0.6)));
                         }
                         if keyed.len() >= 2 {
-                            for (fraction, depth) in keyed.into_iter().take(MOST_KEYS) {
+                            for (fraction, depth) in keyed {
                                 commands.push(json!({
                                     "op": "setClipKey", "clipId": bed_id,
                                     "property": "volume",
@@ -22777,9 +22776,6 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // shape the merged spans carry, the honest
                             // fallback a curve-less machine keeps.
                             for (at, to) in &merged {
-                                if commands.len() >= MOST_KEYS {
-                                    break;
-                                }
                                 let duck_at = at_fraction(*at);
                                 let lift_at = at_fraction(to + 0.2);
                                 if duck_at > 0.0 && duck_at < 1.0 {

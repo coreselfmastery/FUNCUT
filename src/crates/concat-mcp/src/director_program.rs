@@ -5501,6 +5501,84 @@ fn entity_graphics(log: &[Value], takes: &[TakePaths]) -> Vec<Entity> {
             })
         }
     };
+    // The narrative readings: what each line DOES (the speech acts), what
+    // the script argues (the claim graph), the shape of the argument (the
+    // topic tiles) and how hard it is to follow (the readability grade).
+    // The spine spends all four - the cards cite acts, the chapter cards
+    // come from the topics, the critic judges claims - and the layer that
+    // writes the plan was handed none of them, so it could not tell a
+    // question from a claim or a dense script from a plain one.
+    let narrative = {
+        let mut acts: BTreeMap<String, usize> = BTreeMap::new();
+        let mut topics: Vec<String> = Vec::new();
+        let mut claims = 0usize;
+        let mut unsupported_claims = 0usize;
+        let mut readability: Option<f64> = None;
+        let mut reading_level = String::new();
+        for reply in log {
+            match reply.get("tool").and_then(Value::as_str).unwrap_or_default() {
+                "detect_speech_acts" => {
+                    if let Some(counts) = reply.get("counts").and_then(Value::as_object) {
+                        for (act, count) in counts {
+                            if let Some(count) = count.as_u64() {
+                                *acts.entry(act.clone()).or_default() += count as usize;
+                            }
+                        }
+                    }
+                }
+                "segment_topics" => {
+                    for row in reply["segments"].as_array().into_iter().flatten() {
+                        if let Some(headline) = row.get("headline").and_then(Value::as_str) {
+                            let headline = headline.trim();
+                            if !headline.is_empty() && topics.len() < 8 {
+                                topics.push(headline.to_owned());
+                            }
+                        }
+                    }
+                }
+                "extract_claim_graph" => {
+                    if let Some(summary) = reply.get("summary") {
+                        claims = summary
+                            .get("claims")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0) as usize;
+                        let supported = summary
+                            .get("supportedClaims")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0) as usize;
+                        unsupported_claims = claims.saturating_sub(supported);
+                    }
+                }
+                "score_readability" => {
+                    if let Some(grade) = reply.get("grades") {
+                        readability = grade.get("fleschReadingEase").and_then(Value::as_f64);
+                        reading_level = grade
+                            .get("readingLevel")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                    }
+                }
+                _ => {}
+            }
+        }
+        if acts.is_empty()
+            && topics.is_empty()
+            && claims == 0
+            && readability.is_none()
+        {
+            Value::Null
+        } else {
+            json!({
+                "speechActs": acts,
+                "topics": topics,
+                "claims": claims,
+                "unsupportedClaims": unsupported_claims,
+                "fleschReadingEase": readability,
+                "readingLevel": reading_level,
+            })
+        }
+    };
     let runtime = latest_view(log)
         .and_then(|view| view["timeline"]["clips"].as_array())
         .map(|clips| {
@@ -11123,6 +11201,7 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
         "measured": measured_value,
         "shots": shots,
         "splitEdits": split_edits,
+        "narrative": narrative,
     })
 }
 
@@ -19283,9 +19362,26 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "lines": lines.clone(),
                                 }),
                             ));
+                            // The read comes from a MODEL or not at all.
+                            // `require: "model"` is the standing
+                            // instruction made checkable: the connected
+                            // chat model (FUNCUT_LLM_* / OPENAI_* /
+                            // GEMINI_API_KEY - the door llm.rs walks) or
+                            // the hosted classifier, never the English
+                            // stem list standing silently in for either.
+                            // A machine with no model armed gets a named
+                            // refusal in the log and an arc with no
+                            // emotion read, which the plan and the critic
+                            // both say out loud, instead of a lexicon
+                            // pretending to be a model.
                             calls.push(call(
                                 "emotion",
-                                json!({ "action": "extract", "audio": take.take, "lines": lines }),
+                                json!({
+                                    "action": "extract",
+                                    "audio": take.take,
+                                    "lines": lines,
+                                    "require": "model",
+                                }),
                             ));
                         }
                         calls
@@ -34017,6 +34113,34 @@ mod tests {
         // A reading the profile never returned stays out of the brief.
         assert!(measured["take"].get("spectralCentroidHz").is_none());
         assert!(measured["lines"].get("pitchSlopeSemitonesPerSec").is_none());
+    }
+
+    /// The narrative readings reach the layer: what each line does, what
+    /// the script argues, how the argument is shaped and how hard it is to
+    /// follow. The spine spends all four; the layer saw none of them.
+    #[test]
+    fn the_layer_sees_what_the_lines_do_and_what_they_argue() {
+        let log = vec![
+            json!({ "tool": "detect_speech_acts",
+                    "counts": { "question": 2, "statement": 5 } }),
+            json!({ "tool": "segment_topics",
+                    "segments": [ { "headline": "The dam that never was" },
+                                  { "headline": "Who paid" } ] }),
+            json!({ "tool": "extract_claim_graph",
+                    "summary": { "claims": 4, "supportedClaims": 3 } }),
+            json!({ "tool": "score_readability",
+                    "grades": { "fleschReadingEase": 71.5, "readingLevel": "easy" } }),
+        ];
+        let context = enrich_arguments(&log, &[], "/project", true);
+        let narrative = &context["narrative"];
+        assert_eq!(narrative["speechActs"]["question"], json!(2));
+        assert_eq!(narrative["topics"][0], json!("The dam that never was"));
+        assert_eq!(narrative["claims"], json!(4));
+        assert_eq!(narrative["unsupportedClaims"], json!(1));
+        assert_eq!(narrative["fleschReadingEase"], json!(71.5));
+        assert_eq!(narrative["readingLevel"], json!("easy"));
+        // No narrative reading at all leaves it absent, not empty.
+        assert_eq!(enrich_arguments(&[], &[], "/project", true)["narrative"], Value::Null);
     }
 
     /// The layer's cut calls are spent: a model could write the hook, pick

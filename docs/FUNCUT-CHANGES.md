@@ -3965,3 +3965,13 @@ traceback. The transport decodes as UTF-8 with replacement now - the
 JSON-RPC contract's own codec, never the locale's - and a self-test
 reads a real `café` through a real pipe both ways, including under
 `LC_ALL=C`.
+
+## 84. A refused handshake no longer leaks the spawned server
+
+`main()` called `transport.start()` outside the try/finally whose
+`finally` closes the transport, so an initialize the server refused -
+or a server that died mid-handshake - escaped the cleanup and left the
+spawned `concat --mcp` child running with nobody to reap it: one leak
+per failed attempt for every unattended Forge run. The handshake now
+runs inside the try, and the self-test proves the pattern on a child
+that reads the request and dies without answering: close() reaps it.

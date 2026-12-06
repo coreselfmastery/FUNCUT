@@ -6820,6 +6820,26 @@ def self_test() -> int:
     finally:
         utf8.close()
 
+    # A handshake the server refuses must not leak the child: close() on
+    # a transport whose handshake died must still reap the spawned
+    # server - the pattern main() runs, proven on a child that reads the
+    # initialize request, then dies without answering it.
+    dying = McpStdio(
+        'python3 -c "import sys; sys.stdin.readline(); '
+        'sys.stdout.close(); sys.exit(7)"'
+    )
+    try:
+        try:
+            dying.start()
+        except PipelineError:
+            pass
+    finally:
+        dying.close()
+    if dying._child.poll() is None:
+        print("FAIL: a refused handshake left the spawned server child running")
+        return 1
+    print("reap ok: a refused handshake still reaps the spawned server")
+
     # The world lives under this invocation's own private root first
     # (P2): every mock path and assertion below it is re-rooted in one
     # pass, before the media is rendered under the same root and any
@@ -8658,8 +8678,14 @@ def main() -> int:
 
     command = args.mcp_command or os.environ.get("FUNCUT_MCP_COMMAND") or "concat --mcp auto"
     transport = McpStdio(command)
-    transport.start()
     try:
+        # The handshake runs INSIDE the try: an initialize the server
+        # refuses - or a server that dies mid-handshake - must still
+        # close the transport that spawned it. Before, start() stood
+        # outside this try, and a refused handshake left the spawned
+        # `concat --mcp` child running with nobody to reap it: a leak
+        # every unattended Forge attempt paid for.
+        transport.start()
         plan = load_plan(args.plan)
         if args.audio:
             try:

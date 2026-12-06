@@ -21189,10 +21189,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             let normalise = |scores: &[Option<f64>]| {
                                 let measured: Vec<f64> =
                                     scores.iter().filter_map(|s| *s).collect();
-                                let (Some(&lo), Some(&hi)) =
-                                    (measured.iter().cloned().reduce(f64::min),
-                                     measured.iter().cloned().reduce(f64::max))
-                                else {
+                                let (Some(lo), Some(hi)) = (
+                                    measured.iter().copied().reduce(f64::min),
+                                    measured.iter().copied().reduce(f64::max),
+                                ) else {
                                     return scores.to_vec();
                                 };
                                 scores
@@ -23691,14 +23691,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // stage.
                         let next_up = (!kinetic_rest.is_empty()).then(|| kinetic_rest.remove(0));
                         if commands.is_empty() {
-                            match next_up {
-                                Some(next) => {
-                                    kinetic = Some(next);
-                                    phase = 4;
-                                    continue;
-                                }
-                                None => return None,
-                            }
+                            // Nothing to land for this reel and nothing
+                            // queued: the stage's end. A queued reel with
+                            // no batch to land is rare (a trim and no
+                            // statics to retire); the remaining reels are
+                            // let go rather than looping the closure.
+                            let _ = next_up;
+                            return None;
                         }
                         if let Some(next) = next_up {
                             kinetic = Some(next);

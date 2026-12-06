@@ -24842,20 +24842,25 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // to the shelf, never a failed run over a bed.
                             if music_settings.monetized {
                                 ai_bed = true;
+                                // The MusicGen bed is CC-BY-NC and the
+                                // generator refuses it for a monetized
+                                // project - it answers with the licence
+                                // rather than writing a file the plan
+                                // forbids. The commercial generator can
+                                // write the bed: `sfx-large` is under the
+                                // Stability AI Community Licence, and its
+                                // own ceiling is 11.9 s. Asking it instead
+                                // is what the refusal message tells a
+                                // caller to do, so a monetized short gets a
+                                // written bed rather than the pad.
                                 return Some(call(
                                     "sense_sound_model",
                                     json!({
                                         "action": "generate",
-                                        "kind": "bgm",
+                                        "kind": "sfx-large",
                                         "prompt": bed_prompt(log, &music_source),
-                                        "seconds": round3(runtime.min(8.0)),
+                                        "seconds": round3(runtime.min(11.9)),
                                         "project": music_project,
-                                        // The plan this run wrote says
-                                        // monetized, and a run must not ship
-                                        // a bed its own plan would refuse:
-                                        // the music model answers with the
-                                        // licence instead of a file, and the
-                                        // pad below is written instead.
                                         "monetized": music_settings.monetized,
                                     }),
                                 ));
@@ -24864,7 +24869,18 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 bgm_asked = true;
                                 return Some(call(
                                     "models_download",
-                                    json!({ "kind": "sound", "id": "bgm" }),
+                                    json!({
+                                        "kind": "sound",
+                                        // The set the generate below will
+                                        // actually read: the commercial
+                                        // generator for a monetized run,
+                                        // the MusicGen bed otherwise.
+                                        "id": if music_settings.monetized {
+                                            "sfx-large"
+                                        } else {
+                                            "bgm"
+                                        },
+                                    }),
                                 ));
                             }
                             // The set was asked for; the wait phase

@@ -16622,6 +16622,42 @@ fn census_door_warning(log: &[Value]) -> Result<Option<ToolCall>, ToolError> {
 /// Only the fields the spine spends are read through the accessors below;
 /// the whole object travels to the placement gate, which enforces the
 /// taboos against every stock candidate.
+/// The words a brief says it does not want to see - its `avoid` list - as
+/// lowercase terms. The author's own guard, and the one brief field that
+/// can change what the run SHOP rather than what a prompt says about it.
+fn avoid_terms(project: &str) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(std::path::Path::new(project).join("creative-brief.json"))
+    else {
+        return Vec::new();
+    };
+    let Ok(brief) = serde_json::from_str::<Value>(&text) else {
+        return Vec::new();
+    };
+    brief
+        .get("avoid")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(Value::as_str)
+                .map(|term| term.trim().to_lowercase())
+                // A two-letter "term" would match half the shelf; the
+                // author's guard has to be specific to be a guard.
+                .filter(|term| term.chars().count() >= 3)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether a shelf caption names one of the brief's avoided terms. Case
+/// folded: the shelf writes "Handshake", the brief "generic handshake".
+fn avoided(terms: &[String], text: &str) -> bool {
+    if terms.is_empty() || text.trim().is_empty() {
+        return false;
+    }
+    let low = text.to_lowercase();
+    terms.iter().any(|term| low.contains(term.as_str()))
+}
+
 fn brand_kit(project: &str) -> Option<Value> {
     let text =
         std::fs::read_to_string(std::path::Path::new(project).join("creative-brief.json")).ok()?;
@@ -20345,6 +20381,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     };
     let gather_hook_hot = memory.hook_hot();
     let gather_brand = brand.clone();
+    // The brief's `avoid` terms, read once where the shopping begins.
+    let gather_avoid = avoid_terms(&project);
     let gather_provider = source.stock_provider.clone();
     // The licence word: the open shelf is the research licence's own, and
     // a monetized run does not shop it - the licensed live shelf is the
@@ -21031,6 +21069,16 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // sheet and the gate: the sheet judged one
                             // frame per candidate, and the frames a clip
                             // actually plays are the ones the cut spends.
+                            // The brief's own guard, spent: a candidate
+                            // whose caption names a word the author said
+                            // to avoid is not a candidate for this slot,
+                            // whatever the sheet scored it and however
+                            // well it fits the beat. Until now `avoid`
+                            // only travelled in the prose the layer read.
+                            let candidates: Vec<_> = candidates
+                                .into_iter()
+                                .filter(|candidate| !avoided(&gather_avoid, &candidate.caption))
+                                .collect();
                             pending_gate = candidates;
                             phase = GatherPhase::Visual;
                             continue;
@@ -34113,6 +34161,37 @@ mod tests {
         // A reading the profile never returned stays out of the brief.
         assert!(measured["take"].get("spectralCentroidHz").is_none());
         assert!(measured["lines"].get("pitchSlopeSemitonesPerSec").is_none());
+    }
+
+    /// The brief's `avoid` list is a guard on the shopping, not a sentence
+    /// in a prompt: a shelf caption that names an avoided word never
+    /// becomes a candidate.
+    #[test]
+    fn the_briefs_avoid_list_actually_keeps_clips_out() {
+        let dir = std::env::temp_dir().join(format!(
+            "funcut-avoid-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("creative-brief.json"),
+            r#"{ "avoid": ["generic handshake", "AI", "  "] }"#,
+        )
+        .unwrap();
+        let terms = avoid_terms(dir.to_str().unwrap());
+        assert_eq!(terms, vec!["generic handshake".to_string()]);
+        assert!(avoided(&terms, "Business people in a Generic Handshake"));
+        assert!(!avoided(&terms, "A river at dawn"));
+        // An empty caption is never a match: there is nothing to name.
+        assert!(!avoided(&terms, "   "));
+        // No brief, no terms, nothing filtered.
+        assert!(avoid_terms("/nonexistent/funcut/project").is_empty());
+        assert!(!avoided(&[], "generic handshake"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// The narrative readings reach the layer: what each line does, what

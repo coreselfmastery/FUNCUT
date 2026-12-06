@@ -83,3 +83,20 @@ is a decision, never an accident.
 | `motion.reverbSpace` | Motion design | nothing (derived) | the profile's own prescription computed from the readings above (easing, pulse, grain, card timing); the spine executes it and the layer judges the result, so the raw row would be a derived echo |
 | `motion.noiseGrain` | Motion design | nothing (derived) | the profile's own prescription computed from the readings above (easing, pulse, grain, card timing); the spine executes it and the layer judges the result, so the raw row would be a derived echo |
 | `motion.levelPulse` | Motion design | nothing (derived) | the profile's own prescription computed from the readings above (easing, pulse, grain, card timing); the spine executes it and the layer judges the result, so the raw row would be a derived echo |
+
+## What the layer can decide
+
+The other direction: every field the enrich prompt asks for, and the
+code that spends it. A judgment with no consumer is a decision the
+model is allowed to make and forbidden to have.
+
+| Field | Spent by |
+| --- | --- |
+| `hook.rewritten` | `title_concepts` |
+| `thesis` | `title_concepts` |
+| `curiosityGap` | `title_concepts` |
+| `payoff` | `title_concepts` |
+| `treatments` | `judgment.treatments` |
+| `patternBreaks` | `apply_llm_retention` |
+| `retentionNotes` | `signal_log` |
+| `cuts` | `apply_llm_cuts` |

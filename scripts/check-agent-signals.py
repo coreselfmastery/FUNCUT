@@ -117,6 +117,27 @@ DERIVED_REASON = (
 DERIVED_PREFIXES = ("motion.",)
 
 
+# What the layer can DECIDE, and the code that spends each decision. The
+# mirror image of the reading ledger: a measurement the layer cannot see is
+# a reading it cannot use, and a judgment nothing consumes is a decision the
+# model is allowed to make and forbidden to have. Every field the enrich
+# prompt asks for is listed here with the function that turns it into an
+# edit; the check fails if that function stops being called.
+POWERS = {
+    "hook.rewritten": "title_concepts",
+    "thesis": "title_concepts",
+    "curiosityGap": "title_concepts",
+    "payoff": "title_concepts",
+    # The layer's own picks, read back from the judgment when the cards
+    # are built - not the measured `comp_for_treatment` detector, which
+    # answers a different question.
+    "treatments": "judgment.treatments",
+    "patternBreaks": "apply_llm_retention",
+    "retentionNotes": "signal_log",
+    "cuts": "apply_llm_cuts",
+}
+
+
 def catalogue():
     spec = importlib.util.spec_from_file_location("voice_signals", VOICE)
     module = importlib.util.module_from_spec(spec)
@@ -148,6 +169,36 @@ def classify(entry):
     return None
 
 
+def audit_powers():
+    """Every decision the layer is asked for has a consumer that runs."""
+    text = PROGRAM.read_text()
+    # The test module calls every consumer it pins, so counting there would
+    # let a dead call site pass as reached: the audit reads the production
+    # half only, exactly as check-brief-spend.py does.
+    cut = text.find("#[cfg(test)]")
+    if cut != -1:
+        text = text[:cut]
+    problems, rows = [], []
+    for field, consumer in POWERS.items():
+        # A consumer is real when it is DEFINED and CALLED: a function that
+        # exists and is never reached spends nothing.
+        defined = f"fn {consumer}(" in text
+        reached = defined and text.count(consumer) >= 2
+        if consumer in ("signal_log", "judgment.treatments"):
+            # Read straight out of the judgment: the retention note is
+            # pushed into the run's signal log, the treatments become cards.
+            field_name = "retentionNotes" if consumer == "signal_log" else "treatments"
+            reached = f'get("{field_name}")' in text
+            defined = reached
+        if not (defined and reached):
+            problems.append(
+                f"{field}: the layer is asked for it but {consumer} is "
+                + ("never called" if defined else "not in the tree")
+            )
+        rows.append((field, consumer))
+    return rows, problems
+
+
 def audit():
     source = payload_source()
     rows, problems = [], []
@@ -166,7 +217,7 @@ def audit():
     return rows, problems
 
 
-def markdown(rows):
+def markdown(rows, powers):
     counts = {kind: sum(1 for row in rows if row[2] == kind)
               for kind in ("value", "digest", "derived")}
     families = sorted({row[1] for row in rows})
@@ -192,7 +243,20 @@ def markdown(rows):
     for name, family, kind, detail, _label in rows:
         what = {"value": "the value", "digest": "name + confidence",
                 "derived": "nothing (derived)"}[kind]
-        lines.append(f"| `{name}` | {family} | {what} | {detail if kind == 'value' else detail} |")
+        lines.append(f"| `{name}` | {family} | {what} | {detail} |")
+    lines += [
+        "",
+        "## What the layer can decide",
+        "",
+        "The other direction: every field the enrich prompt asks for, and the",
+        "code that spends it. A judgment with no consumer is a decision the",
+        "model is allowed to make and forbidden to have.",
+        "",
+        "| Field | Spent by |",
+        "| --- | --- |",
+    ]
+    for field, consumer in powers:
+        lines.append(f"| `{field}` | `{consumer}` |")
     return "\n".join(lines) + "\n", counts
 
 
@@ -202,11 +266,13 @@ def main():
     parser.add_argument("--markdown", action="store_true")
     args = parser.parse_args()
     rows, problems = audit()
+    powers, power_problems = audit_powers()
+    problems = problems + power_problems
     if problems:
         for problem in problems:
             print(f"FAIL {problem}")
         return 1
-    doc, counts = markdown(rows)
+    doc, counts = markdown(rows, powers)
     if args.markdown:
         DOC.write_text(doc)
         print(f"wrote {DOC.relative_to(ROOT)}")
@@ -215,7 +281,7 @@ def main():
         return 1
     print(f"Agent signals OK: {len(rows)} readings, {counts['value']} reach the "
           f"layer as values, {counts['digest']} as digests, {counts['derived']} "
-          "derived.")
+          f"derived; {len(powers)} layer decisions each have a consumer.")
     return 0
 
 

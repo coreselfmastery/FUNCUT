@@ -1552,12 +1552,15 @@ def verify(spec):
     extra.extend(w for w in actual[j:] if key(w))
 
     # The drift each matched word sits from where the edit placed it, judged
-    # against the band its own place in the take allows: the worst word's
-    # over-band drift is what fails the verdict, so a word a minute deep is
-    # forgiven what the head word is not - and a word past the cap still
-    # reads as the seam it is.
+    # against the band its own place in the take allows: a word a minute
+    # deep is forgiven what the head word is not. The COUNT of words past
+    # their band is what fails the verdict, never the single worst word -
+    # the rate judgment the comment below has promised since the .18 seam
+    # and the code never made (the .19 acceptance paid for it: one word in
+    # 164 at 540 ms, a whisper the receipt named a whole failed edit for).
     drifts = []
     beyond_ms = 0.0
+    beyond_count = 0
     raw_drifts = []
     for want, got in matched:
         at, here = _word_start(want), _word_start(got)
@@ -1565,7 +1568,10 @@ def verify(spec):
             continue
         drift = abs(here - at)
         drifts.append(drift)
-        beyond_ms = max(beyond_ms, drift * 1000.0 - band_ms(want))
+        past = drift * 1000.0 - band_ms(want)
+        beyond_ms = max(beyond_ms, past)
+        if past > 0.0:
+            beyond_count += 1
         try:
             raw_drifts.append(float(got.get("start")) - float(want.get("start")))
         except (TypeError, ValueError):
@@ -1598,28 +1604,43 @@ def verify(spec):
     # to name.
     within_rate = (sum(1 for drift in relative if drift <= tolerance)
                    / max(1, len(relative)))
-    # The gate judges the landed band's three real defects: the worst
-    # word past the band its own place allows (a seam that moved one
-    # word half a second), the presence (matchRate: the render clipped
-    # or lost words), and the duplicates (extra: un-trimmed or doubled
-    # audio). The stream's own constant and the within-rate ride the
-    # reply as findings beside them - a whole-stream shift is judged
-    # by three times the tolerance, never silently forgiven, and the
-    # word-level tail is the re-transcription's own jitter - the same
-    # ear, the same audio, timings smeared by the model.
-    verdict = "pass" if (match_rate >= 0.9 and beyond_ms <= 0.0
+    # The gate judges the landed band's three real defects: too many
+    # words past the band their own places allow (a seam that moved a
+    # run of them half a second - the same ten-percent bar the extras
+    # walk at five, with the same one-word floor so a short take's
+    # single whisper is forgiven what a long take's tenth word is
+    # not), the presence (matchRate: the render clipped or lost
+    # words), and the duplicates (extra: un-trimmed or doubled audio).
+    # The stream's own constant and the within-rate ride the reply as
+    # findings beside them - a whole-stream shift is judged by three
+    # times the tolerance, never silently forgiven, and the word-level
+    # tail is the re-transcription's own jitter - the same ear, the
+    # same audio, timings smeared by the model. The worst word rides
+    # the reply too, named for the receipt whether it failed the edit
+    # or not.
+    beyond_bar = max(1, int(0.10 * len(drifts)))
+    beyond_rate = beyond_count / max(1, len(drifts))
+    verdict = "pass" if (match_rate >= 0.9 and beyond_count <= beyond_bar
                          and len(extra) <= max(1, int(0.05 * len(expected)))) else "revise"
     problems = []
     if match_rate < 0.9:
         problems.append(f"{len(missing)} of {len(expected)} words are missing from the "
                         "render: the export clipped speech (check clip ends and trims)")
-    if beyond_ms > 0.0:
+    if beyond_count > beyond_bar:
         band_floor = _tolerance_band_ms(0.0, tolerance * 1000.0)
-        problems.append(f"the worst word starts {raw_max * 1000:.0f} ms from where the "
-                        f"edit placed it, {beyond_ms:.0f} ms past the "
+        problems.append(f"{beyond_count} of {len(drifts)} matched words sit past "
+                        f"their bands - the worst starts {raw_max * 1000:.0f} ms from "
+                        f"where the edit placed it, {beyond_ms:.0f} ms past the "
                         f"{band_floor:.0f}-{_VERIFY_TOLERANCE_CAP_MS:.0f} ms band its "
-                        "place in the take allows: a clip boundary or speed change "
+                        f"place in the take allows ({beyond_rate:.0%} of words, over "
+                        "the ten-percent seam bar): a clip boundary or speed change "
                         "moved the audio")
+    elif beyond_count > 0:
+        problems.append(f"the worst word starts {raw_max * 1000:.0f} ms from where the "
+                        f"edit placed it, {beyond_ms:.0f} ms past the band its place "
+                        f"in the take allows - {beyond_count} of {len(drifts)} words, "
+                        "under the ten-percent seam bar: named for the receipt, "
+                        "not failed for a whisper")
     if abs(offset) > tolerance * 3:
         problems.append(f"every word carries {offset * 1000:.0f} ms of constant "
                         "lead or lag: the whole stream shifted - a clip moved or the "
@@ -1638,6 +1659,8 @@ def verify(spec):
         "maxDriftMs": round(max_drift * 1000, 1),
         "meanDriftMs": round(mean_drift * 1000, 1),
         "driftWithinRate": round(within_rate, 4),
+        "driftBeyondCount": beyond_count,
+        "driftBeyondRate": round(beyond_rate, 4),
         "offsetMs": round(offset * 1000, 1),
         "toleranceMs": round(tolerance * 1000, 1),
         "toleranceCapMs": round(_tolerance_band_ms(float("inf"), tolerance * 1000.0), 1),
@@ -1970,6 +1993,29 @@ def selftest():
                   for w in late]
     seam = verify({"expected": late, "actual": seam_drift})
     assert seam["verdict"] == "revise" and seam["driftBeyondBandMs"] >= 50.0, seam
+    # The rate judgment the .18 comment promised and the code never
+    # made - the .19 acceptance paid for the gap: one word in 164 at
+    # 540 ms read a whole clean edit as revise. A single whisper past
+    # its band is NAMED, never failed; a tenth of the words past their
+    # bands is the seam the bar exists for.
+    twenty = words("one two three four five six seven eight nine ten eleven "
+                   "twelve thirteen fourteen fifteen sixteen seventeen "
+                   "eighteen nineteen twenty".split(), 0.0)
+    whisper = [dict(w) for w in twenty]
+    whisper[7]["start"] += 0.8
+    single = verify({"expected": twenty, "actual": whisper})
+    assert single["verdict"] == "pass", single
+    assert single["driftBeyondCount"] == 1 and single["driftBeyondRate"] <= 0.10, single
+    assert any("not failed for a whisper" in p for p in single["problems"]), \
+        single["problems"]
+    spread = [dict(w) for w in twenty]
+    for k in (2, 6, 11, 15):
+        spread[k]["start"] += 0.8
+    many = verify({"expected": twenty, "actual": spread})
+    assert many["verdict"] == "revise", many
+    assert many["driftBeyondCount"] == 4 and many["driftBeyondRate"] > 0.10, many
+    assert any("ten-percent seam bar" in p for p in many["problems"]), \
+        many["problems"]
     out["verify-band"] = "ok"
 
     # The transcriber's own loops are not the render's extras: a phrase

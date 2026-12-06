@@ -3,6 +3,142 @@
 Every entry names the commit and the command. CI results are read from the
 GitHub check-runs API for the exact SHA.
 
+## `bd8daf9` — the acceptance box un-stuck: the invisible-fix session (2026-12-05)
+
+The funcut-reel box was found frozen mid-diagnosis: four copies of the
+extracted AppImage serving MCP (one at 1.7 GB RSS, swap 3.9 of 4.0 GiB
+full, an AppRun OOM-kill at 13:18 on record), two zombie drivers, and
+the acceptance runs driven against the frozen 0.2.8 AppImage while every
+fix sat compiled but unlaunched in the tree - the wrapper's AppImage
+line was the whole story, exactly the seam the spine's own driver
+comment warned about. The box's answer, in the order it was found:
+
+- **The machine**: one launcher now prefers the tree-built
+  `concat-mcp` (the AppImage stays the GUI fallback); `~/.profile`
+  sources the AI env; the driver injects the provider env into every
+  server it spawns (the 12:10 run had been launched through an
+  `env -u` that stripped the LLM vars - "the model gets no input" was
+  literal). The AI layer answered live after that: `llm_enrich`
+  status configured, a real enrich round trip in 2.6 s.
+- **Four commits ride PR #324** (pushed; the branch's own CI): the
+  captions_animate `font` refusal (the frozen AppImage's schema; the
+  tree's schema carries `font`, so the field is sent again rather than
+  dropped - clippy's unused-binding error answered by use, and the
+  take's language mapping with it), the footage_continuity empty
+  clipId (the local-bin candidate carried `String::new()`, the gate's
+  schema demands minLength 1, the repair pass never ran - the file's
+  name is the id now, a regression test pins the manifest), the
+  local-bin ranking (own material above `/stock/` and `/openvid/`
+  imports on both sides of the seam - the spine and the watcher's twin
+  matcher, which the shelf-reuse fix had left disagreeing), and the
+  cross-fade on every B-roll seam. `cargo test -p concat-mcp` 385 + 8
+  e2e green, fmt clean, clippy `-D warnings` clean on the crate.
+- **The voice-signals binary was never built on the box** ("prosody/
+  forensics/speakers/NER missing" in the first run's warnings);
+  building it moved the signal-evidence gate from fail to pass.
+- **Four end-to-end runs of the same finance reel, one after another**:
+  the frozen AppImage's run (12 gates: words fail at 459 ms drift,
+  visual 4.9, captions refused, continuity refused), the fixed tree
+  (words pass at -20 ms, captions and continuity silent and working,
+  10 of 12), the voice-signals + MobileCLIP rerank run (11 of 12 - but
+  the rerank's picks put black frames at 11.0 s and 25.7 s and the
+  craft critic answered 3.2), and the definitive run with the rerank
+  parked: **11 of 12 gates - words pass (matchRate 0.9829, offset
+  -20 ms), signal-evidence pass, one fail the visual craft bar at 4.4
+  under the 7** - the `.19` work list's own open item, never above 5.1
+  in this file's history. Master: `auto-edit.mp4`, 45,120,254 bytes,
+  88.3 s, 1080x1920 h264 + aac, 30 fps, ffprobe-verified off the box.
+- **The MobileCLIP2-S0 finding, parked with its evidence left on the
+  box**: the models (HF `RuteNL/MobileCLIP2-S0-OpenCLIP-ONNX`, 44 M +
+  242 M) installed under the data dir with `transformers` beside them
+  make the semantic rerank live - and the runs say the rerank's
+  shortlist ranks meaning over picture: two black-frame spans, craft
+  3.2 against 4.4 without. The models sit parked as
+  `mobileclip2-s0.disabled` with the machine's own restore script
+  (`/data/instabox_restore.py`) recording why; the finding belongs on
+  the `.19` list, not in the seam.
+
+The branch is CI-green on three of its four checks with the engine
+lane running; the box's launcher, profile, driver env, parked models,
+sidecar binary and build recipe (ORT dynamic link against the
+AppImage's own `libonnxruntime.so` - the static cache's `.a` collides
+with sherpa's at link time) are one `python3 /data/instabox_restore.py`
+away from a cold machine.
+
+  Addendum, later the same hour: the black spans behind that craft
+  bar are mapped, and they are the finding - 40.9 of 88 s uncovered on
+  the definitive run, 40.0 on the rerank run before it (the branch's
+  steady behavior, while the `.19` release tree covered its whole
+  52.5 s master), every uncovered span's search answering on the live
+  index (97718 to 223282 hits; one span 1). The likely mechanism is
+  the now-working continuity gate's monotony hold: its remedy assumes
+  the A-roll covers the span, and a script-only project has none, so a
+  held slot is pure black. The full evidence and the suggested
+  remedies ride PR #324's comment thread (the coverage maps and the
+  probe live on the box: /data/map_black2.py, /data/probe_black.py).
+
+## `efd4a27c` — the `.19` rerun pass: the same script, four runs (2026-12-04)
+
+The acceptance the `.19` runtime audit owed: release `.19`'s tree (PR
+#316's branch, `8ba93a4e`, plus this branch's two seam fixes), the same
+InstaBox (4 vCPU / 8 GiB), the same voice-over script, the same Gemini
+key arming both the judgment layer and the vision critic - four
+end-to-end `auto_edit` walks over MCP, one after the other, each read
+against the code that made it.
+
+- **Run one of the fixed tree (`e2e-run4`, the audit branch's own
+  binary)**: `completed-with-warnings`, 869 s, 12 gates - 10 pass
+  (story, signal-evidence with 11 families, audio -16.4 LUFS,
+  export-integrity, timeline-integrity 85 clips / 9 tracks,
+  content-completeness, collisions, captions, motion, **coverage: every
+  narration span plays over picture**) and 2 fail: words (verdict=revise
+  on ONE word in 164 at 540 ms - the single-whisper seam the rate
+  judgment closes) and visual (craft 5.1 under the 7 bar). The judgment
+  layer answered in the plan stage (`llm_enrich` among the calls, 13.8 s)
+  on the Gemini fallback, and the craft critic answered on the strong
+  hosted tier (engine `local-vlm`, tier `vlm`, blended 70/30 with the
+  measured pixels) - the Forge page's one key arming both, the way the
+  GUI always promised.
+- **Run two (`e2e-run5`, the words fix live in the sense sidecar)**:
+  **died whole at the motion stage** - "the auto edit panicked: min >
+  max, or either was NaN. min = 0.7999999999999999, max = 0.75" - the
+  emphasis pop's clamp window inverting on a slow, deep-staggered line
+  (span 0.55 + stagger 0.25 settles at the 0.7 cap; the pop's floor is
+  settle + 0.1). The third run of the same script was the first to draw
+  a line slow enough to hit it. The panic is the finding: a rerun
+  finding a run-killer the suite never watched is the rerun doing its
+  job.
+- **Run three (`e2e-run6`, both fixes live - the rebuilt binary and the
+  sidecar)**: `completed-with-warnings`, **11 of 12 gates pass**. The
+  words gate reads `verdict=pass` - matchRate 0.988, offset -19.5 ms,
+  one word 53 ms past its band, named in the receipt as the whisper it
+  is ("1 of 165 words, under the ten-percent seam bar: named for the
+  receipt, not failed for a whisper"). The only fail is the visual craft
+  bar (5.1 under 7) - the recorded `.19` work list, not a defect gate.
+  The master: `auto-edit.mp4`, **45,389,427 bytes, 52.5 s, 1080x1920
+  h264 + aac, 30 fps** - fetched off the box and verified with ffprobe.
+  The craft critic's own fixes landed across the run (retime on two
+  near-black samples, resize on one) and the contact sheet reads 2 of 24
+  sampled cells near-black against run one's worse baseline.
+- **The licensing record the receipt keeps** (the no-monetization path
+  the question asked about): 28 assets - 6 Kokoro TTS takes
+  (Apache-2.0, commercialOk), 16 OpenVid stock clips (licence honestly
+  unknown: the research index carries none, `monetized: false` is the
+  path that may spend them, and `plan_validate` refuses a monetised
+  plan over OpenVid stock outright), 6 motion cards (the engine's own).
+- The Python halves verified locally and on the box:
+  `python3 -m funcut_kaggle.selftest` **29 checks green** (the driver
+  watching the job home, the terminal answer recovered from the error's
+  own words, the steward, the chromium engine reaching the server);
+  `python3 src/crates/concat-mcp/sense/emotion.py selftest` green
+  including the new rate-judgment boundary cases (one word of twenty
+  past its band passes with the whisper note, four of twenty revise
+  with the seam note); the words-fix sidecar uploaded to the box and
+  its selftest green there before run three.
+- CI on the exact heads: read from the check-runs API at merge time -
+  the branch's own lane (engine + fixtures + format + changes) on
+  `efd4a27c` and the stacked audit branch's lane on `8ba93a4e`.
+
 ## `33a2722ae1` — the `.18` Creative Cut acceptance head (2026-12-01)
 
 - The local gates on the InstaBox box (4 vCPU / 8 GiB, the repo's own

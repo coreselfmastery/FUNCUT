@@ -159,6 +159,7 @@ jobs:
       # the fixed run reads. A field that stops being spent, or a claim that
       # it is spent when nothing reads it, fails here.
       - run: python3 scripts/check-brief-spend.py --check
+      - run: python3 scripts/check-agent-signals.py --check
       - run: python3 scripts/check-signal-matrix.py
         if: ${{ !cancelled() }}
       # The coverage ledger: every sense reading is taught in the matrix,

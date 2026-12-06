@@ -41,6 +41,15 @@ VLM_DIR = Path(__file__).resolve().parent
 if str(VLM_DIR) not in sys.path:
     sys.path.insert(0, str(VLM_DIR))
 try:
+    from platforms import target_for as _platform_target, describe as _platform_says
+except Exception:  # pragma: no cover - a build without the table keeps its defaults
+    def _platform_target(_name):
+        return None
+
+    def _platform_says(name):
+        return f"{name} (no platform table on this install)"
+
+try:
     import vlm as local_vlm
 except Exception:  # pragma: no cover - sense must work without the VLM helper
     local_vlm = None
@@ -2832,7 +2841,24 @@ def main():
             out = overlay(spec)
         elif args.cmd == "loudness":
             ff, _ = _tools(spec)
-            result = loudness(ff, spec.get("path", ""), float(spec.get("targetLufs", -14.0)), float(spec.get("targetTruePeakDbtp", -1.0)))
+            # A named platform sets both numbers, unless the caller states
+            # one: the mastering door already reads the platform, and a gate
+            # that judged a podcast master against -14 failed the mix it was
+            # built to deliver. An explicit number outranks the name.
+            platform = _platform_target(spec.get("platform"))
+            target_lufs = spec.get("targetLufs")
+            target_peak = spec.get("targetTruePeakDbtp")
+            if platform:
+                if target_lufs is None:
+                    target_lufs = platform[0]
+                if target_peak is None:
+                    target_peak = platform[1]
+            result = loudness(
+                ff,
+                spec.get("path", ""),
+                float(target_lufs if target_lufs is not None else -14.0),
+                float(target_peak if target_peak is not None else -1.0),
+            )
             out = result or {"ok": False, "error": "no loudness measurement (is there an audio stream?)"}
             if result:
                 out["ok"] = True

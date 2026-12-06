@@ -169,6 +169,10 @@ jobs:
       # The voice-signal reader's own selftest: the catalogue's measured
       # readings, their sources and the conservative fallbacks on a synthetic take.
       - run: python3 src/crates/concat-mcp/sense/voice_signals.py selftest
+      # The platform loudness table both audio doors read: a name the table
+      # does not know keeps the door's default, and the names callers
+      # actually write (reels, tiktok, broadcast) must resolve.
+      - run: python3 src/crates/concat-mcp/sense/platforms.py
         if: ${{ !cancelled() }}
       # The consumption layer's family selftests: discourse (the script
       # as language), voiceq (the take's health), prosody (the delivery),

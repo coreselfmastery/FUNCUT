@@ -16355,6 +16355,21 @@ const CAPTION_STYLE_PACKS: [CaptionStylePack; 4] = [
     },
 ];
 
+/// The platform the author named in the project's brief, if any.
+///
+/// The numbers are not repeated here: `sense/platforms.py` is the one
+/// table the mastering door and the measuring door both read, so a
+/// platform name travels to them and they answer with its target. A brief
+/// with no platform keeps every default the doors shipped with (-14 LUFS,
+/// -1 dBTP).
+fn brief_platform(project: &str) -> Option<String> {
+    let text =
+        std::fs::read_to_string(std::path::Path::new(project).join("creative-brief.json")).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let word = value.get("platform")?.as_str()?.trim();
+    (!word.is_empty()).then(|| word.to_owned())
+}
+
 /// The caption style the brief asks for, by name. A brief that carries
 /// no `captions.style` - or a blank or null one - keeps the default
 /// (`bold`, the floor exactly), and a brief that names a style the run
@@ -28355,10 +28370,15 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         }
                         if phase == 3 {
                             phase = 4;
-                            return Some(call(
-                                "measure_loudness",
-                                json!({ "path": rendered.clone() }),
-                            ));
+                            // The platform the brief named decides what this
+                            // measurement is judged against: a podcast mix
+                            // measured against -14 passes the gate while
+                            // shipping 2 LU hot.
+                            let mut measured = json!({ "path": rendered.clone() });
+                            if let Some(platform) = brief_platform(&export_project) {
+                                measured["platform"] = json!(platform);
+                            }
+                            return Some(call("measure_loudness", measured));
                         }
                         if phase == 4 {
                             // The mix the measure just read: a file that
@@ -28396,17 +28416,22 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     })
                                     .to_string_lossy()
                                     .into_owned();
-                                return Some(call(
-                                    "sense_audio_repair",
-                                    json!({
-                                        "action": "normalize_loudness",
-                                        "audio": rendered.clone(),
-                                        "out": master,
-                                        "overwrite": true,
-                                        "targetLufs": -14.0,
-                                        "targetTruePeakDbtp": -1.0,
-                                    }),
-                                ));
+                                // -14 stays the fallback the doors ship
+                                // with; a named platform wins in the door's
+                                // own table, so a broadcast brief is mastered
+                                // to -23 rather than 11 LU hot.
+                                let mut master_args = json!({
+                                    "action": "normalize_loudness",
+                                    "audio": rendered.clone(),
+                                    "out": master,
+                                    "overwrite": true,
+                                    "targetLufs": -14.0,
+                                    "targetTruePeakDbtp": -1.0,
+                                });
+                                if let Some(platform) = brief_platform(&export_project) {
+                                    master_args["platform"] = json!(platform);
+                                }
+                                return Some(call("sense_audio_repair", master_args));
                             }
                         }
                         if phase == 5 {
@@ -28430,10 +28455,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 rendered = file.to_owned();
                             }
                             phase = 6;
-                            return Some(call(
-                                "measure_loudness",
-                                json!({ "path": rendered.clone() }),
-                            ));
+                            let mut re_measured = json!({ "path": rendered.clone() });
+                            if let Some(platform) = brief_platform(&export_project) {
+                                re_measured["platform"] = json!(platform);
+                            }
+                            return Some(call("measure_loudness", re_measured));
                         }
                         if phase == 6 {
                             phase = 7;

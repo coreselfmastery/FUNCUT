@@ -929,13 +929,15 @@ def _negative_findings(diag):
 # 5. normalize_loudness
 # ---------------------------------------------------------------------------
 
-_PLATFORMS = {
-    "youtube": (-14.0, -1.0), "spotify": (-14.0, -1.0),
-    "streaming": (-14.0, -1.0), "podcast": (-16.0, -1.5),
-    "apple-podcast": (-16.0, -1.0), "broadcast-eu": (-23.0, -1.0),
-    "broadcast-atsc": (-24.0, -2.0), "reels-tiktok": (-14.0, -1.0),
-    "quiet": (-20.0, -2.0),
-}
+# The platform loudness table lives in `platforms.py` so the mastering door
+# and the measuring door answer to one set of numbers: this module used to
+# carry its own copy while `sense.loudness` carried none, so a brief naming
+# `podcast` was mastered to -16 and judged against -14.
+try:
+    from platforms import TARGETS as _PLATFORMS, describe as _platform_says
+except ImportError:  # pragma: no cover
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from platforms import TARGETS as _PLATFORMS, describe as _platform_says
 
 # The corrective peak shave's own bounds: the measured overshoot plus a
 # tenth of a dB of headroom, and never more than a shave's worth - a peak

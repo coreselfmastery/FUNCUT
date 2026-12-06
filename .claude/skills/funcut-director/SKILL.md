@@ -874,7 +874,14 @@ measured sheet only, and says so.
 measurement).** The platform's loudness floor is a delivery contract,
 not a preference: YouTube lands near −14 LUFS, Instagram/Reels near
 −13 to −14, podcasts near −16, and a mix 6 LU hot is a mix the
-audience turns down and the next video never gets. Set the target in
+audience turns down and the next video never gets. The brief's own
+`platform` picks the contract and the run reads it: `podcast` (and
+`apple-podcast`) master to −16, `broadcast`/`broadcast-eu` to −23,
+`broadcast-atsc` to −24, `audiobook` to −18, and every other name -
+`youtube`, `reels`, `tiktok`, `instagram`, `shorts`, `spotify` - to −14.
+The table is `sense/platforms.py`, read by BOTH the mastering door and the
+measuring door, so the gate judges the mix against the same number the
+master was made to; an anonymous brief keeps −14/−1. Set the target in
 the plan (`audio.loudness.lufs`, `truePeakDbCeiling: -1.0`); then MEASURE
 the mix the plan actually built: render the audio (a fast full export
 at a throwaway crf is fine - the probe render is measurement, not

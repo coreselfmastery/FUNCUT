@@ -1,0 +1,131 @@
+From c1a89adbb53b95dc4bb0eb66f5494224aa7ec19e Mon Sep 17 00:00:00 2001
+From: Z User <z@container>
+Date: Sun, 6 Dec 2026 13:56:32 +0000
+Subject: [PATCH] fix: formatting
+
+---
+ src/crates/concat-mcp/src/director_program.rs |  7 ++-
+ src/crates/concat-motion/src/native/text.rs   | 60 +++++++++++++++++--
+ 2 files changed, 58 insertions(+), 9 deletions(-)
+
+diff --git a/src/crates/concat-mcp/src/director_program.rs b/src/crates/concat-mcp/src/director_program.rs
+index bf4dcbd8..0cb37a49 100755
+--- a/src/crates/concat-mcp/src/director_program.rs
++++ b/src/crates/concat-mcp/src/director_program.rs
+@@ -13612,9 +13612,10 @@ fn beat_snap_commands(view: &Value, beats: &[f64]) -> Vec<Value> {
+         // safely ripple without moving later isolated clips.
+         let mut runs: Vec<Vec<(String, f64, f64)>> = Vec::new();
+         for clip in clips.drain(..) {
+-            let joins = runs.last().and_then(|run| run.last()).is_some_and(|prev| {
+-                (clip.1 - (prev.1 + prev.2)).abs() <= 0.05
+-            });
++            let joins = runs
++                .last()
++                .and_then(|run| run.last())
++                .is_some_and(|prev| (clip.1 - (prev.1 + prev.2)).abs() <= 0.05);
+             if joins {
+                 runs.last_mut().expect("run exists").push(clip);
+             } else {
+diff --git a/src/crates/concat-motion/src/native/text.rs b/src/crates/concat-motion/src/native/text.rs
+index b43d49a6..7f097180 100755
+--- a/src/crates/concat-motion/src/native/text.rs
++++ b/src/crates/concat-motion/src/native/text.rs
+@@ -990,7 +990,15 @@ mod tests {
+         let text = wide_line(TextFit::Ellipsis, 200.0);
+         let mut plain = text.text.clone();
+         let mut memo = FitMemo::default();
+-        let solved = solve_fit(&text, &mut plain, &[], (640.0, 480.0), 1.0, fonts(), &mut memo);
++        let solved = solve_fit(
++            &text,
++            &mut plain,
++            &[],
++            (640.0, 480.0),
++            1.0,
++            fonts(),
++            &mut memo,
++        );
+         assert!(
+             solved.text.ends_with('…') && solved.text.chars().count() < text.text.chars().count(),
+             "the line was cut: {}",
+@@ -1045,10 +1053,26 @@ mod tests {
+         let text = wide_line(TextFit::ShrinkToFit, 200.0);
+         let mut memo = FitMemo::default();
+         let mut plain = text.text.clone();
+-        let first = solve_fit(&text, &mut plain, &[], (640.0, 480.0), 1.0, fonts(), &mut memo);
++        let first = solve_fit(
++            &text,
++            &mut plain,
++            &[],
++            (640.0, 480.0),
++            1.0,
++            fonts(),
++            &mut memo,
++        );
+         assert!(first.size < text.size, "the size stepped down");
+         let measures = memo.measures;
+-        let second = solve_fit(&text, &mut plain, &[], (640.0, 480.0), 1.0, fonts(), &mut memo);
++        let second = solve_fit(
++            &text,
++            &mut plain,
++            &[],
++            (640.0, 480.0),
++            1.0,
++            fonts(),
++            &mut memo,
++        );
+         assert_eq!(memo.measures, measures, "the second solve read the memo");
+         assert_eq!(first, second);
+     }
+@@ -1058,7 +1082,15 @@ mod tests {
+         let mut memo = FitMemo::default();
+         let text = wide_line(TextFit::Ellipsis, 200.0);
+         let mut plain = text.text.clone();
+-        solve_fit(&text, &mut plain, &[], (640.0, 480.0), 1.0, fonts(), &mut memo);
++        solve_fit(
++            &text,
++            &mut plain,
++            &[],
++            (640.0, 480.0),
++            1.0,
++            fonts(),
++            &mut memo,
++        );
+         let measures = memo.measures;
+         // A different width is a different question.
+         let mut tighter = text.clone();
+@@ -1076,7 +1108,15 @@ mod tests {
+         assert!(memo.measures > measures, "a new node was measured");
+         // And so is a different frame.
+         let mut plain = text.text.clone();
+-        solve_fit(&text, &mut plain, &[], (1280.0, 720.0), 1.0, fonts(), &mut memo);
++        solve_fit(
++            &text,
++            &mut plain,
++            &[],
++            (1280.0, 720.0),
++            1.0,
++            fonts(),
++            &mut memo,
++        );
+         assert!(memo.measures > measures + 1, "a new frame was measured too");
+     }
+ 
+@@ -1085,7 +1125,15 @@ mod tests {
+         let text = wide_line(TextFit::Ellipsis, 4000.0);
+         let mut plain = text.text.clone();
+         let mut memo = FitMemo::default();
+-        let solved = solve_fit(&text, &mut plain, &[], (640.0, 480.0), 1.0, fonts(), &mut memo);
++        let solved = solve_fit(
++            &text,
++            &mut plain,
++            &[],
++            (640.0, 480.0),
++            1.0,
++            fonts(),
++            &mut memo,
++        );
+         assert_eq!(solved.text, text.text);
+         assert_eq!(plain, text.text, "nothing was cut");
+     }
+-- 
+2.47.3

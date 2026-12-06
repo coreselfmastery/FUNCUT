@@ -1,0 +1,146 @@
+From 82e1603f5dfe4db09b42fa8f9032b5ad325e42bc Mon Sep 17 00:00:00 2001
+From: Z User <z@container>
+Date: Sun, 6 Dec 2026 13:56:27 +0000
+Subject: [PATCH] fix: remove orphaned baked_comp, redundant closure,
+ formatting
+
+---
+ src/crates/concat-export/src/lib.rs           | 11 +++-----
+ src/crates/concat-host/src/openvid.rs         | 12 ++++-----
+ src/crates/concat-mcp/src/director_program.rs | 25 +++++--------------
+ src/crates/concat-motion/src/graphics.rs      |  3 +--
+ 4 files changed, 16 insertions(+), 35 deletions(-)
+
+diff --git a/src/crates/concat-export/src/lib.rs b/src/crates/concat-export/src/lib.rs
+index 38e539e0..9b7c2abc 100755
+--- a/src/crates/concat-export/src/lib.rs
++++ b/src/crates/concat-export/src/lib.rs
+@@ -1891,9 +1891,7 @@ pub fn audio_pieces(clip: &ExportClip) -> Vec<AudioClip> {
+             }
+             None => false,
+         };
+-        if merge
+-            && let Some((start, end, total_consumed, running)) = coalesced.last_mut()
+-        {
++        if merge && let Some((start, end, total_consumed, running)) = coalesced.last_mut() {
+             *end = x1;
+             *total_consumed += consumed;
+             let span = *end - *start;
+@@ -2600,10 +2598,9 @@ fn composite_treated(
+     // first span covering the instant, so two simultaneous transitions on
+     // different tracks fought over one shader and the lower one was
+     // dropped. The caller hands the track the plan's own layers sit on.
+-    if let Some(span) = transitions
+-        .iter()
+-        .find(|span| span.covers(time) && plan.layers.iter().any(|layer| layer.track == span.to_track))
+-        && let Some(frame) = combine_transition(compositor, plan, span, &planned)
++    if let Some(span) = transitions.iter().find(|span| {
++        span.covers(time) && plan.layers.iter().any(|layer| layer.track == span.to_track)
++    }) && let Some(frame) = combine_transition(compositor, plan, span, &planned)
+     {
+         return frame;
+     }
+diff --git a/src/crates/concat-host/src/openvid.rs b/src/crates/concat-host/src/openvid.rs
+index bc829295..f2a068a5 100755
+--- a/src/crates/concat-host/src/openvid.rs
++++ b/src/crates/concat-host/src/openvid.rs
+@@ -1012,14 +1012,12 @@ impl Library {
+             ok
+         };
+         let shape_ok = |clip: &Clip| -> bool {
+-            query.orientation.is_none_or(|shape| {
+-                match clip.dims {
+-                    Some((w, h)) if w > 0 && h > 0 => {
+-                        let portrait = h > w;
+-                        portrait == matches!(shape, Orientation::Vertical)
+-                    }
+-                    _ => false,
++            query.orientation.is_none_or(|shape| match clip.dims {
++                Some((w, h)) if w > 0 && h > 0 => {
++                    let portrait = h > w;
++                    portrait == matches!(shape, Orientation::Vertical)
+                 }
++                _ => false,
+             })
+         };
+         let before = fetched.len();
+diff --git a/src/crates/concat-mcp/src/director_program.rs b/src/crates/concat-mcp/src/director_program.rs
+index 049a52b9..9aa8ffd5 100755
+--- a/src/crates/concat-mcp/src/director_program.rs
++++ b/src/crates/concat-mcp/src/director_program.rs
+@@ -14816,19 +14816,6 @@ fn card_commands(
+     Some(vec![command])
+ }
+ 
+-/// The newest comp the run baked, hash and engine: the card rung's own
+-/// material, read from the bake replies the motion stage left in the
+-/// log - the hash the comp file is named after, 16 hex digits, and the
+-/// engine the bake said it drew on, the same shape the motion stage
+-/// itself places.
+-fn baked_comp(log: &[Value]) -> Option<(String, Option<String>)> {
+-    log.iter().rev().find_map(|reply| {
+-        let hash = reply["hash"].as_str()?;
+-        (hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+-            .then(|| (hash.to_owned(), reply["engine"].as_str().map(str::to_owned)))
+-    })
+-}
+-
+ /// Every comp the run baked, oldest first, hash and engine each: the
+ /// card rung's own rotation, so a sequence of card interrupts plays the
+ /// sequence of comps the motion stage made rather than replaying the
+@@ -15138,9 +15125,9 @@ fn beat_snap_commands(view: &Value, beats: &[f64]) -> Vec<Value> {
+             // check reads the lane's OWN positions - both sides of the
+             // join have moved by the same accumulated ripple by now, so
+             // the acc cancels out of the comparison.
+-            let touches_next = clips.iter().any(|(_, next_start, _)| {
+-                (next_start - (start + duration)).abs() < 0.02
+-            });
++            let touches_next = clips
++                .iter()
++                .any(|(_, next_start, _)| (next_start - (start + duration)).abs() < 0.02);
+             if delta.abs() > 0.35 || delta.abs() < 0.08 || !touches_next {
+                 continue;
+             }
+@@ -15631,7 +15618,6 @@ fn probed_wav_duration(reply: &Value) -> Option<f64> {
+         })
+ }
+ 
+-
+ /// The probe reply's own frame width, when the probe carried one: a
+ /// local-bin candidate's real width, for the cover-scale the drift needs.
+ fn probe_width(log: &[Value]) -> f64 {
+@@ -21210,7 +21196,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
+                             };
+                             let semantic_n = normalise(
+                                 &(0..pending_gate.len())
+-                                    .map(|index| semantic_of(index))
++                                    .map(&semantic_of)
+                                     .collect::<Vec<_>>(),
+                             );
+                             let visual_n = normalise(&visuals);
+@@ -29273,7 +29259,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
+                             // A wider-than-frame comp scales up to cover;
+                             // a taller one too - the same fill the picture
+                             // lanes take, as one constant.
+-                            let cover = (frame_aspect / clip_aspect).max(clip_aspect / frame_aspect);
++                            let cover =
++                                (frame_aspect / clip_aspect).max(clip_aspect / frame_aspect);
+                             let want = round3((scale.max(1.0) * cover).max(1.0));
+                             commands.push(json!({
+                                 "op": "setClipTransform", "clipId": id,
+diff --git a/src/crates/concat-motion/src/graphics.rs b/src/crates/concat-motion/src/graphics.rs
+index 8b25a5b0..5c80c435 100755
+--- a/src/crates/concat-motion/src/graphics.rs
++++ b/src/crates/concat-motion/src/graphics.rs
+@@ -1403,8 +1403,7 @@ fn bar_race(
+     // the rows between, and the axis's numbers lettered under the plot.
+     let tick_size = label_size * 0.8;
+     let axis_row = label_size * 1.9;
+-    let name_gutter = (label_size * 4.0)
+-        .clamp(72.0_f64.min(plot.width * 0.28), plot.width * 0.28);
++    let name_gutter = (label_size * 4.0).clamp(72.0_f64.min(plot.width * 0.28), plot.width * 0.28);
+     let value_room = if chart.show_values {
+         (value_size * 2.8).clamp(48.0_f64.min(plot.width * 0.16), plot.width * 0.16)
+     } else {
+-- 
+2.47.3

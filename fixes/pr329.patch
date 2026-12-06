@@ -1,0 +1,40 @@
+From 635cd41a0cad4e081cb59dcca29305ebf0073a48 Mon Sep 17 00:00:00 2001
+From: Z User <z@container>
+Date: Sun, 6 Dec 2026 13:50:54 +0000
+Subject: [PATCH] fix(tests): pass the claims argument to motion_specs (13
+ params)
+
+---
+ src/crates/concat-mcp/src/director_program.rs | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/crates/concat-mcp/src/director_program.rs b/src/crates/concat-mcp/src/director_program.rs
+index c2e883e3..dfa2cb41 100755
+--- a/src/crates/concat-mcp/src/director_program.rs
++++ b/src/crates/concat-mcp/src/director_program.rs
+@@ -44208,6 +44208,7 @@ mod tests {
+                 &[],
+                 &[],
+                 &[],
++                &[],
+                 false,
+                 &crate::creative::DirectorNotes::default(),
+                 1.0,
+@@ -44293,6 +44294,7 @@ mod tests {
+             &[],
+             &[],
+             &[],
++            &[],
+             false,
+             &crate::creative::DirectorNotes::default(),
+             1.0,
+@@ -44335,6 +44337,7 @@ mod tests {
+            &[],
+            &[],
+            &[],
++            &[],
+            false,
+            &crate::creative::DirectorNotes::default(),
+            1.0,
+-- 
+2.47.3

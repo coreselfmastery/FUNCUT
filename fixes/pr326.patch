@@ -1,0 +1,274 @@
+From 5977753b7de734d578e19a8f1080558debf32bad Mon Sep 17 00:00:00 2001
+From: Z User <z@container>
+Date: Sun, 6 Dec 2026 13:49:47 +0000
+Subject: [PATCH] fix: remove duplicate extra fields and stray blank line after
+ doc comment
+
+---
+ src/crates/concat-mcp/src/director_program.rs | 1 -
+ src/crates/concat-motion/src/comp.rs          | 6 ------
+ src/crates/concat-motion/src/engine.rs        | 6 ------
+ src/crates/concat-motion/src/geneva.rs        | 3 ---
+ src/crates/concat-motion/src/grade.rs         | 3 ---
+ src/crates/concat-motion/src/lint.rs          | 2 --
+ src/crates/concat-motion/src/looks.rs         | 1 -
+ src/crates/concat-motion/src/native/mod.rs    | 1 -
+ src/crates/concat-motion/src/presets.rs       | 1 -
+ src/crates/concat-motion/src/style.rs         | 1 -
+ src/crates/concat-motion/src/typography.rs    | 1 -
+ 11 files changed, 26 deletions(-)
+
+diff --git a/src/crates/concat-mcp/src/director_program.rs b/src/crates/concat-mcp/src/director_program.rs
+index 7c8d3279..caeefcf6 100755
+--- a/src/crates/concat-mcp/src/director_program.rs
++++ b/src/crates/concat-mcp/src/director_program.rs
+@@ -15085,7 +15085,6 @@ fn accent_replay(accents: &[AccentSource], at: f64, replayed: &[String]) -> Opti
+ /// and ceiling the motion stage's own cards hold, and the earliest
+ /// interrupts survive the budget - they are the ones a viewer is
+ /// guaranteed to see.
+-
+ fn retention_commands(
+     view: &Value,
+     log: &[Value],
+diff --git a/src/crates/concat-motion/src/comp.rs b/src/crates/concat-motion/src/comp.rs
+index 05a088c3..c70cd2da 100755
+--- a/src/crates/concat-motion/src/comp.rs
++++ b/src/crates/concat-motion/src/comp.rs
+@@ -2576,7 +2576,6 @@ mod tests {
+             css: ".layer { transform: translateX(120px); }".into(),
+             width: Length::Auto,
+             height: Length::Auto,
+-            extra: Default::default(),
+         };
+         let found = comp.validate();
+         assert_eq!(found.len(), 1, "{found:?}");
+@@ -2598,7 +2597,6 @@ mod tests {
+             css: String::new(),
+             width: Length::Auto,
+             height: Length::Auto,
+-            extra: Default::default(),
+         };
+         let found = comp.validate();
+         assert_eq!(found.len(), 1, "{found:?}");
+@@ -2619,7 +2617,6 @@ mod tests {
+                 .into(),
+             width: Length::Auto,
+             height: Length::Auto,
+-            extra: Default::default(),
+         };
+         assert!(comp.validate().is_empty(), "{:?}", comp.validate());
+     }
+@@ -2641,7 +2638,6 @@ mod tests {
+                 .into(),
+             width: Length::Auto,
+             height: Length::Auto,
+-            extra: Default::default(),
+         };
+         let found = comp.validate();
+         assert_eq!(found.len(), 1, "{found:?}");
+@@ -2672,7 +2668,6 @@ mod tests {
+             css: ".word { font-variation-settings: 'wght' 650; }".into(),
+             width: Length::Auto,
+             height: Length::Auto,
+-            extra: Default::default(),
+         };
+         let found = comp.validate();
+         assert_eq!(found.len(), 1, "{found:?}");
+@@ -2698,7 +2693,6 @@ mod tests {
+             css: String::new(),
+             width: Length::Auto,
+             height: Length::Auto,
+-            extra: Default::default(),
+         };
+         assert!(comp.validate().is_empty(), "{:?}", comp.validate());
+     }
+diff --git a/src/crates/concat-motion/src/engine.rs b/src/crates/concat-motion/src/engine.rs
+index c85c37e4..c0c18515 100755
+--- a/src/crates/concat-motion/src/engine.rs
++++ b/src/crates/concat-motion/src/engine.rs
+@@ -823,7 +823,6 @@ mod tests {
+             css: String::new(),
+             width: Length::Auto,
+             height: Length::Auto,
+-            extra: Default::default(),
+         });
+         let preference = EnginePreference::default();
+         assert_eq!(preference.engine_for(&comp, true), EngineKind::Geneva);
+@@ -861,7 +860,6 @@ mod tests {
+             css: String::new(),
+             width: Length::Auto,
+             height: Length::Auto,
+-            extra: Default::default(),
+         });
+         outer.comps.insert("inner".into(), inner);
+         assert!(outer.needs_markup());
+@@ -879,7 +877,6 @@ mod tests {
+             css: String::new(),
+             width: Length::Auto,
+             height: Length::Auto,
+-            extra: Default::default(),
+         });
+         let mut gradient = comp_with(NodeKind::Ellipse {
+             width: Length::px(100.0),
+@@ -1110,7 +1107,6 @@ mod tests {
+             css: String::new(),
+             width: Length::Auto,
+             height: Length::Auto,
+-            extra: Default::default(),
+         });
+         // The native engine cannot draw markup, so the fallback would
+         // quietly draw the wrong thing: the comp stays with Geneva and
+@@ -1132,7 +1128,6 @@ mod tests {
+             css: String::new(),
+             width: Length::Auto,
+             height: Length::Auto,
+-            extra: Default::default(),
+         });
+         let route = EnginePreference::default().route(&comp, Sidecar::Ready);
+         assert_eq!(route.surface, EngineKind::Geneva);
+@@ -1206,7 +1201,6 @@ mod tests {
+             css: String::new(),
+             width: Length::Auto,
+             height: Length::Auto,
+-            extra: Default::default(),
+         });
+         let kept = preference.route(&markup, Sidecar::Missing);
+         assert_eq!(kept.surface, EngineKind::Geneva);
+diff --git a/src/crates/concat-motion/src/geneva.rs b/src/crates/concat-motion/src/geneva.rs
+index fbde37f7..db669159 100755
+--- a/src/crates/concat-motion/src/geneva.rs
++++ b/src/crates/concat-motion/src/geneva.rs
+@@ -2409,7 +2409,6 @@ mod tests {
+             css: String::new(),
+             width: Length::Auto,
+             height: Length::Auto,
+-            extra: Default::default(),
+         };
+         let mut shape = comp.nodes[0].clone();
+         shape.id = "gradient".into();
+@@ -2443,7 +2442,6 @@ mod tests {
+             css: String::new(),
+             width: Length::Auto,
+             height: Length::Auto,
+-            extra: Default::default(),
+         };
+         let mut shape = comp.nodes[0].clone();
+         shape.id = "gradient".into();
+@@ -2486,7 +2484,6 @@ mod tests {
+             css: String::new(),
+             width: Length::Auto,
+             height: Length::Auto,
+-            extra: Default::default(),
+         };
+         assert!(ensure_geneva_expressible(&comp).is_ok());
+     }
+diff --git a/src/crates/concat-motion/src/grade.rs b/src/crates/concat-motion/src/grade.rs
+index 336827c7..07f1605c 100755
+--- a/src/crates/concat-motion/src/grade.rs
++++ b/src/crates/concat-motion/src/grade.rs
+@@ -439,7 +439,6 @@ pub fn apply(comp: &mut Comp, grade: &Grade) -> Result<(), String> {
+             // authored sheet of paper.
+             width: Length::Percent(100.0),
+             height: Length::Percent(100.0),
+-            extra: Default::default(),
+         },
+     };
+     comp.nodes.insert(0, node);
+@@ -669,7 +668,6 @@ mod tests {
+                 css: String::new(),
+                 width: Length::Px(1920.0),
+                 height: Length::Px(1080.0),
+-                extra: Default::default(),
+             },
+         };
+         comp.nodes.push(existing);
+@@ -720,7 +718,6 @@ mod tests {
+                 css: String::new(),
+                 width: Length::Percent(100.0),
+                 height: Length::Percent(100.0),
+-                extra: Default::default(),
+             },
+         };
+         comp.nodes.push(first);
+diff --git a/src/crates/concat-motion/src/lint.rs b/src/crates/concat-motion/src/lint.rs
+index a3fddec7..18e58ec6 100755
+--- a/src/crates/concat-motion/src/lint.rs
++++ b/src/crates/concat-motion/src/lint.rs
+@@ -1805,7 +1805,6 @@ mod tests {
+                 .into(),
+             width: crate::comp::Length::Auto,
+             height: crate::comp::Length::Auto,
+-            extra: Default::default(),
+         };
+         wired.assets.insert(
+             "brand".into(),
+@@ -1844,7 +1843,6 @@ mod tests {
+             css: ".ad { background: url(data:image/png;base64,AAAA); }".into(),
+             width: crate::comp::Length::Auto,
+             height: crate::comp::Length::Auto,
+-            extra: Default::default(),
+         };
+         honest.assets.insert(
+             "brand".into(),
+diff --git a/src/crates/concat-motion/src/looks.rs b/src/crates/concat-motion/src/looks.rs
+index 67077162..6881fa2c 100755
+--- a/src/crates/concat-motion/src/looks.rs
++++ b/src/crates/concat-motion/src/looks.rs
+@@ -454,7 +454,6 @@ pub fn apply(comp: &mut Comp, look: &Look) -> Result<(), String> {
+             // sheet of paper.
+             width: Length::Percent(100.0),
+             height: Length::Percent(100.0),
+-            extra: Default::default(),
+         },
+     };
+     if over {
+diff --git a/src/crates/concat-motion/src/native/mod.rs b/src/crates/concat-motion/src/native/mod.rs
+index 7dd3a0a9..00f3b770 100755
+--- a/src/crates/concat-motion/src/native/mod.rs
++++ b/src/crates/concat-motion/src/native/mod.rs
+@@ -1204,7 +1204,6 @@ mod tests {
+                         css: String::new(),
+                         width: Length::Auto,
+                         height: Length::Auto,
+-                        extra: Default::default(),
+                     },
+                 ),
+                 node(
+diff --git a/src/crates/concat-motion/src/presets.rs b/src/crates/concat-motion/src/presets.rs
+index 9591bef8..d71aee74 100755
+--- a/src/crates/concat-motion/src/presets.rs
++++ b/src/crates/concat-motion/src/presets.rs
+@@ -456,7 +456,6 @@ fn html_node(id: &str, markup: &str, css: &str, width: Length, height: Length) -
+             css: css.into(),
+             width,
+             height,
+-            extra: Default::default(),
+         },
+     }
+ }
+diff --git a/src/crates/concat-motion/src/style.rs b/src/crates/concat-motion/src/style.rs
+index 23f9865d..501d34fc 100755
+--- a/src/crates/concat-motion/src/style.rs
++++ b/src/crates/concat-motion/src/style.rs
+@@ -388,7 +388,6 @@ mod tests {
+                     css: css.into(),
+                     width: crate::comp::Length::Percent(100.0),
+                     height: crate::comp::Length::Percent(100.0),
+-                    extra: Default::default(),
+                 },
+             }],
+             slots: Vec::new(),
+diff --git a/src/crates/concat-motion/src/typography.rs b/src/crates/concat-motion/src/typography.rs
+index 14bbcef8..e0f6ca2d 100755
+--- a/src/crates/concat-motion/src/typography.rs
++++ b/src/crates/concat-motion/src/typography.rs
+@@ -905,7 +905,6 @@ fn html_node(id: &str, markup: &str, css: &str) -> Node {
+             css: css.into(),
+             width: Length::Auto,
+             height: Length::Auto,
+-            extra: Default::default(),
+         },
+     }
+ }
+-- 
+2.47.3

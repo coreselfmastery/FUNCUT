@@ -10150,6 +10150,7 @@ fn title_concepts(
     brief: &serde_json::Map<String, Value>,
     shorts: &[Value],
     hook_rewrite: Option<&str>,
+    hook_why: Option<&str>,
 ) -> Value {
     let subject = subjects.first().map(String::as_str).unwrap_or("this story");
     let thesis = brief_text(brief, "thesis");
@@ -10185,11 +10186,16 @@ fn title_concepts(
     // template the code filled. Its basis is the layer's, and it is marked
     // as such so a reader can tell the model's words from the templates'.
     if let Some(hook) = hook_rewrite {
-        push(
-            hook.to_owned(),
-            "hook",
-            "the layer rewrote the opening line",
-        );
+        // The layer's stated reason, when it gave one: the card can then
+        // say WHY the opening was rewritten, which is the difference
+        // between "a model changed this" and "a model changed this
+        // because the first line promised nothing". Asked for, clamped
+        // and - until now - thrown away.
+        let basis = match hook_why.map(str::trim).filter(|why| !why.is_empty()) {
+            Some(why) => format!("the layer rewrote the opening line: {why}"),
+            None => "the layer rewrote the opening line".to_owned(),
+        };
+        push(hook.to_owned(), "hook", &basis);
     }
     push(
         format!("Why {subject} is not what you think"),
@@ -10572,6 +10578,7 @@ fn youtube_package(
     variety: &Value,
     profile_plan: &Value,
     hook_rewrite: Option<&str>,
+    hook_why: Option<&str>,
 ) -> Value {
     let profile = (
         profile_plan["profile"].as_str().unwrap_or("general"),
@@ -10604,7 +10611,7 @@ fn youtube_package(
             "text": text,
         }));
     }
-    let titles = title_concepts(subjects, brief, &shorts, hook_rewrite);
+    let titles = title_concepts(subjects, brief, &shorts, hook_rewrite, hook_why);
     if let Some(list) = titles.as_array() {
         for (index, short) in shorts.iter_mut().enumerate() {
             if let Some(title) = list.get(index % list.len()) {
@@ -11892,6 +11899,13 @@ fn auto_plan(
         .and_then(Value::as_str)
         .map(|hook| hook.trim().chars().take(120).collect::<String>())
         .filter(|hook| !hook.is_empty());
+    // Why it rewrote it: the same object's `why`, which the schema asks
+    // for and `clamp_judgment` clamps - and which no reader ever spent.
+    let hook_why: Option<String> = enriched
+        .and_then(|reply| reply.pointer("/hook/why"))
+        .and_then(Value::as_str)
+        .map(|why| why.trim().chars().take(200).collect::<String>())
+        .filter(|why| !why.is_empty());
     let youtube = youtube_package(
         mode,
         aspect,
@@ -11906,6 +11920,7 @@ fn auto_plan(
         &variety,
         &profile_plan,
         hook_rewrite.as_deref(),
+        hook_why.as_deref(),
     );
     brief.insert(
         "platform".to_owned(),
@@ -34343,14 +34358,36 @@ mod tests {
             &brief,
             &[],
             Some("The dam was never finished, and the valley knows why"),
+            Some("the first line opened on a fact the viewer already knows"),
         );
         assert_eq!(
             titles[0]["title"],
             json!("The dam was never finished, and the valley knows why")
         );
         assert_eq!(titles[0]["angle"], json!("hook"));
+        // The model's own reason rides on the card's basis: the schema asks
+        // for `hook.why`, `clamp_judgment` clamps it and nothing spent it,
+        // so a rewrite could only ever say that it happened.
+        assert_eq!(
+            titles[0]["basis"],
+            json!(
+                "the layer rewrote the opening line: the first line opened on a fact the viewer already knows"
+            )
+        );
+        // A rewrite with no stated reason keeps the plain basis.
+        let quiet = title_concepts(
+            &["the dam".to_owned()],
+            &brief,
+            &[],
+            Some("The dam was never finished"),
+            None,
+        );
+        assert_eq!(
+            quiet[0]["basis"],
+            json!("the layer rewrote the opening line")
+        );
         // Without a rewrite the templates lead, exactly as they did before.
-        let plain = title_concepts(&["the dam".to_owned()], &brief, &[], None);
+        let plain = title_concepts(&["the dam".to_owned()], &brief, &[], None, None);
         assert_eq!(plain[0]["angle"], json!("curiosity"));
     }
 

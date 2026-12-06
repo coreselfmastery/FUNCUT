@@ -65,6 +65,18 @@ AppImage's own `libonnxruntime.so` - the static cache's `.a` collides
 with sherpa's at link time) are one `python3 /data/instabox_restore.py`
 away from a cold machine.
 
+  Addendum, later the same hour: the black spans behind that craft
+  bar are mapped, and they are the finding - 40.9 of 88 s uncovered on
+  the definitive run, 40.0 on the rerank run before it (the branch's
+  steady behavior, while the `.19` release tree covered its whole
+  52.5 s master), every uncovered span's search answering on the live
+  index (97718 to 223282 hits; one span 1). The likely mechanism is
+  the now-working continuity gate's monotony hold: its remedy assumes
+  the A-roll covers the span, and a script-only project has none, so a
+  held slot is pure black. The full evidence and the suggested
+  remedies ride PR #324's comment thread (the coverage maps and the
+  probe live on the box: /data/map_black2.py, /data/probe_black.py).
+
 ## `efd4a27c` — the `.19` rerun pass: the same script, four runs (2026-12-04)
 
 The acceptance the `.19` runtime audit owed: release `.19`'s tree (PR

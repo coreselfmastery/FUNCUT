@@ -4059,3 +4059,15 @@ invitation for the next maintainer to "fix" the code back to the bug.
 The docstring now tells the whole SRC-10 story: exact start wins,
 nothing else can, no answer is the caller's to handle loudly, and the
 clip id only breaks ties among exact matches.
+
+## 90. A refused tools/list fails the handshake, not the run
+
+The pipeline's own contract - "The handshake fails fast, naming every
+one that is missing, instead of letting the run die three phases
+later inside a call the plan never could have made" - was contradicted
+by `available_tools()` itself: on a tools/list the server refused, it
+logged and assumed the FULL surface, converting a clean early refusal
+into exactly the mid-run death the promise refuses to ship. A
+tools/list refusal now stops the run at the handshake, naming the
+refused call; the self-test drives a transport whose tools/list is
+refused and holds the line: no assumed surface, no later call.

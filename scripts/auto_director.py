@@ -478,17 +478,18 @@ class McpStdio:
     def available_tools(self) -> frozenset[str]:
         """The names the server actually serves, straight from tools/list.
 
-        The contract this pipeline runs on is the server's own list, not a
-        count remembered from a build: a tool that is not served is a
+        The contract this pipeline runs on is the server's own list, not
+        a count remembered from a build: a tool that is not served is a
         phase that is skipped with a logged line (or, where the plan needs
         it, a refusal that names it), never a call that fails three
-        phases later for a reason the handshake could have said.
+        phases later for a reason the handshake could have said. A
+        tools/list the server refuses is the same refusal, taken early:
+        the run stops here naming it - it must not assume a surface it
+        never saw and die mid-run on a call that never had a chance
+        (the handshake's own promise: fail fast, naming every one that
+        is missing).
         """
-        try:
-            result = self.request("tools/list", {})
-        except PipelineError as error:
-            log(f"tools/list refused ({error}); assuming the full surface")
-            return frozenset(REQUIRED_TOOLS | ENRICHMENT_TOOLS)
+        result = self.request("tools/list", {})
         names: set[str] = set()
         for tool in (result or {}).get("tools", []):
             if isinstance(tool, dict) and isinstance(tool.get("name"), str):
@@ -6950,6 +6951,31 @@ def self_test() -> int:
         print("FAIL: a refused handshake left the spawned server child running")
         return 1
     print("reap ok: a refused handshake still reaps the spawned server")
+
+    # A tools/list the server refuses fails the handshake then and
+    # there, naming itself - never an assumed full surface that dies
+    # mid-run on a call the handshake could have said was missing (the
+    # REQUIRED_TOOLS comment's own promise, taken literally).
+    class _NoToolListTransport:
+        """A transport whose tools/list is refused, and nothing else
+        exists to ask: the run must stop at the handshake."""
+
+        def request(self, method: str, params: dict[str, Any]) -> Any:
+            raise PipelineError(f"{method}: refused (as arranged)")
+
+        def call(self, tool: str, arguments: dict[str, Any]) -> Any:
+            raise AssertionError("a refused tools/list must stop the run before any call")
+
+    try:
+        McpStdio.available_tools(_NoToolListTransport())  # type: ignore[arg-type]
+    except PipelineError as error:
+        if "tools/list" not in str(error):
+            print(f"FAIL: the refused tools/list did not name itself: {error}")
+            return 1
+        print("fail-fast ok: a refused tools/list stops the handshake, named")
+    else:
+        print("FAIL: a refused tools/list was answered with an assumed surface")
+        return 1
 
     # The world lives under this invocation's own private root first
     # (P2): every mock path and assertion below it is re-rooted in one

@@ -1205,16 +1205,47 @@ DEAD_AIR_LEGACY_SEC = 2.5
 DEAD_AIR_FLOOR_SEC = 0.9
 
 
+def _brief_dead_air(spec):
+    """`deadAirSec` from the project's creative-brief.json, or None.
+
+    The take sits inside the project the run edits, so the brief is found by
+    walking up from the audio file (at most six folders). A missing, unreadable
+    or malformed brief is None: the threshold then falls back to the
+    environment and the default, never an error.
+    """
+    audio = spec.get("audio") or spec.get("path") if isinstance(spec, dict) else None
+    if not isinstance(audio, str) or not audio:
+        return None
+    try:
+        folder = Path(audio).resolve().parent
+        for _ in range(6):
+            brief = folder / "creative-brief.json"
+            if brief.is_file():
+                data = json.loads(brief.read_text(encoding="utf-8"))
+                value = data.get("deadAirSec") if isinstance(data, dict) else None
+                return None if isinstance(value, bool) else value
+            if folder.parent == folder:
+                break
+            folder = folder.parent
+    except (OSError, ValueError):
+        return None
+    return None
+
+
 def _dead_air_sec(spec):
     """How long a sentence-boundary pause must run to count as dead air.
 
     The default is the long-standing 2.5 s, which a script-voiced take never
     reaches - its pauses are tight and even, so the tighten never fired on
     one. `deadAirSec` in the spec, or FUNCUT_DEAD_AIR_SEC in the environment,
-    lowers it (never below 0.9 s, never above 2.5 s). Anything that is not a
+    lowers it - as does `deadAirSec` in the project's creative-brief.json, which
+    is how an `auto_edit` brief carries it (never below 0.9 s, never above 2.5 s).
+    The order is spec, brief, environment, default. Anything that is not a
     finite number keeps the default.
     """
     raw = spec.get("deadAirSec") if isinstance(spec, dict) else None
+    if raw is None:
+        raw = _brief_dead_air(spec)
     if raw is None:
         raw = os.environ.get("FUNCUT_DEAD_AIR_SEC")
     try:
@@ -2914,6 +2945,27 @@ def _dead_air_checks():
         try:
             if _dead_air_sec(spec) != want:
                 failures.append(f"deadAirSec {raw!r} did not resolve to {want}")
+        finally:
+            if saved is not None:
+                os.environ["FUNCUT_DEAD_AIR_SEC"] = saved
+    with tempfile.TemporaryDirectory() as root:
+        take = Path(root) / "proj" / "takes" / "a.wav"
+        take.parent.mkdir(parents=True)
+        take.write_bytes(b"")
+        brief = Path(root) / "proj" / "creative-brief.json"
+        saved = os.environ.pop("FUNCUT_DEAD_AIR_SEC", None)
+        try:
+            brief.write_text('{"deadAirSec": 1.3}', encoding="utf-8")
+            if _dead_air_sec({"audio": str(take)}) != 1.3:
+                failures.append("deadAirSec in the project's brief was not read")
+            if _dead_air_sec({"audio": str(take), "deadAirSec": 1.1}) != 1.1:
+                failures.append("the spec did not outrank the brief")
+            brief.write_text("{not json", encoding="utf-8")
+            if _dead_air_sec({"audio": str(take)}) != 2.5:
+                failures.append("a malformed brief did not fall back to the default")
+            brief.write_text('{"deadAirSec": true}', encoding="utf-8")
+            if _dead_air_sec({"audio": str(take)}) != 2.5:
+                failures.append("a boolean deadAirSec was trusted")
         finally:
             if saved is not None:
                 os.environ["FUNCUT_DEAD_AIR_SEC"] = saved

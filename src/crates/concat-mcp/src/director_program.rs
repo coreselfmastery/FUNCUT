@@ -7636,10 +7636,13 @@ fn card_entrance(log: &[Value], spec: &MotionSpec, clip_id: &str, hold: f64) -> 
     let speed = spec
         .motion_speed
         .or_else(|| motion_speed_at(log, &spec.take, spec.at));
-    let span = (0.35 / speed.unwrap_or(1.0)).clamp(0.2, 0.55);
+    let span_sec = (0.35 / speed.unwrap_or(1.0)).clamp(0.2, 0.55);
+    let dur = hold.max(0.001);
+    let fade_at = (span_sec / dur).clamp(0.04, 0.55);
     // The rhythm's own stagger: the scale lags the fade by the layers'
     // own count, so a multi-layer delivery enters as a sequence rather
-    // than a single block.
+    // than a single block. Both `span_sec` and `stagger` are in seconds and
+    // must be normalised by `hold` into setClipKey's 0..=1 clip fraction.
     let stagger = motion_rhythm_stagger(log, &spec.take, spec.at).unwrap_or(0.0);
     let mut keys = vec![
         json!({
@@ -7648,7 +7651,7 @@ fn card_entrance(log: &[Value], spec: &MotionSpec, clip_id: &str, hold: f64) -> 
         }),
         json!({
             "op": "setClipKey", "clipId": clip_id, "property": "opacity",
-            "at": round3(span), "value": 1.0, "ease": ease,
+            "at": round3(fade_at), "value": 1.0, "ease": ease,
         }),
     ];
     if unsure {
@@ -7663,7 +7666,7 @@ fn card_entrance(log: &[Value], spec: &MotionSpec, clip_id: &str, hold: f64) -> 
         .unwrap_or(1.0)
         .clamp(1.0, 1.35);
     let from_scale = (2.0 - kinetic).clamp(0.82, 1.0);
-    let scale_at = round3((span + stagger).min(0.7));
+    let scale_at = round3(((span_sec + stagger) / dur).min(0.7));
     keys.push(json!({
         "op": "setClipKey", "clipId": clip_id, "property": "scale",
         "at": 0.0, "value": round3(from_scale), "ease": ease,
@@ -40091,20 +40094,20 @@ mod tests {
             slot: None,
             slots: Vec::new(),
         };
-        let read = |stagger: f64| {
+        let read = |stagger: f64, hit_at: f64| {
             vec![json!({
                 "audio": { "path": "/t/a.wav" },
                 "motion": {
                     "sentenceEntry": [{ "start": 0.0, "end": 4.0, "line": 0 }],
                     "rhythmStagger": [{ "line": 0, "staggerSec": stagger }],
-                    "emphasisHits": [{ "at": 0.5, "strength": 0.8, "scale": 1.2 }],
+                    "emphasisHits": [{ "at": hit_at, "strength": 0.8, "scale": 1.2 }],
                 },
             })]
         };
-        // The deep-settle shape: span 0.55 (speed 0.6) + stagger 0.25
+        // The deep-settle shape on a 1.0 s hold: span 0.55 (speed 0.6) + stagger 0.25
         // caps the settle at 0.7, and the pop answers at 0.72 - after
         // the settle, inside the window, never a panic.
-        let keys = card_entrance(&read(0.25), &card(Some(0.6)), "clip-1", 4.3);
+        let keys = card_entrance(&read(0.25, 0.5), &card(Some(0.6)), "clip-1", 1.0);
         let scale_at: Vec<f64> = keys
             .iter()
             .filter(|key| key["property"] == json!("scale"))
@@ -40118,11 +40121,9 @@ mod tests {
             scale_at.iter().filter(|at| **at > 0.0).all(|at| *at >= 0.7),
             "no scale key lands between the settle cap and the pop"
         );
-        // The fast line: an early settle (span 0.25, no stagger) puts the
-        // pop's floor at 0.35, and the hit's own moment (0.116 of the
-        // hold) waits for the settle the way the design reads - the pop
-        // lands at the floor, after the settle, never before it.
-        let quick = card_entrance(&read(0.0), &card(Some(1.4)), "clip-2", 4.3);
+        // The fast line on a 1.0 s hold: an early settle (span 0.25, no stagger)
+        // puts the pop's floor at 0.35, waiting for the settle.
+        let quick = card_entrance(&read(0.0, 0.1), &card(Some(1.4)), "clip-2", 1.0);
         let quick_at: Vec<f64> = quick
             .iter()
             .filter(|key| key["property"] == json!("scale") && key["value"] != json!(1.0))
@@ -40135,6 +40136,18 @@ mod tests {
         assert!(
             quick_at.iter().all(|at| *at >= 0.25),
             "no pop lands before the settle, got {quick_at:?}"
+        );
+        // On a multi-second hold (4.3 s), entrance keys are normalized to 0..=1
+        // fractions of hold rather than raw seconds.
+        let long = card_entrance(&read(0.25, 0.5), &card(Some(0.6)), "clip-3", 4.3);
+        let long_fade_at = long
+            .iter()
+            .find(|k| k["property"] == json!("opacity") && k["value"] == json!(1.0))
+            .and_then(|k| k["at"].as_f64())
+            .expect("opacity settle key");
+        assert!(
+            long_fade_at <= 0.15,
+            "4.3 s card should fade in ~0.55 s (~0.128), got {long_fade_at}"
         );
     }
 

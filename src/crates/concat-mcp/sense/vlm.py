@@ -42,6 +42,7 @@ import os
 import platform
 import re
 import stat
+import signal
 import subprocess
 import sys
 import tarfile
@@ -143,13 +144,22 @@ PROVIDERS = {
     "groq": {
         "base": "https://api.groq.com/openai/v1",
         "model": "meta-llama/llama-4-scout-17b-16e-instruct",
+        "fallback_models": [
+            "meta-llama/llama-4-maverick-17b-128e-instruct",
+        ],
         "key_env": "GROQ_API_KEY",
         "free": "free tier, no card needed; LPU-fast; roughly 30 requests/minute, limits are org-wide (console.groq.com shows the live numbers)",
         "keys": "https://console.groq.com/keys",
     },
     "gemini": {
         "base": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "model": "gemini-3.5-flash-lite",
+        "model": "gemini-2.5-flash",
+        "fallback_models": [
+            "gemini-2.5-flash-lite",
+            "gemini-2.0-flash",
+            "gemini-3.5-flash",
+            "gemini-3.5-flash-lite",
+        ],
         "key_env": "GEMINI_API_KEY",
         "free": "free tier covers the Flash models (the Pro models left the free tier in April 2026); aistudio.google.com shows the live quotas",
         "keys": "https://aistudio.google.com/apikey",
@@ -157,6 +167,9 @@ PROVIDERS = {
     "zai": {
         "base": "https://api.z.ai/api/paas/v4",
         "model": "glm-4v-flash",
+        "fallback_models": [
+            "glm-4.5v",
+        ],
         "key_env": "ZAI_API_KEY",
         "free": "the GLM vision flash models are served free; check z.ai/model-api for the current model id and quota before trusting the default",
         "keys": "https://z.ai/model-api",
@@ -164,6 +177,9 @@ PROVIDERS = {
     "openrouter": {
         "base": "https://openrouter.ai/api/v1",
         "model": "qwen/qwen2.5-vl-72b-instruct:free",
+        "fallback_models": [
+            "google/gemini-2.0-flash-exp:free",
+        ],
         "key_env": "OPENROUTER_API_KEY",
         "free": "models suffixed :free cost nothing and rotate often; pick a vision one at openrouter.ai/models before trusting the default id",
         "keys": "https://openrouter.ai/keys",
@@ -885,7 +901,17 @@ def start(profile: str = "mini", port: int = DEFAULT_PORT, progress=None):
         env = _server_env(binary)
         if env:
             kwargs["env"] = env
-        subprocess.Popen(cmd, **kwargs)
+        proc = subprocess.Popen(cmd, **kwargs)
+    # The pid beside the log, so `park` below can stop the server we
+    # started: the model is half a gigabyte resident while it lives, and
+    # a machine that has finished a run has better uses for that RAM
+    # than a warm cache nobody is asking. Written best-effort - a pid
+    # file that cannot be written parks nothing, which is the
+    # stay-warm behaviour there was before.
+    try:
+        (data_dir() / "llama-server.pid").write_text(f"{proc.pid}\n")
+    except Exception:
+        pass
     base = f"http://127.0.0.1:{port}"
     for _ in range(90):
         if _server_alive(base):
@@ -902,6 +928,67 @@ def start(profile: str = "mini", port: int = DEFAULT_PORT, progress=None):
     except Exception:
         pass
     raise RuntimeError("llama-server did not become healthy in 90s. " + tail)
+
+
+def park():
+    """Stop the local llama-server this app started, best-effort.
+
+    The server is a warm cache between the calls inside a run; between
+    runs it is half a gigabyte of RAM a small machine cannot spare, and
+    nothing ever stopped it - `start` Popen'd it, every later call
+    reused it, and it outlived every process that could have named it.
+    This reads the pid `start` recorded, checks it is still a
+    llama-server (a recycled pid must not be shot on the strength of a
+    stale file), and SIGTERMs it. It never touches an endpoint someone
+    configured by hand: FUNCUT_VLM_ENDPOINT, the saved config and every
+    other host stay exactly as they are - only the loopback server this
+    module itself started goes.
+    """
+    pid_path = data_dir() / "llama-server.pid"
+    try:
+        pid = int(pid_path.read_text().strip())
+    except Exception:
+        return {"stopped": False, "note": "no pid file - no server this app started"}
+    # Identity before the kill: on Linux the kernel names the process in
+    # /proc/<pid>/comm; elsewhere `ps` answers the same question. A pid
+    # that is not a llama-server is a recycled id, and the file is stale
+    # - the kill is refused, the file is dropped, nobody else's process
+    # dies on the strength of our leftovers.
+    comm = ""
+    try:
+        with open(f"/proc/{pid}/comm") as f:
+            comm = f.read().strip()
+    except Exception:
+        try:
+            done = subprocess.run(
+                ["ps", "-p", str(pid), "-o", "comm="],
+                capture_output=True, timeout=10,
+            )
+            if done.returncode == 0:
+                comm = done.stdout.decode("utf-8", "replace").strip()
+        except Exception:
+            comm = ""
+    if comm and "llama" not in comm.lower():
+        try:
+            pid_path.unlink()
+        except Exception:
+            pass
+        return {"stopped": False, "note": f"pid {pid} is {comm}, not the server"}
+    try:
+        os.kill(pid, getattr(signal, "SIGTERM", 15))
+    except ProcessLookupError:
+        try:
+            pid_path.unlink()
+        except Exception:
+            pass
+        return {"stopped": False, "note": "already gone"}
+    except Exception as exc:
+        return {"stopped": False, "note": f"{type(exc).__name__}: {exc}"}
+    try:
+        pid_path.unlink()
+    except Exception:
+        pass
+    return {"stopped": True, "pid": pid}
 
 
 def health(base: str = None):
@@ -947,6 +1034,25 @@ def _versioned_tail(tail: str) -> bool:
     if not tail or tail[0] != "v" or len(tail) < 2 or not tail[1].isdigit():
         return False
     return all(ch.isdigit() or ch.isalpha() for ch in tail[1:])
+
+
+def _candidate_models(ep: dict, explicit_model: str, chosen: str) -> list:
+    """Ordered model ids to try for `ep`, stopping at the first that answers.
+
+    Hosted free-tier providers rotate or retire Flash/free model ids without
+    notice. Walking the provider's fallback list (and any models advertised by
+    `/models`) on a 400/404 keeps the strong VLM critic alive instead of
+    dropping straight to the 0.5B flag detector."""
+    models = [chosen]
+    if not explicit_model:
+        pname = (ep or {}).get("provider")
+        for candidate in (PROVIDERS.get(pname or "") or {}).get("fallback_models", ()):
+            if candidate and candidate not in models:
+                models.append(candidate)
+        for probed in (ep or {}).get("models") or ():
+            if probed and probed not in models:
+                models.append(probed)
+    return models
 
 
 def _chat_url(ep: dict, base: str) -> str:
@@ -1052,16 +1158,43 @@ def ask(prompt: str, images=None, endpoint=None, model=None, timeout=90.0,
                     pass
                 time.sleep(wait)
 
-    try:
-        d = send(payload)
-    except urllib.error.HTTPError as exc:
-        if exc.code not in (400, 404, 422) or not json_schema:
+    candidates = _candidate_models(ep, model, chosen)
+    d = None
+    last_exc = None
+    for idx, candidate_model in enumerate(candidates):
+        payload["model"] = candidate_model
+        try:
+            d = send(payload)
+            chosen = candidate_model
+            if isinstance(ep, dict):
+                ep["model"] = candidate_model
+            break
+        except urllib.error.HTTPError as exc:
+            last_exc = exc
+            # First retry without strict JSON schema on 400/404/422 if schema was set.
+            if exc.code in (400, 404, 422) and json_schema and (
+                "json_schema" in payload or "response_format" in payload or (
+                    ep.get("type") == "ollama" and isinstance(payload.get("format"), dict)
+                )
+            ):
+                payload.pop("json_schema", None)
+                payload.pop("response_format", None)
+                if ep.get("type") == "ollama":
+                    payload["format"] = "json"
+                try:
+                    d = send(payload)
+                    chosen = candidate_model
+                    if isinstance(ep, dict):
+                        ep["model"] = candidate_model
+                    break
+                except urllib.error.HTTPError as exc2:
+                    exc = exc2
+                    last_exc = exc2
+            if exc.code in (400, 404) and idx + 1 < len(candidates):
+                continue
             raise
-        payload.pop("json_schema", None)
-        payload.pop("response_format", None)
-        if ep.get("type") == "ollama":
-            payload["format"] = "json"
-        d = send(payload)
+    if d is None and last_exc is not None:
+        raise last_exc
     if ep.get("type") == "ollama":
         _count_usage(d, chosen)
         return d.get("message", {}).get("content", "")
@@ -1310,6 +1443,13 @@ def selftest():
             dmode = config_path().parent.stat().st_mode & 0o777
             assert dmode == 0o700, oct(dmode)
         out["privateConfig"] = "ok"
+        gemini_models = _candidate_models(
+            {"provider": "gemini", "model": PROVIDERS["gemini"]["model"]},
+            None,
+            PROVIDERS["gemini"]["model"],
+        )
+        assert gemini_models[0] == "gemini-2.5-flash" and "gemini-2.5-flash-lite" in gemini_models, gemini_models
+        out["modelFallback"] = "ok"
     finally:
         import shutil
 
@@ -1327,7 +1467,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument(
         "cmd",
-        choices=["status", "setup", "ask", "health", "providers", "configure", "clear", "selftest"],
+        choices=["status", "setup", "ask", "health", "park", "providers", "configure", "clear", "selftest"],
     )
     ap.add_argument("--profile", default="mini", choices=list(PROFILES))
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
@@ -1340,6 +1480,8 @@ def main():
             out = {"ok": True, "setup": True, **start(args.profile, args.port, _progress)}
         elif args.cmd == "health":
             out = {"ok": True, "healthy": health()}
+        elif args.cmd == "park":
+            out = {"ok": True, "parked": park()}
         elif args.cmd == "providers":
             out = {
                 "ok": True,

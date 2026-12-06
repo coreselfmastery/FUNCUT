@@ -47224,10 +47224,11 @@ mod tests {
                 { "id": "c3", "kind": "video", "start": 8.0, "duration": 4.0, "scale": 1.0 },
             ]}
         });
-        let log = vec![json!({
-            "plan": { "retention": { "patternBreaks": [5.5] } }
-        })];
-        let (cmds, _) = retention_commands(&view, &log, &[]);
+        // The plan rides the call itself now (main's contract), not the
+        // log: retention_commands takes it as its own argument.
+        let log = Vec::new();
+        let plan = json!({ "retention": { "patternBreaks": [5.5] } });
+        let (cmds, _) = retention_commands(&view, &log, &[], false, Some(&plan));
         assert!(
             !cmds.is_empty(),
             "planned patternBreaks must produce real retention commands even when no >6s gap exists"

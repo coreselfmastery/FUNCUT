@@ -20232,7 +20232,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             let aspect = latest_view(log)
                                 .map(|view| aspect_of(view).to_owned())
                                 .unwrap_or_else(|| "16:9".to_owned());
-                            let found = latest_view(log).and_then(|view| {
+                            let latest = latest_view(log);
+                            let found = latest.and_then(|view| {
                                 view["timeline"]["clips"]
                                     .as_array()?
                                     .iter()
@@ -20241,12 +20242,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         (
                                             clip["id"].as_str().unwrap_or_default().to_owned(),
                                             clip["duration"].as_f64().unwrap_or(0.0),
+                                            clip["track"].as_str().unwrap_or_default().to_owned(),
                                         )
                                     })
                             });
                             placing += 1;
                             phase = GatherPhase::Import;
-                            let Some((clip_id, current)) = found else {
+                            let Some((clip_id, current, placed_track)) = found else {
                                 continue;
                             };
                             // The picture's own read of the chosen
@@ -20589,6 +20591,38 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "transitionIn": { "id": chosen, "duration": blend },
                                 },
                             }));
+                            // Keep B-roll beneath "The look" and "The texture" so
+                            // the grade and film texture treat A-roll and B-roll
+                            // uniformly instead of grading only A-roll.
+                            if !placed_track.is_empty()
+                                && let Some(tracks) = latest
+                                    .and_then(|view| view["timeline"]["tracks"].as_array())
+                                && let Some(clips) = latest
+                                    .and_then(|view| view["timeline"]["clips"].as_array())
+                            {
+                                let track_index = |id: &str| {
+                                    tracks.iter().position(|t| t["id"].as_str() == Some(id))
+                                };
+                                if let Some(broll_idx) = track_index(&placed_track)
+                                    && let Some(treat_idx) = clips
+                                        .iter()
+                                        .filter(|c| {
+                                            matches!(
+                                                c["name"].as_str(),
+                                                Some("The look" | "The texture")
+                                            )
+                                        })
+                                        .filter_map(|c| c["track"].as_str().and_then(track_index))
+                                        .min()
+                                    && broll_idx > treat_idx
+                                {
+                                    commands.push(json!({
+                                        "op": "moveTrack",
+                                        "trackId": placed_track,
+                                        "index": treat_idx,
+                                    }));
+                                }
+                            }
                             return Some(call(
                                 "edit_apply",
                                 json!({

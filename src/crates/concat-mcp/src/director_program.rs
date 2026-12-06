@@ -11242,7 +11242,7 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
 /// whip". A judgment's `cuts` entry lands on the nearest segment start
 /// within half a second; a word outside the five, or a time that belongs
 /// to no entrance, is ignored rather than mapped onto a guess.
-fn apply_llm_cuts(enriched: Option<&Value>, segments: &mut [Value]) {
+fn apply_llm_cuts(enriched: Option<&Value>, segments: &mut [Value], signal_log: &mut Vec<Value>) {
     let Some(judgment) = enriched else {
         return;
     };
@@ -11277,6 +11277,27 @@ fn apply_llm_cuts(enriched: Option<&Value>, segments: &mut [Value]) {
         }
         if let Some(segment) = segments.get_mut(index) {
             segment["in"] = json!({ "anim": anim });
+            // Why the layer cut in here, when it said so: the pattern
+            // breaks next door have always logged their reason, and the
+            // entrance the model chose could not - so the receipt showed
+            // a punch a model picked and never what it was for.
+            let why = cut
+                .get("why")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|why| !why.is_empty());
+            if let Some(why) = why {
+                signal_log.push(json!({
+                    "signal": "llm_cut",
+                    "tool": "llm",
+                    "at": round3(at),
+                    "anim": anim,
+                    "note": format!("the layer cut in on {anim}: {why}")
+                        .chars()
+                        .take(240)
+                        .collect::<String>(),
+                }));
+            }
         }
     }
 }
@@ -11725,7 +11746,10 @@ fn auto_plan(
     // The layer's cut calls land before anything reads the entrances: the
     // sections snap to the cut times below, and a shot that cuts in on the
     // move the model named is the entrance the sections then honour.
-    apply_llm_cuts(enriched, &mut segments);
+    // The decisions log opens before the first decision lands in it: the
+    // layer's cut calls are the earliest thing this run records.
+    let mut signal_log: Vec<Value> = Vec::new();
+    apply_llm_cuts(enriched, &mut segments, &mut signal_log);
 
     // The story skeleton: hook, curiosity gap, progression, payoff and
     // ending. The turn is the strongest measured act, the payoff is the
@@ -12022,7 +12046,6 @@ fn auto_plan(
     let measured_turns = reads
         .iter()
         .any(|read| !read.take_wide.speaker_turns.is_empty());
-    let mut signal_log: Vec<Value> = Vec::new();
     // The retention pass is a decision, not a report: the plan's pattern
     // breaks moved to the stretches the analysis flagged, and the critic
     // is told which signals found them.
@@ -34284,17 +34307,28 @@ mod tests {
             { "at": 4.2, "anim": "whip", "why": "the tension turns here" },
             { "at": 4.1, "anim": "fade", "why": "not a move the timeline speaks" },
         ] });
-        apply_llm_cuts(Some(&judgment), &mut segments);
+        let mut log = Vec::new();
+        apply_llm_cuts(Some(&judgment), &mut segments, &mut log);
         assert_eq!(segments[1]["in"]["anim"], json!("whip"));
         // The neighbouring entrance is untouched.
         assert_eq!(segments[0]["in"]["anim"], json!("pop"));
+        // The model's reason is recorded, the way a pattern break's is.
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0]["signal"], json!("llm_cut"));
+        assert_eq!(log[0]["anim"], json!("whip"));
+        assert_eq!(
+            log[0]["note"],
+            json!("the layer cut in on whip: the tension turns here")
+        );
         // A time that belongs to no entrance within half a second is
-        // ignored, not snapped onto whatever shot is closest.
+        // ignored, not snapped onto whatever shot is closest - and it
+        // records nothing, because nothing happened.
         let far = json!({ "cuts": [
             { "at": 6.0, "anim": "punch", "why": "nowhere near a cut" },
         ] });
-        apply_llm_cuts(Some(&far), &mut segments);
+        apply_llm_cuts(Some(&far), &mut segments, &mut log);
         assert_eq!(segments[1]["in"]["anim"], json!("whip"));
+        assert_eq!(log.len(), 1);
     }
 
     /// The layer that writes the plan can see what the picture is made of.

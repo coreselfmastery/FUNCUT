@@ -614,6 +614,14 @@ fn clamp_judgment(judgment: &mut Value) {
     }
 }
 
+/// The lock every environment-touching test holds - this module's own
+/// writers and, from other modules, the tests that READ the layer's
+/// configuration while these write it. The harness runs tests in
+/// parallel, and a reader mid-flight of a writer's clear would see an
+/// armed layer go unarmed between two of the derive's own asks.
+#[cfg(test)]
+pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -634,10 +642,9 @@ mod tests {
         }
     }
 
-    /// The one lock the two environment-touching tests share: the harness
-    /// runs tests in parallel, and two writers of the same process-wide
-    /// variables would be the race the edition's unsafe marks.
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // The lock the environment-touching tests in this module hold is
+    // the module's own `ENV_LOCK` (brought in by the `use` above): one
+    // lock, the writers here and the readers elsewhere.
 
     /// The layer never blocks a run: no configuration answers `ok: false`
     /// with the reason and the how-to, not an error.
@@ -846,6 +853,11 @@ mod tests {
             ("OPENAI_BASE_URL", std::env::var("OPENAI_BASE_URL").ok()),
             ("OPENAI_API_KEY", std::env::var("OPENAI_API_KEY").ok()),
             ("OPENAI_MODEL", std::env::var("OPENAI_MODEL").ok()),
+            // The fallback the Gemini key arms reads the same process
+            // environment the primary shape does: a machine that exported
+            // GEMINI_API_KEY for the vision critic answers the judgment
+            // layer's status call as armed, so the unconfigured-layer
+            // test has to clear the seventh name too.
             ("GEMINI_API_KEY", std::env::var("GEMINI_API_KEY").ok()),
         ]
     }

@@ -1,11 +1,11 @@
 # The signal matrix — spend every reading
 
 The runtime `voice_signals` catalogue is the source of truth: it currently
-contains **71 named readings across 14 families**. The eight sense doors dispatch 84 actions,
-76 of which read the material (8 install, index, bench or self-test):
-**35** on the voice side - repair, captions, prosody style, voice
-quality, discourse - **7** sound and **34** picture (12 that need
-nothing installed, 22 behind a door). **147 readings in all**, spent the
+contains **71 named readings across 14 families**. The eight sense doors dispatch 86 actions,
+78 of which read the material (8 install, index, bench or self-test):
+**36** on the voice side - repair, captions, prosody style, voice
+quality, discourse - **8** sound and **34** picture (12 that need
+nothing installed, 22 behind a door). **149 readings in all**, spent the
 same way: a reading is spent only when it changes something on the
 timeline. This matrix uses the
 catalogue's exact identifiers, not aliases or guessed field paths. Reading
@@ -202,7 +202,7 @@ the same matrix.
 | `aesthetic` | dover-mobile · laion-aesthetic | taste and technical quality | the ranking term - never the veto alone |
 | `video_saliency` | vinet-s | attention over time | band side, in-point |
 | `blur_mask` | smblurdetect | motion-blur probability | the veto |
-| `pose` | movenet-pose | 17 keypoints | headroom crop, gesture-timed cuts |
+| `pose` | movenet-pose | 17 keypoints | the **eye line** [`y`, `confidence`] rides `measure_clips` when the door is installed: the portrait composition puts a face's eyes on the upper third; headroom crop, gesture-timed cuts |
 | `hands` | mediapipe-hands | 21 landmarks + gesture | select (a gesture answers a beat), motion |
 | `gaze` | eyegaze · mobilegaze | where the subject looks | band side, cut on a look |
 | `face_emotion` | microexpnet | the footage's own register | select: B-roll that matches the arc's emotion |
@@ -254,10 +254,10 @@ itself:
 | `saliency` | `saliency`, `video_saliency`, `depth_map`, `subject_mask`, `gaze` |
 | `scene` | `scene_cuts`, `scene`, `shot_boundaries`, `scene_graph`, `semantic_segments` |
 
-## The rest of the shelf: the forty-two the voice table does not name
+## The rest of the shelf: the forty-four the voice table does not name
 
 The voice catalogue's 71 rows are the profile's own readings. The eight
-doors add 76 more; 34 are the picture's (above) and 42 are these. Same
+doors add 78 more; 34 are the picture's (above) and 44 are these. Same
 rule: cite the reading, name the decision, or say why it did not apply.
 
 ### Voice quality - is this take usable at all
@@ -294,6 +294,8 @@ rule: cite the reading, name the decision, or say why it did not apply.
 | `detect_music_segments` | music already inside the take | `bgm`: never add a second bed over it |
 | `identify_music` | what the existing music is | `bgm`: match or remove |
 | `analyze_music_structure` | the bed's own sections and changes | `mix`: where the bed may change or drop |
+| `notch_bed` | the pocket carved around the voice's measured formants | `mix`: the bed the voice reads through, notched before it lands |
+| `notch_bed` | the pocket carved around the voice's measured formants | `mix`: the bed the voice reads through, notched before it lands |
 
 ### Captions - the words on screen
 
@@ -331,3 +333,5 @@ rule: cite the reading, name the decision, or say why it did not apply.
 | `rank` | which bed candidate fits the brief | `bgm`: the pick |
 | `plan` | the per-moment accent design | `mix`: the whole SFX map |
 | `generate` | a bed or accent that does not exist yet | `bgm` / `mix`: only when nothing on the shelf fits |
+| `probe` | whether this machine can spend the generator: licence, deps, weights, memory | `bgm` / `mix`: the preflight before a download is queued |
+| `probe` | whether this machine can spend the generator: licence, deps, weights, memory | `bgm` / `mix`: the preflight before a download is queued |

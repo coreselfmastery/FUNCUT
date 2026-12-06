@@ -236,6 +236,7 @@ pub(crate) const DIRECTOR_ALLOWLIST: &[&str] = &[
     "magick_add",
     // Editing.
     "edit_apply",
+    "edit_batch",
     "edit_undo",
     "edit_redo",
     "clip_add",

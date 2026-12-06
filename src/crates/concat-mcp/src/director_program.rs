@@ -1428,6 +1428,52 @@ fn reframe_offsets(tile: &Value, aspect: &str, width: f64, height: f64) -> Optio
     (x.abs() >= 0.05 || y.abs() >= 0.05).then_some((x, y))
 }
 
+/// The portrait composition a measured eye line owes the face: the
+/// scale multiplier and vertical offset that bring the clip's eyes to
+/// the upper third of a portrait frame, from wherever the fill's centre
+/// crop left them - the one grammar of a vertical face shot a centre
+/// crop never learned. The geometry is the fill's own: a source
+/// `src_w x src_h` covering a frame of aspect `aw/ah` (portrait, so
+/// narrower than it is tall) stands `P = max((aw/ah) * (src_h/src_w), 1)`
+/// frame-heights tall, the offset that lands eyes at `eye_y` on the
+/// third is `1/3 - (1 - P)/2 - eye_y * P`, and it is spendable only
+/// inside the overhang `(P - 1)/2` the picture holds above and below
+/// the frame - the two edges of which say `P * eye_y >= 1/3` (the eyes
+/// must not be pushed past the top) and `P * (1 - eye_y) >= 2/3` (the
+/// chin not past the bottom). A face the overhang cannot reach grows
+/// the picture by the smallest multiplier that reaches it, capped at
+/// 1.35: past that the crop stops composing a face and starts
+/// amputating one. `None` on a landscape frame, a face the numbers
+/// cannot place, or eyes already sitting on the third - the correction
+/// is noise, and the placement spends nothing.
+fn eye_line_placement(eye_y: f64, src_w: f64, src_h: f64, aspect: &str) -> Option<(f64, f64)> {
+    let (aw, ah) = match aspect {
+        "9:16" => (9.0_f64, 16.0),
+        "4:5" => (4.0, 5.0),
+        _ => return None,
+    };
+    if !(src_w > 0.0 && src_h > 0.0 && (0.0..=1.0).contains(&eye_y)) {
+        return None;
+    }
+    const THIRD: f64 = 1.0 / 3.0;
+    const CAP: f64 = 1.35;
+    // The picture's height in frame-height units, at the fill and per
+    // multiplier over it.
+    let base_height = ((aw / ah) * (src_h / src_w)).max(1.0);
+    // The multiplier the frame's own two edges ask for.
+    let needed = ((THIRD / eye_y.max(1.0e-6)) / base_height)
+        .max(((2.0 * THIRD) / (1.0 - eye_y).max(1.0e-6)) / base_height)
+        .max(1.0);
+    let multiplier = needed.min(CAP);
+    let picture = base_height * multiplier;
+    let overhang = (picture - 1.0) / 2.0;
+    let offset = (THIRD - (1.0 - picture) / 2.0 - eye_y * picture).clamp(-overhang, overhang);
+    if (multiplier - 1.0).abs() < 1.0e-9 && offset.abs() < 0.02 {
+        return None;
+    }
+    Some((multiplier, offset))
+}
+
 /// One word of a caption group: the word as the recogniser heard it, the
 /// times it measured for it, and the character offset the word holds in
 /// the group's own shown text - the number the title's range styling
@@ -2429,6 +2475,52 @@ fn latest_downbeats(log: &[Value]) -> Option<Vec<f64>> {
             })
             .filter(|beats| !beats.is_empty())
     })
+}
+
+/// The musical grid the retention editor's interrupts lock onto: the
+/// beat reader's own downbeats when a grid was measured, else the bed's
+/// cut-safe points - the bar boundaries the structure pass found on the
+/// file the mix actually plays. An interrupt that lands between beats
+/// reads as the slideshow's own math whatever the cadence promised; the
+/// same grid the cut engine snaps its boundaries to is the one the
+/// interrupts land on, so a punch, a sticker, a card or an accent the
+/// rotation spends arrives ON the music rather than beside it. A run
+/// that measured no grid at all keeps its own midpoints: unmeasured is
+/// not a grid, and the interrupt is still honest.
+fn beat_grid(log: &[Value]) -> Option<Vec<f64>> {
+    if let Some(downbeats) = latest_downbeats(log) {
+        return Some(downbeats);
+    }
+    log.iter().rev().find_map(|reply| {
+        if reply.get("tool") != Some(&json!("analyze_music_structure")) {
+            return None;
+        }
+        let points: Vec<f64> = reply
+            .get("cutSafePoints")
+            .and_then(Value::as_array)?
+            .iter()
+            .filter_map(Value::as_f64)
+            .filter(|point| point.is_finite())
+            .collect();
+        (!points.is_empty()).then_some(points)
+    })
+}
+
+/// One interrupt's own moment, locked to the grid when a measured beat
+/// stands near enough to serve it: the nearest grid point inside a third
+/// of a second takes the midpoint's place, the same window the cut
+/// engine's own snap honours. A midpoint the grid cannot serve keeps
+/// itself - the law's own ruler stays the judge of where an interrupt
+/// belongs, and the music only moves it when it can honestly hold it.
+fn beat_lock(at: f64, grid: &[f64]) -> f64 {
+    let nearest = grid
+        .iter()
+        .copied()
+        .min_by(|a, b| (a - at).abs().total_cmp(&(b - at).abs()));
+    match nearest {
+        Some(beat) if (beat - at).abs() <= 0.35 => beat,
+        _ => at,
+    }
 }
 
 /// The take whose own audio already carries music, if any. The music
@@ -4990,6 +5082,179 @@ fn discourse_pivots(log: &[Value], takes: &[TakePaths]) -> Vec<(String, f64)> {
     pivots
 }
 
+/// One argumentative turn the discourse read measured: a comparison, a
+/// contrast, a contingency or an abrupt transition - the moment the
+/// narration stops describing and starts arguing. `items` carries the
+/// lines that follow an enumerating turn, shortened to the rows an
+/// agenda card reads in; a turn with no list behind it carries none,
+/// and the chapter card it earns stays the numbered signpost.
+#[derive(Debug)]
+struct ArgumentPivot {
+    /// The take the turn was read from.
+    take: String,
+    /// Where the turn lands, in the take's file seconds.
+    at: f64,
+    /// The turn's own words, as the card's title reads them.
+    text: String,
+    /// The enumerating lines that follow, as agenda rows.
+    items: Vec<String>,
+}
+
+/// The argumentative turns, with the lists an enumerating turn carries:
+/// the pivots `discourse_pivots` reads, upgraded with the material an
+/// agenda card fills from. A turn enumerates when the lines that follow
+/// it carry the discourse's own temporal or expansion markers - first,
+/// next, also, more - the connective spine a list is made of.
+fn argument_pivots(log: &[Value], takes: &[TakePaths]) -> Vec<ArgumentPivot> {
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
+    let asked: Vec<&TakePaths> = takes
+        .iter()
+        .filter(|take| !spoken_lines(log, &take.take).is_empty())
+        .collect();
+    let mut turns: Vec<ArgumentPivot> = Vec::new();
+    for (take, reply) in asked
+        .iter()
+        .zip(discourse_replies(log, "analyze_discourse"))
+    {
+        let lines: Vec<&Value> = reply["perLine"].as_array().into_iter().flatten().collect();
+        for (index, line) in lines.iter().enumerate() {
+            let Some(at) = line["start"].as_f64() else {
+                continue;
+            };
+            let turns_here = line["markers"].as_array().is_some_and(|markers| {
+                markers.iter().any(|marker| {
+                    matches!(
+                        marker["relation"].as_str(),
+                        Some("comparison" | "contrast" | "contingency")
+                    )
+                })
+            });
+            if !turns_here && line["abruptTransition"] != json!(true) {
+                continue;
+            }
+            // The lines that follow, as an agenda's own rows: up to four,
+            // each shortened to the length an agenda row reads in, kept
+            // only when the turn enumerates - the connective spine
+            // (temporal, expansion) a list is made of.
+            let following = &lines[index + 1..(index + 5).min(lines.len())];
+            let spine = |next: &&Value| {
+                next["markers"].as_array().is_some_and(|markers| {
+                    markers.iter().any(|marker| {
+                        matches!(marker["relation"].as_str(), Some("temporal" | "expansion"))
+                    })
+                })
+            };
+            let enumerates = following.iter().any(spine);
+            let items = if enumerates {
+                // The rows are the spine itself: the marked lines a list
+                // is made of, contiguous from its first. A line the
+                // discourse read without a marker is not a row of this
+                // enumeration whatever window it sat in, and the first
+                // unmarked line after the list began ends it - the
+                // agenda shows the list the script actually spoke.
+                let mut rows: Vec<String> = Vec::new();
+                let mut listing = false;
+                for next in following {
+                    if spine(next) {
+                        listing = true;
+                        if let Some(text) = next["text"].as_str() {
+                            let row = agenda_row(text);
+                            if !row.is_empty() {
+                                rows.push(row);
+                            }
+                        }
+                    } else if listing {
+                        break;
+                    }
+                }
+                rows
+            } else {
+                Vec::new()
+            };
+            turns.push(ArgumentPivot {
+                take: take.take.clone(),
+                at,
+                text: line["text"].as_str().unwrap_or_default().to_owned(),
+                items,
+            });
+        }
+    }
+    turns.sort_by(|left, right| left.at.total_cmp(&right.at));
+    turns
+}
+
+/// The open loops the discourse read timed: curiosity cues ("turns
+/// out", "the catch", "little did", "until") and rhetorical questions,
+/// each with the line that opened it - the moments the narration plants
+/// a question the viewer is still holding. The retention read spends
+/// them where they open; a run that measured none keeps the brief's own
+/// words, and the plan never invents a question the script never asked.
+fn curiosity_gaps(log: &[Value], takes: &[TakePaths]) -> Vec<(String, f64, String)> {
+    let resolved = run_takes(takes, log);
+    let takes: &[TakePaths] = &resolved;
+    let asked: Vec<&TakePaths> = takes
+        .iter()
+        .filter(|take| !spoken_lines(log, &take.take).is_empty())
+        .collect();
+    let mut gaps: Vec<(String, f64, String)> = Vec::new();
+    // The discourse's own curiosity flags.
+    for (take, reply) in asked
+        .iter()
+        .zip(discourse_replies(log, "analyze_discourse"))
+    {
+        for line in reply["perLine"].as_array().into_iter().flatten() {
+            if line["curiosity"] != json!(true) {
+                continue;
+            }
+            let (Some(at), Some(text)) = (line["start"].as_f64(), line["text"].as_str()) else {
+                continue;
+            };
+            gaps.push((take.take.clone(), at, text.to_owned()));
+        }
+    }
+    // The speech acts' rhetorical questions: an asked question nobody
+    // answers in the same breath is the loop the curiosity cue only
+    // hints at.
+    for (take, reply) in asked
+        .iter()
+        .zip(discourse_replies(log, "detect_speech_acts"))
+    {
+        for line in reply["perLine"].as_array().into_iter().flatten() {
+            if line["primary"].as_str() != Some("rhetorical_question") {
+                continue;
+            }
+            let (Some(at), Some(text)) = (line["start"].as_f64(), line["text"].as_str()) else {
+                continue;
+            };
+            if !gaps
+                .iter()
+                .any(|(gap_take, gap_at, _)| gap_take == &take.take && (*gap_at - at).abs() < 0.25)
+            {
+                gaps.push((take.take.clone(), at, text.to_owned()));
+            }
+        }
+    }
+    gaps.sort_by(|left, right| left.1.total_cmp(&right.1));
+    gaps
+}
+
+/// One agenda row: the line's own words, cut at a word boundary to the
+/// length a row reads in - the same trim `card_words` gives a card's
+/// title, at the shorter measure a list's rows carry.
+fn agenda_row(text: &str) -> String {
+    const MOST: usize = 28;
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= MOST {
+        return trimmed.to_owned();
+    }
+    let cut: String = trimmed.chars().take(MOST).collect();
+    match cut.rfind(' ') {
+        Some(at) if at > MOST / 2 => cut[..at].to_owned(),
+        _ => cut,
+    }
+}
+
 /// One line of the script read as an act rather than a mood: the take it
 /// was said in, its span in file seconds, and its words. The readers that
 /// spend the discourse signals (a question, a claim with no proof) all
@@ -5913,6 +6178,18 @@ fn card_confident(confidence: Option<f64>) -> bool {
     confidence.is_none_or(|confidence| confidence >= CARD_FLOOR)
 }
 
+/// The confidence bar a card must clear to spend the budget's front
+/// row: a reading the producer rated at or above this is the card the
+/// run believed in, and it picks its slot before any card that merely
+/// cleared the floor. A card under the bar still ships - the floor is
+/// what it cleared - but it fills the budget the confident cards left,
+/// never the slot a confident card was waiting for.
+const CARD_STRONG: f64 = 0.8;
+
+fn card_strong(confidence: Option<f64>) -> bool {
+    confidence.is_none_or(|confidence| confidence >= CARD_STRONG)
+}
+
 /// How many alternate presets the proof may walk before the card is
 /// skipped: two is a genuine second and third opinion without turning a
 /// refused card into a tour of the library. The alternates are spent on
@@ -6018,12 +6295,35 @@ fn alternate_card(preset: &str) -> Option<&'static str> {
 /// edit - but a lower third under a chapter chip is a layered look, not a
 /// pile, so the floor is measured per band: the full fifteen seconds
 /// inside one band, a third of it across two.
+/// The line's vocal tension, 0..1: how close its jitter and shimmer
+/// ride the clean-voice gates the card reliability floor holds (jitter
+/// 0.05, shimmer 0.06 - `VoiceRead::clean_voice`'s own numbers). Zero is
+/// a pristine line; one is a line sitting exactly on the gate - creak,
+/// push, the held breath before the reveal. A line the gates refused
+/// never carries a card, so the tension a surviving card reads is the
+/// emphasis at the edge, never a defect. Neither measured is no
+/// opinion, never a guess.
+fn line_tension(line: &LineRead) -> Option<f64> {
+    let jitter = line.jitter.map(|value| value / 0.05);
+    let shimmer = line.shimmer.map(|value| value / 0.06);
+    jitter
+        .into_iter()
+        .chain(shimmer)
+        .reduce(f64::max)
+        .map(|tension| tension.clamp(0.0, 1.0))
+}
+
 fn motion_specs(
     log: &[Value],
     lines: &[EmotionLine],
     voice: &[VoiceRead],
     entities: &[Entity],
     chapters: &[TopicBoundary],
+    // The argument graph's own turns, with the lists an enumerating
+    // turn carries: a boundary the discourse read measured as a turn
+    // outranks the tiling's own drift, and an enumerating turn becomes
+    // the agenda card the enumeration asked for.
+    argument: &[ArgumentPivot],
     motifs: &[Motif],
     questions: &[ScriptLine],
     claims: &[ScriptLine],
@@ -6121,6 +6421,8 @@ fn motion_specs(
                     pace: line.pace.clone(),
                     pitch_range: line_read.and_then(|line| line.pitch_range),
                     pitch_lift: pitch_lift_at(voice, &line.take, at),
+                    tension: line_read.and_then(line_tension),
+                    weak: !card_strong(line.confidence),
                     earned_by: "emotion",
                     intensity: line.intensity,
                     pulse: voice_read_of(voice, &line.take).and_then(|read| read.pulse_period()),
@@ -6213,6 +6515,8 @@ fn motion_specs(
                 pace: line.map(|line| line.pace.clone()).unwrap_or_default(),
                 pitch_range: line_read.and_then(|line| line.pitch_range),
                 pitch_lift,
+                tension: line_read.and_then(line_tension),
+                weak: false,
                 earned_by: "director",
                 intensity: line.map(|line| line.intensity).unwrap_or(0.7),
                 pulse,
@@ -6270,7 +6574,9 @@ fn motion_specs(
                 pace: line.map(|line| line.pace.clone()).unwrap_or_default(),
                 pitch_range: voice_line_at(voice, &entity.take, at)
                     .and_then(|line| line.pitch_range),
+                tension: voice_line_at(voice, &entity.take, at).and_then(line_tension),
                 pitch_lift: pitch_lift_at(voice, &entity.take, at),
+                weak: !card_strong(line.and_then(|line| line.confidence)),
                 earned_by: "entities",
                 intensity: line.map(|line| line.intensity).unwrap_or(0.5),
                 pulse: voice_read_of(voice, &entity.take).and_then(|read| read.pulse_period()),
@@ -6285,33 +6591,105 @@ fn motion_specs(
     // tiling's own headline. They rank above a line's beat - a chapter is
     // the strongest thing the script said - but still obey the spacing
     // floor, because a chapter card landing on a stat card is a pile.
+    // A boundary the argument graph measured as a TURN - a comparison, a
+    // contrast, a contingency, an abrupt transition - ranks higher still:
+    // an argumentative turn is a chapter the script itself drew, not one
+    // the tiling inferred from vocabulary drift, and when the turn
+    // enumerates (first, next, also) the card becomes the agenda list
+    // the enumeration asked for, its rows the lines that follow.
     for (index, chapter) in chapters.iter().enumerate() {
         let words = card_words(&chapter.headline);
         if words.is_empty() || !card_confident(chapter.confidence) {
             continue;
         }
+        let turn = argument
+            .iter()
+            .find(|turn| turn.take == chapter.take && (turn.at - chapter.at).abs() <= 0.5);
+        let (preset, slot, slots) = match turn {
+            Some(turn) if !turn.items.is_empty() => {
+                const ROWS: [&str; 4] = ["Row 1", "Row 2", "Row 3", "Row 4"];
+                (
+                    "funcut.chapter.agenda",
+                    Some("Heading"),
+                    turn.items
+                        .iter()
+                        .enumerate()
+                        .map(|(row, item)| (ROWS[row.min(3)], item.clone()))
+                        .collect::<Vec<(&'static str, String)>>(),
+                )
+            }
+            _ => (
+                "funcut.chapter.numbered",
+                Some("Title"),
+                vec![
+                    ("Number", format!("{:02}", index + 1)),
+                    ("Kicker", "CHAPTER".to_owned()),
+                ],
+            ),
+        };
         ranked.push((
-            chapter.confidence.unwrap_or(0.75),
+            (chapter.confidence.unwrap_or(0.75) + if turn.is_some() { 0.1 } else { 0.0 }).min(1.0),
             MotionSpec {
                 take: chapter.take.clone(),
                 at: chapter.at,
                 end: chapter.at + 2.0,
+                preset,
+                words,
+                act: "turn".to_owned(),
+                pace: String::new(),
+                pitch_range: None,
+                pitch_lift: None,
+                tension: None,
+                weak: !card_strong(chapter.confidence),
+                earned_by: if turn.is_some() { "argument" } else { "topics" },
+                intensity: 1.0,
+                pulse: None,
+                motion_speed: motion_speed_at(log, &chapter.take, chapter.at),
+                chapter: true,
+                slot,
+                slots,
+            },
+        ));
+    }
+    // The turns the tiling missed: an argumentative pivot with no topic
+    // boundary near it is still a chapter the script drew - the objection
+    // that changes the video's mind mid-topic. It earns the numbered
+    // signpost at its own moment, ranked under the tiling's own chapters
+    // (a boundary with a headline is a stronger claim than a bare turn)
+    // and inside the same spacing floor, so a pivot beside a chapter
+    // never double-cards the same turn.
+    for turn in argument {
+        let beside_a_chapter = chapters
+            .iter()
+            .any(|chapter| chapter.take == turn.take && (chapter.at - turn.at).abs() <= 0.5);
+        if beside_a_chapter {
+            continue;
+        }
+        let words = card_words(&turn.text);
+        if words.is_empty() {
+            continue;
+        }
+        ranked.push((
+            0.7,
+            MotionSpec {
+                take: turn.take.clone(),
+                at: turn.at,
+                end: turn.at + 2.0,
                 preset: "funcut.chapter.numbered",
                 words,
                 act: "turn".to_owned(),
                 pace: String::new(),
                 pitch_range: None,
                 pitch_lift: None,
-                earned_by: "topics",
+                tension: None,
+                weak: false,
+                earned_by: "argument",
                 intensity: 1.0,
                 pulse: None,
-                motion_speed: motion_speed_at(log, &chapter.take, chapter.at),
+                motion_speed: motion_speed_at(log, &turn.take, turn.at),
                 chapter: true,
                 slot: Some("Title"),
-                slots: vec![
-                    ("Number", format!("{:02}", index + 1)),
-                    ("Kicker", "CHAPTER".to_owned()),
-                ],
+                slots: Vec::new(),
             },
         ));
     }
@@ -6354,6 +6732,8 @@ fn motion_specs(
                     pitch_range: voice_line_at(voice, &line.take, at)
                         .and_then(|line| line.pitch_range),
                     pitch_lift: pitch_lift_at(voice, &line.take, at),
+                    tension: voice_line_at(voice, &line.take, at).and_then(line_tension),
+                    weak: false,
                     earned_by: "motifs",
                     intensity: line.intensity,
                     pulse: voice_read_of(voice, &line.take).and_then(|read| read.pulse_period()),
@@ -6402,7 +6782,9 @@ fn motion_specs(
                 pace: String::new(),
                 pitch_range: voice_line_at(voice, &question.take, at)
                     .and_then(|line| line.pitch_range),
+                tension: voice_line_at(voice, &question.take, at).and_then(line_tension),
                 pitch_lift: pitch_lift_at(voice, &question.take, at),
+                weak: false,
                 earned_by: "speechActs",
                 intensity: 0.85,
                 pulse: voice_read_of(voice, &question.take).and_then(|read| read.pulse_period()),
@@ -6441,7 +6823,9 @@ fn motion_specs(
                 pace: String::new(),
                 pitch_range: voice_line_at(voice, &claim.take, at)
                     .and_then(|line| line.pitch_range),
+                tension: voice_line_at(voice, &claim.take, at).and_then(line_tension),
                 pitch_lift: pitch_lift_at(voice, &claim.take, at),
+                weak: false,
                 earned_by: "claims",
                 intensity: 0.8,
                 pulse: voice_read_of(voice, &claim.take).and_then(|read| read.pulse_period()),
@@ -6487,6 +6871,8 @@ fn motion_specs(
                 pace: line.pace.clone(),
                 pitch_range: line_read.and_then(|line| line.pitch_range),
                 pitch_lift: pitch_lift_at(voice, &line.take, at),
+                tension: line_read.and_then(line_tension),
+                weak: false,
                 earned_by: "treatments",
                 intensity: line.intensity,
                 pulse: voice_read_of(voice, &line.take).and_then(|read| read.pulse_period()),
@@ -6554,6 +6940,8 @@ fn motion_specs(
                     pitch_range: voice_line_at(voice, &line.take, at)
                         .and_then(|line| line.pitch_range),
                     pitch_lift: pitch_lift_at(voice, &line.take, at),
+                    tension: voice_line_at(voice, &line.take, at).and_then(line_tension),
+                    weak: false,
                     earned_by: "llm",
                     intensity: line.intensity,
                     pulse: voice_read_of(voice, &line.take).and_then(|read| read.pulse_period()),
@@ -6629,6 +7017,8 @@ fn motion_specs(
                     pace: String::new(),
                     pitch_range: None,
                     pitch_lift: None,
+                    tension: None,
+                    weak: false,
                     earned_by: "backdrops",
                     intensity: line.intensity,
                     pulse: None,
@@ -6640,7 +7030,12 @@ fn motion_specs(
             ));
         }
     }
-    ranked.sort_by(|left, right| right.0.total_cmp(&left.0));
+    ranked.sort_by(|left, right| {
+        left.1
+            .weak
+            .cmp(&right.1.weak)
+            .then_with(|| right.0.total_cmp(&left.0))
+    });
     // Cards from different takes carry file seconds of different,
     // independent clocks - two cards at the same local second of two
     // takes are minutes apart on the timeline, and within one take the
@@ -6753,6 +7148,8 @@ fn motion_specs(
                 pace: line.pace.clone(),
                 pitch_range: line_read.and_then(|line| line.pitch_range),
                 pitch_lift: pitch_lift_at(voice, &line.take, at),
+                tension: line_read.and_then(line_tension),
+                weak: false,
                 earned_by: "coverage",
                 intensity: line.intensity,
                 pulse: voice_read_of(voice, &line.take).and_then(|read| read.pulse_period()),
@@ -6824,11 +7221,13 @@ fn motion_specs(
                         pace: String::new(),
                         pitch_range: None,
                         pitch_lift: None,
+                        tension: None,
                         earned_by: "opener",
                         intensity: first.intensity,
                         pulse: None,
                         motion_speed: None,
                         chapter: false,
+                        weak: false,
                         slot: Some("Chapter"),
                         slots: Vec::new(),
                     };
@@ -6855,11 +7254,13 @@ fn motion_specs(
                         pace: String::new(),
                         pitch_range: None,
                         pitch_lift: None,
+                        tension: None,
                         earned_by: "close",
                         intensity: last.intensity,
                         pulse: None,
                         motion_speed: None,
                         chapter: false,
+                        weak: false,
                         slot: Some("Headline"),
                         slots: Vec::new(),
                     };
@@ -7374,6 +7775,13 @@ struct MotionSpec {
     /// The line's register lift over the take, in semitones: a lifted
     /// line's card holds longer still.
     pitch_lift: Option<f64>,
+    /// The line's vocal tension, 0..1, as its jitter and shimmer ride the
+    /// clean-voice gates (jitter 0.05, shimmer 0.06): a line the gates
+    /// refused never reaches a card - `motion_line_reliable` vetoed it -
+    /// so the tension a surviving card reads is the emphasis a voice
+    /// carries at its edge, and a card that lands on it holds a touch
+    /// longer. `None` when the forensic ear measured neither.
+    tension: Option<f64>,
     /// The signal that earned the card: the read's act, or the entity the
     /// narration named. The log cites this, so a stat card is never
     /// accounted for by an emotion that had nothing to do with it.
@@ -7391,6 +7799,14 @@ struct MotionSpec {
     /// How the card holds. A chapter card is a title over a topic change:
     /// it holds its own beat rather than the line's, and never longer.
     chapter: bool,
+    /// Whether the card's own confidence signal sits under the strong
+    /// bar (0.8): the card cleared the floor and may ship, but it picks
+    /// its slot after every card the reading believed in - the
+    /// guaranteed budget is the confident cards' own. Authored and
+    /// structural cards (the director's treatments, the argument's own
+    /// turns, the coverage floor) are never weak: their authority is
+    /// not a score.
+    weak: bool,
     /// The preset slot the words belong in, when the card's words are not
     /// for the preset's first text slot. A chapter card's headline is its
     /// title, not its kicker.
@@ -7448,6 +7864,14 @@ impl MotionSpec {
         // lets the narration move on. It never breaks the editorial cap.
         let arc = 0.9 + 0.2 * self.intensity.clamp(0.0, 1.0);
         let shaped = shaped * arc;
+        // A tense line holds its card a touch longer: the vocal edge the
+        // forensic ear measured - jitter and shimmer riding the
+        // clean-voice gates - is the emphasis a calm read cannot
+        // counterfeit, and a card that lands on it leaves with the
+        // tension resolved, never cut off mid-hold. At most a fifteenth
+        // longer, still inside the editorial cap below.
+        let tense = 1.0 + 0.15 * self.tension.unwrap_or(0.0);
+        let shaped = shaped * tense;
         // A strong pulse quantizes the hold to the delivery's own beat,
         // inside the editorial bounds. A period with no strength behind
         // it never reaches here: `pulse_period` already held it to 0.25.
@@ -9923,6 +10347,10 @@ fn short_candidates(
     read: &[EmotionLine],
     runtime: f64,
     aspect: &str,
+    // Where the discourse read timed the script's open loops, in the
+    // same clock the moments carry: a window that holds one is a window
+    // the viewer stays inside.
+    open_loops: &[f64],
 ) -> Vec<Value> {
     if moments.is_empty() || runtime < 5.0 {
         return Vec::new();
@@ -9969,6 +10397,11 @@ fn short_candidates(
                 || lower.contains("the result")
                 || lower.contains("which means")
         };
+        // A measured open loop inside the window: the discourse read
+        // timed a curiosity cue or a rhetorical question here, and a
+        // window holding the question the viewer is actually asking is
+        // the window that keeps them.
+        let opens_loop = open_loops.iter().any(|at| *at >= *start && *at <= end);
         let intensity = read
             .iter()
             .filter(|line| line.start >= *start && line.start <= end)
@@ -9985,6 +10418,9 @@ fn short_candidates(
         }
         if payoff_signal {
             score += 0.15;
+        }
+        if opens_loop {
+            score += 0.1;
         }
         if (20.0..=55.0).contains(&duration) {
             score += 0.05;
@@ -10560,6 +10996,9 @@ fn youtube_package(
     findings: &Value,
     variety: &Value,
     profile_plan: &Value,
+    // Where the discourse read timed the script's open loops: a Short
+    // that holds one is the Short the viewer stays inside.
+    open_loops: &[f64],
 ) -> Value {
     let profile = (
         profile_plan["profile"].as_str().unwrap_or("general"),
@@ -10574,7 +11013,7 @@ fn youtube_package(
     } else {
         "reel"
     };
-    let mut shorts = short_candidates(moments, read, runtime, aspect);
+    let mut shorts = short_candidates(moments, read, runtime, aspect, open_loops);
     if shorts.is_empty() && runtime >= 5.0 {
         let text = moments
             .iter()
@@ -11636,6 +12075,11 @@ fn auto_plan(
     apply_profile_queries(&mut segments, &profile_plan);
     let retention_findings = retention_analysis(&spoken, &segments, &read, runtime);
     let variety = visual_variety(&segments);
+    // The open loops the discourse read timed, in the clock the
+    // transcript moments carry: the Shorts scorer spends them, and the
+    // plan's own retention block speaks them.
+    let measured_loops = curiosity_gaps(log, takes);
+    let loop_times: Vec<f64> = measured_loops.iter().map(|(_, at, _)| *at).collect();
     let youtube = youtube_package(
         mode,
         aspect,
@@ -11649,6 +12093,7 @@ fn auto_plan(
         &retention_findings,
         &variety,
         &profile_plan,
+        &loop_times,
     );
     brief.insert(
         "platform".to_owned(),
@@ -13018,15 +13463,39 @@ fn auto_plan(
         .first()
         .cloned()
         .unwrap_or_else(|| "the opening claim and the question it plants".to_owned());
+    // The open loops the plan speaks: the questions the discourse read
+    // actually timed - a curiosity cue, a rhetorical question - come
+    // first, in the order the script asked them, and the payoff's own
+    // question closes the list; the brief's stand-in words are the
+    // floor, never a replacement for a question the script did ask.
+    let mut loops: Vec<String> = measured_loops
+        .iter()
+        .map(|(_, _, text)| text.clone())
+        .take(3)
+        .collect();
+    loops.push(
+        brief
+            .get("payoff")
+            .and_then(Value::as_str)
+            .unwrap_or("what proves it?")
+            .to_owned(),
+    );
+    if loops.len() < 2 {
+        loops.insert(
+            0,
+            brief
+                .get("curiosityGap")
+                .and_then(Value::as_str)
+                .unwrap_or("what is the claim?")
+                .to_owned(),
+        );
+    }
     let retention = json!({
         "hook": hook,
         "turnAt": round3(turn_at.clamp(runtime * 0.2, runtime * 0.8)),
         "payoffAt": round3(payoff_at.clamp(runtime * 0.75, runtime)),
         "patternBreaks": pattern_breaks,
-        "openLoops": [
-            brief.get("curiosityGap").and_then(Value::as_str).unwrap_or("what is the claim?"),
-            brief.get("payoff").and_then(Value::as_str).unwrap_or("what proves it?"),
-        ],
+        "openLoops": loops,
         "analysis": retention_findings,
         "creativeAlternatives": alternatives,
     });
@@ -13648,6 +14117,70 @@ fn temperature_agreement(previous: Option<&str>, next: Option<&str>) -> u8 {
         (Some(previous), Some(next)) if previous == "neutral" || next == "neutral" => 1,
         (Some(_), Some(_)) => 0,
         _ => 1,
+    }
+}
+
+/// The motion a stock clip carries against the motion the line under its
+/// gap asked for: the optical flow the picture read measured (magnitude
+/// and travel) matched to the delivery's own intensity and the previous
+/// placed clip's travel, so the cut that lands neither frantically pads a
+/// contemplative line nor freezes under a hyped one, and a clip that
+/// reverses the picture before it - the exact cut the continuity gate
+/// flags - never wins the slot in the first place. Both halves answer
+/// independently: the energy half is 1 minus the distance between the
+/// line's intensity (0.1..1 mapped to 0..1) and the clip's measured
+/// motion (the `motion_mean` the picture read carries, 0..0.06 of the
+/// work width a second mapped the same way); the direction half is 1 for
+/// a travel that matches the last placed clip's, 0.85 for a held frame
+/// (static agrees with everything), 0.7 for a different axis, and 0 for
+/// the reversal. `None` when neither half was measured - unmeasured is
+/// not the same answer as mismatched, and the tie falls through to the
+/// next rung untouched.
+fn motion_fit(
+    read: Option<&VisualRead>,
+    line: Option<&EmotionLine>,
+    last_travel: Option<concat_motion::continuity::TravelDirection>,
+) -> Option<f64> {
+    use concat_motion::continuity::TravelDirection as Travel;
+    // The energy half: the line's own reading against the clip's own
+    // movement. The line's intensity is 0.1..1 by the emotion engine's
+    // own contract; the clip's motion mean lives in the 0..0.06 band the
+    // picture read's own `moves()` floor (0.01) and the strongest
+    // travels the shelf serves sit inside, so the band maps both onto
+    // one 0..1 scale where 0 is a held frame under a whispered line and
+    // 1 a fast pan under a peak.
+    let energy = match (line, read.and_then(|read| read.motion_mean)) {
+        (Some(line), Some(mean)) => {
+            let wanted = ((line.intensity - 0.1) / 0.9).clamp(0.0, 1.0);
+            let carries = (mean / 0.06).clamp(0.0, 1.0);
+            Some(1.0 - (carries - wanted).abs())
+        }
+        _ => None,
+    };
+    // The direction half: the previous placed clip's travel against this
+    // candidate's. A travel the gate would flag scores 0 before the gate
+    // ever runs; the matched travel scores 1; a held frame scores just
+    // under the match (it carries no movement to disagree with); a
+    // different axis scores above the reversal and below the hold.
+    let direction = match (last_travel, read.map(|read| read.direction())) {
+        (Some(last), Some(this)) if last != Travel::Static => {
+            if last.reverses(this) {
+                Some(0.0)
+            } else if last == this {
+                Some(1.0)
+            } else if this == Travel::Static {
+                Some(0.85)
+            } else {
+                Some(0.7)
+            }
+        }
+        _ => None,
+    };
+    match (energy, direction) {
+        (Some(energy), Some(direction)) => Some(0.6 * energy + 0.4 * direction),
+        (Some(energy), None) => Some(energy),
+        (None, Some(direction)) => Some(direction),
+        (None, None) => None,
     }
 }
 
@@ -14894,7 +15427,10 @@ fn accent_replay(accents: &[AccentSource], at: f64, replayed: &[String]) -> Opti
 /// rotation, so a cut never interrupts the same way twice running.
 ///
 /// Every stretch between two visual events past the law's six seconds
-/// earns one interrupt at its own midpoint, and the interrupt itself is
+/// earns one interrupt at its own midpoint - locked to the music's own
+/// measured grid when one stands near enough to serve it, so the
+/// interrupt reads on the beat rather than beside it - and the
+/// interrupt itself is
 /// chosen by walking the menu - punch-in, speed ramp, sticker, motion
 /// card, sound accent - the `.18` law's own punch-in first, and never
 /// the same rung the previous interrupt just spent. A rung with no
@@ -14921,11 +15457,18 @@ fn retention_commands(
         .filter_map(|clip| Some(clip["start"].as_f64()? + clip["duration"].as_f64().unwrap_or(0.0)))
         .fold(0.0_f64, f64::max);
     let budget = interrupt_budget(runtime);
+    // The music's own grid, when the run measured one: every interrupt
+    // this pass spends lands on it, so the rotation the law walks reads
+    // cut to the music rather than against it - the same lock the cut
+    // engine's own snap already honours, spent on the interrupts too.
+    let grid = beat_grid(log);
     // The gaps the law names, in time order, each with the midpoint its
-    // interrupt lands at.
+    // interrupt lands at - locked to the nearest measured beat inside a
+    // third of a second, so the interrupt reads on the music.
     let mut sequence: Vec<f64> = visual_change_breaks(view, VISUAL_CHANGE_LAW)
         .into_iter()
         .map(|(_, midpoint)| midpoint)
+        .map(|at| grid.as_deref().map_or(at, |beats| beat_lock(at, beats)))
         .collect();
     if let Some(breaks) = plan
         .and_then(|p| p.pointer("/retention/patternBreaks"))
@@ -17258,6 +17801,8 @@ fn coverage_card_bake(
         pace: line.map(|line| line.pace.clone()).unwrap_or_default(),
         pitch_range: None,
         pitch_lift: None,
+        tension: None,
+        weak: false,
         earned_by: "coverage",
         intensity: line.map(|line| line.intensity).unwrap_or(0.5),
         pulse: None,
@@ -20030,6 +20575,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // The colour temperature of the last stock clip placed:
                 // the shelf prefers a neighbour that agrees with it.
                 let mut last_temperature: Option<String> = None;
+                // The travel of the last stock clip placed, as the
+                // picture read measured it: the shelf prefers a
+                // candidate the continuity gate would not flag, and the
+                // reversal the gate exists to catch never wins the slot
+                // in the first place.
+                let mut last_travel: Option<concat_motion::continuity::TravelDirection> = None;
                 // The delivery's regularity, from the same rhythm read:
                 // a metronomic take snaps its seam tighter.
                 let mut pending_meter: Option<String> = None;
@@ -20649,6 +21200,74 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                                             .unwrap_or(0.0)
                                                     };
                                                 beauty(right).total_cmp(&beauty(left)).then_with(|| {
+                                                    // The motion the line
+                                                    // under the gap asked
+                                                    // for and the last
+                                                    // placed clip can
+                                                    // carry: the picture
+                                                    // read's own flow -
+                                                    // magnitude and travel
+                                                    // - matched against
+                                                    // the delivery's
+                                                    // intensity and the
+                                                    // neighbour's
+                                                    // direction. A
+                                                    // candidate that
+                                                    // frantically pads a
+                                                    // contemplative line,
+                                                    // freezes under a
+                                                    // peak, or reverses
+                                                    // the clip before it
+                                                    // sinks behind one
+                                                    // the cut can keep,
+                                                    // and the continuity
+                                                    // gate's reversal
+                                                    // flag becomes the
+                                                    // rare catch it was
+                                                    // meant to be, not
+                                                    // the correction the
+                                                    // ranking forgot to
+                                                    // make. Unmeasured
+                                                    // is not mismatched:
+                                                    // a pair the reads
+                                                    // could not see ties
+                                                    // and falls through.
+                                                    let lines = emotion_lines(log, &gather_source);
+                                                    let line = emotion_at(
+                                                        &lines,
+                                                        &slots[shopping].take,
+                                                        slots[shopping].from,
+                                                    );
+                                                    let fit =
+                                                        |candidate: &StockCandidate| {
+                                                            motion_fit(
+                                                                visual_read_of(
+                                                                    &reads,
+                                                                    &candidate.local_path,
+                                                                ),
+                                                                line,
+                                                                last_travel,
+                                                            )
+                                                        };
+                                                    let fit_order =
+                                                        |left: &StockCandidate,
+                                                         right: &StockCandidate| {
+                                                            match (fit(left), fit(right)) {
+                                                                (Some(left), Some(right)) => {
+                                                                    right.total_cmp(&left)
+                                                                }
+                                                                (Some(_), None) => {
+                                                                    std::cmp::Ordering::Less
+                                                                }
+                                                                (None, Some(_)) => {
+                                                                    std::cmp::Ordering::Greater
+                                                                }
+                                                                (None, None) => {
+                                                                    std::cmp::Ordering::Equal
+                                                                }
+                                                            }
+                                                        };
+                                                    fit_order(left, right).then_with(|| {
                                                     // The action door's answer
                                                     // is the next tiebreak: a
                                                     // candidate the door could
@@ -20681,6 +21300,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                                                 )
                                                             };
                                                         warmth(right).cmp(&warmth(left))
+                                                    })
                                                     })
                                                 })
                                             })
@@ -21113,6 +21733,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 }
                                 last_temperature = visual_read_of(&reads, &best.local_path)
                                     .and_then(|read| read.temperature.clone());
+                                // The chosen clip's travel joins the
+                                // placed set the same way: the next
+                                // slot's motion match is drawn against
+                                // it.
+                                last_travel = visual_read_of(&reads, &best.local_path)
+                                    .map(|read| read.direction());
                                 // The chosen clip's own look joins the
                                 // placed set: the next slot's
                                 // near-duplicate line is drawn against it.
@@ -21894,9 +22520,35 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // probed media may still land, and a
                             // 1.0-rooted key would undo it (the .18
                             // pillarbox).
-                            let base = latest_view(log).and_then(|view| {
+                            let fill_base = latest_view(log).and_then(|view| {
                                 cover_scale(view, candidate.width, candidate.height, 0.0)
                             });
+                            // The portrait composition a measured face is
+                            // owed: when the pose door read the chosen
+                            // clip's eye line and the frame is portrait,
+                            // the eyes land on the upper third - the
+                            // scale multiplier that reaches them and the
+                            // vertical offset that places them, from the
+                            // same fill geometry the ride roots at. A
+                            // clip with no measured face changes nothing:
+                            // unmeasured is not a position.
+                            let eye_third = read
+                                .and_then(|read| read.eye_line)
+                                .and_then(|eye_y| {
+                                    eye_line_placement(
+                                        eye_y,
+                                        candidate.width,
+                                        candidate.height,
+                                        &aspect,
+                                    )
+                                });
+                            let (eye_m, eye_offset) =
+                                eye_third.map_or((1.0, 0.0), |pair| pair);
+                            // Every ride roots at the fill's own base -
+                            // the composition's own multiplier included,
+                            // so the drift rides OVER the composed
+                            // framing instead of undoing it.
+                            let base = fill_base.map(|base| base * eye_m);
                             let drift_enabled = !moving && !hold_scale && base.is_some();
                             if drift_enabled
                                 && let Some(base) = base
@@ -22148,22 +22800,51 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 }));
                             }
                             placed_shots += 1;
-                            // The crop hint the sheet measured, spent on
-                            // the axis the fill actually crops: the
-                            // subject stands where the frame found it,
-                            // not where a centre crop guessed it.
-                            if let Some((offset_x, offset_y)) = reframe_offsets(
+                            // The transform the placement owes the
+                            // picture: the crop hint the sheet measured,
+                            // spent on the axis the fill actually crops
+                            // (the subject stands where the frame found
+                            // it, not where a centre crop guessed it) -
+                            // and, when the pose door read the chosen
+                            // clip's eye line on a portrait frame, the
+                            // eye-line composition beside it: the eyes
+                            // on the upper third, the offset that places
+                            // them and - when the drift keys do not own
+                            // the scale - the multiplier that reaches
+                            // them.
+                            let hint = reframe_offsets(
                                 &candidate.tile,
                                 &aspect,
                                 candidate.width,
                                 candidate.height,
-                            ) {
-                                commands.push(json!({
+                            );
+                            if hint.is_some() || eye_offset != 0.0 {
+                                let mut transform = json!({
                                     "op": "setClipTransform",
                                     "clipId": clip_id,
-                                    "offsetX": round3(offset_x),
-                                    "offsetY": round3(offset_y),
-                                }));
+                                });
+                                if let Some((offset_x, offset_y)) = hint {
+                                    transform["offsetX"] = json!(round3(offset_x));
+                                    // The hint's own vertical axis spends
+                                    // only when the eye line did not
+                                    // speak - which on a portrait frame
+                                    // it never did (the fill leaves no
+                                    // vertical overhang to follow) and
+                                    // on a landscape one the eye line
+                                    // never fires.
+                                    if eye_offset == 0.0 {
+                                        transform["offsetY"] = json!(round3(offset_y));
+                                    }
+                                }
+                                if eye_offset != 0.0 {
+                                    transform["offsetY"] = json!(round3(eye_offset));
+                                    if eye_m != 1.0 && !drift_enabled
+                                        && let Some(base) = fill_base
+                                    {
+                                        transform["scale"] = json!(round3(base * eye_m));
+                                    }
+                                }
+                                commands.push(transform);
                             }
                             let chosen = pending_transition.unwrap_or("concat.dissolve");
                             last_transition = Some(chosen);
@@ -23578,6 +24259,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             &reads,
                             &entity_graphics(log, &motion_source),
                             &topic_boundaries(log, &motion_source),
+                            &argument_pivots(log, &motion_source),
                             &motifs,
                             &question_acts(log, &motion_source),
                             &uncovered_claims(log, &motion_source),
@@ -24010,6 +24692,38 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // The next candidate a swap is importing, once the
                 // refused bed's clip is off the lane.
                 let mut pending_import: Option<String> = None;
+                // The spectral duck, spent once per kept bed: EQ notches
+                // carved into the bed's own file around the voice's
+                // formant band (1-3.5 kHz), so the speech reads through
+                // the bed at a depth the volume ride alone cannot give
+                // it. The volume duck lowers the whole bed; this carves
+                // the pocket the voice sits in - the mix engineer's own
+                // move on the music bus, spent on the bed file before
+                // the structure pass measures it.
+                let mut notched = false;
+                // The notch ask is in flight: the very next reply is its
+                // answer whatever shape it took, so a timeout or a
+                // refused write can never strand the stage between
+                // branches.
+                let mut notch_asked = false;
+                // The notched bed file a remove is clearing the lane
+                // for: imported the moment the kept bed's clip is off,
+                // the same walk a listen swap takes.
+                let mut pending_notch: Option<String> = None;
+                // The kept bed's own file, held from the listen so the
+                // notch asks for the file the timeline is playing.
+                let mut bed_file: Option<String> = None;
+                // The generation preflight, asked once before the
+                // generator's own set is fetched: whether the machine
+                // can spend the bed generator at all - weights on disk,
+                // memory fit, licence - read as one cheap answer, so a
+                // set the generate gate would refuse on memory is never
+                // 426 MiB of download a call this run makes would read.
+                let mut bgm_probed = false;
+                // The probe's answer is spent: the fetch-or-generate
+                // decision it owns is made once, and a probe that never
+                // answered falls back to the fetch the stage always made.
+                let mut bgm_decided = false;
                 // The non-commercial shelf's own door, on the runs the
                 // licence lets spend it: whether the Lo-Fi shelf is
                 // loaded, the polls its one-time census has drawn, the
@@ -24502,19 +25216,71 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     }),
                                 ));
                             }
-                            if !bgm_asked {
-                                bgm_asked = true;
+                            if !bgm_probed {
+                                bgm_probed = true;
                                 return Some(call(
-                                    "models_download",
-                                    json!({ "kind": "sound", "id": "bgm" }),
+                                    "sense_sound_model",
+                                    json!({
+                                        "action": "probe",
+                                        "kind": "bgm",
+                                        "project": music_project,
+                                        "monetized": music_settings.monetized,
+                                    }),
                                 ));
                             }
-                            // The set was asked for; the wait phase
-                            // outside this block settles it and issues
-                            // (or declines) the generate.
+                            // The probe answered; the phase outside this
+                            // block reads it and either issues the
+                            // generate or queues the set.
                         }
                         // The stage's own first call: the shelf's state.
                         return Some(call("bgm_status", json!({})));
+                    }
+                    // The probe's own reply: the fetch-or-generate
+                    // decision, made before the set is fetched. Weights
+                    // already on disk skip the download round trip; a
+                    // memory or deps refusal skips the 426 MiB fetch the
+                    // generate gate would refuse anyway (the generate ask
+                    // still runs - cheap - so the honest refusal the
+                    // fallback reads lands in the log); only an absent set
+                    // the machine can fit queues the download. A probe
+                    // that never answered, or answered nothing the branch
+                    // can read, keeps the fetch: the probe is an
+                    // optimisation, never a gate.
+                    if bgm_probed && !bgm_decided {
+                        bgm_decided = true;
+                        // The reply the probe ask just landed, read the
+                        // way the branches below read theirs.
+                        let last = log.last()?;
+                        let probed = last.get("tool") == Some(&json!("probe"));
+                        let ready = probed && last.get("ready") == Some(&json!(true));
+                        let reason = last.get("reason").and_then(Value::as_str).unwrap_or("");
+                        let settled = ready
+                            || (probed
+                                && (reason == "licence"
+                                    || reason == "memory"
+                                    || reason.starts_with("the generators need")));
+                        if settled {
+                            ai_bed = true;
+                            let runtime = narration_runtime(log);
+                            return Some(call(
+                                "sense_sound_model",
+                                json!({
+                                    "action": "generate",
+                                    "kind": "bgm",
+                                    "prompt": bed_prompt(log, &music_source),
+                                    "seconds": round3(runtime.min(8.0)),
+                                    "project": music_project,
+                                    "monetized": music_settings.monetized,
+                                }),
+                            ));
+                        }
+                        if !bgm_asked {
+                            bgm_asked = true;
+                            return Some(call(
+                                "models_download",
+                                json!({ "kind": "sound", "id": "bgm" }),
+                            ));
+                        }
                     }
                     // The generator's own set, waited where it was
                     // asked: the download's Started reply names the job,
@@ -25017,6 +25783,55 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             }),
                         ));
                     }
+                    // The spectral duck's remove answered: the notched
+                    // bed imports now, on the lane the bed it replaced
+                    // rode - the same walk a listen swap takes, checked
+                    // before the timeline branch because the remove's
+                    // own reply is a view.
+                    if let Some(file) = pending_notch.take() {
+                        return Some(call(
+                            "bgm_import",
+                            json!({
+                                "path": music_project,
+                                "file": file,
+                                "start": 0.0,
+                                "track": bed_track.clone(),
+                            }),
+                        ));
+                    }
+                    // The notch's own reply - success, refusal, or the
+                    // walk's own soft-failure shape - is spent by the
+                    // ask that is in flight, not by the stamp it carries:
+                    // the very next reply after the notch ask is its
+                    // answer whatever shape it took, so a timeout can
+                    // never strand the stage between branches. A notched
+                    // bed re-imports in the kept bed's place - the old
+                    // clip comes off the lane first, the same order a
+                    // listen swap walks, so two beds never stack. Any
+                    // refusal (no ffmpeg, an unreadable file, a refused
+                    // write) keeps the bed as the shelf wrote it: the
+                    // volume duck still runs, and the run is still
+                    // honest.
+                    if notch_asked {
+                        notch_asked = false;
+                        notched = true;
+                        if last.get("ok") == Some(&json!(true))
+                            && let Some(file) = last.get("file").and_then(Value::as_str)
+                        {
+                            pending_notch = Some(file.to_owned());
+                            if let Some(clip) = bed_clip.clone() {
+                                return Some(call(
+                                    "clips_remove",
+                                    json!({
+                                        "path": music_project,
+                                        "clipIds": [clip],
+                                        "ripple": false,
+                                    }),
+                                ));
+                            }
+                        }
+                        return Some(call("timeline_read", json!({ "path": music_project })));
+                    }
                     // The structure pass's own reply: the cut-safe
                     // points land in the state the trim reads, and the
                     // timeline is read back so the branch that trims
@@ -25080,6 +25895,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 .and_then(|id| media.iter().find(|(mid, _)| mid == id))
                                 .map(|(_, path)| path.to_owned())
                                 .unwrap_or_default();
+                            if !file.is_empty() {
+                                // The kept bed's own file, held for the
+                                // spectral duck the listen's verdict
+                                // spends: the notch asks for the file
+                                // the timeline is actually playing.
+                                bed_file = Some(file.clone());
+                            }
                             listening = true;
                             bed_clip = bed["id"].as_str().map(str::to_owned);
                             bed_track = bed["track"]
@@ -25092,6 +25914,30 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "action": "describe",
                                     "file": file,
                                     "mood": mood,
+                                }),
+                            ));
+                        }
+                        // The spectral duck, spent once, on the kept bed,
+                        // before the structure pass measures it: the
+                        // bed's own file is notched around the voice's
+                        // formant band and re-imported in the clip's
+                        // place, so every later ask - the structure, the
+                        // descriptor, the levels - measures the file the
+                        // mix will actually play. A run with no voice to
+                        // carve for spends no notch, and a notch already
+                        // spent never asks again.
+                        if !notched
+                            && !notch_asked
+                            && listened
+                            && !reads.is_empty()
+                            && let Some(file) = bed_file.clone()
+                        {
+                            notch_asked = true;
+                            return Some(call(
+                                "sense_audio_repair",
+                                json!({
+                                    "action": "notch_bed",
+                                    "audio": file,
                                 }),
                             ));
                         }
@@ -32398,6 +33244,96 @@ mod tests {
         assert_eq!(temperature_agreement(None, None), 1);
     }
 
+    /// The stock ranking's own motion match: the flow the picture read
+    /// measured (magnitude, travel) against the line's intensity and the
+    /// last placed clip's direction. A calm line under a frantic pan, a
+    /// peak under a held frame, and a candidate that reverses the clip
+    /// before it are the three cuts this ordering exists to prevent -
+    /// measured before the choice, not flagged after it.
+    #[test]
+    fn the_stock_ranking_matches_the_motion_the_line_asked_for() {
+        use concat_motion::continuity::TravelDirection as Travel;
+        // The picture read fixture: a clip that moves `mean` of the work
+        // width a second and travels `travel`.
+        let clip = |mean: f64, travel: &str, moving: bool| {
+            VisualRead::parse(&json!({
+                "path": "/stock/a.mp4",
+                "motion": { "peakAt": 1.0, "mean": mean },
+                "camera": { "kind": "pan", "travel": travel, "cameraMoving": moving },
+                "quality": { "verdict": "pass" },
+            }))
+        };
+        // The energy half: a whispered line (intensity 0.2) wants a
+        // held frame, and the held frame agrees with it while the fast
+        // pan fights it.
+        let calm = EmotionLine::of(
+            "/takes/a.wav",
+            &json!({ "start": 0.0, "end": 2.0, "emotion": "sad", "intensity": 0.2 }),
+            "words",
+            "",
+            None,
+        )
+        .expect("the calm line reads");
+        let held = clip(0.005, "still", false);
+        let frantic = clip(0.06, "right", true);
+        let agrees = motion_fit(held.as_ref(), Some(&calm), None).expect("a measured pair answers");
+        let fights =
+            motion_fit(frantic.as_ref(), Some(&calm), None).expect("a measured pair answers");
+        assert!(
+            agrees > fights,
+            "a held frame under a whispered line ({agrees}) must outrank the fast pan ({fights})"
+        );
+        // A peak line wants the movement the calm one refused.
+        let peak = EmotionLine::of(
+            "/takes/a.wav",
+            &json!({ "start": 0.0, "end": 2.0, "emotion": "excited", "intensity": 1.0 }),
+            "words",
+            "",
+            None,
+        )
+        .expect("the peak line reads");
+        let moves =
+            motion_fit(frantic.as_ref(), Some(&peak), None).expect("a measured pair answers");
+        assert!(
+            moves > fights,
+            "a fast pan under a peak ({moves}) must outrank the same pan under a whisper ({fights})"
+        );
+        // The direction half, with no line measured: the matched travel
+        // outranks the held frame, which outranks a different axis,
+        // which outranks the reversal the continuity gate would flag.
+        let last = Some(Travel::Right);
+        let matched = motion_fit(clip(0.0, "right", true).as_ref(), None, last);
+        let held_frame = motion_fit(clip(0.0, "still", false).as_ref(), None, last);
+        let other_axis = motion_fit(clip(0.0, "up", true).as_ref(), None, last);
+        let reversal = motion_fit(clip(0.0, "left", true).as_ref(), None, last);
+        let (matched, held_frame, other_axis, reversal) = (
+            matched.expect("a measured direction answers"),
+            held_frame.expect("a measured direction answers"),
+            other_axis.expect("a measured direction answers"),
+            reversal.expect("a measured direction answers"),
+        );
+        assert!(
+            matched > held_frame && held_frame > other_axis && other_axis > reversal,
+            "the direction ladder is match {matched} > hold {held_frame} > \
+             other axis {other_axis} > reversal {reversal}"
+        );
+        // The reversal scores nothing: the gate's own flag never wins
+        // the slot in the first place.
+        assert_eq!(reversal, 0.0);
+        // A static neighbour imposes no direction at all, and a pair
+        // nothing measured is not a mismatch.
+        assert_eq!(
+            motion_fit(clip(0.0, "left", true).as_ref(), None, Some(Travel::Static)),
+            None
+        );
+        assert_eq!(motion_fit(None, None, None), None);
+        let unread = VisualRead::parse(&json!({
+            "path": "/stock/b.mp4",
+            "quality": { "verdict": "pass" },
+        }));
+        assert_eq!(motion_fit(unread.as_ref(), None, None), None);
+    }
+
     #[test]
     fn a_stressed_word_takes_the_caption_accent() {
         let takes = vec![TakePaths {
@@ -32478,6 +33414,7 @@ mod tests {
             &[],
             &[],
             &[],
+            &[],
             &claims,
             false,
             &crate::creative::DirectorNotes::default(),
@@ -32535,6 +33472,7 @@ mod tests {
         assert_eq!(questions.len(), 1, "only the question line is an ask");
         assert_eq!(questions[0].start, 0.0);
         let specs = motion_specs(
+            &[],
             &[],
             &[],
             &[],
@@ -33064,7 +34002,7 @@ mod tests {
                 "The recording was erased that night.".to_owned(),
             ),
         ];
-        let candidates = short_candidates(&moments, &[], 32.0, "9:16");
+        let candidates = short_candidates(&moments, &[], 32.0, "9:16", &[]);
         assert!(!candidates.is_empty(), "a 32 second take has a Short");
         assert!(candidates.len() <= 3, "the plan keeps the top three");
         assert!(
@@ -33082,6 +34020,32 @@ mod tests {
                 "candidate windows are distinct: {left} and {right}"
             );
         }
+    }
+
+    /// A measured open loop inside the window is worth scoring: the
+    /// discourse read timed a curiosity cue or a rhetorical question
+    /// there, and the window holding the question the viewer is actually
+    /// asking outranks the same window without it.
+    #[test]
+    fn a_measured_open_loop_lifts_the_window_that_holds_it() {
+        let moments = vec![
+            (0.0, 3.0, "The harbour kept its ledgers.".to_owned()),
+            (3.0, 8.0, "The crates were still aboard at dawn.".to_owned()),
+            (8.0, 14.0, "The next ship left before the storm.".to_owned()),
+            (
+                14.0,
+                20.0,
+                "The recording was erased that night.".to_owned(),
+            ),
+        ];
+        let plain = short_candidates(&moments, &[], 20.0, "9:16", &[]);
+        let looped = short_candidates(&moments, &[], 20.0, "9:16", &[4.5]);
+        let plain_score = plain[0]["score"].as_f64().expect("a score");
+        let looped_score = looped[0]["score"].as_f64().expect("a score");
+        assert!(
+            (looped_score - plain_score - 0.1).abs() < 1.0e-9,
+            "the measured loop is exactly its own tenth: {plain_score} -> {looped_score}"
+        );
     }
 
     /// A measured stress inside a span outranks the direction's rotation:
@@ -36038,6 +37002,18 @@ mod tests {
             ]},
             "media": [{ "id": "m1", "path": take }],
         })];
+        // The preflight probe: absent weights that fit, so the set is
+        // fetched as it always was.
+        let probe = (music.next)(&log)
+            .expect("the generator is probed before its set is fetched")
+            .expect("the derive owed a call");
+        assert_eq!(probe.tool, "sense_sound_model");
+        assert_eq!(probe.arguments["action"], json!("probe"));
+        log.push(json!({
+            "tool": "probe", "ok": true, "kind": "bgm", "ready": false,
+            "weightsOk": false, "memoryOk": true, "licenceOk": true, "depsOk": true,
+            "reason": "the bgm model is not downloaded: missing model.onnx",
+        }));
         // The generator's own set is fetched for the run the licence
         // lets spend it, and the wait settles the ask either way.
         let download = (music.next)(&log)
@@ -36943,7 +37919,21 @@ mod tests {
             ]},
             "media": [{ "id": "m1", "path": "/edits/Reel/voiceover/take-000-a.wav" }],
         })];
-        // First: the set itself, by name, before the generator is asked.
+        // First: the preflight probe - the set is absent on this
+        // machine and the memory fits, so the fetch is queued.
+        let probe = (music.next)(log.as_slice())
+            .expect("the generator is probed before its set is fetched")
+            .expect("the derive owed a call");
+        assert_eq!(probe.tool, "sense_sound_model");
+        assert_eq!(probe.arguments["action"], json!("probe"));
+        assert_eq!(probe.arguments["kind"], json!("bgm"));
+        log.push(json!({
+            "tool": "probe", "ok": true, "kind": "bgm", "ready": false,
+            "weightsOk": false, "memoryOk": true, "licenceOk": true, "depsOk": true,
+            "reason": "the bgm model is not downloaded: missing model.onnx",
+        }));
+        // The probe's answer queues the set itself, by name, before the
+        // generator is asked.
         let first = (music.next)(log.as_slice())
             .expect("the set is asked for")
             .expect("the derive owed a call");
@@ -36970,6 +37960,82 @@ mod tests {
             json!(false),
             "the run's own word rides the ask: {generate:?}"
         );
+    }
+
+    /// A machine the generate gate would refuse on memory never fetches
+    /// the set at all: the probe reads the refusal first, the 426 MiB
+    /// download is skipped, and the generate ask still runs - cheap, and
+    /// its honest answer is the one the shelf fallback reads from the
+    /// log. The probe is an optimisation, never a gate: a probe that
+    /// answers nothing keeps the fetch.
+    #[test]
+    fn a_machine_that_cannot_fit_the_generator_never_fetches_it() {
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: "/edits/Reel/voiceover/take-000-a.wav".to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: false,
+            voice: None,
+            no_export: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(music) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "music")
+            .expect("the program has a music stage")
+        else {
+            panic!("the music stage is derived");
+        };
+        let mut log = vec![json!({
+            "project": { "name": "Reel" },
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0 }
+            ]},
+            "media": [{ "id": "m1", "path": "/edits/Reel/voiceover/take-000-a.wav" }],
+        })];
+        // The probe: the memory gate would refuse this set.
+        let probe = (music.next)(log.as_slice())
+            .expect("the generator is probed before its set is fetched")
+            .expect("the derive owed a call");
+        assert_eq!(probe.tool, "sense_sound_model");
+        assert_eq!(probe.arguments["action"], json!("probe"));
+        log.push(json!({
+            "tool": "probe", "ok": true, "kind": "bgm", "ready": false,
+            "weightsOk": false, "memoryOk": false, "licenceOk": true, "depsOk": true,
+            "reason": "memory",
+        }));
+        // No download, no wait: the generate ask goes straight out, so
+        // the honest refusal the fallback reads lands in the log.
+        let generate = (music.next)(log.as_slice())
+            .expect("the generator is asked without the fetch")
+            .expect("the derive owed a call");
+        assert_eq!(generate.tool, "sense_sound_model");
+        assert_eq!(generate.arguments["action"], json!("generate"));
+        assert_eq!(generate.arguments["kind"], json!("bgm"));
+        assert!(
+            log.iter().all(|reply| reply.get("job").is_none()),
+            "no download job was ever queued: {log:?}"
+        );
+        // The generate's own refusal hands the bed to the shelf.
+        log.push(json!({
+            "tool": "generate", "ok": true, "generated": false,
+            "reason": "memory",
+        }));
+        let shelf = (music.next)(log.as_slice())
+            .expect("the shelf's state follows the refusal")
+            .expect("the derive owed a call");
+        assert_eq!(shelf.tool, "bgm_status");
     }
 
     /// The same short cut, the same fetch, a job that settled refused:
@@ -37011,6 +38077,18 @@ mod tests {
             ]},
             "media": [{ "id": "m1", "path": "/edits/Reel/voiceover/take-000-a.wav" }],
         })];
+        // The preflight probe: absent weights that fit, so the fetch is
+        // queued exactly as it always was.
+        let probe = (music.next)(log.as_slice())
+            .expect("the generator is probed before its set is fetched")
+            .expect("the derive owed a call");
+        assert_eq!(probe.tool, "sense_sound_model");
+        assert_eq!(probe.arguments["action"], json!("probe"));
+        log.push(json!({
+            "tool": "probe", "ok": true, "kind": "bgm", "ready": false,
+            "weightsOk": false, "memoryOk": true, "licenceOk": true, "depsOk": true,
+            "reason": "the bgm model is not downloaded: missing model.onnx",
+        }));
         let first = (music.next)(log.as_slice())
             .expect("the set is asked for")
             .expect("the derive owed a call");
@@ -37152,6 +38230,62 @@ mod tests {
                 { "id": "m1", "path": take },
             ],
         }));
+
+        // The spectral duck: the kept bed's own file is notched around
+        // the voice's formant band and re-imported in the clip's place -
+        // the old clip comes off the lane first, exactly the walk a
+        // listen swap takes.
+        let notch = (music.next)(&log)
+            .expect("the kept bed is notched")
+            .expect("the derive owed a call");
+        assert_eq!(notch.tool, "sense_audio_repair");
+        assert_eq!(notch.arguments["action"], "notch_bed");
+        assert_eq!(
+            notch.arguments["audio"],
+            json!("/edits/Reel/bgm/track-abc123.mp3")
+        );
+        log.push(json!({
+            "tool": "notch_bed", "ok": true,
+            "file": "/edits/Reel/bgm/track-abc123_ducknotch.mp3",
+        }));
+        let off = (music.next)(&log)
+            .expect("the original bed clip comes off the lane")
+            .expect("the derive owed a call");
+        assert_eq!(off.tool, "clips_remove");
+        assert_eq!(off.arguments["clipIds"], json!(["bed1"]));
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+        let reimport = (music.next)(&log)
+            .expect("the notched bed re-imports on the bed's own lane")
+            .expect("the derive owed a call");
+        assert_eq!(reimport.tool, "bgm_import");
+        assert_eq!(
+            reimport.arguments["file"],
+            json!("/edits/Reel/bgm/track-abc123_ducknotch.mp3")
+        );
+        log.push(json!({ "mediaIds": ["m10"], "view": { "project": {} } }));
+        let _ = (music.next)(&log)
+            .expect("the timeline is read after the notch import")
+            .expect("the derive owed a call");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
         // The kept bed's own structure, then its own descriptor: one ask
         // each, the timeline read back between them, before the trim
         // lands on the bar the structure measured. The energy the
@@ -37164,7 +38298,7 @@ mod tests {
         assert_eq!(structure.arguments["action"], "analyze_music_structure");
         assert_eq!(
             structure.arguments["audio"],
-            json!("/edits/Reel/bgm/track-abc123.mp3")
+            json!("/edits/Reel/bgm/track-abc123_ducknotch.mp3")
         );
         log.push(json!({
             "tool": "analyze_music_structure", "ok": true,
@@ -37176,12 +38310,12 @@ mod tests {
             .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
-                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
                   "sourceStart": 0.0, "speed": 1.0 }
             ]},
             "media": [
-                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
                 { "id": "m1", "path": take },
             ],
         }));
@@ -37192,7 +38326,7 @@ mod tests {
         assert_eq!(descriptor.arguments["action"], "identify_music");
         assert_eq!(
             descriptor.arguments["audio"],
-            json!("/edits/Reel/bgm/track-abc123.mp3")
+            json!("/edits/Reel/bgm/track-abc123_ducknotch.mp3")
         );
         log.push(json!({
             "tool": "identify_music", "ok": true,
@@ -37206,12 +38340,12 @@ mod tests {
             .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
-                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
                   "sourceStart": 0.0, "speed": 1.0 }
             ]},
             "media": [
-                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
                 { "id": "m1", "path": take },
             ],
         }));
@@ -37220,12 +38354,12 @@ mod tests {
             .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
-                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 2.0 },
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 2.0 },
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
                   "sourceStart": 0.0, "speed": 1.0 }
             ]},
             "media": [
-                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
                 { "id": "m1", "path": take },
             ],
         }));
@@ -37236,12 +38370,12 @@ mod tests {
         // voice: the ride that follows keys itself on the curve.
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
-                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 2.0 },
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 2.0 },
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
                   "sourceStart": 0.0, "speed": 1.0 }
             ]},
             "media": [
-                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
                 { "id": "m1", "path": take },
             ],
         }));
@@ -37369,6 +38503,62 @@ mod tests {
                 { "id": "m1", "path": take },
             ],
         }));
+
+        // The spectral duck: the kept bed's own file is notched around
+        // the voice's formant band and re-imported in the clip's place -
+        // the old clip comes off the lane first, exactly the walk a
+        // listen swap takes.
+        let notch = (music.next)(&log)
+            .expect("the kept bed is notched")
+            .expect("the derive owed a call");
+        assert_eq!(notch.tool, "sense_audio_repair");
+        assert_eq!(notch.arguments["action"], "notch_bed");
+        assert_eq!(
+            notch.arguments["audio"],
+            json!("/edits/Reel/bgm/track-abc123.mp3")
+        );
+        log.push(json!({
+            "tool": "notch_bed", "ok": true,
+            "file": "/edits/Reel/bgm/track-abc123_ducknotch.mp3",
+        }));
+        let off = (music.next)(&log)
+            .expect("the original bed clip comes off the lane")
+            .expect("the derive owed a call");
+        assert_eq!(off.tool, "clips_remove");
+        assert_eq!(off.arguments["clipIds"], json!(["bed1"]));
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+        let reimport = (music.next)(&log)
+            .expect("the notched bed re-imports on the bed's own lane")
+            .expect("the derive owed a call");
+        assert_eq!(reimport.tool, "bgm_import");
+        assert_eq!(
+            reimport.arguments["file"],
+            json!("/edits/Reel/bgm/track-abc123_ducknotch.mp3")
+        );
+        log.push(json!({ "mediaIds": ["m10"], "view": { "project": {} } }));
+        let _ = (music.next)(&log)
+            .expect("the timeline is read after the notch import")
+            .expect("the derive owed a call");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
         // The kept bed's own structure, then its own descriptor: one ask
         // each, the timeline read back between them, before the trim
         // lands on the bar the structure measured. The energy the
@@ -37381,7 +38571,7 @@ mod tests {
         assert_eq!(structure.arguments["action"], "analyze_music_structure");
         assert_eq!(
             structure.arguments["audio"],
-            json!("/edits/Reel/bgm/track-abc123.mp3")
+            json!("/edits/Reel/bgm/track-abc123_ducknotch.mp3")
         );
         log.push(json!({
             "tool": "analyze_music_structure", "ok": true,
@@ -37393,12 +38583,12 @@ mod tests {
             .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
-                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
                   "sourceStart": 0.0, "speed": 1.0 }
             ]},
             "media": [
-                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
                 { "id": "m1", "path": take },
             ],
         }));
@@ -37409,7 +38599,7 @@ mod tests {
         assert_eq!(descriptor.arguments["action"], "identify_music");
         assert_eq!(
             descriptor.arguments["audio"],
-            json!("/edits/Reel/bgm/track-abc123.mp3")
+            json!("/edits/Reel/bgm/track-abc123_ducknotch.mp3")
         );
         log.push(json!({
             "tool": "identify_music", "ok": true,
@@ -37423,12 +38613,12 @@ mod tests {
             .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
-                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 8.0 },
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
                   "sourceStart": 0.0, "speed": 1.0 }
             ]},
             "media": [
-                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
                 { "id": "m1", "path": take },
             ],
         }));
@@ -37437,12 +38627,12 @@ mod tests {
             .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
-                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 2.0 },
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 2.0 },
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
                   "sourceStart": 0.0, "speed": 1.0 }
             ]},
             "media": [
-                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
                 { "id": "m1", "path": take },
             ],
         }));
@@ -37451,12 +38641,12 @@ mod tests {
             .expect("the derive owed a call");
         log.push(json!({
             "timeline": { "id": "t1", "clips": [
-                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 2.0 },
+                { "id": "bed2", "media": "m10", "start": 0.0, "duration": 2.0 },
                 { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
                   "sourceStart": 0.0, "speed": 1.0 }
             ]},
             "media": [
-                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m10", "path": "/edits/Reel/bgm/track-abc123_ducknotch.mp3" },
                 { "id": "m1", "path": take },
             ],
         }));
@@ -37473,6 +38663,159 @@ mod tests {
                 .any(|command| command["op"] == json!("setClipKey")
                     && command["property"] == json!("volume")),
             "the curve-less machine still rides the bed"
+        );
+    }
+
+    /// A notch that refuses costs the run nothing: the bed stays exactly
+    /// as the shelf wrote it, the clip never comes off the lane, and the
+    /// structure pass measures the original file - the volume duck still
+    /// runs, and the run is still honest. A refusal here is a machine
+    /// without ffmpeg or a write the door would not confine, never a
+    /// reason the cut should lose its bed.
+    #[test]
+    fn a_refused_notch_keeps_the_bed_the_shelf_wrote() {
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: String::new(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+            voice: None,
+            no_export: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(music) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "music")
+            .expect("the program has a music stage")
+        else {
+            panic!("the music stage is derived");
+        };
+        let mut log = vec![
+            json!({
+                "project": { "name": "Reel" },
+                "timeline": { "id": "t1", "clips": [
+                    { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                      "sourceStart": 0.0, "speed": 1.0 }
+                ]},
+                "media": [{ "id": "m1", "path": take }],
+            }),
+            json!({
+                "audio": { "path": take },
+                "lines": [],
+                "wholeTake": { "loudness": { "integratedLufs": -20.0 } },
+            }),
+        ];
+        // The shelf walk: generate absent, one candidate, imported and
+        // read back - the same steps every bed takes.
+        let _ = (music.next)(&log)
+            .expect("the bed is asked for")
+            .expect("the derive owed a call");
+        log.push(
+            json!({ "tool": "generate", "ok": true, "model": "absent", "generated": false,
+                      "reason": "the model is not downloaded" }),
+        );
+        let _ = (music.next)(&log)
+            .expect("the shelf's state")
+            .expect("the derive owed a call");
+        log.push(json!({ "freepd": "missing", "lofi": "missing" }));
+        let _ = (music.next)(&log)
+            .expect("the shelf is prepared")
+            .expect("the derive owed a call");
+        log.push(json!({ "freepd": "ready", "lofi": "missing" }));
+        let _ = (music.next)(&log)
+            .expect("the shelf is searched")
+            .expect("the derive owed a call");
+        log.push(json!({ "tracks": [{ "id": "freepd-abc123" }] }));
+        let _ = (music.next)(&log)
+            .expect("the bed is imported")
+            .expect("the derive owed a call");
+        log.push(json!({ "mediaIds": ["m9"], "view": { "project": {} } }));
+        let _ = (music.next)(&log)
+            .expect("the timeline is read")
+            .expect("the derive owed a call");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+        // The listen: the models are absent, so the duration-best bed
+        // stands - the notch still applies, it needs only ffmpeg.
+        let listen = (music.next)(&log)
+            .expect("the bed is listened to")
+            .expect("the derive owed a call");
+        assert_eq!(listen.tool, "sense_sound_model");
+        assert_eq!(listen.arguments["action"], json!("describe"));
+        log.push(json!({
+            "tool": "describe", "ok": true, "action": "describe",
+            "sound": { "model": { "state": "absent" }, "soundSense": {} },
+        }));
+        let _ = (music.next)(&log)
+            .expect("the bed is read back after the listen")
+            .expect("the derive owed a call");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+        // The notch ask, refused: no file came back, and the walk reads
+        // the timeline straight back onto the ORIGINAL bed.
+        let notch = (music.next)(&log)
+            .expect("the kept bed is notched")
+            .expect("the derive owed a call");
+        assert_eq!(notch.tool, "sense_audio_repair");
+        assert_eq!(notch.arguments["action"], "notch_bed");
+        log.push(json!({
+            "tool": "notch_bed", "ok": false,
+            "error": "no ffmpeg on this machine",
+        }));
+        let _ = (music.next)(&log)
+            .expect("the bed is read back after the refusal")
+            .expect("the derive owed a call");
+        log.push(json!({
+            "timeline": { "id": "t1", "clips": [
+                { "id": "bed1", "media": "m9", "start": 0.0, "duration": 8.0 },
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 2.0,
+                  "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [
+                { "id": "m9", "path": "/edits/Reel/bgm/track-abc123.mp3" },
+                { "id": "m1", "path": take },
+            ],
+        }));
+        // The structure pass measures the ORIGINAL file: the refusal cost
+        // the notch alone, never the bed.
+        let structure = (music.next)(&log)
+            .expect("the bed's structure is read on the original file")
+            .expect("the derive owed a call");
+        assert_eq!(structure.tool, "sense_audio_repair");
+        assert_eq!(structure.arguments["action"], "analyze_music_structure");
+        assert_eq!(
+            structure.arguments["audio"],
+            json!("/edits/Reel/bgm/track-abc123.mp3")
         );
     }
 
@@ -39464,6 +40807,68 @@ mod tests {
         assert_eq!(reframe_offsets(&Value::Null, "9:16", 1920.0, 1080.0), None);
     }
 
+    /// The eye-line composition: a face measured by the pose door is
+    /// composed, not centre-cropped - the eyes land on the upper third
+    /// of a portrait frame, with the smallest zoom that reaches them and
+    /// never more than the cap a face survives.
+    #[test]
+    fn the_eyes_land_on_the_upper_third_of_a_portrait_frame() {
+        // A square source's face, eyes dead centre (0.5): the fill
+        // leaves no vertical overhang, so the third costs the classic
+        // 4/3 portrait zoom and a sixth of the frame height upward.
+        let (m, offset) =
+            eye_line_placement(0.5, 1080.0, 1080.0, "9:16").expect("a measured face answers");
+        assert!((m - 4.0 / 3.0).abs() < 1.0e-9, "the multiplier is {m}");
+        assert!(
+            (offset + 1.0 / 6.0).abs() < 1.0e-9,
+            "the offset is {offset}"
+        );
+        // The eyes really do land on the third: the picture stands
+        // `m` frame-heights tall, centred, shifted by the offset.
+        let picture = m;
+        let landed = (1.0 - picture) / 2.0 + 0.5 * picture + offset;
+        assert!(
+            (landed - 1.0 / 3.0).abs() < 1.0e-9,
+            "the eyes land at {landed}"
+        );
+        // Eyes already on the third: the correction is noise, and the
+        // placement spends nothing.
+        assert_eq!(eye_line_placement(1.0 / 3.0, 1080.0, 1080.0, "9:16"), None);
+        // Eyes just off the third: a hair of offset, no zoom at all
+        // when the source is taller than the frame and carries the
+        // overhang to spend (a 1:2 source in a 9:16 frame).
+        let (m, offset) =
+            eye_line_placement(0.38, 1080.0, 2160.0, "9:16").expect("a measured face answers");
+        assert!(
+            (m - 1.0).abs() < 1.0e-9,
+            "the tall source needs no zoom: {m}"
+        );
+        let overhang = (((9.0_f64 / 16.0) * (2160.0 / 1080.0)).max(1.0) - 1.0) / 2.0;
+        assert!(
+            offset.abs() <= overhang + 1.0e-9,
+            "the offset stays in the overhang"
+        );
+        let picture = ((9.0_f64 / 16.0) * (2160.0 / 1080.0)).max(1.0);
+        let landed = (1.0 - picture) / 2.0 + 0.38 * picture + offset;
+        assert!(
+            (landed - 1.0 / 3.0).abs() < 1.0e-9,
+            "the eyes land at {landed}"
+        );
+        // A face too low for the cap: the zoom stops at 1.35 and the
+        // offset is clamped into the overhang the cap bought - the
+        // best composition the face survives, never an amputation.
+        let (m, offset) =
+            eye_line_placement(0.75, 1080.0, 1080.0, "9:16").expect("a low face still composes");
+        assert!((m - 1.35).abs() < 1.0e-9, "the cap holds: {m}");
+        let picture = m;
+        let overhang = (picture - 1.0) / 2.0;
+        assert!(offset.abs() <= overhang + 1.0e-9, "the clamp holds");
+        // A landscape frame never composes an eye line, and neither does
+        // a face the numbers cannot place.
+        assert_eq!(eye_line_placement(0.5, 1920.0, 1080.0, "16:9"), None);
+        assert_eq!(eye_line_placement(0.5, 0.0, 1080.0, "9:16"), None);
+    }
+
     /// A machine with no shelf key is not a failed edit: the licensed
     /// shelf is skipped - no stock_search, the stage's own network ask -
     /// and the slot falls to the rescue ladder the shelf cannot answer,
@@ -41163,6 +42568,24 @@ mod tests {
         })
     }
 
+    /// An emotion row whose confidence the caller names, for the tests
+    /// that spend the card layer's own tiers.
+    fn emotion_row_rated(
+        start: f64,
+        end: f64,
+        intensity: f64,
+        confidence: f64,
+        text: &str,
+    ) -> Value {
+        json!({
+            "start": start, "end": end, "emotion": "surprise", "intensity": intensity,
+            "act": "reveal", "duckDb": -14.0, "sfxType": "",
+            "colourTemp": { "temperature": "hot" },
+            "bgmWords": ["warm cinematic strings", "cinematic"],
+            "confidence": confidence, "text": text,
+        })
+    }
+
     /// The delivery read is asked with the words the transcribe stage
     /// landed: `voice_signals` reads `lines`, `transcript` or `script` and
     /// nothing else, so a call that named only the audio was refused - and
@@ -41655,6 +43078,8 @@ mod tests {
             pace: pace.to_owned(),
             pitch_range: None,
             pitch_lift: None,
+            tension: None,
+            weak: false,
             earned_by: "emotion",
             intensity: 0.5,
             pulse: None,
@@ -41682,6 +43107,8 @@ mod tests {
             pace: String::new(),
             pitch_range: None,
             pitch_lift: None,
+            tension: None,
+            weak: false,
             earned_by: "emotion",
             intensity,
             pulse,
@@ -41698,6 +43125,63 @@ mod tests {
         assert!(
             (pulsed / 0.5).fract().abs() < 1.0e-6,
             "a pulsed hold lands on the beat, got {pulsed}"
+        );
+    }
+
+    /// A tense line holds its card longer: the vocal edge the forensic
+    /// ear measured - jitter and shimmer riding the clean-voice gates -
+    /// is the emphasis a calm read cannot counterfeit, and a card that
+    /// lands on it leaves with the tension resolved, never cut off
+    /// mid-hold. At most a fifteenth longer: the editorial cap still
+    /// owns the screen time.
+    #[test]
+    fn a_tense_line_holds_its_card_longer() {
+        let card = |tension: Option<f64>| MotionSpec {
+            take: "/t/a.wav".to_owned(),
+            at: 0.0,
+            end: 4.0,
+            preset: "kinetic.title",
+            words: "the wreck".to_owned(),
+            act: "reveal".to_owned(),
+            pace: String::new(),
+            pitch_range: None,
+            pitch_lift: None,
+            tension,
+            weak: false,
+            earned_by: "emotion",
+            intensity: 0.5,
+            pulse: None,
+            motion_speed: None,
+            chapter: false,
+            slot: None,
+            slots: Vec::new(),
+        };
+        let calm = card(None).hold();
+        let edged = card(Some(0.5)).hold();
+        let riding = card(Some(1.0)).hold();
+        assert!(
+            edged > calm && riding > edged,
+            "the hold scales with the tension: {calm} < {edged} < {riding}"
+        );
+        assert!(
+            riding - calm <= calm * 0.16,
+            "a fifteenth longer at the gate, never a cap breaker: {calm} -> {riding}"
+        );
+        // The tension itself: jitter and shimmer riding their gates,
+        // the worse of the two the word.
+        let mut line = LineRead::default();
+        assert_eq!(line_tension(&line), None, "no measurement is no opinion");
+        line.jitter = Some(0.025);
+        line.shimmer = Some(0.03);
+        assert!(
+            (line_tension(&line).unwrap() - 0.5).abs() < 1.0e-9,
+            "both gates at half: 0.5"
+        );
+        line.jitter = Some(0.09);
+        assert_eq!(
+            line_tension(&line),
+            Some(1.0),
+            "a refused line's tension clamps at the gate, and the gate refused it elsewhere"
         );
     }
 
@@ -41721,6 +43205,8 @@ mod tests {
             pace: "slow".to_owned(),
             pitch_range: None,
             pitch_lift: None,
+            tension: None,
+            weak: false,
             earned_by: "emotion",
             intensity: 0.5,
             pulse: None,
@@ -41912,6 +43398,203 @@ mod tests {
             terms,
             vec!["servers cooling uptime".to_owned()],
             "the chapter the slot sits in is the subject, its dot is a space"
+        );
+    }
+
+    /// The argument graph earns the chapter cards the script itself drew:
+    /// a topic boundary the discourse read measured as a turn (a
+    /// comparison, a contrast, a contingency) becomes the agenda card the
+    /// turn asked for when the lines that follow enumerate - its rows the
+    /// lines themselves - and outranks the tiling's own drift; a turn with
+    /// no boundary near it earns the numbered signpost at its own moment;
+    /// a boundary no turn measured keeps the numbered chapter it always
+    /// was.
+    #[test]
+    fn the_argument_graph_earns_the_chapter_cards_the_script_drew() {
+        let take = "/t/a.wav";
+        let transcript = json!({
+            "segments": [
+                { "start": 0.0, "end": 2.0, "text": "the city looked away" },
+                { "start": 4.0, "end": 5.5, "text": "but the harbour kept its own ledger" },
+                { "start": 6.0, "end": 7.0, "text": "first the ferries came back" },
+                { "start": 8.0, "end": 9.0, "text": "then the cranes woke" },
+                { "start": 16.0, "end": 17.5, "text": "everything changed when the storm hit" },
+            ],
+        });
+        let log = vec![
+            json!({ "path": take, "output": transcript.to_string() }),
+            json!({
+                "tool": "analyze_discourse",
+                "perLine": [
+                    { "start": 0.0, "text": "the city looked away", "markers": [] },
+                    { "start": 4.0, "text": "but the harbour kept its own ledger",
+                      "markers": [{ "phrase": "but", "relation": "comparison",
+                                    "position": "opening" }] },
+                    { "start": 6.0, "text": "first the ferries came back",
+                      "markers": [{ "phrase": "first", "relation": "temporal",
+                                    "position": "opening" }] },
+                    { "start": 8.0, "text": "then the cranes woke",
+                      "markers": [{ "phrase": "then", "relation": "temporal",
+                                    "position": "opening" }] },
+                    { "start": 16.0, "text": "everything changed when the storm hit",
+                      "markers": [], "abruptTransition": true },
+                ],
+            }),
+            json!({
+                "timeline": { "clips": [
+                    { "id": "c1", "start": 0.0, "duration": 40.0 }
+                ]},
+            }),
+        ];
+        let takes = vec![TakePaths {
+            take: take.to_owned(),
+            enhanced: String::new(),
+            aroll: None,
+        }];
+        // The reader: two turns, the first enumerating (its rows the lines
+        // that follow), the second a bare abrupt transition.
+        let turns = argument_pivots(&log, &takes);
+        assert_eq!(turns.len(), 2, "two argumentative turns: {turns:?}");
+        assert!(
+            (turns[0].at - 4.0).abs() < 1e-9,
+            "the comparison opens the first turn"
+        );
+        assert_eq!(
+            turns[0].items,
+            vec![
+                "first the ferries came back".to_owned(),
+                "then the cranes woke".to_owned()
+            ],
+            "the enumerating turn carries its rows"
+        );
+        assert!(turns[1].items.is_empty(), "the abrupt turn carries no list");
+
+        // The cards: a boundary on the enumerating turn becomes the agenda;
+        // the turn with no boundary earns its own signpost; a boundary no
+        // turn measured keeps the numbered chapter it always was.
+        let chapters = vec![
+            TopicBoundary {
+                take: take.to_owned(),
+                at: 4.2,
+                headline: "the harbour's own ledger".to_owned(),
+                confidence: Some(0.8),
+            },
+            TopicBoundary {
+                take: take.to_owned(),
+                at: 30.0,
+                headline: "the morning after".to_owned(),
+                confidence: Some(0.8),
+            },
+        ];
+        let specs = motion_specs(
+            &log,
+            &[],
+            &[],
+            &[],
+            &chapters,
+            &turns,
+            &[],
+            &[],
+            &[],
+            false,
+            &crate::creative::DirectorNotes::default(),
+            1.0,
+            "/edits/Reel",
+        );
+        let agenda = specs
+            .iter()
+            .find(|spec| spec.preset == "funcut.chapter.agenda")
+            .expect("the enumerating turn's boundary becomes the agenda card");
+        assert_eq!(agenda.slot, Some("Heading"));
+        assert_eq!(
+            agenda.slots,
+            vec![
+                ("Row 1", "first the ferries came back".to_owned()),
+                ("Row 2", "then the cranes woke".to_owned()),
+            ],
+            "the agenda's rows are the lines the enumeration spoke"
+        );
+        assert_eq!(agenda.earned_by, "argument");
+        let mid_turn = specs
+            .iter()
+            .find(|spec| spec.earned_by == "argument" && spec.preset == "funcut.chapter.numbered")
+            .expect("the turn the tiling missed earns its own signpost");
+        assert!(
+            (mid_turn.at - 16.0).abs() < 1e-9,
+            "the abrupt turn's own moment"
+        );
+        let plain = specs
+            .iter()
+            .find(|spec| spec.earned_by == "topics")
+            .expect("a boundary no turn measured keeps its chapter");
+        assert_eq!(plain.preset, "funcut.chapter.numbered");
+        assert_eq!(
+            plain.slots[0].0, "Number",
+            "the plain chapter keeps its number"
+        );
+    }
+
+    /// The budget's front row belongs to the cards the reading believed
+    /// in: a card that merely cleared the floor does not take the slot a
+    /// confident card was waiting for - even when its intensity alone
+    /// would have ranked it first. Restraint is craft: the weaker card
+    /// still ships wherever the spacing has room for it.
+    #[test]
+    fn the_confident_cards_pick_their_slots_first() {
+        let take = "/t/a.wav";
+        let transcript = json!({
+            "segments": [
+                { "start": 2.0, "end": 4.0, "text": "the guess that ranked higher" },
+                { "start": 2.5, "end": 4.5, "text": "the reading the run believed in" },
+            ],
+        });
+        let log = vec![
+            json!({ "path": take, "output": transcript.to_string() }),
+            json!({
+                "lines": [
+                    emotion_row_rated(2.0, 4.0, 1.0, 0.6, "the guess that ranked higher"),
+                    emotion_row_rated(2.5, 4.5, 0.5, 0.9, "the reading the run believed in"),
+                ],
+            }),
+            json!({
+                "timeline": { "clips": [
+                    // A clip with picture of its own, so the backdrop
+                    // pass - the designed floor for a span the timeline
+                    // shows nothing over - has no span to cover here:
+                    // this test is the two emotion cards' own tiering.
+                    { "id": "c1", "start": 0.0, "duration": 10.0, "kind": "video" }
+                ]},
+            }),
+        ];
+        let takes = vec![TakePaths {
+            take: take.to_owned(),
+            enhanced: String::new(),
+            aroll: None,
+        }];
+        let lines = emotion_lines(&log, &takes);
+        assert_eq!(lines.len(), 2, "both lines read");
+        let specs = motion_specs(
+            &log,
+            &lines,
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            false,
+            &crate::creative::DirectorNotes::default(),
+            1.0,
+            "/edits/Reel",
+        );
+        // The two cards land half a second apart: the spacing floor
+        // keeps only the first the sort walked - the confident one, even
+        // though the weaker card's intensity alone ranked it higher.
+        assert_eq!(specs.len(), 1, "one slot, one card: {specs:?}");
+        assert_eq!(
+            specs[0].words, "the reading the run believed in",
+            "the confident card picks its slot first, whatever the weaker card's intensity ranked"
         );
     }
 
@@ -42333,6 +44016,7 @@ mod tests {
             &[],
             &[line],
             &[read],
+            &[],
             &[],
             &[],
             &[],
@@ -42799,6 +44483,7 @@ mod tests {
                 &[],
                 &[],
                 &[],
+                &[],
                 false,
                 &crate::creative::DirectorNotes::default(),
                 1.0,
@@ -42980,6 +44665,7 @@ mod tests {
             &[],
             &[],
             &[],
+            &[],
             false,
             &crate::creative::DirectorNotes::default(),
             1.0,
@@ -43002,6 +44688,7 @@ mod tests {
             &log,
             &[line],
             &[read],
+            &[],
             &[],
             &[],
             &[],
@@ -45873,9 +47560,33 @@ mod tests {
                 .is_empty(),
             "the planner reads the narration's own spans: {first:?}"
         );
-        let ask = (plan.next)(&dry)
-            .expect("the plan is validated")
-            .expect("the derive owed a call");
+        let ask = {
+            // The intelligence layer, when the environment arms one, is
+            // asked once between the planner and the plan - a machine
+            // that exported a key hears the ask, CI's bare runner does
+            // not. The lock is the llm module's own: its tests write the
+            // same process-wide variables this read answers, and a
+            // clear mid-flight would flip the derive's answer between
+            // two of its asks. The ask is answered with the layer's own
+            // honest refusal, so the plan below stands on its measured
+            // local feet either way.
+            let _guard = crate::llm::ENV_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if crate::llm::LlmConfig::any().is_some_and(|config| config.ready()) {
+                let enrich = (plan.next)(&dry)
+                    .expect("the armed layer is asked")
+                    .expect("the derive owed a call");
+                assert_eq!(enrich.tool, "llm_enrich");
+                dry.push(json!({
+                    "ok": false,
+                    "reason": "this test answers no judgment",
+                }));
+            }
+            (plan.next)(&dry)
+                .expect("the plan is validated")
+                .expect("the derive owed a call")
+        };
         assert_eq!(ask.tool, "plan_validate");
         let plan = &ask.arguments["plan"];
         // The frame the project is: a 1080x1920 project is a vertical reel.
@@ -46676,6 +48387,7 @@ mod tests {
             &[],
             &[],
             &[],
+            &[],
             false,
             &director,
             1.0,
@@ -46701,6 +48413,7 @@ mod tests {
         let without = motion_specs(
             &[],
             &[specs_first_line()],
+            &[],
             &[],
             &[],
             &[],
@@ -47203,6 +48916,116 @@ mod tests {
         assert_eq!(commands[0]["clipId"], "c0");
     }
 
+    /// The interrupt lands on the music's own downbeat: a gap's midpoint
+    /// a measured beat stands near is moved onto it, so the rotation the
+    /// law walks reads cut to the music rather than beside it. The same
+    /// grid the cut engine's snap honours, spent on the interrupts too.
+    #[test]
+    fn the_interrupt_lands_on_the_music_s_own_downbeat() {
+        let craft = json!({
+            "craft": { "samples": 12, "letterboxedFrames": 0.0, "blackFrames": 0.0,
+                       "staticTransitions": 0.0 }
+        });
+        // Three stills too short for a punch or a ramp to serve, spaced
+        // past the law: the gaps' own midpoints are 5 s and 15 s, and the
+        // budget keeps the earliest alone.
+        let view = json!({
+            "timeline": { "clips": [
+                { "id": "c1", "kind": "video", "start": 0.0, "duration": 1.0 },
+                { "id": "c2", "kind": "video", "start": 10.0, "duration": 1.0 },
+                { "id": "c3", "kind": "video", "start": 20.0, "duration": 1.0 },
+            ]}
+        });
+        // The wait's reply for the bed's beat analysis: downbeats a fifth
+        // of a second either side of both midpoints.
+        let wait = json!({
+            "output": serde_json::to_string(&json!({
+                "bpm": 120.0,
+                "beatsMs": [4800, 9600, 14400],
+                "downbeatsMs": [4800, 14800],
+            }))
+            .expect("the analysis serialises"),
+        });
+        let (commands, _) = revise_commands(&[craft, wait, view], None);
+        let sticker = commands
+            .iter()
+            .find(|command| command["op"] == "addTextClip")
+            .expect("the sticker rung serves the gap");
+        assert_eq!(
+            sticker["start"],
+            json!(4.8),
+            "the interrupt lands on the downbeat, not the raw midpoint: {commands:?}"
+        );
+    }
+
+    /// No beat grid, and the bed's own structure pass answers instead:
+    /// its cut-safe points - the bar boundaries the analysis measured on
+    /// the file the mix plays - carry the lock the downbeats would have.
+    #[test]
+    fn the_interrupt_locks_to_the_bed_s_cut_safe_points_without_a_beat_grid() {
+        let craft = json!({
+            "craft": { "samples": 12, "letterboxedFrames": 0.0, "blackFrames": 0.0,
+                       "staticTransitions": 0.0 }
+        });
+        let view = json!({
+            "timeline": { "clips": [
+                { "id": "c1", "kind": "video", "start": 0.0, "duration": 1.0 },
+                { "id": "c2", "kind": "video", "start": 10.0, "duration": 1.0 },
+                { "id": "c3", "kind": "video", "start": 20.0, "duration": 1.0 },
+            ]}
+        });
+        let structure = json!({
+            "tool": "analyze_music_structure",
+            "cutSafePoints": [5.1, 15.1, 20.2],
+        });
+        let (commands, _) = revise_commands(&[craft, structure, view], None);
+        let sticker = commands
+            .iter()
+            .find(|command| command["op"] == "addTextClip")
+            .expect("the sticker rung serves the gap");
+        assert_eq!(
+            sticker["start"],
+            json!(5.1),
+            "the interrupt lands on the bar boundary the structure measured: {commands:?}"
+        );
+    }
+
+    /// A midpoint the grid cannot honestly serve keeps itself: a beat a
+    /// third of a second or more away is another bar's moment, and the
+    /// law's own ruler stays the judge of where the interrupt belongs.
+    #[test]
+    fn an_interrupt_the_grid_cannot_serve_keeps_its_own_midpoint() {
+        let craft = json!({
+            "craft": { "samples": 12, "letterboxedFrames": 0.0, "blackFrames": 0.0,
+                       "staticTransitions": 0.0 }
+        });
+        let view = json!({
+            "timeline": { "clips": [
+                { "id": "c1", "kind": "video", "start": 0.0, "duration": 1.0 },
+                { "id": "c2", "kind": "video", "start": 10.0, "duration": 1.0 },
+                { "id": "c3", "kind": "video", "start": 20.0, "duration": 1.0 },
+            ]}
+        });
+        let wait = json!({
+            "output": serde_json::to_string(&json!({
+                "bpm": 90.0,
+                "beatsMs": [2000, 4000, 6000],
+                "downbeatsMs": [2000, 12000],
+            }))
+            .expect("the analysis serialises"),
+        });
+        let (commands, _) = revise_commands(&[craft, wait, view], None);
+        let sticker = commands
+            .iter()
+            .find(|command| command["op"] == "addTextClip")
+            .expect("the sticker rung serves the gap");
+        assert_eq!(
+            sticker["start"],
+            json!(5.0),
+            "the raw midpoint stands when no beat stands near it: {commands:?}"
+        );
+    }
+
     /// The rotation serves every rung the run already paid for: the
     /// comp the motion stage baked replays as the card rung, and the
     /// accent the SFX stage placed replays at its own level - the one
@@ -47608,6 +49431,8 @@ mod tests {
             pace: line.pace.clone(),
             pitch_range: None,
             pitch_lift: None,
+            tension: None,
+            weak: false,
             earned_by: "llm",
             intensity: 0.85,
             pulse: None,

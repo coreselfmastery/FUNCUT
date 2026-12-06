@@ -1491,6 +1491,88 @@ def _analyze_music_structure(spec):
 
 
 # ---------------------------------------------------------------------------
+# notch_bed - the spectral duck
+# ---------------------------------------------------------------------------
+
+
+def _notch_bed(spec):
+    """The spectral duck: EQ notches carved into a music bed around the
+    human speech formants (1-3.5 kHz), so a voice reads through the bed
+    at a depth the volume ride alone cannot give it. The volume duck
+    lowers the whole bed; this carves the pocket the voice sits in - the
+    mix engineer's own move on the music bus, spent on the bed file
+    before it reaches the timeline.
+
+    The dips are measured, not guessed: the caller may pass the voice's
+    own formants (`formantsHz`, F1-F4 from the forensic ear), and the
+    notches centre on the formants the voice actually uses, clamped into
+    the 1-3.5 kHz masking band, defaulting to the band's own two poles
+    (1.6 and 2.8 kHz) when no measurement came. The depth is gentle on
+    purpose - 3.5 dB, Q 1.4 - a dip a listener feels as space, not as a
+    filter: the bed stays musical beside the voice and untouched outside
+    the band.
+    """
+    audio = spec.get("audio") or spec.get("path")
+    if not audio or not Path(str(audio)).is_file():
+        return {"ok": False, "error": f"no such audio file: {audio}"}
+    if (refusal := _needs_ffmpeg(spec)):
+        return refusal
+    ff, probe = _vs._ffmpeg(spec)
+
+    # The dips' centres: the voice's own measured formants, clamped into
+    # the masking band, else the band's own poles. Two dips at most -
+    # more is a curve, and a curve is a mix decision no measurement here
+    # earned.
+    band_lo, band_hi = 1000.0, 3500.0
+    centres = []
+    for hz in (spec.get("formantsHz") or []):
+        try:
+            hz = float(hz)
+        except (TypeError, ValueError):
+            continue
+        if band_lo <= hz <= band_hi and all(abs(hz - c) > 200.0 for c in centres):
+            centres.append(hz)
+    if not centres:
+        centres = [1600.0, 2800.0]
+    elif len(centres) == 1:
+        # One formant alone gets both poles: a single dip in the middle
+        # of a 2.5 kHz band is a dent, not a pocket.
+        other = 2800.0 if abs(centres[0] - 2800.0) > 200.0 else 1600.0
+        centres.append(other)
+    centres = sorted(centres)[:2]
+
+    depth = min(6.0, max(1.0, float(spec.get("depthDb") or 3.5)))
+    filters = [
+        f"equalizer=frequency={int(round(hz))}:t=q:w=1.4:g=-{depth:.1f}"
+        for hz in centres
+    ]
+    chain = ",".join(filters)
+
+    out_path, overwrite = _output_path(spec, audio, "_ducknotch")
+    if Path(out_path).exists() and not overwrite:
+        return {"ok": False, "error": f"{out_path} exists; pass overwrite: true or a new out"}
+    args = (["-i", str(audio)] + _encode_args(out_path, chain)
+            + _source_rate_args(probe, audio))
+    good, why = _write_atomic(ff, args, out_path)
+    if not good:
+        return {"ok": False, "error": f"the notch chain failed: {why}"}
+
+    return _ok(
+        "notch_bed",
+        file=out_path,
+        notches=[{"hz": int(round(hz)), "depthDb": depth, "q": 1.4}
+                 for hz in centres],
+        chain=[
+            {"filter": f"equalizer@{int(round(hz))}Hz", "why": f"-{depth:.1f} dB, Q 1.4 - the pocket the voice sits in"}
+            for hz in centres
+        ],
+        duration=_probe_duration(ff, out_path),
+        note="the input file was not touched",
+        source="ffmpeg (peaking EQ notches in the speech masking band)",
+    )
+
+
+# ---------------------------------------------------------------------------
 # Dispatch, selftest, entry
 # ---------------------------------------------------------------------------
 
@@ -1503,6 +1585,7 @@ TOOLS = {
     "detect_music_segments": _detect_music_segments,
     "identify_music": _identify_music,
     "analyze_music_structure": _analyze_music_structure,
+    "notch_bed": _notch_bed,
 }
 
 
@@ -1690,12 +1773,17 @@ def selftest(only=None):
             "identify_music": {"audio": music},
             "analyze_music_structure": {"audio": music},
         }
-        # The four writers filter through ffmpeg; without a decoder they
+        # The five writers filter through ffmpeg; without a decoder they
         # must refuse cleanly, naming the way to one - that refusal is
-        # what the selftest proves on a machine with no ffmpeg, beside
-        # the music reads, which decode WAV natively and prove fully.
+        # what the selftest proves on a machine with no ffmpeg (the
+        # checks lane ships none), beside the music reads, which decode
+        # WAV natively and prove fully. notch_bed is a writer the same
+        # way the enhancers are: it carves its EQ pocket through ffmpeg,
+        # and on a decoder-less machine it must refuse as cleanly or the
+        # whole selftest fails on a machine the family still serves.
         writers = ("enhance_speech", "remove_hiss_hum_rumble",
-                   "repair_by_diagnosis", "normalize_loudness")
+                   "repair_by_diagnosis", "normalize_loudness",
+                   "notch_bed")
         no_ffmpeg = _needs_ffmpeg({}) is not None
         for name, handler in TOOLS.items():
             if only and name != only:

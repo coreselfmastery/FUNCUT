@@ -85,6 +85,26 @@ impl Schemas {
             .unwrap_or_default()
     }
 
+    /// Every edit command's op name, in the vocabulary's own order: the
+    /// lean enum a tool that nests commands carries when the whole
+    /// vocabulary is another tool's to document. The names are the
+    /// engine's own command tags, so a typo'd op is refused at the door
+    /// exactly as it is on the tool that carries the full schema.
+    pub fn ops(&self) -> Vec<String> {
+        let variants = self.commands();
+        let names: Vec<&str> = variants
+            .iter()
+            .filter_map(|variant| tag_of(variant, "op"))
+            .collect();
+        names.into_iter().map(str::to_owned).collect()
+    }
+
+    /// The `path` every project method takes, as the API describes it,
+    /// for a tool that builds its own arguments around it.
+    pub fn path(&self) -> Value {
+        self.path_property()
+    }
+
     /// The `path` every project method takes, as the API describes it.
     fn path_property(&self) -> Value {
         self.method("project.get")
@@ -376,6 +396,19 @@ pub(crate) fn check(schema: &Value, value: &Value, root: &Value, at: &str) -> Re
         {
             return fail(format!("{number} is over {maximum}"));
         }
+        // A multiple the number must land on. The tolerance is the
+        // float's own: 0.3 is a multiple of 0.1 in decimal and a hair
+        // under three in binary, so the test is the distance to the
+        // nearest whole multiple, not the quotient's own fraction.
+        if let Some(factor) = object.get("multipleOf").and_then(Value::as_f64)
+            && factor > 0.0
+            && {
+                let ratio = number / factor;
+                (ratio - ratio.round()).abs() > 1.0e-9
+            }
+        {
+            return fail(format!("{number} is not a multiple of {factor}"));
+        }
     }
     if let Value::String(text) = value {
         if let Some(minimum) = object.get("minLength").and_then(Value::as_u64)
@@ -387,6 +420,16 @@ pub(crate) fn check(schema: &Value, value: &Value, root: &Value, at: &str) -> Re
             && text.chars().count() > maximum as usize
         {
             return fail(format!("string is longer than {maximum} characters"));
+        }
+        // An ECMA regex the string must match, as the plan's own colours
+        // carry ("^#[0-9a-fA-F]{6}$"): a pattern the validator cannot
+        // compile is no pattern at all - it passes rather than refusing
+        // every value a schema's typo would have silenced.
+        if let Some(Value::String(pattern)) = object.get("pattern")
+            && let Ok(matcher) = regex::Regex::new(pattern)
+            && !matcher.is_match(text)
+        {
+            return fail(format!("{value} does not match {pattern}"));
         }
     }
     if let Value::Array(items) = value {
@@ -400,8 +443,24 @@ pub(crate) fn check(schema: &Value, value: &Value, root: &Value, at: &str) -> Re
         {
             return fail(format!("array has more than {maximum} items"));
         }
+        // Uniqueness, item by whole item: two equal JSON values are a
+        // duplicate whatever their order in the array.
+        if object.get("uniqueItems") == Some(&Value::Bool(true)) {
+            let mut seen: Vec<&Value> = Vec::new();
+            for item in items {
+                if seen.contains(&item) {
+                    return fail(format!("{item} appears more than once"));
+                }
+                seen.push(item);
+            }
+        }
     }
     if let Value::Object(fields) = value {
+        if let Some(minimum) = object.get("minProperties").and_then(Value::as_u64)
+            && fields.len() < minimum as usize
+        {
+            return fail(format!("object has fewer than {minimum} properties"));
+        }
         let properties = object.get("properties").and_then(Value::as_object);
         if let Some(Value::Array(required)) = object.get("required") {
             for name in required.iter().filter_map(Value::as_str) {
@@ -665,7 +724,24 @@ mod tests {
         // 295,589 on the merged tree, before three descriptions that
         // had grown past their one line were trimmed back to it.
         // Function, not prose.
-        assert!(total < 296_000, "{total}: {sizes:?}");
+        // 296,000 -> 297,000: three doors the run's own honesty asked
+        // for - the bed's spectral duck (notch_bed, the EQ pocket the
+        // voice reads through), the generation preflight (probe, the
+        // gates read before a 426 MiB fetch), and the atomic edit batch
+        // (edit_batch) - measured 296,5xx with the two family fields'
+        // descriptions held to one line; function, not prose.
+        // 297,000 -> 299,000: the batch's schema found its honest shape.
+        // The first cut carried the whole editing vocabulary a second
+        // time - sixty-odd thousand characters duplicating what
+        // edit_apply already documents, a fifth of the catalogue's
+        // budget spent saying the same thing twice. The lean shape the
+        // ladder now measures carries the batch's own contract - the
+        // commands array and the engine's own op enum, so a typo'd op
+        // is refused at the door - and points at edit_apply's schema
+        // for the fields each op takes, where the vocabulary lives
+        // once. 298,284 measured over 122 tools; function, not prose,
+        // and not duplication either.
+        assert!(total < 299_000, "{total}: {sizes:?}");
 
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
@@ -783,7 +859,7 @@ mod tests {
         // serves it (auto_edit_status, job_cancel) - both lines'
         // words on one surface; function, not prose.
         assert!(
-            director < 285_000,
+            director < 287_000,
             // 275,000 -> 277,000: the semantic pool the openvid shelf
             // serves (A8-4) rides the surface beside the sibling growths -
             // the words a query vector spells to join the first page by
@@ -792,6 +868,18 @@ mod tests {
             // surface that serves the run - 283,892 measured on the merged
             // tree, before three over-long descriptions were trimmed back
             // to one line. Function, not prose.
+            // 285,000 -> 286,000: the run's own honesty again - the bed's
+            // spectral duck and the generation preflight ride the sense
+            // family doors the director already holds, and the atomic
+            // edit batch joins the editing vocabulary the surface serves;
+            // the two family fields' descriptions held to one line.
+            // Function, not prose.
+            // 286,000 -> 287,000: the batch's lean shape - the commands
+            // array and the engine's own op enum, the vocabulary itself
+            // documented once on edit_apply - costs the surface two
+            // kilobytes of contract instead of a second copy of sixty.
+            // 286,587 measured over 114 tools; function, not prose,
+            // not duplication.
             "the director's default surface is {director} characters - too much for an agent to hold"
         );
     }
@@ -856,6 +944,64 @@ mod tests {
         let integer_schema = json!({ "type": "integer" });
         assert!(check(&integer_schema, &json!(3.0), &integer_schema, "integer").is_ok());
         assert!(check(&integer_schema, &json!(3.5), &integer_schema, "integer").is_err());
+    }
+
+    /// The four keywords the plan's own schema already carries and the
+    /// checker never read: the colour `pattern` ("^#[0-9a-fA-F]{6}$"),
+    /// `uniqueItems`, `multipleOf` and `minProperties` - each a check a
+    /// malformed argument used to sail past, and each now a refusal that
+    /// names the value and the rule it broke. A pattern that cannot
+    /// compile is no pattern at all - it passes rather than silencing
+    /// the schema with a typo.
+    #[test]
+    fn checker_reads_the_pattern_uniqueness_multiple_and_floor_keywords() {
+        let colour = json!({ "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" });
+        assert!(check(&colour, &json!("#a1b2c3"), &colour, "colour").is_ok());
+        assert!(check(&colour, &json!("#A1B2C3"), &colour, "colour").is_ok());
+        assert!(
+            check(&colour, &json!("a1b2c3"), &colour, "colour")
+                .is_err_and(|why| why.contains("does not match")),
+            "a colour without its hash is refused, the rule named"
+        );
+        assert!(
+            check(&colour, &json!("#a1b2cg"), &colour, "colour").is_err(),
+            "a colour with a letter past f is refused"
+        );
+        // A pattern the regex engine cannot compile passes: the checker
+        // is strict, not brittle.
+        let broken = json!({ "type": "string", "pattern": "([" });
+        assert!(check(&broken, &json!("anything"), &broken, "broken").is_ok());
+
+        let unique = json!({
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string" }
+        });
+        assert!(check(&unique, &json!(["a", "b"]), &unique, "unique").is_ok());
+        assert!(
+            check(&unique, &json!(["a", "b", "a"]), &unique, "unique")
+                .is_err_and(|why| why.contains("appears more than once")),
+            "a repeated item is refused, the item named"
+        );
+
+        let frames = json!({ "type": "number", "multipleOf": 0.5 });
+        assert!(check(&frames, &json!(29.97 * 0.0 + 30.0), &frames, "fps").is_ok());
+        assert!(
+            check(&frames, &json!(7.3), &frames, "fps")
+                .is_err_and(|why| why.contains("not a multiple of 0.5")),
+            "a number off the grid is refused, the grid named"
+        );
+        // The float's own tolerance: 0.3 is a multiple of 0.1 in decimal.
+        let tenths = json!({ "type": "number", "multipleOf": 0.1 });
+        assert!(check(&tenths, &json!(0.3), &tenths, "tenths").is_ok());
+
+        let filled = json!({ "type": "object", "minProperties": 2 });
+        assert!(check(&filled, &json!({ "one": 1, "two": 2 }), &filled, "filled").is_ok());
+        assert!(
+            check(&filled, &json!({ "one": 1 }), &filled, "filled")
+                .is_err_and(|why| why.contains("fewer than 2 properties")),
+            "an under-filled object is refused, the floor named"
+        );
     }
 
     #[test]

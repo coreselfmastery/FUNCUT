@@ -207,14 +207,21 @@ def _analyze_discourse(spec):
         abrupt = overlap is not None and overlap < 0.05 and not any(
             m["relation"] in ("comparison", "contingency", "temporal") for m in markers
         )
+        # An open loop, as its own per-line flag: the curiosity cues the
+        # script-quality score reads ("turns out", "the catch", "little
+        # did", "until"), timed so a retention read can spend the loop
+        # where it opens instead of guessing from prose.
+        text = str(line.get("text") or "")
+        curiosity = bool(_CURIO_CUES.search(text))
         per_line.append({
             "line": idx,
-            "text": str(line.get("text") or "")[:160],
+            "text": text[:160],
             "start": line.get("start"),
             "end": line.get("end"),
             "markers": markers,
             "givenNewOverlap": round(overlap, 3) if overlap is not None else None,
             "abruptTransition": abrupt,
+            "curiosity": curiosity,
         })
         if overlap is not None:
             transitions.append({"between": [idx - 1, idx], "overlap": round(overlap, 3),

@@ -659,6 +659,12 @@ pub fn catalogue() -> Vec<Tool> {
             Summary,
         ),
         command(
+            "edit_batch",
+            "Apply a batch of edits",
+            "Apply several edit commands as ONE atomic, undoable batch - the whole editing vocabulary in one call, all-or-nothing, one undo step.",
+            "batch",
+        ),
+        command(
             "clip_add",
             "Place a clip",
             "Place media from the bin on a lane as one undoable edit; a clip landing on another moves to the nearest free start.",
@@ -1713,6 +1719,54 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
                 );
             }
             Some(schema)
+        }
+        // The batch's own shape, held lean on purpose: the whole editing
+        // vocabulary - sixty-odd thousand characters of command
+        // definitions - is edit_apply's to carry, and the catalogue
+        // already holds it once; a second copy for the batch would have
+        // been a fifth of the whole catalogue's budget spent on saying
+        // the same thing twice. The batch's schema owns the shape the
+        // batch adds: an array of commands, each naming a real op (the
+        // engine's own op enum, so a typo'd op is refused at the door
+        // exactly as it is on the tool that carries the full schema),
+        // with each op's own fields documented where the vocabulary
+        // lives - on edit_apply - and the engine's own parse still
+        // refusing a malformed command with the command's own error
+        // when the batch runs.
+        Action::Command { op: _ } if tool.name == "edit_batch" => {
+            let ops: Vec<Value> = schemas.ops().into_iter().map(|op| json!(op)).collect();
+            Some(json!({
+                "type": "object",
+                "properties": {
+                    "path": schemas.path(),
+                    "commands": {
+                        "type": "array",
+                        "minItems": 1,
+                        "description": "The edit commands to apply, in order, as ONE atomic \
+                                        all-or-nothing batch with one undo step - the same \
+                                        vocabulary edit_apply's schema documents command by \
+                                        command. Each object names its `op` and the fields \
+                                        that op takes; the batch stops at the first command \
+                                        the engine refuses.",
+                        "items": {
+                            "type": "object",
+                            "required": ["op"],
+                            "properties": {
+                                "op": {
+                                    "type": "string",
+                                    "enum": ops,
+                                    "description": "The command to run - one of the ops \
+                                                    edit_apply's schema carries, spelled the \
+                                                    same way."
+                                }
+                            },
+                            "additionalProperties": true,
+                        },
+                    },
+                },
+                "required": ["path", "commands"],
+                "additionalProperties": false,
+            }))
         }
         Action::Command { op } => schemas.command(op),
         Action::Version => schemas.method("version"),
@@ -6044,6 +6098,14 @@ mod tests {
             (
                 "edit_apply",
                 json!({ "path": "/tmp/Cut", "command": { "op": "addTrack" } }),
+            ),
+            (
+                "edit_batch",
+                json!({ "path": "/tmp/Cut", "commands": [
+                    { "op": "addTrack" },
+                    { "op": "setClipKey", "clipId": "c1", "property": "scale",
+                      "at": 0.0, "value": 1.0, "ease": [0.42, 0.0, 0.58, 1.0] },
+                ]}),
             ),
             ("edit_undo", json!({ "path": "/tmp/Cut" })),
             ("edit_redo", json!({ "path": "/tmp/Cut" })),

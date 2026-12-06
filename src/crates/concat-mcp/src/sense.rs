@@ -1941,7 +1941,7 @@ struct SenseFamilyTool {
     base: u64,
 }
 
-/// The eighty-three family readings behind eight family tools: discourse
+/// The eighty-five family readings behind eight family tools: discourse
 /// (the script as language), voiceq (the take's health), prosody (the
 /// delivery), audiorepair (the clean and the music), sound (what a sound
 /// file is), soundmodel (what it means, and what it can write), captions
@@ -2151,6 +2151,16 @@ const SENSE_FAMILY_TOOLS: &[SenseFamilyTool] = &[
         base: 180,
         fields: &["audio"],
     },
+    // The spectral duck: EQ notches carved into a bed around the voice's
+    // formant band, so the speech reads through the music at a depth the
+    // volume ride alone cannot give it. The writing fields (out,
+    // overwrite) follow the repair chain's own confinement rules.
+    SenseFamilyTool {
+        tool: "notch_bed",
+        cmd: "audiorepair",
+        base: 240,
+        fields: &["audio", "out", "overwrite", "formantsHz", "depthDb"],
+    },
     // captions.py - the words and the take, made to agree
     SenseFamilyTool {
         tool: "evaluate_tts_quality",
@@ -2300,6 +2310,16 @@ const SENSE_FAMILY_TOOLS: &[SenseFamilyTool] = &[
             "models",
             "monetized",
         ],
+    },
+    // The generation preflight: the generate gates (licence, deps,
+    // weights, memory) read as one cheap answer before a download is
+    // queued - so a set the memory gate would refuse is never fetched,
+    // and weights already on disk skip the download round trip.
+    SenseFamilyTool {
+        tool: "probe",
+        cmd: "soundmodel",
+        base: 60,
+        fields: &["kind", "project", "monetized"],
     },
     SenseFamilyTool {
         tool: "clean_subtitles",
@@ -2847,6 +2867,7 @@ const SENSE_FAMILIES: &[(&str, &[&str])] = &[
             "detect_music_segments",
             "identify_music",
             "analyze_music_structure",
+            "notch_bed",
         ],
     ),
     (
@@ -2860,7 +2881,7 @@ const SENSE_FAMILIES: &[(&str, &[&str])] = &[
     ),
     (
         "soundmodel",
-        &["describe", "index", "rank", "plan", "generate"],
+        &["describe", "index", "rank", "plan", "generate", "probe"],
     ),
     (
         "captions",
@@ -3207,14 +3228,28 @@ pub(crate) fn sense_family_schema(name: &str) -> Value {
             json!({ "type": "number", "minimum": 30, "maximum": 300, "description": "measure_rhythm_meter: a BPM hint - which syllable nuclei land on the beat grid." }),
         );
     }
-    if member("enhance_speech") || member("normalize_loudness") || member("seal_voice") {
+    if member("enhance_speech")
+        || member("normalize_loudness")
+        || member("seal_voice")
+        || member("notch_bed")
+    {
         props.insert(
             "out".to_owned(),
-            string("enhance_speech / remove_hiss_hum_rumble / normalize_loudness / seal_voice: the output file; defaults beside the input."),
+            string("enhance_speech / remove_hiss_hum_rumble / normalize_loudness / seal_voice / notch_bed: the output file, beside the input by default."),
         );
         props.insert(
             "overwrite".to_owned(),
             json!({ "type": "boolean", "default": false, "description": "Replace an existing output file." }),
+        );
+    }
+    if member("notch_bed") {
+        props.insert(
+            "formantsHz".to_owned(),
+            json!({ "type": "array", "items": { "type": "number" }, "maxItems": 8, "description": "notch_bed: the voice's measured formants, Hz; the notches centre on those inside the 1-3.5 kHz band." }),
+        );
+        props.insert(
+            "depthDb".to_owned(),
+            json!({ "type": "number", "default": 3.5, "minimum": 1, "maximum": 6, "description": "notch_bed: each dip's depth, dB." }),
         );
     }
     if member("enhance_speech") {
@@ -3473,7 +3508,7 @@ pub(crate) fn sense_family_schema(name: &str) -> Value {
             json!({
                 "type": "string",
                 "enum": ["sfx-small", "sfx-large", "bgm"],
-                "description": "generate: sfx-small (TinyAudio-MF, 10 s, cheapest), sfx-large (Stable Audio Open Small, 11.9 s stereo), or bgm (TinyMusician, a music bed).",
+                "description": "generate / probe: sfx-small (TinyAudio-MF, cheapest), sfx-large (Stable Audio Open Small, stereo) or bgm (TinyMusician).",
             }),
         );
         props.insert(
@@ -3502,7 +3537,7 @@ pub(crate) fn sense_family_schema(name: &str) -> Value {
         );
         props.insert(
             "monetized".to_owned(),
-            json!({ "type": "boolean", "description": "generate: say so when the work is monetized. bgm is CC-BY-NC 4.0, so a monetized ask is refused with reason \"licence\" before anything is loaded; the flag can only tighten the project's brief, never loosen it." }),
+            json!({ "type": "boolean", "description": "generate / probe: say so when the work is monetized. bgm is CC-BY-NC 4.0, so a monetized ask is refused with reason \"licence\" first; the flag only tightens the brief." }),
         );
     }
     json!({
@@ -3588,7 +3623,7 @@ pub fn sense_family_action(family: &str, arguments: Value) -> Result<Outcome, Ap
     })
 }
 
-/// The door the eighty-three family members come through when named
+/// The door the eighty-five family members come through when named
 /// directly (the internal dispatch `sense_family_action` lands on): the
 /// name selects the row, the row names the sidecar command and the
 /// fields that travel, and the budget scales with the lines the way
@@ -4122,7 +4157,7 @@ mod tests {
             }
             members += expected.len();
         }
-        assert_eq!(members, 83, "eighty-three readings behind eight doors");
+        assert_eq!(members, 85, "eighty-five readings behind eight doors");
         // A member named through the wrong family is refused by name,
         // with the family's real members listed - no Python involved.
         let wrong = match sense_family_action(

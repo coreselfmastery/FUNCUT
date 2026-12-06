@@ -212,8 +212,8 @@ ACTUALLY falls; `rank_sounds` scores the six role fits with the evidence;
 the measurement contradicts — 61 of the 530 shipped sounds; and
 `check_placement` verifies a PLACED accent: peak alignment against its
 target, role fit, level, repetition) ·
-`sense_sound_model {action: describe|index|rank|plan|generate}` — the five
-actions are `describe`, `index`, `rank`, `plan` and `generate` (what a
+`sense_sound_model {action: describe|index|rank|plan|probe|generate}` — the six
+actions are `describe`, `index`, `rank`, `plan`, `probe` and `generate` (what a
 sound MEANS: `describe` = YAMNet's 521 event labels + a CLAP embedding
 with the description it best matches, fused with the measurements;
 `index` the semantic shelf index; `rank` a description against the shelf
@@ -222,7 +222,11 @@ with the description it best matches, fused with the measurements;
 style, durationSec and voiceLufs in, a moment-by-moment design out: the
 role, the selected asset, the reason, the start, the measured peak, the
 gain, the trim, the masking and the repetition constraints — the source
-of SFX decisions, not filename browsing) ·
+of SFX decisions, not filename browsing; `probe` the generation
+preflight — the licence, the Python deps, the weights on disk and the
+memory the set needs, the same four gates `generate` walks read as one
+cheap answer before a download is queued, with the `reason` `generate`
+itself would answer with) ·
 `sense_sound_model {action: "generate", kind, prompt,
 seconds, seed, project, monetized?}` writes a sound the shelf does not
 have — `sfx-small` (TinyAudio-MF, MIT, ~12 s per call) for accents,

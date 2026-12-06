@@ -1198,13 +1198,23 @@ def _decimated_momentary(series, most=256):
     return [[round(t, 3), round(m, 1)] for t, m in picked]
 
 
-def _classify_pauses(spans, lines):
+def _classify_pauses(spans, lines, quiet_spans=None):
     """breath / beat / dramatic / scene_turn / dead_air.
 
     A pause is a dramatic hold when it sits inside a sentence (the next
     line does not start a new sentence); it is a scene turn when it does.
     Both are KEEP signals - the dead air edit must not cut a hold. Only
     dead air (over 2.5 s, or a turn over 4 s) is a cut candidate.
+
+    A cut candidate is not cut whole when it carries a breath: the
+    quieter silence pass (`quiet_spans`, measured a further 15 dB down)
+    names the parts of the span that are TRUE silence, and the bumps
+    between them - 0.08 to 0.8 s of quiet-but-audible energy - are the
+    inhales a whole-cut would amputate. The span splits around its
+    strongest bump: dead air before, the breath kept (a fifteenth of a
+    second of guard either side), dead air after. The two dead parts
+    ride the cut's own rules; a part under the cut's own floor stays
+    whole, which is the honest direction - air kept, never breath cut.
     """
     timed = [(i, l) for i, l in enumerate(lines)
              if isinstance(l.get("start"), (int, float)) and isinstance(l.get("end"), (int, float))]
@@ -1229,7 +1239,7 @@ def _classify_pauses(spans, lines):
             kind, keep = "scene_turn", True
         else:
             kind, keep = "dead_air", False
-        out.append({
+        row = {
             "start": round(start, 3),
             "end": round(end, 3),
             "durationSec": round(dur, 3),
@@ -1243,8 +1253,83 @@ def _classify_pauses(spans, lines):
                 "scene_turn": "sentence boundary - the moment a visual can change",
                 "dead_air": "dead air - a cut candidate",
             }[kind],
-        })
+        }
+        out.append(row)
+        # The breath a whole-cut would amputate: only a cut candidate
+        # long enough to hold one, and only when the quieter pass
+        # measured the true silence inside it.
+        if kind == "dead_air" and dur >= 1.2 and quiet_spans is not None:
+            bump = _breath_bump(start, end, quiet_spans)
+            if bump is not None:
+                breath_at, breath_to = bump
+                guard = 0.15
+                breath_at = max(start, breath_at - guard)
+                breath_to = min(end, breath_to + guard)
+                out.pop()  # the whole-span row becomes its three parts
+                if breath_at - start >= 0.1:
+                    out.append({
+                        "start": round(start, 3), "end": round(breath_at, 3),
+                        "durationSec": round(breath_at - start, 3),
+                        "class": "dead_air", "keep": False,
+                        "betweenLines": row["betweenLines"],
+                        "note": "dead air before a kept breath - a cut candidate",
+                    })
+                out.append({
+                    "start": round(breath_at, 3), "end": round(breath_to, 3),
+                    "durationSec": round(breath_to - breath_at, 3),
+                    "class": "breath", "keep": True,
+                    "betweenLines": row["betweenLines"],
+                    "note": "an audible inhale the silence pass measured - kept, never cut",
+                })
+                if end - breath_to >= 0.1:
+                    out.append({
+                        "start": round(breath_to, 3), "end": round(end, 3),
+                        "durationSec": round(end - breath_to, 3),
+                        "class": "dead_air", "keep": False,
+                        "betweenLines": row["betweenLines"],
+                        "note": "dead air after a kept breath - a cut candidate",
+                    })
     return out
+
+
+def _breath_bump(start, end, quiet_spans):
+    """The strongest quiet-but-audible bump inside a silent span: the
+    parts of the span the quieter pass ALSO calls silent are true
+    silence, and the gaps between them are the inhales - 0.08 to 0.8
+    seconds of energy above the quiet floor and below the speech one.
+    None when the span is silent all the way through, or its bumps are
+    the flat hiss of room tone (longer than a breath ever is).
+    """
+    # The true-silence cover of this span, merged.
+    cover = []
+    for q_start, q_end in quiet_spans:
+        if q_end <= start or q_start >= end:
+            continue
+        cover.append([max(start, q_start), min(end, q_end)])
+    cover.sort()
+    merged = []
+    for q_start, q_end in cover:
+        if merged and q_start <= merged[-1][1] + 0.02:
+            merged[-1][1] = max(merged[-1][1], q_end)
+        else:
+            merged.append([q_start, q_end])
+    # The bumps between the covered silence.
+    bumps = []
+    cursor = start
+    for q_start, q_end in merged:
+        if q_start - cursor >= 0.08:
+            bumps.append((cursor, q_start))
+        cursor = max(cursor, q_end)
+    if end - cursor >= 0.08:
+        bumps.append((cursor, end))
+    # A breath is a transient, not a floor: 0.08-0.8 s of it. The
+    # strongest (longest) qualifying bump wins - one breath kept per
+    # span, the cut takes the rest.
+    qualifying = [(b_start, b_end) for b_start, b_end in bumps
+                  if 0.08 <= b_end - b_start <= 0.8]
+    if not qualifying:
+        return None
+    return max(qualifying, key=lambda bump: bump[1] - bump[0])
 
 
 def _syllables(word):
@@ -2516,7 +2601,17 @@ def extract(spec):
             sources["wordConfidence"] = "measured gate (timing, silence overlap, energy)"
         except Exception as exc:
             notes.append(f"loudness measurement failed: {exc}")
-    pauses = _classify_pauses(silence_spans, lines)
+    # The quieter silence pass, run only when a cut candidate exists: a
+    # span the classifier will call dead air is measured a further 15 dB
+    # down, so the breaths it carries - quiet-but-audible, well under
+    # speech - can be kept when the air around them is cut.
+    quiet_spans = None
+    if silence_spans and any(end - start >= 2.5 for start, end in silence_spans):
+        try:
+            quiet_spans, _ = _silence_spans(ff, audio, threshold_db + 15.0, min_silence)
+        except Exception:
+            quiet_spans = None  # the unmeasured floor: the cut stands as it was
+    pauses = _classify_pauses(silence_spans, lines, quiet_spans)
 
     # WhisperX: replace the token-timestamp words with aligned ones -
     # only when the ask needs them, so a filler read never pays for an
@@ -2823,19 +2918,32 @@ def extract(spec):
 def _synth_take(path):
     """A synthetic take with the pause classes built in: three spoken-ish
     bursts (amplitude-modulated tones), separated by a 150 ms breath, a
-    450 ms beat, a 900 ms dramatic hold, and a 2.8 s dead-air tail."""
+    450 ms beat, a 900 ms dramatic hold, and a 2.8 s dead-air tail whose
+    middle carries a quiet 300 ms inhale - the breath a whole-cut of the
+    tail would amputate."""
     rate = 16000
     segments = [
         (150.0, 1.6), (None, 0.15),   # breath
         (210.0, 1.9), (None, 0.45),   # beat
         (130.0, 1.7), (None, 0.90),   # dramatic
-        (180.0, 1.5), (None, 2.80),   # dead air
+        (180.0, 1.5), (None, 1.25),   # dead air
+        ("breath", 0.30), (None, 1.25),   # the tail's own inhale
     ]
     samples = []
     for freq, secs in segments:
         n = int(secs * rate)
         if freq is None:
             samples.extend([0.0] * n)
+            continue
+        if freq == "breath":
+            # A quiet inhale: about -42 dB RMS, above the quieter pass's
+            # -50 dB floor and below the speech pass's -35 dB one, so the
+            # main reading hears one silence and the quieter pass hears
+            # the breath inside it.
+            for i in range(n):
+                t = i / rate
+                samples.append(0.010 * math.sin(2 * math.pi * 310.0 * t)
+                               + 0.006 * math.sin(2 * math.pi * 730.0 * t))
             continue
         for i in range(n):
             t = i / rate
@@ -2976,6 +3084,23 @@ def selftest():
             for wanted in ("breath", "beat", "dramatic", "dead_air"):
                 if wanted not in kinds:
                     failures.append(f"pause class {wanted} not found in {sorted(kinds)}")
+            # The tail's own breath: the 2.8 s dead-air tail carries a
+            # quiet inhale at its middle, and the split must keep it -
+            # dead air before the breath, the breath kept, dead air after.
+            tail = [p for p in result["pauses"] if p["start"] > 8.0]
+            kept = [p for p in tail if p["class"] == "breath"]
+            if not kept:
+                failures.append(f"the tail's inhale was not split out of the dead air: {tail}")
+            else:
+                breath = kept[0]
+                if not breath.get("keep"):
+                    failures.append("the split-out breath is marked a cut candidate")
+                before = [p for p in tail if p["class"] == "dead_air"
+                          and p["end"] <= breath["start"] + 0.02]
+                after = [p for p in tail if p["class"] == "dead_air"
+                         and p["start"] >= breath["end"] - 0.02]
+                if not before or not after:
+                    failures.append(f"the split lost a dead-air side: {tail}")
             # The dramatic hold is protected.
             if not all(p["keep"] for p in result["pauses"] if p["class"] != "dead_air"):
                 failures.append("a keep-class pause was marked cuttable")

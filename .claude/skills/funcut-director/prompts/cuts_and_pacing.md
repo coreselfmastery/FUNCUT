@@ -65,11 +65,14 @@ by leaving gaps between segments.
 
 ## Silence removal parameters
 
-`analyze_silence` defaults: `-35` dB threshold, ≥0.5 s spans, and a
-`paddingMs` that is REPORTED, NOT APPLIED. Shrink each span by ~80 ms per
-side yourself before `clip_cut_spans` — the breath at a sentence end is
-performance, not dead air. When in doubt cut less: a tight video that
-breathes beats a suffocated one.
+`analyze_silence` defaults: `-35` dB threshold, ≥0.35 s spans (its
+`minSilenceMs` is 350 — the schema's own default; 500 keeps only real
+gaps, 120 catches every breath), and a `paddingMs` that is REPORTED, NOT
+APPLIED. Shrink each span by ~80 ms per side yourself before
+`clip_cut_spans` — the breath at a sentence end is performance, not dead
+air. Which of those spans is actually cut is the classifier's word, not
+the detector's: only `dead_air` (2.5 s or more) is a candidate. When in
+doubt cut less: a tight video that breathes beats a suffocated one.
 
 ## The self-audit at review
 

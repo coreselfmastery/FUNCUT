@@ -11103,6 +11103,52 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
 /// pattern-break times join the measured interruption ladder, and its
 /// risk note is kept in the same signal log a reviewer reads after export.
 /// Invalid or out-of-runtime times are ignored rather than steering a cut.
+/// The layer's cut calls, spent. A shot enters on one of five moves -
+/// punch, whip, pop, slide, dissolve - and until now only the act
+/// heuristic chose it: a model could write the hook, pick the cards and
+/// name the pattern breaks, but could not say "this shot cuts in on a
+/// whip". A judgment's `cuts` entry lands on the nearest segment start
+/// within half a second; a word outside the five, or a time that belongs
+/// to no entrance, is ignored rather than mapped onto a guess.
+fn apply_llm_cuts(enriched: Option<&Value>, segments: &mut [Value]) {
+    let Some(judgment) = enriched else {
+        return;
+    };
+    let Some(cuts) = judgment.get("cuts").and_then(Value::as_array) else {
+        return;
+    };
+    for cut in cuts {
+        let (Some(at), Some(anim)) = (
+            cut.get("at").and_then(Value::as_f64),
+            cut.get("anim").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        if map_plan_entrance_to_transition(anim).is_none() {
+            continue;
+        }
+        let mut best: Option<(f64, usize)> = None;
+        for (index, segment) in segments.iter().enumerate() {
+            let Some(start) = segment.get("start").and_then(Value::as_f64) else {
+                continue;
+            };
+            let distance = (start - at).abs();
+            if best.map_or(true, |(known, _)| distance < known) {
+                best = Some((distance, index));
+            }
+        }
+        let Some((distance, index)) = best else {
+            continue;
+        };
+        if distance > 0.5 {
+            continue;
+        }
+        if let Some(segment) = segments.get_mut(index) {
+            segment["in"] = json!({ "anim": anim });
+        }
+    }
+}
+
 fn apply_llm_retention(
     enriched: Option<&Value>,
     runtime: f64,
@@ -11543,6 +11589,11 @@ fn auto_plan(
             segment
         })
         .collect();
+
+    // The layer's cut calls land before anything reads the entrances: the
+    // sections snap to the cut times below, and a shot that cuts in on the
+    // move the model named is the entrance the sections then honour.
+    apply_llm_cuts(enriched, &mut segments);
 
     // The story skeleton: hook, curiosity gap, progression, payoff and
     // ending. The turn is the strongest measured act, the payoff is the
@@ -33906,6 +33957,33 @@ mod tests {
         // A reading the profile never returned stays out of the brief.
         assert!(measured["take"].get("spectralCentroidHz").is_none());
         assert!(measured["lines"].get("pitchSlopeSemitonesPerSec").is_none());
+    }
+
+    /// The layer's cut calls are spent: a model could write the hook, pick
+    /// the cards and name the pattern breaks, but could not say how a shot
+    /// ENTERS - the five moves the timeline speaks were the act
+    /// heuristic's alone.
+    #[test]
+    fn the_layers_cut_calls_land_on_the_nearest_entrance() {
+        let mut segments = vec![
+            json!({ "start": 0.0, "in": { "anim": "pop" } }),
+            json!({ "start": 4.0, "in": { "anim": "slide" } }),
+        ];
+        let judgment = json!({ "cuts": [
+            { "at": 4.2, "anim": "whip", "why": "the tension turns here" },
+            { "at": 4.1, "anim": "fade", "why": "not a move the timeline speaks" },
+        ] });
+        apply_llm_cuts(Some(&judgment), &mut segments);
+        assert_eq!(segments[1]["in"]["anim"], json!("whip"));
+        // The neighbouring entrance is untouched.
+        assert_eq!(segments[0]["in"]["anim"], json!("pop"));
+        // A time that belongs to no entrance within half a second is
+        // ignored, not snapped onto whatever shot is closest.
+        let far = json!({ "cuts": [
+            { "at": 6.0, "anim": "punch", "why": "nowhere near a cut" },
+        ] });
+        apply_llm_cuts(Some(&far), &mut segments);
+        assert_eq!(segments[1]["in"]["anim"], json!("whip"));
     }
 
     /// The layer that writes the plan can see what the picture is made of.

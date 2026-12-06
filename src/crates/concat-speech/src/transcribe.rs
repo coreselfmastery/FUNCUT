@@ -286,14 +286,23 @@ fn speech_spans(dirs: &AppDirs, samples: &[f32], threads: usize) -> Vec<(f64, f6
 /// caption where the one before it ended, so the silence between two lines
 /// went to the second, which came up seconds before it was said (#438); the
 /// voice detector knows where the words begin and end. A caption over no
-/// detected speech - a whisper too quiet for the detector, say - keeps the
-/// times whisper gave it.
+/// detected speech is a hallucination until proven otherwise: whisper's
+/// notorious silence loops are exactly there, so the span is dropped (end
+/// collapsed onto start) rather than kept - the segment filter below skips
+/// degenerate spans, and a caption that lands on no words is a caption the
+/// timeline does not need.
 fn on_speech(start: f64, end: f64, speech: &[(f64, f64)]) -> (f64, f64) {
     let mut covered = speech
         .iter()
         .filter(|(from, to)| *from < end && *to > start);
     let Some(&(first, mut last)) = covered.next() else {
-        return (start, end);
+        // No detected speech under the caption: whisper was talking to
+        // itself. An empty VAD list is the detector being absent, not a
+        // verdict - keep whisper's times exactly as the old behaviour did.
+        if speech.is_empty() {
+            return (start, end);
+        }
+        return (start, start);
     };
     if let Some(&(_, to)) = covered.next_back() {
         last = to;
@@ -1254,8 +1263,12 @@ mod tests {
         assert_eq!(on_speech(26.0, 30.0, &speech), (26.0, 27.52));
         // Two spans under one caption: from the first to the last.
         assert_eq!(on_speech(0.0, 20.0, &speech), (3.07, 16.48));
-        // Over no detected speech, or with no detector: whisper's times.
-        assert_eq!(on_speech(40.0, 45.0, &speech), (40.0, 45.0));
+        // Over no detected speech, with a detector that answered: the
+        // caption is dropped (end collapsed onto start) - whisper was
+        // hallucinating over silence.
+        assert_eq!(on_speech(40.0, 45.0, &speech), (40.0, 40.0));
+        // With no detector at all: whisper's times, as they always were.
+        assert_eq!(on_speech(40.0, 45.0, &[]), (40.0, 45.0));
         assert_eq!(on_speech(0.0, 7.0, &[]), (0.0, 7.0));
     }
 

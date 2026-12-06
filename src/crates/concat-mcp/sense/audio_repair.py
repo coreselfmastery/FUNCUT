@@ -1301,9 +1301,15 @@ def _detect_music_segments(spec):
     dense = any(s["class"] == "music_or_dense_speech" for s in spans)
     clear_music = any(s["class"] == "music" for s in spans)
     whole_bpm, whole_strength = _tempo_autocorr(curve) if len(curve) >= 100 else (None, 0.0)
-    if clear_music:
+    # One 1-second window is not a take's verdict: a single clear-music
+    # span (a sting, a transient hit) forced musicPresent=True for the
+    # whole take and the repair treated speech as a bed. One window is a
+    # lead the whole-take tempo must corroborate; two or more stand on
+    # their own.
+    music_windows = sum(1 for s in spans if s["class"] == "music")
+    if clear_music and (music_windows >= 2 or whole_strength >= 0.1):
         has_music = True
-        evidence = "gate"
+        evidence = "gate" if music_windows >= 2 else "gate+tempo"
     elif dense and whole_strength >= 0.1:
         has_music = True
         evidence = "gate+tempo"

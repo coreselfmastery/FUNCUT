@@ -1393,6 +1393,13 @@ impl WgpuCompositor {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            // Anisotropic filtering: a layer shrunk by the compositor's
+            // transform samples along the shrink axis, and 4x anisotropy
+            // takes the shimmer off downscaled B-roll and cards without a
+            // mip chain (which a pooled RENDER_ATTACHMENT texture cannot
+            // cheaply carry). The clamp is a power of two as wgpu asks;
+            // backends without support ignore it.
+            anisotropy_clamp: 4,
             ..Default::default()
         });
 

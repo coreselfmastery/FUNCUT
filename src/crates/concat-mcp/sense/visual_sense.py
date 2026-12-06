@@ -1835,7 +1835,12 @@ def _enrich(spec, frames):
     budget = _enrich_budget(spec)
     if budget == 0:
         return {}
-    middle = [frames[len(frames) // 2]]
+    # A temporal door (dover-mobile, movinet) reads a SEQUENCE: the one
+    # middle frame it was handed got tiled into a fake clip and the
+    # door answered a freeze-frame. Spatial doors keep the middle frame;
+    # temporal ones get the whole short sequence the sheet measured.
+    middle = frames if len(frames) >= 4 else [frames[len(frames) // 2]]
+    spatial = [frames[len(frames) // 2]]
     out = {}
     for model_id in ENRICH_DOORS:
         if budget <= 0:
@@ -1843,7 +1848,9 @@ def _enrich(spec, frames):
         if not _ready_door(spec, model_id):
             continue
         budget -= 1
-        reading = _generic_door({**spec, "samples": 1}, model_id, frames=middle)
+        _TEMPORAL = ("dover-mobile", "movinet-a0", "vinet-s", "transnetv2")
+        door_frames = middle if model_id in _TEMPORAL else spatial
+        reading = _generic_door({**spec, "samples": len(door_frames)}, model_id, frames=door_frames)
         if not reading.get("ok"):
             continue
         model = _model_row(model_id)

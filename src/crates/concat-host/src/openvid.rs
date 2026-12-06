@@ -975,6 +975,64 @@ impl Library {
             );
             return;
         };
+        // The pool joins the page under the page's own law: the scalar
+        // filters and the shelf exclusion the keyword SQL applies are not
+        // opinions about ranking, they are doors shut before it - a
+        // likeness shelf the query excluded (celebv) or a clip under the
+        // query's own aesthetic floor never joins through the back of the
+        // embeddings. The shape filter (orientation) is applied by row on
+        // the dims the fetch carried - the pool never ran the census.
+        let scalar_ok = |clip: &Clip| -> bool {
+            let mut ok = true;
+            if let Some(min) = query.min_aesthetic {
+                ok &= clip.aesthetic >= min;
+            }
+            if let Some(min) = query.min_motion {
+                ok &= clip.motion >= min;
+            }
+            if let Some(max) = query.max_motion {
+                ok &= clip.motion <= max;
+            }
+            if let Some(min) = query.min_temporal {
+                ok &= clip.temporal >= min;
+            }
+            if let Some(min) = query.min_seconds {
+                ok &= clip.seconds >= min;
+            }
+            if let Some(max) = query.max_seconds {
+                ok &= clip.seconds <= max;
+            }
+            if let Some(min) = query.min_fps {
+                ok &= clip.fps >= min;
+            }
+            if let Some(source) = query.source {
+                ok &= clip.source == source;
+            }
+            ok &= !query.exclude_sources.contains(&clip.source);
+            ok
+        };
+        let shape_ok = |clip: &Clip| -> bool {
+            query.orientation.is_none_or(|shape| {
+                match clip.dims {
+                    Some((w, h)) if w > 0 && h > 0 => {
+                        let portrait = h > w;
+                        portrait == matches!(shape, Orientation::Vertical)
+                    }
+                    _ => false,
+                }
+            })
+        };
+        let before = fetched.len();
+        let fetched: Vec<Clip> = fetched
+            .into_iter()
+            .filter(|clip| scalar_ok(clip) && shape_ok(clip))
+            .collect();
+        let refused = before - fetched.len();
+        if refused > 0 {
+            found.notes.push(format!(
+                "{refused} nearest captions refused by the query's own filters"
+            ));
+        }
         // The scan's order is the pool's order: the fetched rows land in
         // the nearest-first order the scan named, and the scores ride
         // them - a keyword clip the scan also scored carries its score

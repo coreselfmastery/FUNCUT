@@ -530,7 +530,9 @@ fn axis_gutter(chart: &Chart, label_size: f64, plot_width: f64) -> f64 {
     if !chart.show_axis {
         return 0.0;
     }
-    (label_size * 0.8 * 4.0).clamp(48.0, plot_width * 0.2)
+    // lo <= hi always: a plot narrower than its own label gutter
+    // clamped with lo > hi and panicked the whole bake.
+    (label_size * 0.8 * 4.0).clamp(48.0.min(plot_width * 0.2), plot_width * 0.2)
 }
 
 /// One tick of the lettered axis: the number a hairline carries, in the
@@ -1401,9 +1403,10 @@ fn bar_race(
     // the rows between, and the axis's numbers lettered under the plot.
     let tick_size = label_size * 0.8;
     let axis_row = label_size * 1.9;
-    let name_gutter = (label_size * 4.0).clamp(72.0, plot.width * 0.28);
+    let name_gutter = (label_size * 4.0)
+        .clamp(72.0.min(plot.width * 0.28), plot.width * 0.28);
     let value_room = if chart.show_values {
-        (value_size * 2.8).clamp(48.0, plot.width * 0.16)
+        (value_size * 2.8).clamp(48.0.min(plot.width * 0.16), plot.width * 0.16)
     } else {
         0.0
     };
@@ -2200,7 +2203,7 @@ fn dot_chart(
     nodes: &mut Vec<Node>,
 ) {
     // The labels take a gutter at the left; the axis takes what is left.
-    let gutter = (label_size * 9.0).clamp(72.0, plot.width * 0.3);
+    let gutter = (label_size * 9.0).clamp(72.0.min(plot.width * 0.3), plot.width * 0.3);
     let axis = Area {
         x: plot.x + gutter,
         y: plot.y,
@@ -3149,7 +3152,11 @@ fn timeline_chart(
         let start = stagger * (i + 1) as f64;
         let px = x(point.value);
         let above = i % 2 == 0;
-        let letter_x = px.clamp(plot.x + label_size, plot.x + plot.width - label_size);
+        // A plot narrower than two label widths: clamp with lo > hi
+        // panicked; keep the label inside the plot's own span instead.
+        let lo = (plot.x + label_size).min(plot.x + plot.width * 0.5);
+        let hi = (plot.x + plot.width - label_size).max(lo);
+        let letter_x = px.clamp(lo, hi);
 
         // Grown out of the axis, the dot plot's own trick: the anchor is
         // the end that touches the line the event belongs to.

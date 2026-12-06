@@ -950,7 +950,11 @@ pub fn stock_contact_sheet(
         .as_object()
         .cloned()
         .ok_or_else(|| invalid("the arguments are an object"))?;
-    let limit = (number(&fields, "limit", 8.0).round() as usize).clamp(1, 12);
+    // The default page is the whole sheet the tiles can carry: the
+    // old 8 silently truncated the gather's pools (which pass no
+    // limit), so the rerank never saw past the first eight candidates
+    // a search offered.
+    let limit = (number(&fields, "limit", 12.0).round() as usize).clamp(1, 12);
     let mut clips: Vec<Value> = if let Some(query) = fields.get("query").and_then(Value::as_str) {
         let mut params = json!({ "query": query, "limit": limit });
         for key in ["minAesthetic", "minMotion", "orientation", "source", "sort"] {
@@ -1025,7 +1029,11 @@ pub fn stock_contact_sheet(
         let caption = clip.get("caption").and_then(Value::as_str).unwrap_or("");
         sources.push(json!({
             "path": path,
-            "at": (seconds * 0.35).min(1.5),
+            // Mid-clip for the unprobed fallback: 0.7s into an
+            // unknown-length clip is a fade-in on a short one and
+            // nothing on a long one; the middle of what the caller
+            // named is the one honest sample.
+            "at": (seconds * 0.5).min(3.0),
             "label": format!("{} {}", i + 1, caption.chars().take(22).collect::<String>()),
         }));
         meta.push(json!({

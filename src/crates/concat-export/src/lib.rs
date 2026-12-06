@@ -956,7 +956,14 @@ fn overlap(clips: &mut Vec<ExportClip>, cut: &Cut, frame: f64) -> Option<Overlap
     if lead < frame / 2.0 {
         lead = 0.0;
     }
-    let tail = length - lead;
+    // The tail the OUTGOING source can actually run: an exact-fit B-roll
+    // has no handle past its end, and a tail longer than it froze the
+    // clip's last frame for the whole dissolve (the "repeated frames"
+    // stutter on every tight edit). The dissolve shrinks to what both
+    // sides honestly have, before `outgoing_runs` decides anything.
+    let honest_tail = tail_handle(a, frame).min(length - lead);
+    let tail = (length - lead).min(honest_tail.max(0.0));
+    let length = lead + tail;
     let a_track = a.track;
     let a_end = a.start + a.duration;
     let outgoing_runs = tail_handle(a, frame) + frame / 2.0 >= tail;
@@ -1844,6 +1851,14 @@ fn track_slice(track: &AnimTrack, x0: f64, x1: f64) -> AnimTrack {
 /// changes over it. Sound can only change tempo in steps, so a curve is cut
 /// into pieces of constant rate, each at the mean of its stretch of the
 /// curve and starting where the curve says the source had got to.
+/// The start of the last group the coalescer holds, as a fraction of
+/// the clip: the group's own `x0`, read back out of the tuple it lives
+/// in so the two-second cap can be checked without restructuring the
+/// fold.
+fn coalesced_last_start(groups: &[(f64, f64, f64, f64)]) -> f64 {
+    groups.last().map(|(x0, _, _, _)| *x0).unwrap_or(0.0)
+}
+
 pub fn audio_pieces(clip: &ExportClip) -> Vec<AudioClip> {
     let chain = clip.filter_chain.clone();
     let track = volume_track(clip);
@@ -1865,9 +1880,32 @@ pub fn audio_pieces(clip: &ExportClip) -> Vec<AudioClip> {
     };
     // Pieces a tenth of a second long, or eight at least: fine enough that
     // a tempo step is not heard, coarse enough that the graph stays small.
+    // The fine cut is then COALESCED: adjacent pieces whose mean speeds sit
+    // within two per cent of each other merge into one piece at their
+    // collective mean, because every piece is a whole FFmpeg input in the
+    // mix graph - a 60s curved clip cut 600 inputs, and the muxer, the
+    // decoders and the file-descriptor table all felt it (EMFILE, clicks
+    // at every boundary, timestamp drift). The curve's own hard turns
+    // (1.2x against 0.8x) stay separate pieces; only the near-constant
+    // stretches the bezier paints between them merge. A group never grows
+    // past two seconds, so the error against the true curve stays under
+    // the tolerance even on a curve that moves the whole way through.
     let count = ((clip.duration / 0.1).ceil() as usize).clamp(8, 4_000);
-    curve
-        .pieces(count)
+    let mut coalesced: Vec<(f64, f64, f64, f64)> = Vec::new();
+    for (x0, x1, consumed, mean) in curve.pieces(count) {
+        match coalesced.last_mut() {
+            Some((_, end, total_consumed, running))
+                if *end - coalesced_last_start(coalesced) < 2.0
+                    && (*running - mean).abs() <= 0.02 => {
+                *end = x1;
+                *total_consumed += consumed;
+                let span = *end - coalesced_last_start(coalesced);
+                *running = *total_consumed / span.max(f64::EPSILON);
+            }
+            _ => coalesced.push((x0, x1, consumed, mean)),
+        }
+    }
+    coalesced
         .into_iter()
         .map(|(x0, x1, consumed, mean)| {
             let piece_duration = (x1 - x0) * clip.duration;
@@ -2561,7 +2599,13 @@ fn composite_treated(
     // incoming lane grades the combined picture, one below grades the
     // stacks being combined. Leaving the pairing to the dissolve turned
     // every transition under a filter layer into a plain fade.
-    if let Some(span) = transitions.iter().find(|span| span.covers(time))
+    // The transition live ON THIS LAYER'S TRACK: a `.find` stopped at the
+    // first span covering the instant, so two simultaneous transitions on
+    // different tracks fought over one shader and the lower one was
+    // dropped. The caller hands the track the plan's own layers sit on.
+    if let Some(span) = transitions
+        .iter()
+        .find(|span| span.covers(time) && plan.layers.iter().any(|layer| layer.track == span.to_track))
         && let Some(frame) = combine_transition(compositor, plan, span, &planned)
     {
         return frame;

@@ -105,20 +105,30 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master (v1), 2026-10-09
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
-      # The sidecar, pinned by digest in deps.lock exactly as the
-      # installer pins it, and pointed at through CONCAT_GENEVA_BIN so
-      # nothing has to be on PATH.
-      - name: The Geneva sidecar
+      # The motion engine, staged from the tree itself: the chromium
+      # engine (chrome-headless-shell) that replaced the closed-source
+      # geneva sidecar, installed by its own installer and pointed at
+      # through CONCAT_GENEVA_BIN so nothing has to be on PATH. The
+      # --version handshake proves the shell actually runs on this
+      # machine before any render pays for it.
+      - name: The Chromium motion engine
         run: |
           set -euo pipefail
-          scripts/ci/fetch.sh geneva-linux64 geneva.tar.gz
-          mkdir -p geneva-out "$HOME/.local/bin"
-          tar -xzf geneva.tar.gz -C geneva-out
-          bin=$(find geneva-out -type f -name geneva | head -n 1)
-          cp "$bin" "$HOME/.local/bin/geneva"
-          chmod +x "$HOME/.local/bin/geneva"
-          "$HOME/.local/bin/geneva" --version
-          echo "CONCAT_GENEVA_BIN=$HOME/.local/bin/geneva" >> "$GITHUB_ENV"
+          sh chromium-engine/install.sh
+          chromium-engine/geneva-chromium --version
+          echo "CONCAT_GENEVA_BIN=$PWD/chromium-engine/geneva-chromium" >> "$GITHUB_ENV"
+      # FFmpeg for the chromium engine's encoder: the closed-source
+      # sidecar encoded inside its own process, the chromium engine
+      # shells out to an ffmpeg binary, so the machine that renders
+      # through it must carry one (FUNCUT_FFMPEG overrides the path).
+      - name: FFmpeg for the chromium engine
+        run: |
+          if command -v ffmpeg >/dev/null; then
+            ffmpeg -version | head -n 1
+            exit 0
+          fi
+          bash scripts/ci/apt-retry.sh update
+          bash scripts/ci/apt-retry.sh install -y --no-install-recommends ffmpeg
       # The example's pictures, written deterministically from the
       # standard library: two gridded plates, a radial leak, an LCG grain
       # tile and the three faces the comps name.
@@ -383,18 +393,14 @@ jobs:
           tar -xjf sherpa.tar.bz2 -C sherpa
           test -d "sherpa/$stem/lib"
           echo "SHERPA_ONNX_LIB_DIR=$PWD/sherpa/$stem/lib" >> "$GITHUB_ENV"
-      # The sidecar again, for the example this job renders at the end.
-      - name: The Geneva sidecar
+      # The motion engine again, for the example this job renders at the
+      # end: the same chromium staging the first job does.
+      - name: The Chromium motion engine
         run: |
           set -euo pipefail
-          scripts/ci/fetch.sh geneva-linux64 geneva.tar.gz
-          mkdir -p geneva-out "$HOME/.local/bin"
-          tar -xzf geneva.tar.gz -C geneva-out
-          bin=$(find geneva-out -type f -name geneva | head -n 1)
-          cp "$bin" "$HOME/.local/bin/geneva"
-          chmod +x "$HOME/.local/bin/geneva"
-          "$HOME/.local/bin/geneva" --version
-          echo "CONCAT_GENEVA_BIN=$HOME/.local/bin/geneva" >> "$GITHUB_ENV"
+          sh chromium-engine/install.sh
+          chromium-engine/geneva-chromium --version
+          echo "CONCAT_GENEVA_BIN=$PWD/chromium-engine/geneva-chromium" >> "$GITHUB_ENV"
 
       # The crates the motion work touches, built and tested against the
       # dance: the document library, the timeline model and the MCP
@@ -405,6 +411,16 @@ jobs:
         timeout-minutes: 45
         run: cargo test -p concat-motion -p concat-core -p concat-mcp -j 1
       # And the example, under the full environment, asserted to exist.
+      # FFmpeg here too: this job's own example render goes through the
+      # same engine, and its encoder is the same shell-out.
+      - name: FFmpeg for the chromium engine
+        run: |
+          if command -v ffmpeg >/dev/null; then
+            ffmpeg -version | head -n 1
+            exit 0
+          fi
+          bash scripts/ci/apt-retry.sh update
+          bash scripts/ci/apt-retry.sh install -y --no-install-recommends ffmpeg
       - name: The example, rendered under the full environment
         timeout-minutes: 10
         run: |

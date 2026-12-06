@@ -1251,7 +1251,7 @@ pub fn patches(comp: &Comp) -> Vec<crate::authoring::Op> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::comp::{Asset, Blend, Comp, Node, NodeKind, Rgba, Transform};
+    use crate::comp::{Asset, Blend, Comp, HtmlExtra, Node, NodeKind, Rgba, Transform};
     use crate::curve::Curve;
     use crate::sequence::Sequence;
     use crate::track::{Key, Track, Value};
@@ -1798,6 +1798,7 @@ mod tests {
             Key::new(0.4, Value::number(1.0)),
         ]));
         wired.nodes[0].kind = NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup: r#"<div class="ad"></div><script>if (Date.now() > 0) {}</script>"#.into(),
             css: ".ad { background: url(https://cdn.example.com/ad.png); }\
                   .ad::after { content: Math.random(); }"
@@ -1837,6 +1838,7 @@ mod tests {
             Key::new(0.4, Value::number(1.0)),
         ]));
         honest.nodes[0].kind = NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup: r#"<div class="ad"></div>"#.into(),
             css: ".ad { background: url(data:image/png;base64,AAAA); }".into(),
             width: crate::comp::Length::Auto,

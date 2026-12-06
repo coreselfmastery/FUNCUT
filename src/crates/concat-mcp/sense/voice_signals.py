@@ -2843,7 +2843,17 @@ def extract(spec):
                     + " - the take is read as one voice: captions stay "
                     "un-split and the bed stays unducked")
         if wx_words is None:
-            degradations.append("whisperx words absent: word timings estimated")
+            timing = str(sources.get("speechRate") or "")
+            if "token timestamps" in timing:
+                # The whisper words are real, not estimated; only the
+                # alignment confidence is the measured gate without
+                # WhisperX. Saying "estimated" here sent every reader
+                # hunting a broken signal that had answered.
+                degradations.append(
+                    "whisperx absent: whisper token timestamps used as-is; "
+                    "word confidence is the measured gate")
+            else:
+                degradations.append("whisperx words absent: word timings estimated")
         if not sources.get("loudness"):
             degradations.append("ffmpeg absent: loudness unmeasured")
         if not sources.get("pauses"):

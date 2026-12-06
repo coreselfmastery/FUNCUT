@@ -76,8 +76,9 @@ def handle(name, args):
     if name == "concat_version":
         return {"concat": "0.2.8-funcut.18+mock", "mcp": {"mode": "headless"}}
     if name == "models_list":
-        return {"tts": [{"id": "kokoro", "label": "Kokoro voices", "bytes": 310_000_000,
-                         "missingBytes": 0}],
+        return {"tts": [{"id": "kokoro-int8-multi-lang-v1_0", "family": "kokoro",
+                         "label": "Kokoro (compact)", "downloaded": False,
+                         "sizeBytes": 132353410}],
                 "transcriber": [], "sound": [], "visual": [], "vlm": []}
     if name == "models_download":
         return {"job": f"dl-{args.get('kind')}-{args.get('id')}"}
@@ -88,8 +89,12 @@ def handle(name, args):
         # a speech job: one wav per text, duration by word count
         text = JOBS.get(job, "")
         path = f"/tmp/mock-speech-{job}.wav"
+        # The real wire: SpeakResult rides JobStatus.output as JSON TEXT,
+        # not as a nested object - the shape the driver must decode.
         return {"state": "done",
-                "output": {"path": path, "duration": max(1.0, len(text.split()) / 2.5)}}
+                "output": json.dumps({"path": path,
+                                      "duration": max(1.0, len(text.split()) / 2.5),
+                                      "model": "mock-voice", "cpuFallback": False})}
     if name == "tts_generate":
         job = f"tts-{len(JOBS) + 1}"
         JOBS[job] = args.get("text", "")
@@ -215,6 +220,13 @@ def _run_in(tmp: str, verbose: bool) -> list[str]:
     wavs = session.speak_sections(project_path, script, voice=21, delivery="auto",
                                   speed=1.15, ensure_models=True)
     _check("three sections spoken", len(wavs) == 3, str(wavs))
+    # The shelf reports `downloaded` and `sizeBytes`, not `missingBytes`:
+    # the walk must read the shape the server actually answers, or a fresh
+    # install speaks nothing and the run dies three stages later.
+    downloads = [args for tool, args in _calls_of(session) if tool == "models_download"]
+    _check("the voice model is downloaded before the first word",
+           any(args.get("kind") == "tts" and "int8" in str(args.get("id"))
+               for args in downloads), str(downloads))
     dials = [args for tool, args in _calls_of(session) if tool == "tts_dial"]
     _check("the voice is the caller's", all(d["voice"] == 21 for d in dials), str(dials))
     _check("the speed is the caller's", all(d["speed"] == 1.15 for d in dials), str(dials))
@@ -242,6 +254,23 @@ def _run_in(tmp: str, verbose: bool) -> list[str]:
     _check("the butt-join cursor", starts == [0.0, 4.0, 8.0], str(starts))
 
     # -- auto_edit: the take is on the timeline, the register walks --
+    # The director field's wire shape is an OBJECT ({treatments: [...]}),
+    # not the bare list the Studio's rows arrive as: the plan validator
+    # refuses the list, and the first B-roll run on a clean machine paid
+    # for it. The driver wraps the list either way.
+    from .driver import _clean_brief
+
+    wrapped = _clean_brief({"director": [{"start": 0, "end": 5, "kind": "broll",
+                                          "query": "city street night"}]})
+    _check("the director rows ride the object the schema wants",
+           isinstance(wrapped.get("director"), dict)
+           and wrapped["director"]["treatments"][0]["query"] == "city street night",
+           str(wrapped))
+    passed = _clean_brief({"director": {"treatments": [{"start": 1, "end": 2, "kind": "quote"}]}})
+    _check("an already-shaped director object passes unchanged",
+           passed.get("director") == {"treatments": [{"start": 1, "end": 2, "kind": "quote"}]},
+           str(passed))
+
     stages_seen: list[str] = []
     result = session.auto_edit(project_path, script=script, monetized=True,
                                voice=21, delivery="auto", speed=1.15,
@@ -264,6 +293,24 @@ def _run_in(tmp: str, verbose: bool) -> list[str]:
     _check("the terminal answer carries the report",
            isinstance(result.get("report"), str) and result["report"].endswith("auto-edit-report.json"),
            str(result.get("report")))
+
+    # The licence word and the craft dials are the caller's, and the
+    # driver must put them on the wire: a Studio run that asked for a
+    # personal edit used to arrive as monetized (the server's default),
+    # so the OpenVid shelf it had just been allowed to shop stayed shut.
+    session.auto_edit(project_path, script=script, monetized=False,
+                      no_export=True, caption_style="pop", creative="max",
+                      resume_from=project_path)
+    personal_args = [args for tool, args in _calls_of(session)
+                     if tool == "auto_edit"][-1]
+    _check("the licence word rides the call",
+           personal_args.get("monetized") is False, str(personal_args))
+    _check("the craft dials ride the call",
+           personal_args.get("noExport") is True
+           and personal_args.get("captionStyle") == "pop"
+           and personal_args.get("creative") == "max"
+           and personal_args.get("resumeFrom") == project_path,
+           str(personal_args))
 
     # -- the delivery: the project as a file, master inside --
     master = deliver.find_master(project_path)
@@ -312,6 +359,68 @@ def _run_in(tmp: str, verbose: bool) -> list[str]:
     quiet = steward.before_run(None, stop_critic=False)
     _check("the steward's honest nothing",
            quiet == "nothing was holding the cards", quiet)
+
+    # -- the forge: stills named for their words, in the bin before the walk --
+    from . import imagen
+
+    beat = "Two graphics cards sit inside this notebook"
+    name = imagen._still_name("zimage", f"01 {beat}", 0)
+    _check("a forged still is named for the words it says",
+           "two-graphics-cards" in name and name.endswith(".png"), name)
+
+    class _StubForge:
+        """A forge with one batch in it — the import and unload must reach it."""
+
+        available = True
+
+        def __init__(self) -> None:
+            self.unloaded = False
+            self.aspect = ""
+
+        def storyboard(self, script, style="cinematic b-roll",
+                       aspect="9:16 (Shorts / Reels)", per_beat=1,
+                       upscale=False, on_each=None):
+            self.aspect = aspect
+            beats = imagen._beats(script)
+            files = []
+            for index, text in enumerate(beats, start=1):
+                path = os.path.join(tmp, imagen._still_name("zimage", f"{index:02d} {text}", 0))
+                open(path, "wb").write(b"\x89PNG stub")
+                files.append(path)
+            return imagen.ForgeResult(files, "zimage", "stub", 0.1, "stub")
+
+        def unload(self) -> str:
+            self.unloaded = True
+            return "Z-Image-Turbo"
+
+    forge = _StubForge()
+    imports_before = len([1 for tool, _ in _calls_of(session) if tool == "media_import"])
+    forged = session.forge_stills(project_path, script, orientation="vertical", forge=forge)
+    imports_after = [args for tool, args in _calls_of(session) if tool == "media_import"]
+    _check("the forge's stills reach the project bin",
+           len(forged["imported"]) == len(imagen._beats(script))
+           and len(imports_after) == imports_before + len(forged["imported"]),
+           f"{forged} / {len(imports_after) - imports_before} imports")
+    _check("the forge's stills carry the beat's words",
+           all("hook" in os.path.basename(path) or "middle" in os.path.basename(path)
+               or "close" in os.path.basename(path) for path in forged["files"]),
+           str([os.path.basename(p) for p in forged["files"]]))
+    _check("the forge gives the cards back before the walk",
+           forge.unloaded and "gave the cards back" in forged["note"], forged["note"])
+    _check("the forge answers the orientation it was asked for",
+           forge.aspect == "9:16 (Shorts / Reels)", forge.aspect)
+
+    class _CpuForge:
+        available = False
+
+        def unload(self) -> str:
+            return ""
+
+    skipped = session.forge_stills(project_path, script, orientation="horizontal",
+                                   forge=_CpuForge())
+    _check("a CPU machine skips the forge honestly",
+           skipped["skipped"] and not skipped["imported"] and "no CUDA" in skipped["note"],
+           str(skipped))
 
     # -- the motion engine's env reaches the server, and only then ----------
     env_plain = lay.mcp_env()

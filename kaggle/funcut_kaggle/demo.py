@@ -54,12 +54,15 @@ def run(session: FuncutSession | None = None, script: str = DEMO_SCRIPT,
         name: str = "Forge Demo", voice: int = 8, delivery: str = "auto",
         speed: float = 1.0, formats: tuple[str, ...] = ("short", "long"),
         stock_provider: str = "pexels", monetized: bool = True,
-        package_projects: bool = True, verbose: bool = True,
-        lay: Any = None) -> dict[str, Any]:
+        package_projects: bool = True, forge_stills: bool = True,
+        verbose: bool = True, lay: Any = None) -> dict[str, Any]:
     """One script to two masters and two editable projects, in one call.
 
     `formats` picks the cuts ("short" 9:16, "long" 16:9); the script is
-    spoken once and both projects spend the same take.
+    spoken once and both projects spend the same take. `forge_stills` asks
+    the GPU image forge for a still per beat before each cut's register
+    walks — the same words name the file, so the gather's own local-bin
+    shelf finds them. On a CPU machine the call answers its honest skip.
     """
     lay = lay or (session.lay if session is not None else None) or layout()
     session = session or FuncutSession(lay=lay)
@@ -114,6 +117,15 @@ def run(session: FuncutSession | None = None, script: str = DEMO_SCRIPT,
         if wavs:
             session.place_takes(project_path, wavs,
                                 on_each=(lambda line: print(f"  [{cut['key']}] {line}")) if verbose else None)
+        if forge_stills:
+            # The forge is the gather's first shelf on a GPU machine: one
+            # still per beat, named for its own words, in the bin before
+            # the register walks. A CPU machine answers its honest skip.
+            forged = session.forge_stills(
+                project_path, script, orientation=cut["orientation"],
+                on_each=(lambda line: print(f"  [{cut['key']}] {line}")) if verbose else None)
+            if verbose:
+                print(f"[{cut['key']}] {forged['note']}")
         result = session.auto_edit(
             project_path, script=script, stock_provider=stock_provider,
             monetized=monetized,

@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use concat_director::{
@@ -284,20 +285,31 @@ fn timeline_at_or_after(
     best.map(|(_, start)| start)
 }
 
-/// The timeline spans the sibling's own picture already covers: every
-/// clip whose kind puts pixels on screen - carried A-roll, a placed
-/// still, a baked motion card, a title - in timeline seconds. The
-/// coverage floor does not shop for what the edit already shows.
+/// The timeline spans the sibling's own FOOTAGE already covers: a carried
+/// A-roll video or a placed still, in timeline seconds. The coverage floor
+/// does not shop for what the edit already shows. Overlays are deliberately
+/// absent: a caption reel, a motion card, a shape or a backdrop decorates a
+/// span, it does not fill it - B-roll belongs under them, and counting
+/// them as coverage left a caption-only timeline with no shopping at all.
 fn visual_spans(view: &Value) -> Vec<(f64, f64)> {
+    let media = media_paths(view);
     view["timeline"]["clips"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|clip| {
-            matches!(
-                clip["kind"].as_str(),
-                Some("video" | "image" | "motion" | "text" | "shape")
-            )
+            if !matches!(clip["kind"].as_str(), Some("video" | "image")) {
+                return false;
+            }
+            // A baked caption reel is a video clip the run itself rendered
+            // from its captions; it is text over picture, not footage.
+            if let Some(id) = clip["media"].as_str()
+                && let Some((_, path)) = media.iter().find(|(media_id, _)| media_id == id)
+                && (path.contains("/motion/") || path.contains("captions-"))
+            {
+                return false;
+            }
+            true
         })
         .filter_map(|clip| {
             let start = clip["start"].as_f64()?;
@@ -1846,6 +1858,13 @@ enum GatherPhase {
     /// highest among the ones the gate passed takes the slot, or the
     /// rescue ladder takes over - never a dropped beat over black.
     ReadGate,
+    /// The shared re-query rung (A8-3): the one state both empty
+    /// answers reach - a page with no eligible hit and a queue whose
+    /// every fetch refused - so the line's own alternates are asked
+    /// once and only a line whose every alternate was spent reaches the
+    /// ladder's own rungs. The block this state replaces ran verbatim
+    /// twice (audit 1, FC-010).
+    Requery,
     /// The slot stands uncovered - every gate refused it, or the
     /// shelves came back with nothing that fits - and the rescue
     /// ladder walks its rungs until something covers the span: the
@@ -1884,6 +1903,16 @@ enum GatherPhase {
 /// first, and which of them currently holds the slot. The continuity
 /// pass advances `chosen` (a colour jump) or holds the slot (a category
 /// run); the import pass spends whichever candidate holds it.
+#[derive(Clone, Default)]
+struct PlanSlotHint {
+    query: Option<String>,
+    queries: Vec<String>,
+    description: Option<String>,
+    shot_scale: Option<String>,
+    hero: bool,
+    entrance: Option<String>,
+}
+
 struct SlotChoice {
     /// The slot's stable id, the one the continuity gate's flags name.
     id: String,
@@ -1907,6 +1936,9 @@ struct SlotChoice {
     /// drift is the remedy, so the shot pushes even though the visual
     /// read would otherwise leave an already-moving frame alone.
     force_push: bool,
+    /// The creative plan segment aligned to this slot, carrying planned shot
+    /// scale, alternate visual queries, scene description and entrance.
+    hint: Option<PlanSlotHint>,
 }
 
 /// The project's own answer to a slot: a media file already in the bin -
@@ -2144,6 +2176,24 @@ struct SeamRead {
     phrase: bool,
 }
 
+fn map_plan_entrance_to_transition(entrance: &str) -> Option<&'static str> {
+    match entrance.trim() {
+        "punch" => Some("concat.zoom-blur-transition"),
+        "whip" => Some("concat.whip-pan"),
+        "pop" => Some("concat.cross-pop"),
+        "slide" => Some("concat.slice-social"),
+        "dissolve" => Some("concat.dissolve"),
+        _ => None,
+    }
+}
+
+/// The plan-less seam call the tests use: production always carries the
+/// plan's own entrance, so this wrapper is a test door onto the same walk.
+/// `allow(dead_code)` rather than a test cfg gate: the source-scanning
+/// coverage tests cut this file at the first test cfg gate they find in
+/// its text, and one here would cut every reader below it out of the
+/// program half they parse.
+#[allow(dead_code)]
 fn seam_transition(
     voice: &[VoiceRead],
     chapters: &[TopicBoundary],
@@ -2151,6 +2201,18 @@ fn seam_transition(
     emotion: &[EmotionLine],
     slot: &BrollSlot,
     last: Option<&'static str>,
+) -> &'static str {
+    seam_transition_with_plan(voice, chapters, pivots, emotion, slot, last, None)
+}
+
+fn seam_transition_with_plan(
+    voice: &[VoiceRead],
+    chapters: &[TopicBoundary],
+    pivots: &[(String, f64)],
+    emotion: &[EmotionLine],
+    slot: &BrollSlot,
+    last: Option<&'static str>,
+    planned_entrance: Option<&str>,
 ) -> &'static str {
     let mood = emotion_at(emotion, &slot.take, slot.from)
         .map(|line| line.emotion.clone())
@@ -2271,6 +2333,10 @@ fn seam_transition(
         // move, but only when nothing stronger - a hold, a turn -
         // claims the gap.
         "concat.cross-pop"
+    } else if matches!(mood.as_str(), "" | "neutral")
+        && let Some(planned) = planned_entrance.and_then(map_plan_entrance_to_transition)
+    {
+        planned
     } else {
         transition_for_emotion(&mood)
     };
@@ -2582,6 +2648,241 @@ fn tail_words(text: &str, n: usize) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
     let from = words.len().saturating_sub(n);
     words[from..].join(" ")
+}
+
+/// The words a stock shelf can answer with a picture: a sentence's
+/// content words, in the order it said them, with the grammar words
+/// dropped. A query built from the first six words of "Most people think
+/// editing is about the cuts" shops "most people think", and the shelf
+/// answers a talking head; the same sentence's content words shop
+/// "people editing cuts", which is the picture the beat asks for. The
+/// caller keeps the whole sentence as the visual description - the CLIP
+/// rank reads that - and only the lexical shelf sees this phrase.
+fn visual_query_words(text: &str, most: usize) -> String {
+    const STOP: [&str; 186] = [
+        "a",
+        "about",
+        "above",
+        "after",
+        "again",
+        "all",
+        "also",
+        "am",
+        "an",
+        "and",
+        "any",
+        "are",
+        "as",
+        "at",
+        "be",
+        "because",
+        "been",
+        "before",
+        "being",
+        "below",
+        "between",
+        "both",
+        "but",
+        "by",
+        "can",
+        "could",
+        "did",
+        "do",
+        "does",
+        "doing",
+        "done",
+        "down",
+        "during",
+        "each",
+        "even",
+        "ever",
+        "every",
+        "few",
+        "for",
+        "from",
+        "further",
+        "get",
+        "gets",
+        "give",
+        "gives",
+        "go",
+        "goes",
+        "got",
+        "had",
+        "has",
+        "have",
+        "having",
+        "he",
+        "her",
+        "here",
+        "hers",
+        "him",
+        "his",
+        "how",
+        "i",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "just",
+        "keep",
+        "keeps",
+        "knew",
+        "know",
+        "knows",
+        "let",
+        "like",
+        "literally",
+        "made",
+        "make",
+        "makes",
+        "may",
+        "me",
+        "might",
+        "mine",
+        "more",
+        "most",
+        "much",
+        "must",
+        "my",
+        "need",
+        "needed",
+        "needs",
+        "never",
+        "no",
+        "nor",
+        "not",
+        "now",
+        "of",
+        "off",
+        "often",
+        "on",
+        "once",
+        "one",
+        "only",
+        "or",
+        "other",
+        "others",
+        "our",
+        "ours",
+        "out",
+        "over",
+        "own",
+        "put",
+        "puts",
+        "really",
+        "said",
+        "same",
+        "saw",
+        "say",
+        "says",
+        "see",
+        "seem",
+        "seemed",
+        "seems",
+        "shall",
+        "she",
+        "should",
+        "so",
+        "some",
+        "such",
+        "take",
+        "takes",
+        "tell",
+        "tells",
+        "than",
+        "that",
+        "the",
+        "their",
+        "theirs",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "think",
+        "this",
+        "those",
+        "thought",
+        "through",
+        "to",
+        "told",
+        "too",
+        "took",
+        "try",
+        "tried",
+        "tries",
+        "under",
+        "until",
+        "up",
+        "us",
+        "use",
+        "used",
+        "uses",
+        "very",
+        "want",
+        "wanted",
+        "wants",
+        "was",
+        "we",
+        "well",
+        "were",
+        "what",
+        "when",
+        "where",
+        "whether",
+        "which",
+        "while",
+        "who",
+        "whom",
+        "whose",
+        "why",
+        "will",
+        "with",
+        "would",
+        "yet",
+        "you",
+        "your",
+        "yours",
+    ];
+    let mut kept: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        let clean: String = word
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == '\'' || *c == '-')
+            .collect();
+        let lower = clean.to_ascii_lowercase();
+        if lower.is_empty() || STOP.contains(&lower.as_str()) {
+            continue;
+        }
+        kept.push(clean);
+        if kept.len() >= most {
+            break;
+        }
+    }
+    kept.join(" ")
+}
+
+#[test]
+fn a_visual_query_drops_the_words_a_shelf_cannot_show() {
+    assert_eq!(
+        visual_query_words("Most people think editing is about the cuts. It is not.", 6),
+        "people editing cuts"
+    );
+    assert_eq!(
+        visual_query_words("It is about the one second a viewer decides to stay.", 6),
+        "second viewer decides stay"
+    );
+    assert_eq!(
+        visual_query_words(
+            "So cut late, cut on the breath, and let the silence do the work.",
+            6
+        ),
+        "cut late cut breath silence work"
+    );
+    assert_eq!(visual_query_words("is it a the", 6), "");
 }
 
 /// The shot-scale ladder the coverage floor rotates through: the words a
@@ -3259,15 +3560,24 @@ fn coverage_slots_at_cadence(log: &[Value], takes: &[TakePaths], cadence: f64) -
                             // that shopped them. Entity, motif and
                             // uncertain tiles keep their queries pure: their
                             // subject is the stronger fact than the scale.
-                            let mut words: Vec<&str> = spoken
+                            // The tile's whole spoken text, not its first
+                            // six words: the grammar words are dropped
+                            // before the six-word cut, so a sentence that
+                            // opens "Most people think..." shops the
+                            // picture words ("people editing cuts") and
+                            // not the sentence's scaffolding.
+                            let text: String = spoken
                                 .iter()
                                 .filter(|(_, end, _)| *end > from)
                                 .take_while(|(start, _, _)| *start < next)
-                                .flat_map(|(_, _, text)| text.split_whitespace())
-                                .collect();
-                            words.truncate(QUERY_WORDS);
-                            let joined = words.join(" ");
-                            if !joined.is_empty() {
+                                .map(|(_, _, text)| text.as_str())
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                            let mut joined = visual_query_words(&text, QUERY_WORDS);
+                            if joined.is_empty() {
+                                joined = tail_words(&text, QUERY_WORDS);
+                            }
+                            if !joined.trim().is_empty() {
                                 scale_variety(&joined, slots.len())
                             } else {
                                 // A silent tile with no words behind it: the
@@ -3313,6 +3623,7 @@ fn slots_from_plan(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
     const CADENCE: f64 = 3.0;
     const SHORTEST: f64 = 1.2;
     const LONGEST: f64 = 8.0;
+    const QUERY_WORDS: usize = 6;
     // The budget scales with the runtime the view carries, by the same
     // law the coverage floor tiles at: a six-shot cap on a two-minute
     // reel starves the picture, and an unbounded one is a shelf crawl.
@@ -3420,7 +3731,14 @@ fn slots_from_plan(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
                 .iter()
                 .filter(|(_, segment_end, _)| *segment_end <= start)
                 .max_by(|left, right| left.1.total_cmp(&right.1))
-                .map(|(_, _, text)| tail_words(text, 5))
+                .map(|(_, _, text)| {
+                    let visual = visual_query_words(text, 5);
+                    if visual.is_empty() {
+                        tail_words(text, 5)
+                    } else {
+                        visual
+                    }
+                })
                 .unwrap_or_default();
             let query = if !tags.is_empty() {
                 tags.join(" ")
@@ -3428,6 +3746,14 @@ fn slots_from_plan(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
                 register
             } else {
                 before
+            };
+            // A planner tag can still be a spoken phrase, and a shelf
+            // asked for "most people think editing..." ranks the
+            // scaffolding. The same picture-word filter the coverage
+            // tiles use keeps the subject.
+            let query = {
+                let visual = visual_query_words(&query, QUERY_WORDS);
+                if visual.is_empty() { query } else { visual }
             };
             if query.trim().is_empty() {
                 continue;
@@ -3524,7 +3850,14 @@ fn broll_slots_from_gaps(log: &[Value], takes: &[TakePaths]) -> Vec<BrollSlot> {
                         .iter()
                         .rev()
                         .find(|(_, segment_end, _)| *segment_end <= *start)
-                        .map(|(_, _, text)| tail_words(text, QUERY_WORDS))
+                        .map(|(_, _, text)| {
+                            let visual = visual_query_words(text, QUERY_WORDS);
+                            if visual.is_empty() {
+                                tail_words(text, QUERY_WORDS)
+                            } else {
+                                visual
+                            }
+                        })
                         .unwrap_or_default();
                     if !before.is_empty() {
                         slots.push(BrollSlot {
@@ -5462,8 +5795,13 @@ fn comp_for_line(line: &EmotionLine) -> Option<&'static [&'static str]> {
 /// diagram; a line that enumerates becomes the agenda; a line that
 /// quotes becomes the pull quote; a line that contrasts two things
 /// becomes the split; a line that drops a superlative becomes the
-/// wordmark sting. These are the graphics a pro faceless editor reaches
-/// for first, because they make the narration's own structure visible.
+/// wordmark sting. The vocabulary is the whole library now: a ranked
+/// enumeration becomes the bar race, a forked process becomes the
+/// flowchart, a head-to-head becomes the comparison table, a share of
+/// a whole becomes the donut, a change over time becomes the area
+/// chart, a technical line becomes the terminal, a device moment
+/// becomes its own frame - every preset the measured read can earn is
+/// reachable, not only the ones an author's brief can name.
 ///
 /// The detectors are deliberately conservative: a treatment card needs
 /// the intensity to carry it (a mumbled "but" is a conjunction, not a
@@ -5476,7 +5814,17 @@ fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
         return None;
     }
     let text = line.text.to_lowercase();
-    let words: Vec<&str> = text.split_whitespace().collect();
+    // A token is its letters and digits: a word at the end of a sentence
+    // carries its period, one mid-list its comma, and a matcher that
+    // compares the whole token never sees "tablet." when it looks for
+    // "tablet" - the generic "app" then won the device moment the
+    // sentence named a device for. Punctuation trims from the edges; a
+    // word's own apostrophes stay ("don't" is one word, not two).
+    let words: Vec<&str> = text
+        .split_whitespace()
+        .map(|token| token.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|token| !token.is_empty())
+        .collect();
     let contains = |needle: &str| text.contains(needle);
     let word = |needle: &str| words.contains(&needle);
     // A process the narration walks through: the steps diagram is the
@@ -5488,6 +5836,18 @@ fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
         || contains("the way this works")
         || contains("it works in")
         || (contains("process") && line.intensity >= 0.6);
+    // A fork the process turns on: the flowchart is the steps diagram
+    // with branches, and a line that forks ("if", "when", "unless",
+    // "depends on") is the fork itself. A plain "if" is one of the
+    // commonest words in the language, so the branch needs the process
+    // reading behind it or the fork's own vocabulary ("either",
+    // "depends on") to carry it.
+    let branching = process
+        && (word("if")
+            || word("when")
+            || word("unless")
+            || word("either")
+            || contains("depends on"));
     // An enumeration the narration counts out: the agenda list.
     let list = (word("first") && (word("second") || word("then") || word("finally")))
         || contains("three ways")
@@ -5497,6 +5857,21 @@ fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
         || contains("two reasons")
         || contains("the recipe has")
         || contains("ingredients");
+    // A ranked enumeration the narration counts down: the bar race is
+    // the agenda that moves. A "top N", an explicit rank or a
+    // leaderboard word is a ranking, not a list - a viewer reads a
+    // ranking as movement, and the race is the graphic that moves.
+    let ranking = word("ranked")
+        || word("ranking")
+        || word("leaderboard")
+        || contains("top 3")
+        || contains("top 5")
+        || contains("top 10")
+        || contains("top three")
+        || contains("top five")
+        || contains("top ten")
+        || contains("number one")
+        || contains("number 1");
     // A direct quotation: a pull quote is the treatment the quote family
     // exists for. A double-quoted span (straight or curly) or a quoting
     // verb names one.
@@ -5507,6 +5882,81 @@ fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
             .first()
             .is_some_and(|first| matches!(*first, "said" | "says" | "told" | "asked"))
         || (contains("according to") && line.intensity >= 0.6);
+    // A head-to-head the narration names: the comparison table holds
+    // both sides against each other. "Versus" and "compared to" name a
+    // contest between two named things - a structure the plain pivot
+    // ("but") does not - so the table outranks the split where the
+    // contest is explicit.
+    let head_to_head = word("versus")
+        || word("vs")
+        || word("vs.")
+        || contains("compared to")
+        || contains("compared with")
+        || contains("pros and cons")
+        || contains("side by side");
+    // A share of a whole the narration names: the donut is what a part
+    // of a whole wears. A percent sign, a "percent", a half or a third
+    // of something - the part-of construction, not the bare ordinal,
+    // because "the third one" is a count, not a share.
+    let share = contains("%")
+        || word("percent")
+        || word("percentage")
+        || contains("half of")
+        || contains("half the")
+        || contains("a third of")
+        || contains("two thirds")
+        || contains("a quarter of")
+        || contains("most of the")
+        || contains("share of");
+    // A change over time the narration measures: the area chart is
+    // what growth and decline look like. Grew, doubled, fell - a line
+    // that names a direction across a span is a trend, and a trend
+    // reads as an area before it reads as anything else.
+    let trend = word("grew")
+        || word("doubled")
+        || word("tripled")
+        || word("fell")
+        || word("dropped")
+        || word("declined")
+        || contains("over time")
+        || contains("since then")
+        || contains("a trend");
+    // The machine the narration talks about: a line that names code, a
+    // command, a terminal or a repo is the moment the terminal reveal
+    // was authored for - the code face the library ships for a
+    // technical beat.
+    let technical = word("code")
+        || word("terminal")
+        || word("command")
+        || word("commands")
+        || word("git")
+        || word("commit")
+        || word("commits")
+        || word("script")
+        || word("repo")
+        || word("repository")
+        || word("compiler")
+        || word("api")
+        || word("bug")
+        || word("error");
+    // The screen the narration puts in the viewer's hand: a phone, a
+    // tablet, a laptop or the app that lives on one is a device
+    // moment, and the device frames hold the beat inside the screen
+    // it names - the named device, the phone for the generic "app".
+    let device = word("phone")
+        || word("smartphone")
+        || word("tablet")
+        || word("laptop")
+        || word("app")
+        || word("browser")
+        || word("website");
+    let device_preset = if word("tablet") {
+        "funcut.device.tablet"
+    } else if word("laptop") {
+        "funcut.device.laptop"
+    } else {
+        "funcut.device.phone"
+    };
     // A contrast the narration turns on: the split card holds both
     // sides. Only a real pivot earns it - "but" is the most common word
     // in the language, so it needs intensity behind it.
@@ -5515,8 +5965,6 @@ fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
             || word("however")
             || word("instead")
             || word("yet")
-            || word("versus")
-            || word("vs")
             || contains("on the other hand")
             || contains("rather than")
             || contains("the difference between"));
@@ -5535,17 +5983,33 @@ fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
             || word("everything")
             || contains("first ever")
             || contains("no one"));
-    // The most specific structure wins: a process is rarer than a list,
-    // a list is rarer than a quote, a quote is rarer than a contrast,
-    // and the superlative is the commonest of the five.
-    Some(if process {
+    // The most specific structure wins: a forked process is rarer than
+    // a plain one, a ranked enumeration than a plain one, a head-to-
+    // head than a pivot, and the part and the trend are rarer than the
+    // pivot they might ride with. The machine, the screen and the
+    // superlative are the commonest three, so they answer last.
+    Some(if branching {
+        "funcut.diagram.flowchart"
+    } else if process {
         "funcut.explainer.steps"
+    } else if ranking {
+        "funcut.leaderboard.bar-race"
     } else if list {
         "funcut.chapter.agenda"
     } else if quote {
         "funcut.quote.pull"
+    } else if share {
+        "funcut.chart.donut"
+    } else if trend {
+        "funcut.chart.area"
+    } else if head_to_head {
+        "funcut.table.comparison"
     } else if contrast {
         "funcut.compare.split"
+    } else if technical {
+        "funcut.code.terminal"
+    } else if device {
+        device_preset
     } else if superlative {
         "funcut.sting.wordmark"
     } else {
@@ -5554,19 +6018,32 @@ fn comp_for_treatment(line: &EmotionLine) -> Option<&'static str> {
 }
 
 /// The cards a cold-open hook may wear: the chapter chip that names the
-/// chapter the surprise opened, or the editorial glass that names the
-/// subject. Both are the library's own hook family and both sit in the
-/// low strip - which one a project opens with is its seed's pick.
-const HOOK_COLD_CARDS: &[&str] = &["funcut.chapter.chip", "funcut.lower-third.glass"];
+/// chapter the surprise opened, the editorial glass that names the
+/// subject, or the headline flash the news family ships for the
+/// announcement a surprise carries - the breaking-news band, dealt by
+/// the seed like its plainer siblings. The glass and the chip sit in
+/// the low strip; the flash is the one full-width hook the news look
+/// owns - which one a project opens with is its seed's pick.
+const HOOK_COLD_CARDS: &[&str] = &[
+    "funcut.chapter.chip",
+    "funcut.lower-third.glass",
+    "funcut.news.headline-flash",
+];
 
 /// The cards a showcase hook may wear: the native CPU 3D scene, or the
 /// editorial glass it replaced - the same showcase moment, drawn full
 /// or flat.
 const HOOK_SHOWCASE_CARDS: &[&str] = &["funcut.scene3d.showcase", "funcut.lower-third.glass"];
 
-/// The cards a plain hook may wear: the editorial glass, or the chapter
-/// chip behind it.
-const HOOK_CARDS: &[&str] = &["funcut.lower-third.glass", "funcut.chapter.chip"];
+/// The cards a plain hook may wear: the editorial glass, the chapter
+/// chip behind it, or the headline flash the news family ships for the
+/// hook that lands like an announcement - the same hand the surprise
+/// hook deals from, one seat plainer, all dealt by the seed.
+const HOOK_CARDS: &[&str] = &[
+    "funcut.lower-third.glass",
+    "funcut.chapter.chip",
+    "funcut.news.headline-flash",
+];
 
 /// The cards a reveal or a turn may wear: the sting wordmark that
 /// stamps the moment's own word, or the pull quote that carries it
@@ -5575,12 +6052,16 @@ const REVEAL_CARDS: &[&str] = &["funcut.sting.wordmark", "funcut.quote.pull"];
 
 /// The cards a proof line may wear: every one of them bears data - the
 /// triptych of three stats, the single social stat, the counting
-/// ticker - so whichever one the seed deals, a proof that names a
-/// number still shows it.
+/// ticker, and the charts a share or a trend names (a proof that names
+/// forty-five percent shows it as a donut; one that says it doubled
+/// shows it as an area) - so whichever one the seed deals, a proof
+/// that names a number still shows it.
 const PROOF_CARDS: &[&str] = &[
     "funcut.stats.triptych",
     "funcut.social.stat",
     "funcut.ticker.count",
+    "funcut.chart.donut",
+    "funcut.chart.area",
 ];
 
 /// The cards a cta may wear: the subscribe ask, or its closing end
@@ -5716,6 +6197,23 @@ fn card_strong(confidence: Option<f64>) -> bool {
 /// own choice was.
 const PROOF_ALTERNATES: u8 = 2;
 
+/// The opening window the storytelling floor watches: if no card the
+/// readings earned lands this early, the first line's own subject
+/// becomes the opener - a faceless edit that opens on bare stock reads
+/// as unfinished, not restrained.
+const OPENING_WINDOW_SECS: f64 = 6.0;
+
+/// The closing window the storytelling floor watches: if no card the
+/// readings earned lands this late, the last line's own words become the
+/// end card - the piece lands on the library's own closing frame, not
+/// on the last B-roll's tail.
+const CLOSING_WINDOW_SECS: f64 = 8.0;
+
+/// The shortest runtime the storytelling floors watch over: a
+/// test-length piece has no opening and close to design, and the
+/// coverage and backdrop rungs already floor every hole it can carry.
+const FLOORS_RUNTIME_SECS: f64 = 20.0;
+
 /// The card a preset becomes when the proof refused it: one rung down
 /// the library's own family, never a promotion, and the chain ENDS - a
 /// bounded walk cannot cycle, and the last rung's refusal is the card's
@@ -5763,6 +6261,26 @@ fn alternate_card(preset: &str) -> Option<&'static str> {
         "funcut.chapter.agenda" => "funcut.chapter.chip",
         "funcut.compare.split" => "funcut.stats.triptych",
         "funcut.backdrop.word" => "funcut.sting.wordmark",
+        // The 20 vocabulary: every preset the measured read now deals
+        // walks one rung toward the plainer family it paraphrases - the
+        // forked process falls back to the steps it branches, the race
+        // falls back to the bars it ranks with, the table falls back to
+        // the split it tabulates, the donut and the area fall back to
+        // the bars and the stats that carry their numbers, the terminal
+        // falls back to the wordmark that types one word instead, the
+        // devices fall back to the plain lower third, and the headline
+        // flash falls back to the editorial glass - never a promotion,
+        // the ladder only walks down.
+        "funcut.diagram.flowchart" => "funcut.explainer.steps",
+        "funcut.leaderboard.bar-race" => "funcut.chart.bars",
+        "funcut.table.comparison" => "funcut.compare.split",
+        "funcut.chart.donut" => "funcut.stats.triptych",
+        "funcut.chart.area" => "funcut.chart.bars",
+        "funcut.code.terminal" => "funcut.sting.wordmark",
+        "funcut.device.phone" => "funcut.lower-third.minimal",
+        "funcut.device.tablet" => "funcut.lower-third.minimal",
+        "funcut.device.laptop" => "funcut.lower-third.minimal",
+        "funcut.news.headline-flash" => "funcut.lower-third.glass",
         _ => return None,
     })
 }
@@ -5977,6 +6495,14 @@ fn motion_specs(
         let pitch_lift = pitch_lift_at(voice, &take, at);
         let pulse = voice_read_of(voice, &take).and_then(|read| read.pulse_period());
         let motion_speed = motion_speed_at(log, &take, at);
+        let slots = populate_preset_slots(
+            preset,
+            line.map(|line| line.text.as_str())
+                .unwrap_or(words.as_str()),
+            &words,
+            treatment.query.as_deref(),
+            None,
+        );
         ranked.push((
             1.5,
             MotionSpec {
@@ -5997,7 +6523,7 @@ fn motion_specs(
                 motion_speed,
                 chapter: false,
                 slot: None,
-                slots: Vec::new(),
+                slots,
             },
         ));
     }
@@ -6225,7 +6751,7 @@ fn motion_specs(
     // profile's graphic policy names exactly this signal.
     for question in questions {
         let words = card_words(&question.text);
-        if words.is_empty() || captions_placed || !card_confident(question.confidence) {
+        if words.is_empty() || !card_confident(question.confidence) {
             continue;
         }
         let at = emphasis_moment(voice, &question.take, question.start, question.end)
@@ -6240,7 +6766,17 @@ fn motion_specs(
                 take: question.take.clone(),
                 at,
                 end: question.end,
-                preset: "funcut.caption.kinetic",
+                preset: if captions_placed {
+                    // The question keeps its kinetic card on a captions-on
+                    // run by owning the centre band instead of the bottom
+                    // band the caption strip owns - the band twin of the
+                    // kinetic caption preset, so the question earns its
+                    // moment and the captions keep their pixels (audit 1,
+                    // FC-005).
+                    "funcut.caption.kinetic.center"
+                } else {
+                    "funcut.caption.kinetic"
+                },
                 words,
                 act: String::new(),
                 pace: String::new(),
@@ -6322,6 +6858,7 @@ fn motion_specs(
             continue;
         }
         let line_read = voice_line_at(voice, &line.take, at);
+        let slots = populate_preset_slots(preset, &line.text, &words, None, None);
         ranked.push((
             line.intensity * line.confidence.unwrap_or(0.8) * 0.85,
             MotionSpec {
@@ -6342,7 +6879,7 @@ fn motion_specs(
                 motion_speed: motion_speed_at(log, &line.take, at),
                 chapter: false,
                 slot: None,
-                slots: Vec::new(),
+                slots,
             },
         ));
     }
@@ -6383,6 +6920,13 @@ fn motion_specs(
             if !motion_line_reliable(voice, &line.take, at) {
                 continue;
             }
+            let slots = populate_preset_slots(
+                preset,
+                &line.text,
+                &words,
+                treatment.get("query").and_then(Value::as_str),
+                treatment.get("slots"),
+            );
             ranked.push((
                 0.85,
                 MotionSpec {
@@ -6404,7 +6948,7 @@ fn motion_specs(
                     motion_speed: motion_speed_at(log, &line.take, at),
                     chapter: false,
                     slot: None,
-                    slots: Vec::new(),
+                    slots,
                 },
             ));
         }
@@ -6419,44 +6963,55 @@ fn motion_specs(
     // card already sits (the spacing pass enforces that too).
     if let Some(view) = latest_view(log) {
         for (from, to) in pictureless_spans(view, runtime) {
-            // A captions-on run keeps the centre band for its captions:
-            // the word backdrop is a centre-band card, the caption strip
-            // owns the same pixels, and a rescue that piles onto the
-            // captions is no rescue at all.
-            if captions_placed {
-                continue;
-            }
+            // The word backdrop and the caption strip own different
+            // bands: the backdrop's word rides centre-screen on the
+            // gradients, the caption strip owns the bottom band - the
+            // same zone the wordless mesh rung already shares with
+            // captions, so a captions-on run still gets its designed
+            // colour moments instead of a plain hole (audit 1, FC-005).
             if to - from < 2.5 {
                 continue;
             }
             // The words the span speaks: the line with the strongest
             // read inside the span, cut to the three words a backdrop
-            // holds. A span with no line read keeps its first words.
+            // holds. A line whose own words are empty - a read that
+            // measured only the stopwords a backdrop will not print - is
+            // the rung the mesh backdrop exists for: the same designed
+            // colour floor with no words to hold, so the hole still
+            // becomes a deliberate moment (the 20 mesh rung - a wordless
+            // hole is a designed hole, not a skipped span).
             let line = lines
                 .iter()
                 .filter(|line| line.end > from && line.start < to)
                 .max_by(|left, right| left.intensity.total_cmp(&right.intensity));
-            let (take, at, words, intensity) = match line {
-                Some(line) => {
-                    // The card's own clock is the take's: the placement
-                    // phase maps it onto the timeline. The span length is
-                    // the same in both clocks at unity speed, so the hold
-                    // (the only other thing `end` feeds) stays honest.
-                    let words = backdrop_words(&line.text);
-                    (line.take.clone(), line.start, words, line.intensity)
-                }
-                None => continue,
-            };
-            if words.is_empty() {
+            let Some(line) = line else {
                 continue;
-            }
+            };
+            // The card's own clock is the take's: the placement
+            // phase maps it onto the timeline. The span length is
+            // the same in both clocks at unity speed, so the hold
+            // (the only other thing `end` feeds) stays honest.
+            let words = backdrop_words(&line.text);
+            // The quiet rung: a hole under a line the delivery itself
+            // read as quiet (under the emphasis pass's own floor for
+            // cards) is the hole the MESH backdrop exists for - the
+            // same designed colour floor with no words shouting over
+            // a moment the take deliberately lowered. A raised line
+            // keeps its word backdrop; a quiet one gets the gradient
+            // (the 20 mesh rung: the mesh is the calm hole's own
+            // floor, not a dead preset).
+            let mesh = line.intensity < 0.45 || words.is_empty();
             ranked.push((
-                0.55 + 0.2 * intensity,
+                0.55 + 0.2 * line.intensity,
                 MotionSpec {
-                    take,
-                    at,
-                    end: at + (to - from).min(12.0),
-                    preset: "funcut.backdrop.word",
+                    take: line.take.clone(),
+                    at: line.start,
+                    end: line.start + (to - from).min(12.0),
+                    preset: if mesh {
+                        "funcut.backdrop.mesh"
+                    } else {
+                        "funcut.backdrop.word"
+                    },
                     words,
                     act: String::new(),
                     pace: String::new(),
@@ -6465,11 +7020,11 @@ fn motion_specs(
                     tension: None,
                     weak: false,
                     earned_by: "backdrops",
-                    intensity,
+                    intensity: line.intensity,
                     pulse: None,
                     motion_speed: None,
                     chapter: false,
-                    slot: Some("Word"),
+                    slot: if mesh { None } else { Some("Word") },
                     slots: Vec::new(),
                 },
             ));
@@ -6619,6 +7174,99 @@ fn motion_specs(
         }
     }
 
+    // The storytelling floor (the 20 spine): every real-length piece
+    // opens and closes designed, whatever its readings earned. The
+    // opener: the first seconds carry a card naming the piece's own
+    // subject even when the opening line's reading earned none - a
+    // faceless edit that opens on bare stock reads as unfinished, and
+    // the chapter chip in the low strip names the subject without
+    // covering the picture the hook is showing. The close: the end
+    // card, the same upgrade a late cta earns, is guaranteed - a piece
+    // whose last line earned no card of its own still lands on the
+    // library's own closing frame, not on the last B-roll's tail.
+    // Both floors spend the first and last lines' own words, obey the
+    // same spacing floor every card obeys, and stand outside the
+    // emphasis budget the coverage rung also stands outside - they
+    // are the floor, not the cap, and a run whose readings already
+    // designed its own opening and close never sees either. A short
+    // test-length runtime earns no floor: the floors are for pieces
+    // with an opening and a close to design.
+    if runtime >= FLOORS_RUNTIME_SECS {
+        let floor_crowded = |kept: &[MotionSpec], spec: &MotionSpec| -> bool {
+            let at = timeline_of(spec);
+            let low = low_band(spec.preset);
+            kept.iter().any(|other| {
+                let spacing = if low_band(other.preset) == low {
+                    spacing_floor
+                } else {
+                    CROSS_BAND_SPACING
+                };
+                (timeline_of(other) - at).abs() < spacing
+            })
+        };
+        if let Some(first) = lines.first() {
+            let opens_designed = kept
+                .iter()
+                .any(|spec| timeline_of(spec) < OPENING_WINDOW_SECS);
+            if !opens_designed {
+                let words = card_words(&first.text);
+                if !words.is_empty() && card_confident(first.confidence) {
+                    let spec = MotionSpec {
+                        take: first.take.clone(),
+                        at: first.start,
+                        end: first.end,
+                        preset: "funcut.chapter.chip",
+                        words,
+                        act: String::new(),
+                        pace: String::new(),
+                        pitch_range: None,
+                        pitch_lift: None,
+                        earned_by: "opener",
+                        intensity: first.intensity,
+                        pulse: None,
+                        motion_speed: None,
+                        chapter: false,
+                        slot: Some("Chapter"),
+                        slots: Vec::new(),
+                    };
+                    if !floor_crowded(&kept, &spec) {
+                        kept.push(spec);
+                    }
+                }
+            }
+        }
+        if let Some(last) = lines.last() {
+            let closes_designed = kept
+                .iter()
+                .any(|spec| timeline_of(spec) > runtime - CLOSING_WINDOW_SECS);
+            if !closes_designed {
+                let words = card_words(&last.text);
+                if !words.is_empty() && card_confident(last.confidence) {
+                    let spec = MotionSpec {
+                        take: last.take.clone(),
+                        at: last.start,
+                        end: last.end,
+                        preset: "funcut.cta.endcard",
+                        words,
+                        act: String::new(),
+                        pace: String::new(),
+                        pitch_range: None,
+                        pitch_lift: None,
+                        earned_by: "close",
+                        intensity: last.intensity,
+                        pulse: None,
+                        motion_speed: None,
+                        chapter: false,
+                        slot: Some("Headline"),
+                        slots: Vec::new(),
+                    };
+                    if !floor_crowded(&kept, &spec) {
+                        kept.push(spec);
+                    }
+                }
+            }
+        }
+    }
     kept.sort_by(|left, right| left.at.total_cmp(&right.at));
     kept
 }
@@ -6646,18 +7294,339 @@ fn low_band(preset: &str) -> bool {
 fn llm_treatment_preset(word: &str) -> Option<&'static str> {
     Some(match word {
         "chart" => "funcut.chart.bars",
+        "line-chart" => "funcut.chart.line",
+        "donut" => "funcut.chart.donut",
+        "progress" => "funcut.chart.progress",
         "counter" => "funcut.ticker.count",
+        "stat" => "funcut.stats.triptych",
+        "social-stat" => "funcut.social.stat",
         "map" => "funcut.map.pin-route",
         "quote" => "funcut.quote.pull",
+        "social-quote" => "funcut.social.quote",
         "kinetic" => "funcut.caption.kinetic",
         "steps" => "funcut.explainer.steps",
         "agenda" => "funcut.chapter.agenda",
         "compare" => "funcut.compare.split",
+        "table" => "funcut.table.comparison",
+        "leaderboard" => "funcut.leaderboard.bar-race",
+        "timeline" => "funcut.timeline.horizontal",
+        "diagram" => "funcut.diagram.flowchart",
+        "headline" => "funcut.news.headline-flash",
+        "device" => "funcut.device.phone",
+        "terminal" => "funcut.code.terminal",
+        "scene3d" => "funcut.scene3d.showcase",
         "sting" => "funcut.sting.wordmark",
         "chapter" => "funcut.chapter.numbered",
         "lower-third" => "funcut.lower-third.minimal",
         _ => return None,
     })
+}
+
+fn canonical_slot_label(key: &str) -> Option<&'static str> {
+    let normalized: String = key
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|ch| if ch == '_' || ch == '-' { ' ' } else { ch })
+        .collect();
+    let normalized = normalized.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(match normalized.as_str() {
+        "name" => "Name",
+        "role" => "Role",
+        "kicker" => "Kicker",
+        "transcript line" | "transcript" | "caption" => "Transcript line",
+        "label 1" => "Label 1",
+        "number 1" | "stat 1" => "Number 1",
+        "number 2" | "stat 2" => "Number 2",
+        "label 2" => "Label 2",
+        "number 3" | "stat 3" => "Number 3",
+        "label 3" => "Label 3",
+        "wordmark" => "Wordmark",
+        "subline" | "subtitle" => "Subline",
+        "quote" => "Quote",
+        "attribution" | "author" | "source" => "Attribution",
+        "chapter" => "Chapter",
+        "number" | "value" | "metric" => "Number",
+        "title" => "Title",
+        "step 1" => "Step 1",
+        "step 2" => "Step 2",
+        "step 3" => "Step 3",
+        "word" => "Word",
+        "headline" => "Headline",
+        "button" => "Button",
+        "window title" => "Window title",
+        "chart title" => "Chart title",
+        "chart subline" => "Chart subline",
+        "after label" | "after" | "after text" => "After label",
+        "before text" | "before" => "Before text",
+        "before tag" => "Before tag",
+        "after tag" => "After tag",
+        "label" => "Label",
+        "heading" => "Heading",
+        "row 1" => "Row 1",
+        "row 2" => "Row 2",
+        "row 3" => "Row 3",
+        "row 4" => "Row 4",
+        "button one" => "Button one",
+        "button two" => "Button two",
+        "footer" => "Footer",
+        "file" => "File",
+        "removed line" => "Removed line",
+        "added line" => "Added line",
+        "leading share" | "share" => "Leading share",
+        "leader name" | "leader" => "Leader name",
+        "leader value" => "Leader value",
+        "second name" => "Second name",
+        "product a" => "Product A",
+        "product b" => "Product B",
+        "feature 1" => "Feature 1",
+        "feature 2" => "Feature 2",
+        "handle" => "Handle",
+        "likes" => "Likes",
+        "delta" | "change" => "Delta",
+        "timestamp" => "Timestamp",
+        "state" => "State",
+        "clock" => "Clock",
+        "primary chip" | "chip" => "Primary chip",
+        "origin label" | "origin" | "from" => "Origin label",
+        "destination label" | "destination" | "to" => "Destination label",
+        "waypoint label" | "waypoint" => "Waypoint label",
+        "first milestone" => "First milestone",
+        "last milestone" => "Last milestone",
+        "last note" => "Last note",
+        "outcome" => "Outcome",
+        "step one" => "Step one",
+        "step two" => "Step two",
+        _ => return None,
+    })
+}
+
+fn push_slot(out: &mut Vec<(&'static str, String)>, label: &'static str, value: &str) {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || out.iter().any(|(existing, _)| *existing == label) {
+        return;
+    }
+    let clamped: String = trimmed.chars().take(60).collect();
+    out.push((label, clamped));
+}
+
+fn extract_numbers(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for raw in text.split_whitespace() {
+        let cleaned = raw.trim_matches(|c: char| {
+            !c.is_ascii_alphanumeric() && c != '$' && c != '%' && c != '.' && c != '+' && c != '-'
+        });
+        if cleaned.chars().any(|c| c.is_ascii_digit()) && !cleaned.is_empty() {
+            found.push(cleaned.to_owned());
+        }
+    }
+    found
+}
+
+fn split_contrast_clauses(text: &str) -> Option<(String, String)> {
+    let lower = text.to_ascii_lowercase();
+    for sep in [
+        " versus ",
+        " vs. ",
+        " vs ",
+        " instead of ",
+        " rather than ",
+        " than ",
+        ", but ",
+    ] {
+        if let Some(pos) = lower.find(sep) {
+            let left = text[..pos].trim();
+            let right = text[pos + sep.len()..].trim();
+            if !left.is_empty() && !right.is_empty() {
+                return Some((card_words(left), card_words(right)));
+            }
+        }
+    }
+    None
+}
+
+fn populate_preset_slots(
+    preset: &str,
+    text: &str,
+    words: &str,
+    query: Option<&str>,
+    explicit_slots: Option<&Value>,
+) -> Vec<(&'static str, String)> {
+    let mut slots: Vec<(&'static str, String)> = Vec::new();
+    if let Some(map) = explicit_slots.and_then(Value::as_object) {
+        for (k, v) in map {
+            if let (Some(label), Some(val)) = (canonical_slot_label(k), v.as_str()) {
+                push_slot(&mut slots, label, val);
+            }
+        }
+    }
+    let nums = extract_numbers(text);
+    let clauses: Vec<String> = text
+        .split([',', ';', ':'])
+        .map(card_words)
+        .filter(|part| !part.is_empty())
+        .collect();
+    let subline = query
+        .map(str::trim)
+        .filter(|q| !q.is_empty() && *q != words)
+        .unwrap_or(words);
+    match preset {
+        "funcut.ticker.count" | "funcut.chart.progress" | "funcut.social.stat" => {
+            if let Some(num) = nums.first() {
+                push_slot(&mut slots, "Number", num);
+                push_slot(&mut slots, "Label", words);
+            }
+            if preset == "funcut.social.stat"
+                && let Some(delta) = nums.get(1).map(String::as_str).or_else(|| {
+                    query.filter(|q| q.contains('%') || q.contains('+') || q.contains('x'))
+                })
+            {
+                push_slot(&mut slots, "Delta", delta);
+            }
+        }
+        "funcut.stats.triptych" => {
+            if let Some(n1) = nums.first() {
+                push_slot(&mut slots, "Label 1", words);
+                push_slot(&mut slots, "Number 1", n1);
+            } else {
+                push_slot(&mut slots, "Label 1", words);
+            }
+            if let Some(n2) = nums.get(1) {
+                push_slot(&mut slots, "Number 2", n2);
+                if let Some(c2) = clauses.get(1) {
+                    push_slot(&mut slots, "Label 2", c2);
+                }
+            }
+            if let Some(n3) = nums.get(2) {
+                push_slot(&mut slots, "Number 3", n3);
+                if let Some(c3) = clauses.get(2) {
+                    push_slot(&mut slots, "Label 3", c3);
+                }
+            }
+        }
+        "funcut.compare.split" => {
+            if let Some((before, after)) = split_contrast_clauses(text) {
+                push_slot(&mut slots, "Before text", &before);
+                push_slot(&mut slots, "After label", &after);
+                push_slot(&mut slots, "Before tag", "BEFORE");
+                push_slot(&mut slots, "After tag", "AFTER");
+            } else {
+                push_slot(&mut slots, "After label", words);
+                push_slot(&mut slots, "After tag", "KEY SHIFT");
+            }
+        }
+        "funcut.table.comparison" => {
+            if let Some((left, right)) = split_contrast_clauses(text) {
+                push_slot(&mut slots, "Product A", &left);
+                push_slot(&mut slots, "Product B", &right);
+                push_slot(&mut slots, "Feature 1", words);
+            }
+        }
+        "funcut.explainer.steps" => {
+            push_slot(&mut slots, "Title", words);
+            if let Some(s1) = clauses.first() {
+                push_slot(&mut slots, "Step 1", s1);
+            }
+            if let Some(s2) = clauses.get(1) {
+                push_slot(&mut slots, "Step 2", s2);
+            }
+            if let Some(s3) = clauses.get(2) {
+                push_slot(&mut slots, "Step 3", s3);
+            }
+        }
+        "funcut.chapter.agenda" => {
+            push_slot(&mut slots, "Heading", words);
+            for (idx, &label) in ["Row 1", "Row 2", "Row 3", "Row 4"].iter().enumerate() {
+                if let Some(item) = clauses.get(idx) {
+                    push_slot(&mut slots, label, item);
+                }
+            }
+        }
+        "funcut.diagram.flowchart" => {
+            push_slot(&mut slots, "Outcome", words);
+            if let Some(s1) = clauses.first() {
+                push_slot(&mut slots, "Step one", s1);
+            }
+            if let Some(s2) = clauses.get(1) {
+                push_slot(&mut slots, "Step two", s2);
+            }
+        }
+        "funcut.chart.bars" | "funcut.chart.line" | "funcut.chart.area" | "funcut.chart.donut" => {
+            push_slot(&mut slots, "Chart title", words);
+            if subline != words {
+                push_slot(&mut slots, "Chart subline", subline);
+            }
+            if preset == "funcut.chart.donut"
+                && let Some(share) = nums.first()
+            {
+                push_slot(&mut slots, "Leading share", share);
+            }
+        }
+        "funcut.leaderboard.bar-race" => {
+            push_slot(&mut slots, "Chart title", words);
+            if let Some(val) = nums.first() {
+                push_slot(&mut slots, "Leader value", val);
+            }
+            if let Some(name) = clauses.first() {
+                push_slot(&mut slots, "Leader name", name);
+            }
+            if let Some(second) = clauses.get(1) {
+                push_slot(&mut slots, "Second name", second);
+            }
+        }
+        "funcut.quote.pull" | "funcut.social.quote" => {
+            push_slot(&mut slots, "Quote", words);
+            if subline != words {
+                let target = if preset == "funcut.social.quote" {
+                    "Name"
+                } else {
+                    "Attribution"
+                };
+                push_slot(&mut slots, target, subline);
+            }
+        }
+        "funcut.news.headline-flash" => {
+            push_slot(&mut slots, "Headline", words);
+            if subline != words {
+                push_slot(&mut slots, "Kicker", subline);
+            }
+        }
+        "funcut.lower-third.glass" | "funcut.lower-third.minimal" => {
+            push_slot(&mut slots, "Name", words);
+            if subline != words {
+                push_slot(&mut slots, "Role", subline);
+            }
+        }
+        "funcut.sting.wordmark" => {
+            push_slot(&mut slots, "Wordmark", words);
+            if subline != words {
+                push_slot(&mut slots, "Subline", subline);
+            }
+        }
+        "funcut.map.pin-route" => {
+            let lower = text.to_ascii_lowercase();
+            if let Some(from_pos) = lower.find("from ")
+                && let Some(to_rel) = lower[from_pos + 5..].find(" to ")
+            {
+                let origin = card_words(&text[from_pos + 5..from_pos + 5 + to_rel]);
+                let dest = card_words(&text[from_pos + 5 + to_rel + 4..]);
+                push_slot(&mut slots, "Origin label", &origin);
+                push_slot(&mut slots, "Destination label", &dest);
+            } else {
+                push_slot(&mut slots, "Origin label", subline);
+            }
+        }
+        "funcut.timeline.horizontal" => {
+            if clauses.len() >= 2 {
+                push_slot(&mut slots, "First milestone", &clauses[0]);
+                push_slot(&mut slots, "Last milestone", &clauses[clauses.len() - 1]);
+            } else {
+                push_slot(&mut slots, "First milestone", words);
+            }
+        }
+        _ => {}
+    }
+    slots
 }
 
 /// The stock query the intelligence layer suggested for a span, where it
@@ -6945,15 +7914,40 @@ fn motion_bake_arguments(
     // A card that names its own slot uses it; the rest take the preset's
     // first text slot, which is what the library's own labels say.
     let shape = labels.and_then(|labels| labels.iter().find(|(id, ..)| id == spec.preset));
-    let chosen = spec
-        .slot
-        .map(str::to_owned)
-        .or_else(|| shape.map(|(_, slot, ..)| slot.clone()));
+    // The MAIN text slot, not the first one: a compare card's first slot
+    // is its "After label" tag, and putting the sentence there drew it
+    // tiny and clipped. A label/tag slot is a tag; the sentence belongs
+    // in the text slot the preset's own labels name.
+    let is_main = |label: &str| {
+        let lower = label.to_ascii_lowercase();
+        lower.contains("text")
+            || lower.contains("quote")
+            || lower.contains("line")
+            || lower.contains("caption")
+            || lower.contains("headline")
+            || lower.contains("value")
+            || lower.contains("number")
+            || lower.contains("title")
+            || lower.contains("stat")
+            || (lower.contains("label") && !lower.contains("before") && !lower.contains("after"))
+    };
+    let chosen = spec.slot.map(str::to_owned).or_else(|| {
+        shape.and_then(|(_, slot, all, _)| {
+            all.iter()
+                .find(|label| is_main(label))
+                .cloned()
+                .or_else(|| Some(slot.clone()))
+        })
+    });
     if let Some((_, _, all, _)) = shape {
         // One op per slot the preset carries: the extra fills (a
         // chapter's Number), the words in their own slot, and a BLANK
         // everywhere else - the sample text never ships as a fact the
-        // video never said.
+        // video never said. A treatment that wrote two sides with `|`
+        // fills each main text slot in order: the compare's Before and
+        // After, the ticker's Number and Label.
+        let text_labels: Vec<&String> = all.iter().filter(|label| is_main(label)).collect();
+        let parts: Vec<&str> = spec.words.split('|').map(str::trim).collect();
         let ops: Vec<Value> = all
             .iter()
             .map(|label| {
@@ -6963,7 +7957,16 @@ fn motion_bake_arguments(
                     .find(|(fill, _)| fill == label)
                     .map(|(_, value)| value.clone())
                     .or_else(|| {
-                        (chosen.as_deref() == Some(label.as_str())).then(|| spec.words.clone())
+                        let text_index = text_labels.iter().position(|known| *known == label);
+                        match text_index {
+                            Some(index) if parts.len() > 1 => {
+                                Some(parts.get(index).copied().unwrap_or("").to_owned())
+                            }
+                            _ if chosen.as_deref() == Some(label.as_str()) => {
+                                Some(spec.words.clone())
+                            }
+                            _ => None,
+                        }
                     })
                     .unwrap_or_default();
                 json!({
@@ -7129,6 +8132,139 @@ fn requery_for(lines: &[EmotionLine], slot: &BrollSlot, tried: &[String]) -> Opt
         .map(str::to_owned)
 }
 
+/// Whether the licensed shelf's own key is in the environment: the one
+/// fact the gather's shelf rung and the rescue ladder's register rung both
+/// branch on, so a machine with no stock key walks its uncovered slots to
+/// the designed-card rung instead of a rung that cannot answer (audit 1,
+/// FC-001).
+fn shelf_key_is_set(provider: &str) -> bool {
+    let key_env = match provider {
+        "pixabay" => "PIXABAY_API_KEY",
+        _ => "PEXELS_API_KEY",
+    };
+    std::env::var(key_env)
+        .map(|key| !key.trim().is_empty())
+        .unwrap_or(false)
+}
+
+fn slot_requery(
+    lines: &[EmotionLine],
+    slot: &BrollSlot,
+    tried: &[String],
+    hint: Option<&PlanSlotHint>,
+) -> Option<String> {
+    if let Some(emotion_alt) = requery_for(lines, slot, tried) {
+        return Some(emotion_alt);
+    }
+    hint.and_then(|hint| {
+        hint.queries
+            .iter()
+            .find(|query| !query.trim().is_empty() && !tried.iter().any(|spent| spent == *query))
+            .cloned()
+    })
+}
+
+fn compact_stock_query(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let head = trimmed.split(',').next().unwrap_or(trimmed).trim();
+    let words: Vec<&str> = head.split_whitespace().take(6).collect();
+    if words.is_empty() {
+        trimmed.to_owned()
+    } else {
+        words.join(" ")
+    }
+}
+
+fn plan_hints_for_slots(
+    log: &[Value],
+    slots: &[BrollSlot],
+    plan: Option<&Value>,
+) -> Vec<Option<PlanSlotHint>> {
+    let Some(segments) = plan
+        .and_then(|plan| plan.get("segments"))
+        .and_then(Value::as_array)
+    else {
+        return vec![None; slots.len()];
+    };
+    let view = latest_view(log);
+    let media = view.map(media_paths).unwrap_or_default();
+    slots
+        .iter()
+        .map(|slot| {
+            let (tl_from, tl_to) = match view {
+                Some(view) => (
+                    timeline_at_or_after(view, &media, &slot.take, slot.from).unwrap_or(slot.from),
+                    timeline_at_or_before(view, &media, &slot.take, slot.to).unwrap_or(slot.to),
+                ),
+                None => (slot.from, slot.to),
+            };
+            let best = segments
+                .iter()
+                .filter(|segment| {
+                    segment.pointer("/visual/type").and_then(Value::as_str) == Some("broll")
+                })
+                .filter_map(|segment| {
+                    let seg_start = segment.get("start").and_then(Value::as_f64)?;
+                    let seg_end = segment.get("end").and_then(Value::as_f64)?;
+                    let overlap = tl_to.min(seg_end) - tl_from.max(seg_start);
+                    (overlap > 0.25).then_some((overlap, segment))
+                })
+                .max_by(|(left, _), (right, _)| left.total_cmp(right))
+                .map(|(_, segment)| segment)?;
+
+            let queries: Vec<String> = best
+                .pointer("/visual/queries")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|query| !query.is_empty())
+                .map(str::to_owned)
+                .collect();
+            let query = best
+                .pointer("/visual/query")
+                .and_then(Value::as_str)
+                .map(compact_stock_query)
+                .filter(|query| !query.is_empty())
+                .or_else(|| queries.first().map(|query| compact_stock_query(query)));
+            let description = best
+                .pointer("/visual/description")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned);
+            let shot_scale = best
+                .pointer("/visual/shotScale")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|scale| !scale.is_empty())
+                .map(str::to_owned);
+            let hero = best
+                .pointer("/visual/hero")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let entrance = best
+                .pointer("/in/anim")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|anim| !anim.is_empty())
+                .map(str::to_owned);
+            Some(PlanSlotHint {
+                query,
+                queries,
+                description,
+                shot_scale,
+                hero,
+                entrance,
+            })
+        })
+        .collect()
+}
+
 /// The project file that remembers which shelf clips this channel's runs
 /// have already placed (A8-20): the gather once held its used ids in the
 /// memory of a single run, so two videos from the same channel re-shopped
@@ -7202,6 +8338,75 @@ fn look_for_temperature(temperature: &str) -> &'static str {
         // surprise profile itself asks for.
         _ => "concat.teal-orange",
     }
+}
+
+fn static_look_id(look: &str) -> Option<&'static str> {
+    match look.trim() {
+        "concat.warm" => Some("concat.warm"),
+        "concat.golden-hour" => Some("concat.golden-hour"),
+        "concat.cool" => Some("concat.cool"),
+        "concat.cool-blue" => Some("concat.cool-blue"),
+        "concat.vintage" => Some("concat.vintage"),
+        "concat.teal-orange" => Some("concat.teal-orange"),
+        _ => None,
+    }
+}
+
+fn load_saved_plan(
+    shared: Option<&Arc<Mutex<Option<Value>>>>,
+    project: Option<&str>,
+) -> Option<Value> {
+    if let Some(slot) = shared
+        && let Ok(guard) = slot.lock()
+        && let Some(plan) = guard.as_ref()
+    {
+        return Some(plan.clone());
+    }
+    let project = project?.trim();
+    if project.is_empty() {
+        return None;
+    }
+    let path = std::path::Path::new(project).join("edit-plan.json");
+    let bytes = std::fs::read(path).ok()?;
+    let plan: Value = serde_json::from_slice(&bytes).ok()?;
+    plan.is_object().then_some(plan)
+}
+
+fn timeline_grade_choice(
+    log: &[Value],
+    takes: &[TakePaths],
+    author_grade_lean: Option<&'static str>,
+    plan: Option<&Value>,
+) -> GradeChoice {
+    let mut choice = grade_decision(log, takes);
+    // Honour the author's style word or the approved creative plan's look whenever
+    // the emotional temperature stayed silent or balanced (`concat.teal-orange`).
+    let temperature_silent =
+        !choice.signals.contains(&"emotion") || choice.look == "concat.teal-orange";
+    if temperature_silent {
+        if let Some(lean) = author_grade_lean {
+            choice.look = lean;
+            if !choice.signals.contains(&"authorStyle") {
+                choice.signals.push("authorStyle");
+            }
+            choice.note = format!(
+                "{}; the author's style word leaned the look: {}",
+                choice.note, lean
+            );
+        } else if let Some(planned) = plan
+            .and_then(|p| p.pointer("/grade/filter"))
+            .and_then(Value::as_str)
+            .and_then(static_look_id)
+            && planned != "concat.teal-orange"
+        {
+            choice.look = planned;
+            if !choice.signals.contains(&"plan") {
+                choice.signals.push("plan");
+            }
+            choice.note = format!("{}; the creative plan selected look {planned}", choice.note);
+        }
+    }
+    choice
 }
 
 /// Whether the take's emotional arc rises: the mean intensity of the
@@ -8166,6 +9371,34 @@ fn texture_for_look(look: &str) -> Option<&'static str> {
     }
 }
 
+/// The layer commands the grade lands, in the order it must land them:
+/// the texture first so it rides under the grade, the look last so the
+/// batch's `createdId` names the layer the keying pass animates. A
+/// batch reports its LAST created id, so the reverse order keyed the
+/// texture and the grade's arc never moved.
+fn grade_layer_commands(runtime: f64, look: &str, texture: Option<&str>) -> Vec<Value> {
+    let mut commands = Vec::new();
+    if let Some(texture) = texture {
+        commands.push(json!({
+            "op": "addLayerClip",
+            "trackId": null,
+            "start": 0.0,
+            "duration": round3(runtime),
+            "effectId": texture,
+            "name": "The texture",
+        }));
+    }
+    commands.push(json!({
+        "op": "addLayerClip",
+        "trackId": null,
+        "start": 0.0,
+        "duration": round3(runtime),
+        "effectId": look,
+        "name": "The look",
+    }));
+    commands
+}
+
 /// The texture package's own intensity parameter, at the whisper the
 /// craft asks for rather than the shout the package ships: the spine
 /// adds the texture layer for its FEEL, and at the package's default
@@ -8204,6 +9437,21 @@ fn grade_textures_are_only_added_for_their_supported_looks() {
         Some("concat.bloom-haze")
     );
     assert_eq!(texture_for_look("unknown-look"), None);
+}
+
+/// The batch reports its LAST created layer, and the keying pass keys
+/// the reply's `createdId`: the look must be the last command or the
+/// grade's arc lands on the texture and never moves.
+#[test]
+fn the_grade_layers_put_the_look_last() {
+    let both = grade_layer_commands(10.0, "concat.warm", Some("concat.film-grain"));
+    assert_eq!(both.len(), 2);
+    assert_eq!(both[0]["name"], "The texture");
+    assert_eq!(both[1]["name"], "The look");
+    let solo = grade_layer_commands(10.0, "concat.cool", None);
+    assert_eq!(solo.len(), 1);
+    assert_eq!(solo[0]["name"], "The look");
+    assert_eq!(solo[0]["effectId"], "concat.cool");
 }
 
 /// The grain the texture layer wears is keyed at the dial's own floor:
@@ -10020,8 +11268,15 @@ fn vary_segments(segments: &mut [Value], direction: VisualDirection) {
             .map(str::to_owned)
         {
             let decorated = format!("{query}, {}", direction.query_suffix(index));
+            let visual = visual_query_words(&query, 6);
+            let mut queries: Vec<Value> = Vec::new();
+            if !visual.is_empty() && visual != query {
+                queries.push(json!(visual));
+            }
+            queries.push(json!(query));
+            queries.push(json!(decorated.clone()));
             segment["visual"]["category"] = json!(direction.category(index));
-            segment["visual"]["queries"] = json!([query, decorated.clone()]);
+            segment["visual"]["queries"] = json!(queries);
             segment["visual"]["query"] = json!(decorated);
         }
         let mut anim = if segment.get("beat").is_some() {
@@ -10042,8 +11297,11 @@ fn vary_segments(segments: &mut [Value], direction: VisualDirection) {
 }
 
 /// The authored brief the intelligence layer must see beside the measured
-/// transcript. A monetized run's explicit choice is authoritative over a
-/// persisted personal-use value, matching the plan builder's own merge.
+/// transcript. The run's own licence word is authoritative in BOTH
+/// directions over a persisted value: a stale `monetized: true` in the
+/// project file cannot re-open the gates on a personal run, and a stale
+/// `false` cannot close them on a monetized one. Matching the plan
+/// builder's own merge keeps the judgment layer and the plan agreeing.
 fn authored_brief(project: &str, monetized: bool) -> Value {
     let mut brief =
         std::fs::read_to_string(std::path::Path::new(project).join("creative-brief.json"))
@@ -10051,10 +11309,45 @@ fn authored_brief(project: &str, monetized: bool) -> Value {
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .and_then(|value| value.as_object().cloned())
             .unwrap_or_default();
-    if monetized {
-        brief.insert("monetized".to_owned(), json!(true));
-    }
+    brief.insert("monetized".to_owned(), json!(monetized));
     Value::Object(brief)
+}
+
+/// Fold the project's persisted brief into the plan's, field by field,
+/// with two exceptions: a null is the author saying nothing, and
+/// `monetized` is the run's own licence word and is never rewritten by a
+/// file left on disk. Everything else the author wrote outranks the
+/// derived reading.
+fn merge_persisted_brief(
+    brief: &mut serde_json::Map<String, Value>,
+    persisted: Option<serde_json::Map<String, Value>>,
+) {
+    let Some(persisted) = persisted else {
+        return;
+    };
+    for (key, value) in persisted {
+        if value.is_null() || key == "monetized" {
+            continue;
+        }
+        brief.insert(key, value);
+    }
+}
+
+/// Add the author's own fields to a brief the measurements built. The
+/// measured value is the more specific fact and keeps its key; the
+/// author's word fills the fields the signals never measured - audience,
+/// platform, thesis - so a critic reads the brief the run was cut to
+/// instead of calling every unmeasured field missing.
+fn merge_authored_brief(brief: &mut Value, authored: &Value) {
+    let (Value::Object(brief), Value::Object(authored)) = (brief, authored) else {
+        return;
+    };
+    for (key, value) in authored {
+        if value.is_null() || brief.contains_key(key) {
+            continue;
+        }
+        brief.insert(key.clone(), value.clone());
+    }
 }
 /// The arguments the intelligence layer is asked with: the WHOLE measured
 /// context, never a summary. The transcript, every emotion line with its
@@ -10238,6 +11531,110 @@ fn apply_llm_retention(
             "note": note,
         }));
     }
+}
+
+/// Where one measured line sits on the timeline: the take's placement
+/// maps the file seconds the line was read in to the seconds the plan
+/// and the motion stage speak. A line with no placement (a single take
+/// the timeline opens at zero) keeps its own times.
+fn timeline_span(line: &EmotionLine, placements: &[TakePlacement]) -> (f64, f64) {
+    for placement in placements {
+        if placement.take == line.take
+            && line.start >= placement.source_in - 0.01
+            && line.start <= placement.source_out + 0.01
+        {
+            let speed = if placement.speed.abs() > 0.01 {
+                placement.speed
+            } else {
+                1.0
+            };
+            return (
+                placement.start + (line.start - placement.source_in) / speed,
+                placement.start + (line.end - placement.source_in) / speed,
+            );
+        }
+    }
+    (line.start, line.end)
+}
+
+/// The intelligence layer's per-line graphic choices, as the brief's
+/// `director.treatments` the motion and gather stages spend. The layer
+/// answers `{index, treatment, query, why}` against the LINES it was
+/// sent; the brief wants `{start, end, kind, query, note}` in timeline
+/// seconds. Without this write the layer's treatments were read into
+/// `enriched` and then dropped - the run shipped one measured card while
+/// the model had asked for a counter, a comparison and steps.
+fn llm_treatments_call(
+    log: &[Value],
+    source: &AutoEditProgramSource,
+    project: &str,
+    enriched: Option<&Value>,
+) -> Option<ToolCall> {
+    // The author's own treatments are the word of record: a brief that
+    // already carries them is not overwritten by a model's suggestions.
+    if !director_notes_of(project).is_empty() {
+        return None;
+    }
+    let treatments = enriched?.get("treatments")?.as_array()?;
+    let lines = emotion_lines(log, &source.takes);
+    let mut rows = Vec::new();
+    for treatment in treatments {
+        let Some(index) = treatment
+            .get("index")
+            .and_then(Value::as_u64)
+            .map(|index| index as usize)
+        else {
+            continue;
+        };
+        let Some(line) = lines.get(index) else {
+            continue;
+        };
+        let Some(kind) = treatment.get("treatment").and_then(Value::as_str) else {
+            continue;
+        };
+        let (start, end) = timeline_span(line, &source.placements);
+        let mut row = json!({
+            "start": round3(start),
+            "end": round3(end),
+            "kind": kind,
+        });
+        if let Some(words) = treatment
+            .get("words")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|words| !words.is_empty())
+        {
+            row["words"] = json!(words);
+        }
+        if let Some(query) = treatment
+            .get("query")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|query| !query.is_empty())
+        {
+            row["query"] = json!(query);
+        }
+        if let Some(why) = treatment
+            .get("why")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|why| !why.is_empty())
+        {
+            row["note"] = json!(format!("LLM: {why}"));
+        }
+        rows.push(row);
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    Some(ToolCall {
+        tool: "creative_brief".to_owned(),
+        arguments: json!({
+            "path": project,
+            "action": "set",
+            "brief": { "director": { "treatments": rows } },
+        }),
+    })
 }
 
 fn auto_plan(
@@ -10439,7 +11836,15 @@ fn auto_plan(
                     } else {
                         spoken.clone()
                     };
-                    let description = if spoken.chars().count() >= 40 {
+                    // The search's first twelve terms are the page it
+                    // builds, so the picture words lead the description:
+                    // "people editing cuts. Most people think editing is
+                    // about the cuts." shops the subject before the
+                    // sentence's scaffolding can spend the page. CLIP still
+                    // reads the whole description, so the meaning is not
+                    // lost to the short prefix.
+                    let visual = visual_query_words(&query, 6);
+                    let described = if spoken.chars().count() >= 40 {
                         spoken.clone()
                     } else {
                         // The measured facts the run can stand behind: the
@@ -10454,6 +11859,11 @@ fn auto_plan(
                             query,
                             (end - start).max(1.0)
                         )
+                    };
+                    let description = if visual.is_empty() {
+                        described
+                    } else {
+                        format!("{visual}. {described}")
                     };
                     json!({
                         "start": round3(start),
@@ -10699,22 +12109,17 @@ fn auto_plan(
     // `creative_brief`: the file is the same intent every later turn
     // reads, so it outranks the reading field by field - the derived
     // value is the fallback for what the author did not say, never a
-    // correction of what they did. An explicit `monetized: true` on
-    // the run itself stays the caller's word; the file cannot switch
-    // an opted-in run back off.
+    // correction of what they did. The licence word is the one field the
+    // file may never rewrite: a `monetized: true` left by an earlier run
+    // used to turn a later personal run back on, so the OpenVid shelf it
+    // was allowed to shop stayed shut and the plan was refused for
+    // naming it. The caller's word wins in both directions.
     let persisted =
         std::fs::read_to_string(std::path::Path::new(&source.project).join("creative-brief.json"))
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .and_then(|value| value.as_object().cloned());
-    if let Some(persisted) = persisted {
-        for (key, value) in persisted {
-            if value.is_null() || (key == "monetized" && source.monetized) {
-                continue;
-            }
-            brief.insert(key, value);
-        }
-    }
+    merge_persisted_brief(&mut brief, persisted);
     // The evidence: one entry per decision, naming the signals from the
     // voice_signals vocabulary that actually drove it. The names are the
     // ones this run read - a plan that cites `pause` for a boundary no
@@ -12347,9 +13752,22 @@ fn visual_events(view: &Value) -> (f64, Vec<f64>) {
         .into_iter()
         .flatten()
         .filter(|clip| {
+            // The caption lane is not a visual change: a word-group caption
+            // lands every 1.5-3.5 s across the whole runtime, so counting
+            // the static titles as events meant the six-second law never
+            // found a gap to interrupt - the retention editor read a
+            // picture that never stood still and spent nothing (audit 1,
+            // FC-004). A cut that changed only its subtitles has not
+            // changed its picture: the law counts the picture itself -
+            // footage, stills, motion comps and shapes. The kinetic
+            // caption reel arrives as its own motion/video media, so a
+            // span it covers still counts; the sticker rung keeps its own
+            // interrupt budget, and the opener and end cards bake as
+            // motion cards, so the designed moments still mark their own
+            // events.
             matches!(
                 clip["kind"].as_str(),
-                Some("video" | "image" | "motion" | "text" | "shape")
+                Some("video" | "image" | "motion" | "shape")
             )
         })
         .filter_map(|clip| clip["start"].as_f64())
@@ -13514,7 +14932,24 @@ fn craft_facts(log: &[Value]) -> Option<&Value> {
 ///   never the same interrupt twice running. The accents the rotation
 ///   earns come back beside the commands, because they are placed after
 ///   the batch and leveled from the ids the placement mints.
+///
+/// The disk-plan walk the tests use: production carries the plan it
+/// already loaded (the stage's own shared slot), so this wrapper is a
+/// test door onto the same commands.
+/// `allow(dead_code)` rather than a test cfg gate, for the same reason
+/// the seam wrapper above carries it: the coverage tests cut the source
+/// at the first test cfg gate in its text.
+#[allow(dead_code)]
 fn revise_commands(log: &[Value], project: Option<&str>) -> (Vec<Value>, Vec<AccentReplay>) {
+    let disk_plan = load_saved_plan(None, project);
+    revise_commands_with_plan(log, project, disk_plan.as_ref())
+}
+
+fn revise_commands_with_plan(
+    log: &[Value],
+    project: Option<&str>,
+    plan: Option<&Value>,
+) -> (Vec<Value>, Vec<AccentReplay>) {
     let (Some(craft), Some(view)) = (craft_facts(log), latest_view(log)) else {
         return (Vec::new(), Vec::new());
     };
@@ -13603,7 +15038,7 @@ fn revise_commands(log: &[Value], project: Option<&str>) -> (Vec<Value>, Vec<Acc
     // by walking a menu, so no two neighbours interrupt alike. The
     // accents the rotation earns are placed after the batch, because a
     // batch cannot level a clip whose id it cannot know yet.
-    let (interrupts, accents) = retention_commands(view, log, &commands);
+    let (interrupts, accents) = retention_commands(view, log, &commands, bars_fired, plan);
     commands.extend(interrupts);
 
     // The beat snap rides every revise the beats can steer: it is not
@@ -13756,7 +15191,13 @@ fn interrupt_clip<'a>(
 /// covering the moment, with the law's own guards: no clip already
 /// carrying a scale ride (its own move, the choreography's move, or an
 /// earlier interrupt's move) and nothing under the 1.2-second floor.
-fn punch_commands(view: &Value, at: f64, batch: &[Value], spent: &[String]) -> Option<Vec<Value>> {
+fn punch_commands(
+    view: &Value,
+    at: f64,
+    batch: &[Value],
+    spent: &[String],
+    reframed: bool,
+) -> Option<Vec<Value>> {
     let clip = interrupt_clip(view, at, &|clip| {
         if !matches!(clip["kind"].as_str(), Some("video") | Some("image")) {
             return false;
@@ -13783,15 +15224,19 @@ fn punch_commands(view: &Value, at: f64, batch: &[Value], spent: &[String]) -> O
         })
     })?;
     let id = clip["id"].as_str()?.to_owned();
+    // Root the punch at the clip's fill/cover scale rather than contain-fit 1.0,
+    // matching static_cuts and critic resize fixes so aspect-mismatched B-roll
+    // does not regain black letterbox/pillarbox bars on the first interrupt.
+    let base = scale_ride_base(view, &id, false, reframed);
     let ease = json!([0.42, 0.0, 0.58, 1.0]);
     Some(vec![
         json!({
             "op": "setClipKey", "clipId": id, "property": "scale",
-            "at": 0.0, "value": 1.0, "ease": ease,
+            "at": 0.0, "value": round3(base), "ease": ease,
         }),
         json!({
             "op": "setClipKey", "clipId": id, "property": "scale",
-            "at": 1.0, "value": 1.06, "ease": ease,
+            "at": 1.0, "value": round3(base * 1.06), "ease": ease,
         }),
     ])
 }
@@ -13838,12 +15283,14 @@ fn sticker_commands(at: f64, shelf: usize, glyph: Option<&str>) -> Vec<Value> {
     let glyph = glyph
         .filter(|glyph| !glyph.trim().is_empty())
         .unwrap_or(STICKER_SHELF[shelf % STICKER_SHELF.len()]);
-    let corner = if shelf.is_multiple_of(2) { 0.24 } else { -0.2 };
+    let corner_y = if shelf.is_multiple_of(2) { 0.34 } else { -0.34 };
+    let corner_x = if shelf.is_multiple_of(2) { 0.34 } else { -0.34 };
     vec![json!({
         "op": "addTextClip", "trackId": null, "above": true,
         "start": round3(at), "duration": 1.5,
-        "style": { "fontSize": 0.14, "fontWeight": 700, "content": glyph },
-        "offsetY": corner,
+        "style": { "fontSize": 0.07, "fontWeight": 700, "content": glyph },
+        "offsetX": corner_x,
+        "offsetY": corner_y,
     })]
 }
 
@@ -13996,6 +15443,8 @@ fn retention_commands(
     view: &Value,
     log: &[Value],
     batch: &[Value],
+    reframed: bool,
+    plan: Option<&Value>,
 ) -> (Vec<Value>, Vec<AccentReplay>) {
     let runtime = view["timeline"]["clips"]
         .as_array()
@@ -14017,6 +15466,25 @@ fn retention_commands(
         .map(|(_, midpoint)| midpoint)
         .map(|at| grid.as_deref().map_or(at, |beats| beat_lock(at, beats)))
         .collect();
+    if let Some(breaks) = plan
+        .and_then(|p| p.pointer("/retention/patternBreaks"))
+        .and_then(Value::as_array)
+    {
+        for value in breaks {
+            let Some(at) = value.as_f64() else {
+                continue;
+            };
+            if at.is_finite()
+                && at >= 0.5
+                && at < (runtime - 0.5).max(0.5)
+                && sequence
+                    .iter()
+                    .all(|existing| (*existing - at).abs() >= 2.5)
+            {
+                sequence.push(round3(at));
+            }
+        }
+    }
     sequence.sort_by(f64::total_cmp);
     // The budget keeps the earliest interrupts - they are the ones a
     // viewer is guaranteed to see.
@@ -14049,7 +15517,7 @@ fn retention_commands(
             let mut replay: Option<AccentReplay> = None;
             match kind {
                 InterruptKind::Punch => {
-                    served = punch_commands(view, at, batch, &spent).unwrap_or_default()
+                    served = punch_commands(view, at, batch, &spent, reframed).unwrap_or_default()
                 }
                 InterruptKind::Ramp => served = ramp_commands(view, at, &spent).unwrap_or_default(),
                 InterruptKind::Sticker => served = sticker_commands(at, stickers, None),
@@ -14938,12 +16406,26 @@ fn words_calls(take: &TakePaths) -> Vec<ToolCall> {
     ]
 }
 
-/// The takes a helper reads: the ones the source carried, or - when the
-/// source carried none because the run speaks its script - the ones the
-/// run's own replies placed. A run that carried takes never reads the
-/// log's, so a pre-narrated project keeps today's exact behaviour.
+/// The takes a helper reads: the ones the timeline actually plays, or -
+/// before the run has placed any - the ones the source carried. A carried
+/// voice is spoken into the source project and copied into the sibling the
+/// register edits under new file names, so the view's narration lane is
+/// the truth the gather, the readings and the plan all key against.
 fn run_takes<'a>(takes: &'a [TakePaths], log: &[Value]) -> std::borrow::Cow<'a, [TakePaths]> {
     if !takes.is_empty() {
+        // The files the timeline actually plays win over the static source.
+        // A carried-voice run (the Kaggle Studio's voice-first walk, an
+        // imported narration) speaks its takes into the SOURCE project;
+        // the register then edits a sibling copy, and the copy carries its
+        // own audio files under new names. A path match against the
+        // source's names finds no pieces in the sibling's view, so the
+        // coverage floor tiled nothing and the gather shopped no B-roll -
+        // the first draft shipped as captions on a backdrop. The view's
+        // narration lane is the truth about what the timeline plays.
+        let view_takes = takes_from_log(log);
+        if !view_takes.is_empty() {
+            return std::borrow::Cow::Owned(view_takes);
+        }
         return std::borrow::Cow::Borrowed(takes);
     }
     std::borrow::Cow::Owned(takes_from_log(log))
@@ -16405,17 +17887,18 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     // every later turn reads: the per-sentence treatments an author -
     // or any AI agent acting for one - wrote into the brief's
     // `director` object, and the companion aspects the brief asked the
-    // run to ship beside its own. A brief that carries neither runs
-    // the edit it always ran; the notes are spent only where the
-    // measured stages already read (see [`director_notes_of`] and
-    // [`companion_aspects`]).
-    let director = director_notes_of(&project);
+    // run to ship beside its own. The aspects are spent once here;
+    // the treatments themselves are read by the measured stages where
+    // they rank (see [`director_notes_of`]). A brief that carries
+    // neither runs the edit it always ran; the notes are spent only
+    // where the measured stages already read.
     let aspects = companion_aspects(&project);
     // The author's own counsel and the project's own memory, both read
     // once here - the same single read the brand gets - so every stage
     // that wants them captures the answer, not the file.
     let intent = CreativeIntent::read(&project);
     let memory = CraftMemory::read(&project);
+    let shared_plan: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
     let call = |tool: &str, arguments: Value| ToolCall {
         tool: tool.to_owned(),
         arguments,
@@ -17180,14 +18663,32 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
             .into(),
         );
     } else {
+        // The server's transcription slot is one-at-a-time (concat-host's
+        // SingleFlight), so a fan of lanes races itself: the second lane's
+        // job is refused with "a transcription is already running" and the
+        // whole stage fails. A run that carries its own takes - the Kaggle
+        // Studio's voice-first walk, an imported narration - therefore walks
+        // its transcriptions one after another, the way the script-spoken
+        // branch above already does. The gate is unchanged: every reply that
+        // carries a state must say done, and a wait that runs out still
+        // names itself instead of completing over a missing transcript.
+        let mut queue: Vec<ToolCall> = words.into_iter().flatten().collect();
         steps.push(
-            FanStep::fan(Stage::Transcribe, words)
-                .gate(ReplyGate::Word {
-                    field: "state",
-                    equals: "done",
-                    what: "a take's transcription was still running when its waits ran out",
-                })
-                .into(),
+            DerivedStep::react(
+                Stage::Transcribe,
+                Box::new(move |_log| {
+                    if queue.is_empty() {
+                        return None;
+                    }
+                    Some(queue.remove(0))
+                }),
+            )
+            .gate(ReplyGate::Word {
+                field: "state",
+                equals: "done",
+                what: "a take's transcription was still running when its waits ran out",
+            })
+            .into(),
         );
     }
     // 4b. The words, heard again where the first read heard a language
@@ -18063,6 +19564,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // answer of a run on a machine with no layer configured.
                 let mut enriched: Option<Value> = None;
                 let mut enrich_tried = false;
+                let mut wrote_plan = false;
+                let plan_slot = shared_plan.clone();
                 move |log| {
                     if phase == 0 {
                         phase = 1;
@@ -18465,6 +19968,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         }
                         phase = 4;
                         let plan = auto_plan(log, &plan_source, &plan_settings, enriched.as_ref())?;
+                        *plan_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(plan.clone());
                         return Some(call("plan_validate", json!({ "plan": plan })));
                     }
                     if phase == 5 {
@@ -18479,9 +19983,47 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             .filter(|judgment| !judgment.is_null())
                         {
                             enriched = Some(judgment);
+                            // The layer's per-line graphic choices become
+                            // the brief's director.treatments BEFORE the
+                            // motion stage reads the project's brief, or
+                            // the model's charts and comparisons never bake.
+                            if let Some(treatments) = llm_treatments_call(
+                                log,
+                                &plan_settings,
+                                &plan_project,
+                                enriched.as_ref(),
+                            ) {
+                                phase = 6;
+                                return Some(treatments);
+                            }
                         }
                         let plan = auto_plan(log, &plan_source, &plan_settings, enriched.as_ref())?;
+                        *plan_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(plan.clone());
                         return Some(call("plan_validate", json!({ "plan": plan })));
+                    }
+                    if phase == 6 {
+                        // The treatments are written; the plan follows.
+                        phase = 4;
+                        let plan = auto_plan(log, &plan_source, &plan_settings, enriched.as_ref())?;
+                        *plan_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(plan.clone());
+                        return Some(call("plan_validate", json!({ "plan": plan })));
+                    }
+                    if phase == 4 && !wrote_plan {
+                        wrote_plan = true;
+                        if log.last().and_then(|reply| reply.get("valid")) == Some(&json!(true))
+                            && std::path::Path::new(&plan_project).is_dir()
+                            && let Some(plan) = load_saved_plan(Some(&plan_slot), None)
+                            && let Ok(content) = serde_json::to_string_pretty(&plan)
+                        {
+                            return Some(call(
+                                "project_file_write",
+                                json!({
+                                    "path": plan_project.clone(),
+                                    "file": "edit-plan.json",
+                                    "content": content,
+                                }),
+                            ));
+                        }
                     }
                     None
                 }
@@ -18539,6 +20081,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     let author_grade_lean = CreativeIntent::read(&project).style.grade_lean();
     let grade_project = project.clone();
     let grade_brand = brand.clone();
+    let grade_plan = shared_plan.clone();
     let level_source = takes.clone();
     let level_project = project.clone();
     steps.push(
@@ -18596,22 +20139,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             if let (Some(layer), Some(runtime)) = (layer, runtime)
                                 && runtime > 1.0
                             {
-                                let mut choice = grade_decision(log, &grade_source);
-                                // The author's style word leans the grade
-                                // only where the measurements stayed
-                                // silent: a measured temperature still
-                                // wins, and the bias is named in the
-                                // choice's own note, not hidden in it.
-                                if !choice.signals.contains(&"emotion")
-                                    && let Some(lean) = author_grade_lean
-                                {
-                                    choice.look = lean;
-                                    choice.signals.push("authorStyle");
-                                    choice.note = format!(
-                                        "{}; the author's style word leaned the look: {}",
-                                        choice.note, lean
-                                    );
-                                }
+                                let saved_plan =
+                                    load_saved_plan(Some(&grade_plan), Some(&grade_project));
+                                let choice = timeline_grade_choice(
+                                    log,
+                                    &grade_source,
+                                    author_grade_lean,
+                                    saved_plan.as_ref(),
+                                );
                                 let look = look_with_brand(&grade_brand, choice.look);
                                 let (key, base) = grade_param(&look);
                                 let body = base * 0.85;
@@ -18807,8 +20342,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     if runtime < 0.5 {
                         return None;
                     }
-                    let look =
-                        look_with_brand(&grade_brand, grade_decision(log, &grade_source).look);
+                    let saved_plan = load_saved_plan(Some(&grade_plan), Some(&grade_project));
+                    let grade_choice = timeline_grade_choice(
+                        log,
+                        &grade_source,
+                        author_grade_lean,
+                        saved_plan.as_ref(),
+                    );
+                    let look = look_with_brand(&grade_brand, grade_choice.look);
                     graded = true;
                     // The texture rides under the grade: a second layer
                     // the mood asks for - grain for a warm film look, a
@@ -18818,25 +20359,16 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     // second, at its own default intensity - no keys, so
                     // a package whose parameter names differ from the
                     // grade's still lands whole.
+                    //
+                    // The texture is added FIRST and the look LAST, and
+                    // that order is load-bearing twice: the texture sits
+                    // under the grade it rides beneath, and a batch's
+                    // `createdId` is its LAST created layer - the keying
+                    // pass below keys the look, and when the texture was
+                    // added second it keyed the texture instead, so the
+                    // grade's arc never moved.
                     let texture = texture_for_look(&look);
-                    let mut commands: Vec<Value> = vec![json!({
-                        "op": "addLayerClip",
-                        "trackId": null,
-                        "start": 0.0,
-                        "duration": round3(runtime),
-                        "effectId": look,
-                        "name": "The look",
-                    })];
-                    if let Some(texture) = texture {
-                        commands.push(json!({
-                            "op": "addLayerClip",
-                            "trackId": null,
-                            "start": 0.0,
-                            "duration": round3(runtime),
-                            "effectId": texture,
-                            "name": "The texture",
-                        }));
-                    }
+                    let commands = grade_layer_commands(runtime, &look, texture);
                     Some(call(
                         "edit_apply",
                         json!({
@@ -18868,9 +20400,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //     the same mood takes the mood's alternate. That is the director's
     //     no-repeat rule enforced, not merely asked for.
     let gather_source = takes.clone();
-    let gather_director = director.clone();
     let gather_project = project.clone();
     let gather_emotion = takes.clone();
+    let gather_plan = shared_plan.clone();
     // The craft memory's own words for this stage: the cadence the
     // tiling cuts at, the shot-count cadence the pattern interrupts
     // ride at, and whether the hook owes its own burst whatever the
@@ -18915,6 +20447,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // without fetching a whole page.
                 const LOOK_AT: usize = 3;
                 let mut slots: Option<Vec<BrollSlot>> = None;
+                let mut slot_hints: Vec<Option<PlanSlotHint>> = Vec::new();
                 // Where the shopping stands: which slot, and which of its
                 // phases - search, fetch, sheet - is next.
                 let mut shopping = 0usize;
@@ -19131,11 +20664,24 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             broll_slots_at_cadence(log, &gather_source, gather_cadence);
                         planner_queries =
                             Some(shopped.iter().map(|slot| slot.query.clone()).collect());
-                        for slot in &mut shopped {
-                            if let Some(query) =
-                                gather_director.query_for(slot.from, slot.to)
+                        let saved_plan = load_saved_plan(Some(&gather_plan), Some(&gather_project));
+                        slot_hints = plan_hints_for_slots(log, &shopped, saved_plan.as_ref());
+                        for (index, slot) in shopped.iter_mut().enumerate() {
+                            // Re-read the brief at execution: the plan
+                            // stage writes the layer's treatments into it
+                            // after this program was built.
+                            if let Some(query) = director_notes_of(&gather_project)
+                                .query_for(slot.from, slot.to)
                             {
                                 slot.query = query.to_owned();
+                            } else if let Some(planned_query) = slot_hints
+                                .get(index)
+                                .and_then(|hint| hint.as_ref())
+                                .and_then(|hint| hint.query.as_ref())
+                                && !planned_query.is_empty()
+                                && slot.query.split_whitespace().count() > 5
+                            {
+                                slot.query = planned_query.clone();
                             }
                         }
                         shopped
@@ -19251,11 +20797,23 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // likeness release to spend, so the page never
                             // offers one to begin with.
                             phase = GatherPhase::ReadOpenVid;
+                            let hint = slot_hints.get(shopping).and_then(|hint| hint.as_ref());
+                            let description = hint
+                                .and_then(|hint| hint.description.clone())
+                                .unwrap_or_else(|| slots[shopping].query.clone());
+                            let mut queries = vec![slots[shopping].query.clone()];
+                            if let Some(hint) = hint {
+                                for q in &hint.queries {
+                                    if !queries.iter().any(|existing| existing == q) {
+                                        queries.push(q.clone());
+                                    }
+                                }
+                            }
                             return Some(call(
                                 "openvid_rank_for_slot",
                                 json!({
-                                    "description": slots[shopping].query.clone(),
-                                    "queries": [slots[shopping].query.clone()],
+                                    "description": description,
+                                    "queries": queries,
                                     "exclude_sources": ["celebv"],
                                 }),
                             ));
@@ -19305,9 +20863,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // the environment's own. A machine without
                             // one is not a failed edit: the slot falls
                             // back to what the bin and the open shelf
-                            // already offered, and the NEXT slot keeps
-                            // shopping instead of the whole stage ending
-                            // at the first refusal. (The window's own
+                            // already offered, and the ladder walks the
+                            // rungs that remain - the planner's own
+                            // words, then a designed card - so the span
+                            // never ships picture-less over a missing
+                            // key (audit 1, FC-001: the old path jumped
+                            // straight to the NEXT slot and the whole
+                            // rescue ladder never ran). (The window's own
                             // stock page is unaffected: it passes its
                             // Settings key explicitly.)
                             let key_env = match gather_provider.as_str() {
@@ -19319,8 +20881,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 .filter(|key| !key.trim().is_empty())
                                 .is_none()
                             {
-                                shopping += 1;
-                                phase = GatherPhase::Search;
+                                phase = GatherPhase::Rescue;
                                 continue;
                             }
                             phase = GatherPhase::ReadSearch;
@@ -19382,34 +20943,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     }
                                     return Some(call("stock_search", arguments));
                                 }
-                                // The re-query rung (A8-3): before the
-                                // ladder walks, the line's own alternates
-                                // are asked once - a page that came back
-                                // empty for one query has a second chance
-                                // at a different one, and only a line whose
-                                // every alternate was spent reaches the
-                                // ladder's own rungs.
-                                if !requeried
-                                    && let Some(fresh) = requery_for(
-                                        &emotion_lines(log, &gather_source),
-                                        &slots[shopping],
-                                        &queries_tried,
-                                    )
-                                {
-                                    requeried = true;
-                                    photo_tried = false;
-                                    queries_tried.push(fresh.clone());
-                                    slots[shopping].query = fresh;
-                                    phase = GatherPhase::Local;
-                                    continue;
-                                }
-                                // A page with no eligible hit is not a
-                                // slot left black: the rescue ladder
-                                // walks its rungs - the planner's words,
-                                // the register's, then a designed card -
-                                // so the honest answer is the ladder's
-                                // bottom, not the first empty page's.
-                                phase = GatherPhase::Rescue;
+                                // The re-query rung (A8-3) is one
+                                // shared rung now: the line's own
+                                // alternates are asked once - a page that
+                                // came back empty for one query has a
+                                // second chance at a different one - and
+                                // only a line whose every alternate was
+                                // spent reaches the ladder's own rungs.
+                                phase = GatherPhase::Requery;
                                 continue;
                             }
                             photo_tried = false;
@@ -19421,30 +20962,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         GatherPhase::Fetch => {
                             let Some(hit) = fetch_queue.first().cloned() else {
                                 if fetched.is_empty() {
-                                    // The re-query rung (A8-3): before the
-                                    // ladder walks, the line's own alternates
-                                    // are asked once - a page that came back
-                                    // empty for one query has a second chance
-                                    // at a different one, and only a line whose
-                                    // every alternate was spent reaches the
-                                    // ladder's own rungs.
-                                    if !requeried
-                                        && let Some(fresh) = requery_for(
-                                            &emotion_lines(log, &gather_source),
-                                            &slots[shopping],
-                                            &queries_tried,
-                                        )
-                                    {
-                                        requeried = true;
-                                        photo_tried = false;
-                                        queries_tried.push(fresh.clone());
-                                        slots[shopping].query = fresh;
-                                        phase = GatherPhase::Local;
-                                        continue;
-                                    }
-                                    // Every fetch refused: the slot goes
-                                    // to the ladder, like an empty page.
-                                    phase = GatherPhase::Rescue;
+                                    // The same shared re-query rung an
+                                    // empty page reaches: every fetch
+                                    // refused gets the line's own
+                                    // alternates once, then the ladder.
+                                    phase = GatherPhase::Requery;
                                     continue;
                                 }
                                 phase = GatherPhase::Sheet;
@@ -19814,7 +21336,20 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             let slot = &slots[shopping];
                             let lines = emotion_lines(log, &gather_source);
                             let line = emotion_at(&lines, &slot.take, slot.from);
-                            let query = rerank_query(slot, voice, chapters, line);
+                            let mut query = rerank_query(slot, voice, chapters, line);
+                            if let Some(hint) = slot_hints.get(shopping).and_then(|hint| hint.as_ref()) {
+                                if let Some(desc) = &hint.description
+                                    && !query.contains(desc.as_str())
+                                {
+                                    query.push(' ');
+                                    query.push_str(desc);
+                                }
+                                if let Some(scale) = &hint.shot_scale {
+                                    query.push(' ');
+                                    query.push_str(scale);
+                                    query.push_str(" shot");
+                                }
+                            }
                             let paths: Vec<Value> = pending_gate
                                 .iter()
                                 .map(|candidate| json!(candidate.local_path))
@@ -20216,6 +21751,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     chosen,
                                     held: false,
                                     force_push: false,
+                                    hint: slot_hints.get(shopping).cloned().flatten(),
                                 });
                                 shopping += 1;
                                 phase = GatherPhase::Search;
@@ -20230,10 +21766,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // is a black span no coverage repair may
                             // honestly fill.
                             if !requeried
-                                && let Some(fresh) = requery_for(
+                                && let Some(fresh) = slot_requery(
                                     &emotion_lines(log, &gather_source),
                                     &slots[shopping],
                                     &queries_tried,
+                                    slot_hints.get(shopping).and_then(|hint| hint.as_ref()),
                                 )
                             {
                                 requeried = true;
@@ -20251,10 +21788,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 // every alternate was spent reaches the
                                 // ladder's own rungs.
                                 if !requeried
-                                    && let Some(fresh) = requery_for(
+                                    && let Some(fresh) = slot_requery(
                                         &emotion_lines(log, &gather_source),
                                         &slots[shopping],
                                         &queries_tried,
+                                        slot_hints.get(shopping).and_then(|hint| hint.as_ref()),
                                     )
                                 {
                                     requeried = true;
@@ -20269,6 +21807,33 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // something does. Never a dropped beat over a
                             // black span.
                             phase = GatherPhase::Rescue;
+                            continue;
+                        }
+                        GatherPhase::Requery => {
+                            // The shared re-query rung (A8-3), the one walk
+                            // both empty answers reach - an empty page and
+                            // a queue whose every fetch refused: before the
+                            // ladder walks, the line's own alternates are
+                            // asked once, and only a line whose every
+                            // alternate was spent reaches the ladder's own
+                            // rungs. The walk this arm replaces ran
+                            // verbatim twice (audit 1, FC-010).
+                            if !requeried
+                                && let Some(fresh) = slot_requery(
+                                    &emotion_lines(log, &gather_source),
+                                    &slots[shopping],
+                                    &queries_tried,
+                                    slot_hints.get(shopping).and_then(|hint| hint.as_ref()),
+                                )
+                            {
+                                requeried = true;
+                                photo_tried = false;
+                                queries_tried.push(fresh.clone());
+                                slots[shopping].query = fresh;
+                                phase = GatherPhase::Local;
+                            } else {
+                                phase = GatherPhase::Rescue;
+                            }
                             continue;
                         }
                         GatherPhase::Rescue => {
@@ -20315,8 +21880,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // against, the extract's own `queries` for the
                             // line the gap plays under - spent on the
                             // licensed shelf, so the candidates arrive
-                            // pre-matched by construction.
-                            if rescued < 2 {
+                            // pre-matched by construction. A machine with
+                            // no shelf key cannot spend this rung: it
+                            // would route straight back to the shelf rung
+                            // that just declined, so the walk skips to
+                            // the designed card (audit 1, FC-001).
+                            if rescued < 2 && shelf_key_is_set(&gather_provider) {
                                 let lines = emotion_lines(log, &gather_emotion);
                                 let register = emotion_at(
                                     &lines,
@@ -20731,13 +22300,17 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         });
                                     pending_energy = voice_read_of(voice, &slot.take)
                                         .and_then(|read| read.local_energy(slot.from));
-                                    pending_transition = Some(seam_transition(
+                                    pending_transition = Some(seam_transition_with_plan(
                                         voice,
                                         chapters,
                                         pivots,
                                         &emotion_lines(log, &gather_emotion),
                                         &slot,
                                         last_transition,
+                                        shopped[placing]
+                                            .hint
+                                            .as_ref()
+                                            .and_then(|hint| hint.entrance.as_deref()),
                                     ));
                                     phase = if broll_lane.is_some() {
                                         GatherPhase::Place
@@ -21036,11 +22609,24 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // reading, not the query's word - and when the
                             // shot-type door is installed, its labelled
                             // word is the finer reading the ladder walks.
-                            if drift_enabled
-                                && read.and_then(VisualRead::shot_scale)
-                                    == Some(concat_motion::continuity::ShotScale::Wide)
-                            {
-                                drift += 0.02;
+                            if drift_enabled {
+                                let planned_scale =
+                                    shop.hint.as_ref().and_then(|hint| hint.shot_scale.as_deref());
+                                match (read.and_then(VisualRead::shot_scale), planned_scale) {
+                                    (Some(concat_motion::continuity::ShotScale::Wide), _)
+                                    | (None, Some("wide")) => {
+                                        drift += 0.02;
+                                    }
+                                    (None, Some("close")) => {
+                                        drift = 1.0 + (drift - 1.0) * 0.45;
+                                    }
+                                    _ => {}
+                                }
+                                if !hook_shot
+                                    && shop.hint.as_ref().is_some_and(|hint| hint.hero)
+                                {
+                                    drift += 0.02;
+                                }
                             }
                             // The depth door's own reading: a deep shot
                             // establishes and has room to travel, a
@@ -22590,7 +24176,6 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //    live, editable card for a worse copy of the same picture, so the
     //    spine does not.
     let motion_project = project.clone();
-    let motion_director = director.clone();
     let motion_source = takes.clone();
     // The density the card layer rides at: the author's creativity dial
     // over the memory's own design verdict, clamped so no word doubles
@@ -22658,6 +24243,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             .iter()
                             .flat_map(|read| read.motifs.iter().cloned())
                             .collect();
+                        // Read the brief NOW, not when the program was
+                        // built: the plan stage writes the intelligence
+                        // layer's treatments into it just before this
+                        // stage runs, and a snapshot taken earlier would
+                        // never see the model's charts and comparisons.
+                        let motion_director = director_notes_of(&motion_project);
                         motion_specs(
                             log,
                             &emotion_lines(log, &motion_source),
@@ -23002,6 +24593,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // plan's own monetized brief rules that bed out; the pad
                 // is Stable Audio's, which the community licence allows.
                 let mut pad_bed = false;
+                let mut shelf_exhausted = false;
                 // How many replies the run had drawn before this stage's
                 // first call: everything before that index belongs to the
                 // earlier stages, and the stage reads only what it drew
@@ -23035,6 +24627,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 // at unity would discard the base the levels call just
                 // set and blast the bed at full source level.
                 let mut bed_level: Option<f64> = None;
+                // The profile's `duck_only` verdict rides here: the voice
+                // needs cleaning under anything it sits beneath, so the
+                // bed is spent at half its measured level - a lowered bed
+                // a mix engineer would ride under a noisy take, not the
+                // silence a cancelled one ships (audit 1, FC-011).
+                let mut lowered_bed = false;
                 // The duck's own depth, as the recording-quality door's
                 // verdict set it when the base landed: a clean floor
                 // ducks deeper under the speech, an audible one keeps
@@ -23169,16 +24767,25 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     // BGM decision weighs the floor, the SNR and the
                     // spectral flatness together, which is a judgement no
                     // single field here can repeat. `skip` means the take
-                    // already carries music-like content; `duck_only` means
-                    // the voice needs cleaning before anything sits under
-                    // it, so bedding now would stack a bed on a noisy take.
-                    if reads.iter().any(|read| {
-                        matches!(
-                            read.take_wide.bgm_decision.as_deref(),
-                            Some("skip") | Some("duck_only")
-                        )
-                    }) {
+                    // already carries music-like content, so a bed would
+                    // double the music - the run stops here. `duck_only`
+                    // means the voice needs cleaning under anything that
+                    // sits beneath it: the bed rides on at half its
+                    // measured level rather than the take shipping with no
+                    // music at all - a lowered bed under a noisy voice, the
+                    // mix a rider would ride, not a silence the verdict
+                    // never asked for (audit 1, FC-011).
+                    if reads
+                        .iter()
+                        .any(|read| read.take_wide.bgm_decision.as_deref() == Some("skip"))
+                    {
                         return None;
+                    }
+                    if reads
+                        .iter()
+                        .any(|read| read.take_wide.bgm_decision.as_deref() == Some("duck_only"))
+                    {
+                        lowered_bed = true;
                     }
                     // The forensic ear's own second opinion: dense, regular
                     // onsets that survive the pure-tone veto are a beat,
@@ -23812,6 +25419,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 }),
                             ));
                         }
+                        if shelf_exhausted {
+                            return None;
+                        }
                         return Some(call("bgm_status", json!({})));
                     }
                     if last.get("freepd").is_some() {
@@ -23994,6 +25604,23 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             let chain = bed_query_chain(log, &music_source);
                             query_cursor += 1;
                             if query_cursor >= chain.len() {
+                                shelf_exhausted = true;
+                                if !pad_bed && runtime > 0.5 {
+                                    pad_bed = true;
+                                    return Some(call(
+                                        "sense_sound_model",
+                                        json!({
+                                            "action": "generate",
+                                            "kind": "sfx-large",
+                                            "prompt": format!(
+                                                "warm ambient pad, {}, no drums, no melody",
+                                                bed_prompt(log, &music_source)
+                                            ),
+                                            "seconds": round3(runtime.min(11.5)),
+                                            "project": music_project,
+                                        }),
+                                    ));
+                                }
                                 return None;
                             }
                             let query = chain.get(query_cursor).cloned().flatten();
@@ -24555,8 +26182,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // the linear gain the volume keys carry. The
                         // duck's own share rides with it - the verdict
                         // that set the base sets the depth the keys duck
-                        // to.
-                        bed_level = Some(f64::powf(10.0, base_db / 20.0));
+                        // to - and a `duck_only` verdict halves the base
+                        // itself, the one level a lowered bed is
+                        // (audit 1, FC-011).
+                        let level = f64::powf(10.0, base_db / 20.0);
+                        bed_level = Some(if lowered_bed { level * 0.5 } else { level });
                         bed_duck = Some(duck_share);
                         return Some(call(
                             "clip_audio_levels_db",
@@ -26821,12 +28451,14 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //     still exports, with the flaw recorded.
     let preview_project = project.clone();
     let preview_sheet = sheet_variant(&source.sheet, "preview");
+    let preview_brief = authored_brief(&source.project, source.monetized);
     steps.push(
         DerivedStep::react(
             Stage::Preview,
             Box::new({
                 let preview_project = preview_project.clone();
                 let preview_sheet = preview_sheet.clone();
+                let preview_brief = preview_brief.clone();
                 let mut phase = 0u8;
                 move |log| {
                     if phase == 0 {
@@ -26847,26 +28479,33 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // A sheet that named none is a preview that could
                         // not be looked at: end the stage rather than hand
                         // the critic an empty path.
-                        let sheet = log
-                            .iter()
-                            .rev()
-                            .find(|reply| {
-                                reply
-                                    .get("pngPath")
-                                    .and_then(Value::as_str)
-                                    .is_some_and(|png| !png.trim().is_empty())
-                            })
-                            .cloned()?;
+                        // The sheet this stage asked for, by its own
+                        // file's name, not the whole route - the same
+                        // equality the Watch stage holds: a stale sheet
+                        // from an earlier stage (the gather's stock
+                        // contact sheet, the preview's own last pass) is
+                        // not the preview this render drew, and a critic
+                        // scored on it judges a cut this stage never
+                        // made (audit 1, FC-008).
+                        let sheet =
+                            log.iter()
+                                .rev()
+                                .find(|reply| {
+                                    reply.get("pngPath").and_then(Value::as_str).is_some_and(
+                                        |png| {
+                                            std::path::Path::new(png).file_name()
+                                                == std::path::Path::new(preview_sheet.as_str())
+                                                    .file_name()
+                                        },
+                                    )
+                                })
+                                .cloned()?;
                         let png = sheet["pngPath"].as_str().unwrap_or_default();
                         // The brief carries the arc the voice measured, so
                         // the critic judges the cut against the story it
                         // was cut to and not the pictures alone.
-                        let measured = signal_brief(log);
-                        let brief = if measured.as_object().is_some_and(|o| !o.is_empty()) {
-                            measured
-                        } else {
-                            json!({})
-                        };
+                        let mut brief = signal_brief(log);
+                        merge_authored_brief(&mut brief, &preview_brief);
                         // `autoSetup` is the difference between a review
                         // and a pixel count: without it a machine with no
                         // vision model yet answers from measurements alone
@@ -26924,12 +28563,15 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
     //     file that actually ships.
     let revise_project = project.clone();
     let revise_sheet = sheet_variant(&source.sheet, "revised");
+    let revise_plan = shared_plan.clone();
     steps.push(
         DerivedStep::react(
             Stage::Revise,
             Box::new({
                 let revise_project = revise_project.clone();
                 let revise_sheet = revise_sheet.clone();
+                let preview_brief = preview_brief.clone();
+                let revise_plan = revise_plan.clone();
                 let mut phase = 0u8;
                 // The accents the retention editor's rotation earned:
                 // placed after the batch and leveled from the ids the
@@ -26941,7 +28583,12 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // A `None` here ends the stage: the runner reads it
                         // as "nothing to do", so a clean cut is a revise
                         // that succeeded, not one that failed.
-                        let (commands, earned) = revise_commands(log, Some(&revise_project));
+                        let saved_plan = load_saved_plan(Some(&revise_plan), Some(&revise_project));
+                        let (commands, earned) = revise_commands_with_plan(
+                            log,
+                            Some(&revise_project),
+                            saved_plan.as_ref(),
+                        );
                         accents = earned;
                         if commands.is_empty() && accents.is_empty() {
                             return None;
@@ -27042,28 +28689,45 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // As in the preview: a sheet that named no pixels
                         // ends the re-critique rather than sending the
                         // critic an empty path.
-                        let png = log
-                            .iter()
-                            .rev()
-                            .find_map(|reply| reply.get("pngPath").and_then(Value::as_str))
-                            .filter(|png| !png.trim().is_empty())?;
-                        let sheet = log
-                            .iter()
-                            .rev()
-                            .find(|reply| {
-                                reply
-                                    .get("pngPath")
-                                    .and_then(Value::as_str)
-                                    .is_some_and(|png| !png.trim().is_empty())
-                            })
-                            .cloned()
-                            .unwrap_or_else(|| json!({}));
-                        let measured = signal_brief(log);
-                        let brief = if measured.as_object().is_some_and(|o| !o.is_empty()) {
-                            measured
-                        } else {
-                            json!({})
-                        };
+                        // The sheet this stage asked for, by its own
+                        // file's name - the same equality the Watch
+                        // stage holds: a reply missing this render's
+                        // sheet (a failed watch_render, a watch_render
+                        // that named no pngPath) must not hand the critic
+                        // a stale earlier sheet - the gather's contact
+                        // sheet or the preview's own last pass - to
+                        // score a revision it never saw (audit 1,
+                        // FC-008).
+                        let png =
+                            log.iter()
+                                .rev()
+                                .find(|reply| {
+                                    reply.get("pngPath").and_then(Value::as_str).is_some_and(
+                                        |png| {
+                                            std::path::Path::new(png).file_name()
+                                                == std::path::Path::new(revise_sheet.as_str())
+                                                    .file_name()
+                                        },
+                                    )
+                                })
+                                .and_then(|reply| reply.get("pngPath").and_then(Value::as_str))
+                                .filter(|png| !png.trim().is_empty())?;
+                        let sheet =
+                            log.iter()
+                                .rev()
+                                .find(|reply| {
+                                    reply.get("pngPath").and_then(Value::as_str).is_some_and(
+                                        |png| {
+                                            std::path::Path::new(png).file_name()
+                                                == std::path::Path::new(revise_sheet.as_str())
+                                                    .file_name()
+                                        },
+                                    )
+                                })
+                                .cloned()
+                                .unwrap_or_else(|| json!({}));
+                        let mut brief = signal_brief(log);
+                        merge_authored_brief(&mut brief, &preview_brief);
                         return Some(call(
                             "craft_critique",
                             json!({
@@ -28140,6 +29804,32 @@ mod tests {
 
         let personal = enrich_arguments(&[], &[], path, false);
         assert_eq!(personal["brief"]["monetized"].as_bool(), Some(false));
+
+        // A stale `monetized: true` left in the project file by an earlier
+        // commercial run must not re-arm the gates on a personal run: the
+        // caller's word wins in both directions, for the judgment layer
+        // and for the plan alike.
+        std::fs::write(
+            project.path().join("creative-brief.json"),
+            r#"{"audience": "first-time founders", "monetized": true}"#,
+        )
+        .expect("rewrite creative brief");
+        let personal = enrich_arguments(&[], &[], path, false);
+        assert_eq!(personal["brief"]["monetized"].as_bool(), Some(false));
+        let mut plan_brief = serde_json::Map::new();
+        plan_brief.insert("monetized".to_owned(), json!(false));
+        merge_persisted_brief(
+            &mut plan_brief,
+            serde_json::from_value::<Value>(json!({
+                "audience": "first-time founders",
+                "monetized": true,
+            }))
+            .expect("a brief object")
+            .as_object()
+            .cloned(),
+        );
+        assert_eq!(plan_brief["monetized"].as_bool(), Some(false));
+        assert_eq!(plan_brief["audience"], "first-time founders");
     }
 
     /// The brand guide is spent only where it can be painted: a real hex
@@ -30448,7 +32138,7 @@ mod tests {
     /// baked motion comps remain the Director agent's.
     #[test]
     fn the_auto_edit_program_is_the_watchers_spine_over_fixed_paths() {
-        use concat_director::{ErrorPolicy, FanStep, ProgramStep};
+        use concat_director::{ErrorPolicy, FanStep, ProgramStep, ReplyGate};
 
         let source = AutoEditProgramSource {
             project: "/edits/Reel edit".to_owned(),
@@ -30696,21 +32386,30 @@ mod tests {
             source.takes[0].take.as_str()
         );
 
-        // The transcription is fanned too: both takes transcribe at the
-        // same time, each lane waiting on its own file.
+        // The transcription is derived and serialized: the server's
+        // transcription slot is one-at-a-time, so a fan of lanes would
+        // race itself and the second lane's job would be refused. The
+        // gate is unchanged - every reply that carries a state must say
+        // done, so a wait that runs out still names itself.
         let words_at = program
             .steps
             .iter()
             .position(|step| step.stage() == Stage::Transcribe)
             .expect("the program has a transcribe stage");
-        let ProgramStep::Fanned(words) = &program.steps[words_at] else {
-            panic!("the transcription is fanned");
+        let ProgramStep::Derived(words) = &program.steps[words_at] else {
+            panic!("the transcription is derived and serialized");
         };
-        assert_eq!(words.groups.len(), 2);
-        assert_eq!(words.groups[0].len(), 3, "transcribe and two waits");
-        assert_eq!(
-            words.groups[1][0].arguments["path"],
-            source.takes[1].take.as_str()
+        assert_eq!(words.gates.len(), 1, "the waits still gate the stage");
+        assert!(
+            matches!(
+                &words.gates[0],
+                ReplyGate::Word {
+                    field: "state",
+                    equals: "done",
+                    ..
+                }
+            ),
+            "the gate is the same one-word done check"
         );
 
         // The tighten-and-grade, the B-roll, the captions, the title
@@ -32643,6 +34342,7 @@ mod tests {
             "discourseMarkers", // a lexicon match, rated as the fillers are
             "craftHistory",     // the craft memory's journal, read at plan time
             "authorStyle",      // the author's own style word, read at plan time
+            "plan",             // the approved plan's own grade look, read at grade time
             "llmJudgment", // the intelligence layer's own read; the entry carries its confidence
         ];
         // The families the log can actually carry, taken from the program's
@@ -34712,8 +36412,8 @@ mod tests {
         );
         assert_eq!(
             bed_for("duck_only"),
-            None,
-            "a take needing a clean gets no bed stacked on it"
+            Some("bgm_status".to_owned()),
+            "a take needing a clean keeps half a bed, not a silence (audit 1, FC-011)"
         );
     }
 
@@ -38439,7 +40139,10 @@ mod tests {
         })];
         let slots = broll_slots(&log, &takes);
         assert_eq!(slots.len(), 1, "one gap is long enough to hold a shot");
-        assert_eq!(slots[0].query, "city skyline at dusk tonight");
+        // The slot's words are the sentence's content words, not its raw
+        // tail: the stoplist drops the grammar ("the", "at") and the
+        // shelf is shopped with the picture the beat asks for.
+        assert_eq!(slots[0].query, "city skyline dusk tonight");
         assert_eq!(slots[0].from, 2.0);
         assert_eq!(slots[0].to, 4.0);
 
@@ -38531,8 +40234,10 @@ mod tests {
             "at most a seam is lost: {covered} of {surviving}"
         );
         // The words the first shot plays under are the words it shops
-        // with - not the tail of a line that has not happened yet.
-        assert_eq!(slots[0].query, "we found the city");
+        // with - not the tail of a line that has not happened yet - and
+        // the grammar drops out of the shopping the way it does for
+        // every shelf the gather spends.
+        assert_eq!(slots[0].query, "found city");
     }
 
     /// The audit's second smoking gun, answered: a slot bound that lands
@@ -38963,6 +40668,7 @@ mod tests {
             chosen: 0,
             held: false,
             force_push: false,
+            hint: None,
         };
         let manifest = continuity_manifest(&[local], &[]);
         assert_eq!(manifest.len(), 1, "the one shopped slot is manifested");
@@ -39161,9 +40867,10 @@ mod tests {
 
     /// A machine with no shelf key is not a failed edit: the licensed
     /// shelf is skipped - no stock_search, the stage's own network ask -
-    /// and the slot falls through to what the bin and the open shelf
-    /// already offered. The derive ends cleanly, and the run ships with
-    /// its gaps unfilled rather than ending at the first refusal.
+    /// and the slot falls to the rescue ladder the shelf cannot answer,
+    /// whose last rung is a designed card baked from the local library.
+    /// The derive ends cleanly, and the run ships with its gaps walked
+    /// rather than ending at the first refusal.
     #[test]
     fn a_keyless_machine_skips_the_licensed_shelf_and_survives() {
         use concat_director::ProgramStep;
@@ -39228,9 +40935,21 @@ mod tests {
             json!({ "path": take, "output": transcript.to_string() }),
         ];
 
-        // The shelf is never asked: no stock_search, no network door -
-        // the derive ends with nothing owed rather than a call a
-        // keyless machine cannot pay.
+        // The shelf is never asked: no stock_search, no network door.
+        // The walk turns to the ladder the keyless shelf cannot answer -
+        // the planner's words, the register's, then the designed card -
+        // and the card rung's own ask is the local library read the bake
+        // bakes from, a call a keyless machine pays in full (audit 1,
+        // FC-001: the old walk jumped the slot and the ladder never
+        // ran).
+        assert_eq!(
+            (gather.next)(&log).ok().flatten().map(|call| call.tool),
+            Some("motion_presets".to_owned()),
+            "the keyless walk reaches the designed-card rung, never the shelf"
+        );
+        // No library in the log the card rung can bake from: the rung
+        // declines honestly and the walk ends with nothing owed rather
+        // than a call a keyless machine cannot pay.
         assert_eq!((gather.next)(&log), Ok(None));
         assert_eq!(
             (gather.next)(&log),
@@ -39314,9 +41033,12 @@ mod tests {
             .expect("the derive owed a call");
         assert_eq!(search.tool, "stock_search");
         assert_eq!(search.arguments["provider"], "pexels");
+        // The tile's words are the span's content words, in the order it
+        // said them - both segments the shot plays under, the grammar
+        // dropped the way every shelf the gather spends is shopped.
         assert_eq!(
             search.arguments["query"],
-            "the city skyline at dusk tonight"
+            "city skyline dusk tonight crowds crossing"
         );
         assert_eq!(
             search.arguments["orientation"], "vertical",
@@ -42311,6 +44033,319 @@ mod tests {
         );
     }
 
+    /// The full vocabulary the measured read can earn: every structure
+    /// the sentence's own words names has a preset the spine can bake,
+    /// and the most specific structure wins - the wiring that makes
+    /// every preset in the library reachable from the measured read,
+    /// not only from an author's brief. A calm line earns nothing at
+    /// all: the restraint rule holds the same as it always did.
+    #[test]
+    fn the_measured_read_reaches_the_whole_card_vocabulary() {
+        let line = |text: &str| EmotionLine {
+            take: "/t/a.wav".to_owned(),
+            start: 0.0,
+            end: 4.0,
+            emotion: "neutral".to_owned(),
+            intensity: 0.8,
+            act: "setup".to_owned(),
+            temperature: "balanced".to_owned(),
+            duck_db: -18.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: Vec::new(),
+            easing: default_ease(),
+            text: text.to_owned(),
+            pace: "conversational".to_owned(),
+            confidence: Some(0.9),
+        };
+        let cases = [
+            (
+                "Here's how it works: if the signal drops, the fallback takes over.",
+                "funcut.diagram.flowchart",
+            ),
+            (
+                "Here's how it works, in three plain steps.",
+                "funcut.explainer.steps",
+            ),
+            (
+                "The top five funds all ranked above the rest last year.",
+                "funcut.leaderboard.bar-race",
+            ),
+            (
+                "There are three ways to fold a fitted sheet.",
+                "funcut.chapter.agenda",
+            ),
+            ("\"Nobody listens,\" she told him.", "funcut.quote.pull"),
+            (
+                "Sixty percent of the budget is waste.",
+                "funcut.chart.donut",
+            ),
+            ("The audience doubled over time.", "funcut.chart.area"),
+            (
+                "Compared to the old encoder, this one is faster.",
+                "funcut.table.comparison",
+            ),
+            ("But the old way was cheaper.", "funcut.compare.split"),
+            (
+                "Run this command in the terminal to rebuild the code.",
+                "funcut.code.terminal",
+            ),
+            ("Open the app on your phone.", "funcut.device.phone"),
+            ("Open the app on your tablet.", "funcut.device.tablet"),
+            ("Type it on your laptop.", "funcut.device.laptop"),
+            (
+                "This is the biggest one they ever built.",
+                "funcut.sting.wordmark",
+            ),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(
+                comp_for_treatment(&line(text)),
+                Some(expected),
+                "the sentence's own structure earns its card: {text}"
+            );
+        }
+        let quiet = EmotionLine {
+            intensity: 0.3,
+            ..line("the plain one")
+        };
+        assert_eq!(
+            comp_for_treatment(&quiet),
+            None,
+            "a calm line earns nothing, whatever its words: the restraint rule"
+        );
+    }
+
+    /// The hook may wear the news family's headline flash: the hand a
+    /// surprise or a plain hook deals from carries the breaking-news
+    /// band beside its plainer siblings, and every card every hand
+    /// deals is a preset the library actually builds.
+    #[test]
+    fn the_hook_may_wear_the_headline_flash() {
+        assert!(
+            HOOK_COLD_CARDS.contains(&"funcut.news.headline-flash"),
+            "a cold-open hook may wear the flash"
+        );
+        assert!(
+            HOOK_CARDS.contains(&"funcut.news.headline-flash"),
+            "a plain hook may wear the flash"
+        );
+        for hand in [
+            HOOK_CARDS,
+            HOOK_COLD_CARDS,
+            HOOK_SHOWCASE_CARDS,
+            REVEAL_CARDS,
+            PROOF_CARDS,
+            CTA_CARDS,
+            TENSION_HOT_CARDS,
+            TENSION_CARDS,
+            RAISED_SETUP_CARDS,
+        ] {
+            for card in hand {
+                assert!(
+                    concat_motion::presets::build(card).is_some(),
+                    "every card a hand deals is a preset the library builds: {card}"
+                );
+            }
+        }
+        // The proof hand's charts are honest alternates on the ladder:
+        // a refused donut walks to the stats, never to a promotion.
+        assert_eq!(
+            alternate_card("funcut.chart.donut"),
+            Some("funcut.stats.triptych")
+        );
+        assert_eq!(
+            alternate_card("funcut.news.headline-flash"),
+            Some("funcut.lower-third.glass")
+        );
+    }
+
+    /// The quiet hole earns the mesh: a span the timeline shows no
+    /// picture over, under a line the delivery itself read as quiet,
+    /// is the calm hole's own designed floor - the drifting gradient
+    /// with no words shouting over a moment the take deliberately
+    /// lowered. A raised line over the same span keeps its word
+    /// backdrop.
+    #[test]
+    fn the_quiet_hole_earns_the_mesh_backdrop() {
+        let line = |intensity: f64| EmotionLine {
+            take: "/t/a.wav".to_owned(),
+            start: 0.0,
+            end: 6.0,
+            emotion: "neutral".to_owned(),
+            intensity,
+            act: "setup".to_owned(),
+            temperature: "balanced".to_owned(),
+            duck_db: -18.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: Vec::new(),
+            easing: default_ease(),
+            text: "the quiet pause before the answer".to_owned(),
+            pace: "conversational".to_owned(),
+            confidence: None,
+        };
+        let log = vec![json!({
+            "timeline": { "clips": [
+                { "id": "voice", "kind": "audio", "track": "t-voice", "media": "m-take",
+                  "start": 0.0, "duration": 12.0, "sourceStart": 0.0, "speed": 1.0 },
+            ]},
+            "media": [
+                { "id": "m-take", "path": "/t/a.wav", "duration": 12.0 },
+            ],
+        })];
+        let run = |line: EmotionLine| {
+            motion_specs(
+                &log,
+                std::slice::from_ref(&line),
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                false,
+                &crate::creative::DirectorNotes::default(),
+                1.0,
+                "/edits/Reel",
+            )
+        };
+        let quiet = run(line(0.3));
+        let card = quiet
+            .iter()
+            .find(|spec| spec.earned_by == "backdrops")
+            .expect("the quiet hole still earns its designed floor");
+        assert_eq!(card.preset, "funcut.backdrop.mesh");
+        assert_eq!(card.slot, None, "the mesh holds no words of its own");
+        let raised = run(line(0.5));
+        let card = raised
+            .iter()
+            .find(|spec| spec.earned_by == "backdrops")
+            .expect("the raised hole keeps its word backdrop");
+        assert_eq!(card.preset, "funcut.backdrop.word");
+    }
+
+    /// A real-length piece opens and closes designed: a runtime the
+    /// floors watch over, whose readings earned no card in the opening
+    /// window, ships the opener chip on its first line's own words -
+    /// and a close with no card of its own lands on the end card, not
+    /// the last B-roll's tail. A piece whose own readings already
+    /// designed its opening earns no floor card: the floor is the
+    /// floor, not an extra card.
+    #[test]
+    fn a_real_length_piece_opens_and_closes_designed() {
+        let line = |start: f64, end: f64, intensity: f64, act: &str, text: &str| EmotionLine {
+            take: "/t/a.wav".to_owned(),
+            start,
+            end,
+            emotion: "neutral".to_owned(),
+            intensity,
+            act: act.to_owned(),
+            temperature: "balanced".to_owned(),
+            duck_db: -18.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: Vec::new(),
+            easing: default_ease(),
+            text: text.to_owned(),
+            pace: "conversational".to_owned(),
+            confidence: Some(0.9),
+        };
+        let log = vec![json!({
+            "timeline": { "clips": [
+                { "id": "voice", "kind": "audio", "track": "t-voice", "media": "m-take",
+                  "start": 0.0, "duration": 40.0, "sourceStart": 0.0, "speed": 1.0 },
+                { "id": "shot", "kind": "video", "track": "t-broll", "media": "m-broll",
+                  "start": 0.0, "duration": 40.0, "sourceStart": 0.0, "speed": 1.0 },
+            ]},
+            "media": [
+                { "id": "m-take", "path": "/t/a.wav", "duration": 40.0 },
+                { "id": "m-broll", "path": "/cache/broll.mp4", "duration": 40.0 },
+            ],
+        })];
+        // A calm explainer whose every line reads under the card bar.
+        let calm = vec![
+            line(
+                0.0,
+                4.0,
+                0.4,
+                "setup",
+                "the plain opening of a calm explainer",
+            ),
+            line(
+                36.0,
+                40.0,
+                0.4,
+                "setup",
+                "and that is where we leave it today",
+            ),
+        ];
+        let specs = motion_specs(
+            &log,
+            &calm,
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            false,
+            &crate::creative::DirectorNotes::default(),
+            1.0,
+            "/edits/Reel",
+        );
+        let opener = specs
+            .iter()
+            .find(|spec| spec.earned_by == "opener")
+            .expect("a bare opening earns the opener floor");
+        assert_eq!(opener.preset, "funcut.chapter.chip");
+        assert_eq!(
+            opener.words, "the plain opening of a calm explainer",
+            "the opener names the piece's own subject in the first line's words"
+        );
+        let close = specs
+            .iter()
+            .find(|spec| spec.earned_by == "close")
+            .expect("a bare close earns the end card floor");
+        assert_eq!(close.preset, "funcut.cta.endcard");
+
+        // The same piece with its own designed opening earns no opener
+        // floor: a hook the first line reads is the opening card
+        // itself, and the floor does not pile a second one on.
+        let hooked = vec![
+            line(0.0, 4.0, 0.8, "hook", "the hook that opens the piece"),
+            line(
+                36.0,
+                40.0,
+                0.4,
+                "setup",
+                "and that is where we leave it today",
+            ),
+        ];
+        let specs = motion_specs(
+            &log,
+            &hooked,
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            false,
+            &crate::creative::DirectorNotes::default(),
+            1.0,
+            "/edits/Reel",
+        );
+        assert!(
+            specs.iter().all(|spec| spec.earned_by != "opener"),
+            "a piece that designed its own opening earns no floor card"
+        );
+        assert!(
+            specs.iter().any(|spec| spec.earned_by == "close"),
+            "the close floor still lands when nothing else closes the piece"
+        );
+    }
+
     /// The card a line earns is the project's own deal, not the table's
     /// one answer: the hand a line's reading earns holds a small set of
     /// presets that all fit the act (a proof line's all bear data, a
@@ -42368,7 +44403,11 @@ mod tests {
             assert!(
                 matches!(
                     *card,
-                    "funcut.stats.triptych" | "funcut.social.stat" | "funcut.ticker.count"
+                    "funcut.stats.triptych"
+                        | "funcut.social.stat"
+                        | "funcut.ticker.count"
+                        | "funcut.chart.donut"
+                        | "funcut.chart.area"
                 ),
                 "a proof line's card bears data: {card}"
             );
@@ -42451,7 +44490,7 @@ mod tests {
             .collect::<Vec<&'static str>>()
         };
         let reel = dealt_for("/edits/Reel");
-        let sister = dealt_for("/edits/Reel-2026");
+        let sister = dealt_for("/edits/Reel-2");
         assert_eq!(
             reel,
             dealt_for("/edits/Reel"),
@@ -42467,6 +44506,25 @@ mod tests {
         assert_ne!(
             reel, sister,
             "two projects of the same mood deal different cards"
+        );
+        // Variety is the design, not one pair's luck: a channel's run of
+        // sibling projects deals more than one card from the same hand -
+        // the A8-8 variety the seed exists to buy.
+        let mut dealt: Vec<&'static str> = [
+            "/edits/Reel",
+            "/edits/Sister",
+            "/edits/Reel-B",
+            "/edits/Second-Reel",
+            "/edits/A-Sister-Cut",
+        ]
+        .iter()
+        .flat_map(|project| dealt_for(project))
+        .collect();
+        dealt.sort_unstable();
+        dealt.dedup();
+        assert!(
+            dealt.len() > 1,
+            "a run of sibling projects deals more than one card: {dealt:?}"
         );
     }
 
@@ -42616,10 +44674,12 @@ mod tests {
         );
         assert_eq!(specs[0].earned_by, "backdrops");
         assert_eq!(specs[0].preset, "funcut.backdrop.word");
-        // The same hole with captions placed earns nothing: the reveal's
-        // wordmark owns the centre of the frame, the caption strip owns
-        // the same pixels, and a rescue that piles onto the captions is
-        // no rescue at all.
+        // The same hole with captions placed still earns its designed
+        // colour moment: the word rides centre-screen on the gradients,
+        // the caption strip owns the bottom band - the same zone the
+        // wordless mesh rung already shares with captions - so the
+        // captions own their pixels and the hole keeps its word instead
+        // of shipping as a plain hole (audit 1, FC-005).
         let with_captions = motion_specs(
             &log,
             &[line],
@@ -42635,10 +44695,12 @@ mod tests {
             1.0,
             "/edits/Reel",
         );
-        assert!(
-            with_captions.is_empty(),
-            "a captions-on run keeps the centre band for its captions"
+        assert_eq!(
+            with_captions.len(),
+            1,
+            "a captions-on run keeps its centre word beside the caption strip"
         );
+        assert_eq!(with_captions[0].preset, "funcut.backdrop.word");
     }
 
     /// The card is proved before the oven is paid for it: `motion_inspect`
@@ -42890,14 +44952,15 @@ mod tests {
         );
     }
 
-    /// The question card's collision veto reads the reel the captions
-    /// stage landed as captions: a timeline whose only caption is the
-    /// kinetic reel - a video clip whose media lives under the project's
-    /// motion/ - answers the question-card collision by not asking it,
-    /// exactly as the static titles it retired did. Stock footage under
-    /// the same question is not captions, and the card is still earned.
+    /// The question card rides beside the captions instead of losing
+    /// its moment to them: a captions-on run - the static titles, or the
+    /// kinetic reel that replaced them - deals the question from the
+    /// centre-band twin while the caption strip keeps the bottom band,
+    /// and stock footage under the same question deals the bottom-band
+    /// original. The card is earned in every case; the band is the
+    /// captions' answer, not a veto (audit 1, FC-005).
     #[test]
-    fn the_question_card_s_veto_reads_the_reel_as_captions() {
+    fn the_question_card_rides_beside_the_captions() {
         let take = "/edits/Reel/voiceover/take-000-a.wav";
         let source = AutoEditProgramSource {
             project: "/edits/Reel".to_owned(),
@@ -42956,29 +45019,32 @@ mod tests {
             ];
             (motion.next)(&log).ok().flatten().map(|call| call.tool)
         };
-        // The reel: the veto the titles held, held by the thing that
-        // replaced them - two caption systems on one screen collide
-        // whichever of them drew the words.
+        // The reel: a caption system on screen, and the question still
+        // earns its card - the centre-band twin, dealt beside the strip
+        // that owns the bottom band.
         let reel = first_ask(
             json!({ "id": "r1", "kind": "video", "media": "m9",
                     "start": 0.0, "duration": 4.0 }),
             json!({ "id": "m9", "path": "/edits/Reel/motion/captions-hello.mp4" }),
         );
         assert_eq!(
-            reel, None,
-            "a reel that replaced every title keeps the veto the titles held"
+            reel.as_deref(),
+            Some("motion_presets"),
+            "a reel that replaced every title still answers the question with a card"
         );
-        // The static titles themselves keep the veto they always held.
+        // The static titles: the same answer - the card is earned beside
+        // the words, in the band they do not own.
         let titles = first_ask(
             json!({ "id": "title-1", "kind": "text", "start": 0.0, "duration": 0.2 }),
             json!({ "id": "m2", "path": "/edits/Reel/stock/harbour.mp4" }),
         );
         assert_eq!(
-            titles, None,
-            "the static titles hold the veto they always held"
+            titles.as_deref(),
+            Some("motion_presets"),
+            "the static titles still answer the question with a card"
         );
-        // Stock footage: not captions, and the question still earns its
-        // card - the library is the stage's first ask.
+        // Stock footage: not captions, and the question earns the
+        // bottom-band original - the library is the stage's first ask.
         let stock = first_ask(
             json!({ "id": "b1", "kind": "video", "media": "m2",
                     "start": 0.0, "duration": 4.0 }),
@@ -42987,7 +45053,7 @@ mod tests {
         assert_eq!(
             stock.as_deref(),
             Some("motion_presets"),
-            "the question card is a captions-off run's answer"
+            "the question card is earned with or without captions on screen"
         );
     }
 
@@ -46429,6 +48495,218 @@ mod tests {
         assert!(clean.is_empty(), "a cut that obeys the law is left alone");
     }
 
+    #[test]
+    fn plan_segments_feed_gather_hints_requeries_and_neutral_seam_transitions() {
+        let view = json!({
+            "timeline": { "clips": [
+                { "id": "a1", "kind": "audio", "media": "m1", "start": 0.0, "duration": 10.0, "sourceStart": 0.0, "speed": 1.0 }
+            ]},
+            "media": [{ "id": "m1", "path": "/t/a.wav" }]
+        });
+        let slots = vec![
+            BrollSlot {
+                take: "/t/a.wav".to_owned(),
+                from: 0.0,
+                to: 4.0,
+                query: "too many raw spoken transcript words here today".to_owned(),
+            },
+            BrollSlot {
+                take: "/t/a.wav".to_owned(),
+                from: 4.0,
+                to: 8.0,
+                query: "bridge steel".to_owned(),
+            },
+        ];
+        let plan = json!({
+            "segments": [
+                {
+                    "start": 0.0,
+                    "end": 4.5,
+                    "visual": {
+                        "type": "broll",
+                        "query": "suspension bridge mist, wide horizon, natural light",
+                        "queries": ["suspension bridge mist", "golden mist steel tower"],
+                        "description": "wide shot of a steel bridge emerging from morning fog over river water",
+                        "shotScale": "wide",
+                        "hero": true
+                    },
+                    "in": { "anim": "whip" }
+                },
+                {
+                    "start": 4.5,
+                    "end": 8.5,
+                    "visual": {
+                        "type": "broll",
+                        "query": "riveted steel beam, tight macro",
+                        "queries": ["riveted steel beam", "weathered bridge bolts close up"],
+                        "shotScale": "close"
+                    },
+                    "in": { "anim": "slide" }
+                }
+            ]
+        });
+        let hints = plan_hints_for_slots(&[view], &slots, Some(&plan));
+        assert_eq!(hints.len(), 2);
+        let h0 = hints[0].as_ref().expect("slot 0 hint");
+        assert_eq!(h0.shot_scale.as_deref(), Some("wide"));
+        assert!(h0.hero);
+        assert_eq!(h0.query.as_deref(), Some("suspension bridge mist"));
+        let alt = slot_requery(
+            &[],
+            &slots[0],
+            &["suspension bridge mist".to_owned()],
+            Some(h0),
+        );
+        assert_eq!(alt.as_deref(), Some("golden mist steel tower"));
+
+        let seam =
+            seam_transition_with_plan(&[], &[], &[], &[], &slots[0], None, h0.entrance.as_deref());
+        assert_eq!(seam, "concat.whip-pan");
+        let h1 = hints[1].as_ref().expect("slot 1 hint");
+        let seam2 = seam_transition_with_plan(
+            &[],
+            &[],
+            &[],
+            &[],
+            &slots[1],
+            Some("concat.whip-pan"),
+            h1.entrance.as_deref(),
+        );
+        assert_eq!(seam2, "concat.slice-social");
+    }
+
+    #[test]
+    fn plan_persists_edit_plan_and_steers_timeline_grade_and_revise_breaks() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let project_path = dir.path().to_string_lossy().into_owned();
+        let source = AutoEditProgramSource {
+            project: project_path.clone(),
+            takes: Vec::new(),
+            placements: Vec::new(),
+            export: dir.path().join("out.mp4").to_string_lossy().into_owned(),
+            sheet: "sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: Some(
+                "This calm documentary examines how steel bridges endure extreme weather across decades."
+                    .to_owned(),
+            ),
+            orientation: Some("16:9".to_owned()),
+            frame_rate: None,
+            monetized: true,
+            voice: None,
+            no_export: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(plan_step) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "plan")
+            .expect("plan step")
+        else {
+            panic!("plan is derived");
+        };
+        let view = json!({
+            "project": { "width": 1920, "height": 1080, "fps": 30.0 },
+            "timeline": { "clips": [{ "id": "a1", "kind": "audio", "media": "m1", "start": 0.0, "duration": 18.0 }] },
+            "media": [{ "id": "m1", "path": "/tmp/a.wav" }]
+        });
+        let mut log = vec![view.clone()];
+        let mut saw_write = false;
+        while let Ok(Some(ask)) = (plan_step.next)(&log) {
+            match ask.tool.as_str() {
+                "bgm_status" => log.push(json!({ "freepd": "missing" })),
+                "footage_plan_suggest" => log.push(json!({ "segments": [] })),
+                "plan_validate" => log.push(json!({ "valid": true })),
+                "project_file_write" => {
+                    assert_eq!(ask.arguments["file"], json!("edit-plan.json"));
+                    let content = ask.arguments["content"].as_str().expect("plan json text");
+                    std::fs::write(dir.path().join("edit-plan.json"), content).expect("write");
+                    saw_write = true;
+                    log.push(json!({ "ok": true }));
+                }
+                _ => log.push(json!({ "ok": true })),
+            }
+        }
+        assert!(
+            saw_write,
+            "Stage::Plan persists edit-plan.json after validation"
+        );
+
+        let plan = load_saved_plan(None, Some(&project_path)).expect("persisted edit-plan.json");
+        let planned_choice =
+            timeline_grade_choice(std::slice::from_ref(&view), &[], None, Some(&plan));
+        if let Some(planned_filter) = plan.pointer("/grade/filter").and_then(Value::as_str)
+            && planned_filter != "concat.teal-orange"
+        {
+            assert_eq!(planned_choice.look, planned_filter);
+        }
+
+        let cut_view = json!({
+            "project": { "width": 1080, "height": 1920 },
+            "media": [{ "id": "m1", "path": "/tmp/broll.mp4", "width": 1920, "height": 1080 }],
+            "timeline": {
+                "clips": [
+                    { "id": "c1", "kind": "video", "media": "m1", "start": 0.0, "duration": 4.0 },
+                    { "id": "c2", "kind": "video", "media": "m1", "start": 4.0, "duration": 4.0 },
+                    { "id": "c3", "kind": "video", "media": "m1", "start": 8.0, "duration": 4.0 },
+                    { "id": "c4", "kind": "video", "media": "m1", "start": 12.0, "duration": 4.0 },
+                ],
+                "layers": []
+            }
+        });
+        let craft = json!({
+            "craft": {
+                "samples": 12,
+                "letterboxedFrames": 0.0,
+                "blackFrames": 0.0,
+                "staticTransitions": 0.0
+            }
+        });
+        let synthetic_plan = json!({ "retention": { "patternBreaks": [5.5, 11.2] } });
+        let (cmds, _) = revise_commands_with_plan(&[craft, cut_view], None, Some(&synthetic_plan));
+        assert!(
+            !cmds.is_empty(),
+            "planned patternBreaks produce pattern interrupts even when b-roll cuts are short"
+        );
+    }
+
+    #[test]
+    fn punch_roots_scale_keys_at_cover_fill_scale_not_one() {
+        let craft = json!({
+            "craft": {
+                "samples": 12, "letterboxedFrames": 0.0, "blackFrames": 0.0,
+                "staticTransitions": 0.0
+            }
+        });
+        let view = json!({
+            "project": { "width": 1080, "height": 1920 },
+            "media": [
+                { "id": "m1", "width": 1920, "height": 1080 }
+            ],
+            "timeline": { "clips": [
+                { "id": "c1", "kind": "video", "media": "m1", "start": 0.0, "duration": 12.0 }
+            ]}
+        });
+        let (commands, _) = revise_commands(&[craft, view], None);
+        let keys: Vec<&Value> = commands
+            .iter()
+            .filter(|command| {
+                command["op"] == json!("setClipKey") && command["property"] == json!("scale")
+            })
+            .collect();
+        assert_eq!(keys.len(), 2);
+        let start_scale = keys[0]["value"].as_f64().unwrap();
+        let end_scale = keys[1]["value"].as_f64().unwrap();
+        assert!(
+            start_scale > 3.0,
+            "16:9 punch in 9:16 frame must root at cover scale (~3.16), got {start_scale}"
+        );
+        assert!(
+            end_scale > start_scale,
+            "punch end scale {end_scale} must exceed cover base {start_scale}"
+        );
+    }
+
     /// The rotation walks its menu: the `.18` law's own punch-in is
     /// the first rung, the speed ramp the second, the sticker the
     /// third, and no two neighbouring interrupts share a kind. The
@@ -47093,6 +49371,155 @@ mod tests {
         assert!(
             !companion.join("export").exists(),
             "the master's export is not copied"
+        );
+    }
+
+    #[test]
+    fn llm_treatments_map_extended_presets_and_populate_multi_slot_cards() {
+        assert_eq!(llm_treatment_preset("stat"), Some("funcut.stats.triptych"));
+        assert_eq!(
+            llm_treatment_preset("headline"),
+            Some("funcut.news.headline-flash")
+        );
+        assert_eq!(
+            llm_treatment_preset("timeline"),
+            Some("funcut.timeline.horizontal")
+        );
+        assert_eq!(
+            llm_treatment_preset("scene3d"),
+            Some("funcut.scene3d.showcase")
+        );
+        assert_eq!(llm_treatment_preset("broll"), None);
+
+        let line = EmotionLine {
+            take: "/edits/Reel/voiceover/take-000-a.wav".to_owned(),
+            start: 0.0,
+            end: 4.0,
+            emotion: "curiosity".to_owned(),
+            intensity: 0.85,
+            act: "proof".to_owned(),
+            temperature: "balanced".to_owned(),
+            duck_db: -20.0,
+            sfx_type: String::new(),
+            bgm_words: Vec::new(),
+            queries: Vec::new(),
+            easing: Vec::new(),
+            text: "Builds got 3.4x faster versus old caching".to_owned(),
+            pace: "punchy".to_owned(),
+            confidence: Some(0.95),
+        };
+        let words = card_words(&line.text);
+        let explicit = json!({ "Label": "Build speed", "Delta": "+240%" });
+        let slots = populate_preset_slots(
+            "funcut.social.stat",
+            &line.text,
+            &words,
+            Some("3.4x faster builds"),
+            Some(&explicit),
+        );
+        let spec = MotionSpec {
+            take: line.take.clone(),
+            at: 0.0,
+            end: 4.0,
+            preset: "funcut.social.stat",
+            words: words.clone(),
+            act: line.act.clone(),
+            pace: line.pace.clone(),
+            pitch_range: None,
+            pitch_lift: None,
+            earned_by: "llm",
+            intensity: 0.85,
+            pulse: None,
+            motion_speed: None,
+            chapter: false,
+            slot: None,
+            slots,
+        };
+        let shapes = vec![(
+            "funcut.social.stat".to_owned(),
+            "Number".to_owned(),
+            vec!["Number".to_owned(), "Label".to_owned(), "Delta".to_owned()],
+            2.0,
+        )];
+        let baked = motion_bake_arguments("/edits/Reel", &spec, Some(&shapes));
+        let ops = baked["ops"].as_array().expect("baked ops");
+        let get_val = |slot_name: &str| {
+            ops.iter()
+                .find(|op| op["slot"] == slot_name)
+                .and_then(|op| op["value"].as_str())
+                .unwrap_or("")
+        };
+        assert_eq!(get_val("Number"), "3.4x");
+        assert_eq!(get_val("Label"), "Build speed");
+        assert_eq!(get_val("Delta"), "+240%");
+
+        let sticker = sticker_commands(12.0, 0, None);
+        assert!(sticker[0]["style"]["fontSize"].as_f64().unwrap() <= 0.08);
+        assert!(sticker[0]["offsetX"].as_f64().is_some());
+    }
+
+    #[test]
+    fn empty_bgm_shelf_falls_back_to_sfx_large_ambient_pad() {
+        let take = "/edits/Reel/voiceover/take-000-a.wav";
+        let source = AutoEditProgramSource {
+            project: "/edits/Reel".to_owned(),
+            takes: vec![TakePaths {
+                take: take.to_owned(),
+                enhanced: "/edits/Reel/voiceover/enhanced-000-a.wav".to_owned(),
+                aroll: None,
+            }],
+            placements: Vec::new(),
+            export: "/edits/Reel/export/auto-edit.mp4".to_owned(),
+            sheet: "auto-edit-sheet.png".to_owned(),
+            stock_provider: "pexels".to_owned(),
+            script: None,
+            orientation: None,
+            frame_rate: None,
+            monetized: true,
+            voice: None,
+            no_export: false,
+        };
+        let mut program = auto_edit_program(&source);
+        let ProgramStep::Derived(music) = program
+            .steps
+            .iter_mut()
+            .find(|step| step.stage().label() == "music")
+            .expect("the program has a music stage")
+        else {
+            panic!("the music stage is derived");
+        };
+        let mut log = vec![json!({
+            "project": { "name": "Reel" },
+            "timeline": { "id": "t1", "clips": [
+                { "id": "c1", "media": "m1", "start": 0.0, "duration": 14.0 }
+            ]},
+            "media": [{ "id": "m1", "path": take }],
+        })];
+        let status = (music.next)(&log).unwrap().unwrap();
+        assert_eq!(status.tool, "bgm_status");
+        log.push(json!({ "freepd": "ready" }));
+
+        let mut pad_call = None;
+        for _ in 0..10 {
+            let Some(ask) = (music.next)(&log).unwrap() else {
+                break;
+            };
+            if ask.tool == "sense_sound_model" {
+                pad_call = Some(ask);
+                break;
+            }
+            assert_eq!(ask.tool, "bgm_search");
+            log.push(json!({ "tracks": [] }));
+        }
+        let pad = pad_call.expect("empty shelf falls back to sfx-large ambient pad");
+        assert_eq!(pad.arguments["kind"], json!("sfx-large"));
+        assert_eq!(pad.arguments["seconds"], json!(11.5));
+
+        // If sfx-large model is absent, stage terminates cleanly without looping to bgm_status.
+        log.push(json!({ "tool": "generate", "ok": true, "model": "absent", "generated": false }));
+        assert!(
+            (music.next)(&log).unwrap().is_none(),
+            "exhausted fallback does not loop back to bgm_status"
         );
     }
 }

@@ -2672,10 +2672,14 @@ mod tests {
         api.restrict_writes_to(vec![allowed]);
         api.open(&info.path).expect("opening remains allowed");
 
-        let refused = api.save(&info.path, None).expect_err("outside save is refused");
+        let refused = api
+            .save(&info.path, None)
+            .expect_err("outside save is refused");
         assert_eq!(refused.code, ErrorCode::Refused);
         assert!(
-            !std::path::Path::new(&info.path).join("concat.json").exists(),
+            !std::path::Path::new(&info.path)
+                .join("concat.json")
+                .exists(),
             "refused saves must not write the project document"
         );
     }

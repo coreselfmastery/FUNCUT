@@ -126,10 +126,7 @@ pub struct Window {
 /// How a window connection is found again after it drops.
 enum Target {
     Discovery,
-    Fixed {
-        address: SocketAddr,
-        token: String,
-    },
+    Fixed { address: SocketAddr, token: String },
 }
 
 impl Target {

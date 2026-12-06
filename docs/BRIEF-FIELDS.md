@@ -1,8 +1,8 @@
 # The brief fields, and who spends them
 
 `auto_edit` accepts a `brief` of fourteen fields. The fixed run - the spine
-that actually cuts, places, grades and masters the video - reads six of
-them. The other eight are merged into `creative-brief.json` and printed into
+that actually cuts, places, grades and masters the video - reads seven of
+them. The other seven are merged into `creative-brief.json` and printed into
 the creative-direction prompt, which is where the **Director** path (an LLM
 agent reading the skill) spends them. Neither is wasted; but a person
 filling in `auto_edit`'s brief deserves to know which words change the
@@ -26,7 +26,7 @@ a field marked *prompt only* grows one. It is a CI step.
 | `durationSeconds` | the prompt only | reaches the prompt as `Duration target: N seconds`; the fixed run's runtime follows the words |
 | `brandKit` | the fixed run | read whole: the grade and the placement gate enforce its palette and its taboos |
 | `constraints` | the prompt only | free text with no machine reading anywhere: it reaches the prompt and nothing enforces it |
-| `avoid` | the prompt only | reaches the prompt only; the taboos an edit is *gated* on are `brandKit.taboos` |
+| `avoid` | the fixed run | a guard on the shopping: a stock caption naming an avoided term is dropped before the sheet and the gate (whole-word, so "AI" cannot sieve the shelf); the taboos an edit is *gated* on are still `brandKit.taboos` |
 | `monetized` | the fixed run | armed by default; refuses the research-only stock shelf and the non-commercial beds |
 
 ## What this means in practice

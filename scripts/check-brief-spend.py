@@ -44,7 +44,7 @@ LEDGER = {
     "durationSeconds": ("prompt", "reaches the prompt as `Duration target: N seconds`; the fixed run's runtime follows the words"),
     "brandKit": ("spine", "read whole: the grade and the placement gate enforce its palette and its taboos"),
     "constraints": ("prompt", "free text with no machine reading anywhere: it reaches the prompt and nothing enforces it"),
-    "avoid": ("prompt", "reaches the prompt only; the taboos an edit is *gated* on are `brandKit.taboos`"),
+    "avoid": ("spine", "a guard on the shopping: a stock caption naming an avoided term is dropped before the sheet and the gate (whole-word, so \"AI\" cannot sieve the shelf); the taboos an edit is *gated* on are still `brandKit.taboos`"),
     "monetized": ("spine", "armed by default; refuses the research-only stock shelf and the non-commercial beds"),
     "platform": ("spine", "the one loudness table both audio doors read: the master and its gate"),
 }

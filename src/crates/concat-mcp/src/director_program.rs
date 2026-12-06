@@ -4337,11 +4337,7 @@ fn door_calls(
 /// fraction of the clip's own span: the seam a cut can sit on, when the
 /// shot itself cuts inside. `None` when the door never answered - the
 /// entrance keeps the motion peak the read already measured.
-fn shot_boundary_of(log: &[Value]) -> Option<f64> {
-    let row = log
-        .iter()
-        .rev()
-        .find(|reply| reply.get("action") == Some(&json!("shot_boundaries")))?;
+fn shot_boundary_from_row(row: &Value) -> Option<f64> {
     if row.get("ok").and_then(Value::as_bool) == Some(false) {
         return None;
     }
@@ -4355,6 +4351,25 @@ fn shot_boundary_of(log: &[Value]) -> Option<f64> {
                 .and_then(Value::as_f64)
                 .filter(|at| at.is_finite() && (0.0..=1.0).contains(at))
         })
+}
+
+/// Latest `shot_boundaries` reading in `log` (test helper for un-pathed mocks).
+#[cfg(test)]
+fn shot_boundary_of(log: &[Value]) -> Option<f64> {
+    let row = log
+        .iter()
+        .rev()
+        .find(|reply| reply.get("action") == Some(&json!("shot_boundaries")))?;
+    shot_boundary_from_row(row)
+}
+
+/// Latest `shot_boundaries` reading in `log` whose `"path"` matches `path`.
+fn shot_boundary_for(log: &[Value], path: &str) -> Option<f64> {
+    let row = log.iter().rev().find(|reply| {
+        reply.get("action") == Some(&json!("shot_boundaries"))
+            && reply.get("path").and_then(Value::as_str) == Some(path)
+    })?;
+    shot_boundary_from_row(row)
 }
 
 /// The take's measured rhythm: the syllable period in seconds and the
@@ -20304,9 +20319,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // leaves the peak the read already measured.
                             if let Some(read) = read {
                                 let limit = (current - pending_len).max(0.0);
-                                let lead = match shot_boundary_of(log) {
-                                    Some(fraction) if pending_len > 0.0 => round3(
-                                        (fraction * pending_len - 0.25).clamp(0.0, limit.max(0.0)),
+                                let lead = match shot_boundary_for(log, &candidate.local_path) {
+                                    Some(fraction) if current > 0.0 => round3(
+                                        (fraction * current - 0.25).clamp(0.0, limit.max(0.0)),
                                     ),
                                     _ => round3(read.in_point(limit)),
                                 };

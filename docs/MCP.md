@@ -150,9 +150,12 @@ died with:
   `speed` (0.5–2) / `pauses` (0–1) override it, and `steps` (1–16) is
   Pocket's quality dial. These are the two dials the shipped voices
   actually honour — it is pacing, not a claimed emotion embedding.
-- `models_list` - every voice (tts), transcriber (whisper), sound set
+- `models_list` - every voice model (tts), transcriber (whisper), sound set
   (`sound`) and the picture set (`picture`) this build knows, with sizes,
-  licences and which are on disk; the ids are what `models_download` takes.
+  licences and which are on disk; the model ids are what `models_download`
+  takes. The `voices` table rides beside them - the id `tts_generate` takes
+  as `voice`, the name it is called by, and the family whose model must be
+  on disk to read with it - so a caller never has to guess what `8` means.
   The sound rows are `sound-models` (the CLAP reader and YAMNet),
   `sfx-small`, `sfx-large` and `bgm` - the three generators
   `sense_sound_model generate` writes with - and the picture row is

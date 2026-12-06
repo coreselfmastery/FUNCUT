@@ -921,8 +921,10 @@ pub enum Request {
         project: String,
         /// What to say.
         text: String,
-        /// The voice: 2 af_bella, 8 af_river, 11 am_adam, 14 am_fenrir,
-        /// 17 am_onyx - Kokoro 0-52.
+        /// The voice: an id from `models.list`'s `voices`, which names every
+        /// one this build reads with - Kokoro's speakers 0-52 (2 af_bella,
+        /// 8 af_river, 11 am_adam) and Pocket's own ids - each with the
+        /// family whose model must be on disk before it can speak.
         voice: i32,
         /// Speaking rate, 1.0 when absent.
         #[serde(default)]
@@ -948,7 +950,9 @@ pub enum Request {
         steps: Option<i32>,
     },
     /// The speech and transcriber models this build knows, with which are
-    /// on disk. The ids are what `models.download` takes.
+    /// on disk, and the voices those models read with. The model ids are
+    /// what `models.download` takes; the voice ids are what
+    /// `speech.generate` takes as `voice`.
     #[serde(rename = "models.list")]
     ModelsList,
     /// Downloads one model from Concat's mirror on a job of its own - the

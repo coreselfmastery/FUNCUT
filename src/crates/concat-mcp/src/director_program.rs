@@ -5398,6 +5398,66 @@ fn entity_graphics(log: &[Value], takes: &[TakePaths]) -> Vec<Entity> {
     // grants one card per ~50 seconds of runtime, floored at four so a
     // short reel still shows its key stats, capped at sixteen so a
     // twenty-minute video does not become a slideshow of tickers.
+    // What the picture is made of, as the gather measured it. The sheet's
+    // readings reached the layer only as a family name and a confidence:
+    // the scale mix, the camera travel, the quality verdicts, the scene
+    // cuts and the grade's own temperature split were invisible, so a
+    // judgment like "the B-roll is a slideshow of close-ups" could not be
+    // made from the numbers the run actually took. This is that block.
+    let shots = {
+        let reads = crate::visual_read::visual_reads(log);
+        if reads.is_empty() {
+            Value::Null
+        } else {
+            let mut scales: BTreeMap<&str, usize> = BTreeMap::new();
+            let mut cameras: BTreeMap<&str, usize> = BTreeMap::new();
+            let mut verdicts: BTreeMap<&str, usize> = BTreeMap::new();
+            let mut temperatures: BTreeMap<&str, usize> = BTreeMap::new();
+            let mut stills = 0usize;
+            let mut blurred = 0usize;
+            let mut cuts = 0usize;
+            let mut scores: Vec<f64> = Vec::new();
+            for read in &reads {
+                if !read.scale.is_empty() && read.scale != "unknown" {
+                    *scales.entry(read.scale.as_str()).or_default() += 1;
+                }
+                if !read.camera.is_empty() && read.camera != "static" {
+                    *cameras.entry(read.camera.as_str()).or_default() += 1;
+                }
+                if !read.verdict.is_empty() && read.verdict != "unknown" {
+                    *verdicts.entry(read.verdict.as_str()).or_default() += 1;
+                }
+                if let Some(temperature) = read.temperature.as_deref()
+                    && !temperature.is_empty()
+                {
+                    *temperatures.entry(temperature).or_default() += 1;
+                }
+                stills += usize::from(read.still);
+                blurred += usize::from(read.blurred);
+                cuts += read.scene_cuts;
+                if let Some(score) = read.visual_score {
+                    scores.push(score);
+                }
+            }
+            let mean = |values: &[f64]| -> Option<f64> {
+                (!values.is_empty()).then(|| {
+                    let total: f64 = values.iter().sum();
+                    (total / values.len() as f64 * 1000.0).round() / 1000.0
+                })
+            };
+            json!({
+                "clips": reads.len(),
+                "stills": stills,
+                "blurred": blurred,
+                "sceneCuts": cuts,
+                "scales": scales,
+                "cameraMoves": cameras,
+                "quality": verdicts,
+                "palette": temperatures,
+                "meanScore": mean(&scores),
+            })
+        }
+    };
     let runtime = latest_view(log)
         .and_then(|view| view["timeline"]["clips"].as_array())
         .map(|clips| {
@@ -11018,6 +11078,7 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
         "signalBrief": signal_brief_value,
         "signalEvidence": signal_evidence_value,
         "measured": measured_value,
+        "shots": shots,
     })
 }
 
@@ -33845,6 +33906,42 @@ mod tests {
         // A reading the profile never returned stays out of the brief.
         assert!(measured["take"].get("spectralCentroidHz").is_none());
         assert!(measured["lines"].get("pitchSlopeSemitonesPerSec").is_none());
+    }
+
+    /// The layer that writes the plan can see what the picture is made of.
+    /// Every visual reading reached it as a family name and a confidence -
+    /// never a count of close-ups, a still, or a noisy clip - so no
+    /// judgment about the B-roll could be made from the numbers the run
+    /// actually took.
+    #[test]
+    fn the_layer_sees_the_picture_the_gather_measured() {
+        let log = vec![json!({ "clips": [
+            { "path": "/cache/a.mp4", "ok": true,
+              "motion": { "mean": 0.02, "still": false },
+              "camera": { "kind": "pan" },
+              "shotScale": { "scale": "close_up" },
+              "quality": { "verdict": "noisy" },
+              "palette": { "temperature": "cool" },
+              "visualScore": 61.0 },
+            { "path": "/cache/b.mp4", "ok": true,
+              "motion": { "mean": 0.0, "still": true },
+              "camera": { "kind": "static" },
+              "shotScale": { "scale": "close_up" },
+              "quality": { "verdict": "pass" },
+              "palette": { "temperature": "warm" },
+              "visualScore": 81.0 },
+        ] })];
+        let context = enrich_arguments(&log, &[], "/project", true);
+        let shots = &context["shots"];
+        assert_eq!(shots["clips"], json!(2));
+        assert_eq!(shots["stills"], json!(1));
+        assert_eq!(shots["scales"]["close_up"], json!(2));
+        assert_eq!(shots["quality"]["noisy"], json!(1));
+        assert_eq!(shots["palette"]["cool"], json!(1));
+        assert_eq!(shots["cameraMoves"]["pan"], json!(1));
+        assert_eq!(shots["meanScore"], json!(71.0));
+        // No visual reading at all leaves the block absent, not empty.
+        assert_eq!(enrich_arguments(&[], &[], "/project", true)["shots"], Value::Null);
     }
 
     /// The layer's rewritten hook is spent, not sanitised and dropped. The

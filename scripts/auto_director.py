@@ -8677,7 +8677,14 @@ def main() -> int:
         parser.error("--project and --plan are required unless --self-test")
 
     command = args.mcp_command or os.environ.get("FUNCUT_MCP_COMMAND") or "concat --mcp auto"
-    transport = McpStdio(command)
+    try:
+        transport = McpStdio(command)
+    except (OSError, ValueError) as error:
+        # The server could not even be spawned: a missing binary is an
+        # OSError, a --mcp-command that does not parse is a ValueError
+        # (shlex). A clean stop for the unattended run, not a traceback.
+        log(f"STOP: the MCP server could not be started ({error})")
+        return 1
     try:
         # The handshake runs INSIDE the try: an initialize the server
         # refuses - or a server that dies mid-handshake - must still
@@ -8713,10 +8720,35 @@ def main() -> int:
                 })
                 return 1
             return 0
-        watch(transport, args.project, plan, args.poll)
+        try:
+            watch(transport, args.project, plan, args.poll)
+        except PipelineError as error:
+            # The watch could not start - its one baseline read of the
+            # bin was refused - which is a stopped watch, not a failed
+            # run: every failure INSIDE the loop (a run that stops, an
+            # unexpected exception) is already recorded there beside
+            # the run it belonged to, and no run record is invented for
+            # a watch that never began. The log line is the record.
+            log(f"STOP: {error}")
+            return 1
+        except Exception as error:  # noqa: BLE001 - a watch that cannot watch says so, cleanly
+            log(f"STOP: unexpected {type(error).__name__}: {error}")
+            return 1
     except KeyboardInterrupt:
         log("interrupted: the run stopped where it stood; the run log is the record")
         return 130
+    except PipelineError as error:
+        # A failure before any run began - a handshake the server
+        # refused, a plan file that is not a plan - stops with a clean
+        # word, not a traceback: there is no run to record beside it,
+        # and the log line is the record.
+        log(f"STOP: {error}")
+        return 1
+    except (OSError, ValueError) as error:
+        # load_plan's own failures - a missing file, JSON that does not
+        # parse - are the same clean stop.
+        log(f"STOP: {type(error).__name__}: {error}")
+        return 1
     finally:
         transport.close()
     return 0

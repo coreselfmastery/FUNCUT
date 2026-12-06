@@ -3975,3 +3975,21 @@ spawned `concat --mcp` child running with nobody to reap it: one leak
 per failed attempt for every unattended Forge run. The handshake now
 runs inside the try, and the self-test proves the pattern on a child
 that reads the request and dies without answering: close() reaps it.
+
+## 85. Watch failures were recorded all along - and the failures before any run stops cleanly now
+
+The audit of 2026-12-06 claimed watch-mode failures were not recorded,
+breaking the IDEM resume contract for unattended runs. Re-verified
+against the whole file (the audit could not fetch `watch()`): the
+claim is false. `watch()` records every failed run itself, both a
+`PipelineError` and an unexpected exception, as a `failed` entry with
+the run id and the stages the state file says completed - the exact
+record the one-shot path writes, the exact evidence a resume reads.
+The real gap was one call earlier: the watch's baseline `project_get`
+before the loop escaped as a raw traceback, and so did a spawn or
+handshake that never got going (a missing binary, a refused
+initialize, a plan file that is not a plan). All of those stop with a
+clean `STOP:` line and exit 1 now - no run record is invented for a
+run that never began, and the log line is the record. Verified
+end-to-end against a real spawned server that answers the handshake
+and then hangs the baseline call.

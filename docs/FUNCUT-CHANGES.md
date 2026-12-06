@@ -4071,3 +4071,11 @@ into exactly the mid-run death the promise refuses to ship. A
 tools/list refusal now stops the run at the handshake, naming the
 refused call; the self-test drives a transport whose tools/list is
 refused and holds the line: no assumed surface, no later call.
+
+## 91. --poll answers a positive, finite number of seconds
+
+`--poll` took any float and never checked it: `--poll 0` busy-looped
+`project_get` - itself a retried call - against the server as fast as
+the loop could turn, and a negative interval did the same with a
+negative sleep. The argument is validated now (positive and finite;
+NaN included), with the reason in the refusal's own words.

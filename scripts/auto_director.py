@@ -114,6 +114,7 @@ import copy
 import hashlib
 import itertools
 import json
+import math
 import os
 import re
 import select
@@ -8856,6 +8857,15 @@ def main() -> int:
         return revision_self_test()
     if not args.project or not args.plan:
         parser.error("--project and --plan are required unless --self-test")
+    # A zero, negative or NaN poll interval is a busy-loop hammering the
+    # server's own project_get on every loop turn (project_get is itself
+    # a retried call), or a sleep that never sleeps: the watcher's
+    # reaction time is a positive, finite number of seconds.
+    if not math.isfinite(args.poll) or args.poll <= 0:
+        parser.error(
+            f"--poll must be a positive number of seconds, not {args.poll!r} "
+            "(a 0 or negative poll busy-loops the server's own project_get)"
+        )
 
     command = args.mcp_command or os.environ.get("FUNCUT_MCP_COMMAND") or "concat --mcp auto"
     try:

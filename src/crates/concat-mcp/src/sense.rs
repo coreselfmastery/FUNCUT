@@ -1607,6 +1607,18 @@ pub fn emotion(arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, A
             "brand",
             "apiKey",
             "model",
+            // Which engine answers, and on what: the connected chat model's
+            // own coordinates, the requirement that a model answer at all,
+            // and whether the lexicon may dilute the read. These were added
+            // to the tool's schema and dropped here - the whitelist is the
+            // real door, and a field it does not name never crosses the
+            // process boundary.
+            "engine",
+            "require",
+            "lexicon",
+            "apiBase",
+            "chatModel",
+            "llmKey",
         ],
         "brand" => &["brand", "lines"],
         "gate" => &["segment", "candidates", "brand"],
@@ -3148,6 +3160,28 @@ pub(crate) fn sense_family_schema(name: &str) -> Value {
         props.insert(
             "modelDir".to_owned(),
             string("Where the models live; FUNCUT_VISUAL_MODELS or models/visual."),
+        );
+        // The shelf's two lifecycle verbs, on the `models` action only:
+        // a run opens the doors it is about to need before it needs them
+        // (`warm`), and hands the memory back once its export exists
+        // (`release`). Both answer beside the catalogue, never instead of
+        // it, so a readiness reader changes nothing.
+        props.insert(
+            "warm".to_owned(),
+            json!({
+                "type": "array",
+                "items": { "type": "string" },
+                "maxItems": 8,
+                "description": "models: open these doors now, by registry id (e.g. clip-vit-b32), so the run's first frame pays a load that already happened. A door that is not on disk is reported, never fatal.",
+            }),
+        );
+        props.insert(
+            "release".to_owned(),
+            json!({
+                "type": "boolean",
+                "default": false,
+                "description": "models: close every ONNX session this sidecar holds and return the memory. Called once after the deliverable exists - a session kept for the next run is an arena that grows until the box swaps.",
+            }),
         );
         props.insert(
             "labels".to_owned(),

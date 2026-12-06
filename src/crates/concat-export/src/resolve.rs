@@ -216,6 +216,17 @@ impl TransitionSpan {
     }
 }
 
+/// Where a treatment's effects reach: a LAYER CLIP is a frame look, so
+/// its grade covers the whole frame while its span is live - every lane,
+/// above and below it (the audit's finding A2). An auto edit's look and
+/// texture are laid before the B-roll is gathered, so their
+/// `first_free_track_above` seat sits below the lanes the gather and the
+/// captions mint later; scoping them to "everything below" left every
+/// B-roll cut and graphic ungraded. [`concat_render::TreatmentScope`]'s
+/// `Below` remains the compositor's contract for callers that do mean
+/// the stack beneath; nothing on this path does.
+pub(crate) use concat_render::TreatmentScope;
+
 /// A layer clip, as the compositor needs it: when, over which tracks, what
 /// effects, and how hard.
 #[derive(Clone, Debug)]
@@ -223,6 +234,7 @@ pub(crate) struct Treatment {
     pub(crate) start: Rational,
     pub(crate) end: Rational,
     pub(crate) track: usize,
+    pub(crate) scope: TreatmentScope,
     /// The layer's applied effects, resolved to passes at each frame, so a
     /// keyed knob rides.
     pub(crate) effects: Vec<AppliedFilter>,
@@ -311,6 +323,7 @@ pub(crate) fn build_timeline(
                     start,
                     end: start + duration,
                     track: clip.track,
+                    scope: TreatmentScope::Frame,
                     effects,
                     strength: clip.opacity.clamp(0.0, 1.0) as f32,
                     ramp_in: clip.fade_in.max(0.0),

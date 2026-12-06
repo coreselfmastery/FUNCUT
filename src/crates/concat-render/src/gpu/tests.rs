@@ -418,6 +418,7 @@ fn a_treatment_treats_the_stack_beneath_its_track_only() {
     let treated = |strength: f32| FramePlan {
         treatments: vec![PlannedTreatment {
             track: 1,
+            scope: crate::plan::TreatmentScope::Below,
             effects: vec![package("concat.invert", INVERT, "", &[], 1.0)],
             strength,
         }],

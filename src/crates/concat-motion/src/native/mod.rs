@@ -160,6 +160,44 @@ impl Native {
     }
 }
 
+/// The plan a comp maps to as the engine's own timeline document, when
+/// the native path is the one its contents ask for; `None` sends the comp
+/// to the sidecar (markup, Lottie, anything only Geneva draws).
+///
+/// `sequence::plan` reads this to time a multi-scene reel - each scene's
+/// comp mapped and its layers merged into one render document - and the
+/// route is the same one `motion_bake` takes, so a machine without the
+/// sidecar still PLANS and validates every reel the native path can draw,
+/// and a caller can say why a render is missing instead of the plan
+/// failing before anyone asked (audit 2, D6). The comp is re-anchored to
+/// the asked frame by the same `restyle::for_frame` the sidecar's own
+/// `timeline` ran.
+pub fn map_timeline(
+    comp: &Comp,
+    request: &crate::engine::BakeRequest,
+) -> Option<serde_json::Value> {
+    let preference = crate::engine::EnginePreference::default();
+    let sidecar = match crate::geneva::Geneva::discover(preference.geneva.as_deref()) {
+        Some(engine) => match engine.breaker() {
+            crate::geneva::Breaker::Closed => crate::engine::Sidecar::Ready,
+            crate::geneva::Breaker::Open { failures } => {
+                crate::engine::Sidecar::Failing { failures }
+            }
+        },
+        None => crate::engine::Sidecar::Missing,
+    };
+    let route = preference.route(comp, sidecar);
+    if route.renderer != crate::engine::EngineKind::Native {
+        return None;
+    }
+    // The mapping is the engine's schema, not Geneva's own invention:
+    // the shared `comp_to_timeline` emits the comp's geometry (paint
+    // order, clips, tracks, assets) the same way for both engines, so a
+    // machine with no sidecar plans identical documents (audit 2, D6).
+    let (document, _) = crate::geneva::comp_to_timeline(comp, request);
+    Some(document)
+}
+
 impl CompEngine for Native {
     fn kind(&self) -> EngineKind {
         EngineKind::Native
@@ -198,6 +236,24 @@ impl CompEngine for Native {
         // engine downstream reads them as keyframes.
         let expanded = crate::audio::expand(comp, &source_dir)?;
         let comp = &expanded;
+        // A comp authored on one frame and baked on another is re-anchored
+        // before anything renders, exactly as the sidecar's timeline does
+        // (geneva.rs's `timeline` calls `restyle::for_frame`). Without it a
+        // 1920x1080 preset baked at 1080x1920 drew its absolute pixels at
+        // `width / comp.width` = 0.5625 and packed the whole card into the
+        // top third of the frame (audit 2, B1). The re-anchor is
+        // proportional and the comp is a clone, so a comp at its own frame
+        // pays nothing and the caller's document is never rewritten.
+        let restyled;
+        let comp = {
+            let (width, height) = (request.width(comp), request.height(comp));
+            if width == comp.width && height == comp.height {
+                comp
+            } else {
+                restyled = crate::restyle::for_frame(comp, width, height);
+                &restyled
+            }
+        };
         self.register_font_assets(comp, &source_dir);
         let (width, height) = (request.width(comp), request.height(comp));
         let fps = request.fps(comp);
@@ -333,6 +389,15 @@ impl CompEngine for Native {
         let height = ((f64::from(width) / f64::from(comp.width.max(1))) * f64::from(comp.height))
             .round()
             .max(1.0) as u32;
+        // The same re-anchor `bake` performs, so one frame and a whole bake
+        // of one comp draw the same document (audit 2, B1).
+        let restyled;
+        let comp = if width == comp.width && height == comp.height {
+            comp
+        } else {
+            restyled = crate::restyle::for_frame(comp, width, height);
+            &restyled
+        };
         // One scratch directory a call, so two frames asked for one
         // comp do not write the same file over each other.
         static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

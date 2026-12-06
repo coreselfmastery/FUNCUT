@@ -1563,7 +1563,13 @@ impl WgpuCompositor {
         let (width, height) = (plan.width, plan.height);
         let seconds = plan.seconds();
         let mut treatments: Vec<&PlannedTreatment> = plan.treatments.iter().collect();
-        treatments.sort_by_key(|treatment| treatment.track);
+        // The spend order: below-treatments ascending by track (each one
+        // treats the stack drawn so far, so a higher lane's treatment
+        // includes the lower lane's results), then every frame look -
+        // which covers the whole picture, above and below its lane - last.
+        // A frame look spent before a stack treatment would be re-graded
+        // by it over a stack the frame look never saw (audit 2, A2).
+        PlannedTreatment::spend_order(&mut treatments);
         let mut ground: Option<usize> = None;
         let mut next = 0;
         for treatment in treatments {
@@ -1572,7 +1578,16 @@ impl WgpuCompositor {
             if let Some(index) = ground {
                 self.push_pooled(&mut draws, &mut vertices, width, height, index, 1.0);
             }
-            while next < plan.layers.len() && plan.layers[next].track < treatment.track {
+            // How far down the stack this treatment reaches: a stack
+            // treatment draws the lanes beneath its own, a frame look
+            // draws every lane - the picture above it included, or a
+            // B-roll cut landing on a higher lane would render raw under
+            // a grade the edit promised over the whole frame.
+            let reach = match treatment.scope {
+                crate::plan::TreatmentScope::Below => treatment.track,
+                crate::plan::TreatmentScope::Frame => usize::MAX,
+            };
+            while next < plan.layers.len() && plan.layers[next].track < reach {
                 self.push_layer(&mut draws, &mut vertices, plan, &plan.layers[next]);
                 next += 1;
             }

@@ -3921,3 +3921,19 @@ kinetic captions reel). The boundary match is ported, the five entries
 are in, and the self-test now reads both tables out of `error.rs` and
 fails on any drift between the two deciders - the third drift will be
 a test failure, not a production surprise.
+
+## 81. The minimal env keeps the keys the server itself reads
+
+The watcher's `_server_env` rebuilds a deliberately minimal environment
+for the spawned MCP server, but the filter only passed `FUNCUT_*`,
+`CONCAT_*` and the two stock keys - so `HF_TOKEN`, the exact spelling
+the Director skill's own phase 3 documents ("FUNCUT_EMOTION_API_KEY (or
+HF_TOKEN)") and the second spelling `sense/emotion.py` resolves, never
+reached the server unless the operator set `FUNCUT_KEEP_ENV=1`: the
+sharpened multilingual emotion read silently never ran in watcher and
+Forge deployments, and a corporate proxy's `SSL_CERT_FILE` /
+`REQUESTS_CA_BUNDLE` were stripped the same way, turning every hosted
+call into a certificate failure that reads like the server's own. The
+four keys are passed through now (still only when set), and the
+self-test holds the line in both directions: the keys survive the
+filter, a caller's `PYTHONPATH` still does not.

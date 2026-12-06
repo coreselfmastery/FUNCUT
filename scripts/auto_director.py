@@ -276,9 +276,12 @@ def _server_env() -> dict[str, str]:
     variables that make downloads fail differently on a machine that never
     needed them. What the server needs is a PATH to find python3 and
     ffmpeg, a HOME that exists (model discovery dies without one), a locale
-    that Whisper's language detection can rely on, and every FUNCUT_*
-    pin the operator set. FUNCUT_KEEP_ENV=1 keeps the caller's environment
-    whole, for the operator who means it.
+    that Whisper's language detection can rely on, every FUNCUT_*
+    pin the operator set, and the keys the server itself reads: the
+    HuggingFace spellings the skill documents (SKILL.md phase 3:
+    "FUNCUT_EMOTION_API_KEY (or HF_TOKEN)") and the CA bundles a
+    corporate proxy's TLS needs. FUNCUT_KEEP_ENV=1 keeps the caller's
+    environment whole, for the operator who means it.
     """
     if os.environ.get("FUNCUT_KEEP_ENV"):
         return dict(os.environ)
@@ -308,6 +311,22 @@ def _server_env() -> dict[str, str]:
     # that strips them here starves the exact deployment that configured
     # a key - every licensed fallback then refused for want of one.
     for name in ("PEXELS_API_KEY", "PIXABAY_API_KEY"):
+        if os.environ.get(name):
+            env[name] = os.environ[name]
+    # The keys the server itself reads, every documented spelling: the
+    # hosted emotion key resolves FUNCUT_EMOTION_API_KEY (already passed
+    # as a FUNCUT_* pin), then HF_TOKEN, then HUGGINGFACE_API_KEY
+    # (sense/emotion.py), and the vision shelf reads HF_TOKEN
+    # (sense/visual_sense.py) - so a watcher run started with only the
+    # spelling the SKILL documents must still reach the sharpened
+    # multilingual emotion read, not silently lose it. The CA bundles
+    # are the corporate proxy's TLS: the same minimal env without them
+    # turns every hosted call into a certificate failure that looks
+    # like the server's own.
+    for name in (
+        "HF_TOKEN", "HUGGINGFACE_API_KEY",
+        "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE",
+    ):
         if os.environ.get(name):
             env[name] = os.environ[name]
     return env
@@ -6653,6 +6672,35 @@ def self_test() -> int:
         print("FAIL: 'the connection was reset' stopped reading as retryable")
         return 1
     print("retry markers ok: the numeric markers match on word boundaries")
+
+    # The minimal server env keeps the keys the server itself reads and
+    # drops the caller's accidents: the hosted emotion key's other
+    # documented spellings must survive the filter, while a PYTHONPATH
+    # the server never asked for must not.
+    _env_saved = {
+        name: os.environ.get(name)
+        for name in ("FUNCUT_KEEP_ENV", "HF_TOKEN", "PYTHONPATH", "REQUESTS_CA_BUNDLE")
+    }
+    os.environ.pop("FUNCUT_KEEP_ENV", None)
+    os.environ["HF_TOKEN"] = "hf-selftest-token"
+    os.environ["REQUESTS_CA_BUNDLE"] = "/tmp/selftest-ca.pem"
+    os.environ["PYTHONPATH"] = "/accidents/happen"
+    try:
+        served_env = _server_env()
+    finally:
+        for name, value in _env_saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+    for expected in ("HF_TOKEN", "REQUESTS_CA_BUNDLE"):
+        if expected not in served_env:
+            print(f"FAIL: {expected} was stripped from the server's env - the SKILL documents the key, the server reads it")
+            return 1
+    if "PYTHONPATH" in served_env:
+        print("FAIL: the caller's PYTHONPATH leaked into the server's minimal env")
+        return 1
+    print("env ok: the minimal env keeps the keys the server reads and drops the caller's accidents")
 
     # The world lives under this invocation's own private root first
     # (P2): every mock path and assertion below it is re-rooted in one

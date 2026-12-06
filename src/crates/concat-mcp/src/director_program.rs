@@ -14316,6 +14316,103 @@ fn measured_values(log: &[Value]) -> Value {
                     )
                 }),
         );
+        // The profile's own verdicts and the delivery facts its stages
+        // spend, which the layer that writes the plan could not see: how
+        // the take says it wants to be cut, the bed it asked for, the
+        // silences it kept and the ones it marked dead, the phrases it
+        // repeats, and the forensics a "the mix sounds small" judgment
+        // needs. A critic told only a crest factor cannot tell a take that
+        // wants holding shots from one that wants cutting on every onset.
+        if let Some(read) = VoiceRead::of(reply) {
+            let text = |value: &str| -> Option<Value> {
+                (!value.trim().is_empty()).then(|| json!(value))
+            };
+            insert("cutStyle", text(&read.take_wide.cut_style));
+            insert("cutRule", text(&read.take_wide.cut_rule));
+            insert("musicGenre", text(&read.take_wide.music_genre));
+            insert(
+                "bgmDecision",
+                read.take_wide.bgm_decision.clone().and_then(|decision| {
+                    (!decision.trim().is_empty()).then(|| json!(decision))
+                }),
+            );
+            insert("bgmReason", text(&read.take_wide.bgm_reason));
+            insert("font", text(&read.take_wide.font));
+            insert(
+                "longestSilenceSec",
+                read.take_wide.longest_silence_sec.map(|v| json!(v)),
+            );
+            // The pauses, as the three facts a pacing decision turns on:
+            // how many the profile kept (the breathing), how many it
+            // called dead air (the cuts waiting to happen), and where the
+            // longest of those sits.
+            let kept = read.pauses.iter().filter(|pause| pause.keep).count();
+            let dead: Vec<_> = read
+                .pauses
+                .iter()
+                .filter(|pause| pause.class == "dead_air" && !pause.keep)
+                .collect();
+            insert("keptPauses", (kept > 0).then(|| json!(kept)));
+            insert("deadAirPauses", (!dead.is_empty()).then(|| json!(dead.len())));
+            insert(
+                "longestDeadAirSec",
+                dead.iter()
+                    .map(|pause| (pause.end - pause.start).max(0.0))
+                    .fold(None::<f64>, |worst, span| {
+                        Some(worst.map_or(span, |known: f64| known.max(span)))
+                    })
+                    .map(|v| json!(v)),
+            );
+            insert(
+                "motifs",
+                (!read.motifs.is_empty()).then(|| {
+                    json!(
+                        read.motifs
+                            .iter()
+                            .take(6)
+                            .map(|motif| json!({
+                                "phrase": motif.phrase,
+                                "count": motif.count,
+                            }))
+                            .collect::<Vec<Value>>()
+                    )
+                }),
+            );
+            insert(
+                "questionLines",
+                (!read.take_wide.questions.is_empty())
+                    .then(|| json!(read.take_wide.questions.len())),
+            );
+            insert(
+                "phrases",
+                (!read.take_wide.phrases.is_empty())
+                    .then(|| json!(read.take_wide.phrases.len())),
+            );
+            insert(
+                "reverbTailSec",
+                read.take_wide.reverb_tail_sec.map(|v| json!(v)),
+            );
+            insert(
+                "clippingRatio",
+                read.take_wide.clipping_ratio.map(|v| json!(v)),
+            );
+            insert(
+                "musicLikelihood",
+                read.take_wide.music_likelihood.map(|v| json!(v)),
+            );
+            insert(
+                "loudnessRangeLu",
+                read.take_wide.loudness_range_lu.map(|v| json!(v)),
+            );
+            insert(
+                "samplePeakDbfs",
+                read.take_wide.sample_peak_dbfs.map(|v| json!(v)),
+            );
+            insert(
+                "onsetRatePerMin",
+                read.take_wide.onset_rate_per_min.map(|v| json!(v)),
+            );
+        }
     }
     if !take.is_empty() {
         out.insert("take".to_owned(), Value::Object(take));
@@ -33633,6 +33730,59 @@ mod tests {
         // A reading the profile never returned stays out of the brief.
         assert!(measured["take"].get("spectralCentroidHz").is_none());
         assert!(measured["lines"].get("pitchSlopeSemitonesPerSec").is_none());
+    }
+
+    /// The layer that writes the plan sees the readings the cut is made
+    /// on - the profile's own verdicts on how the take wants to be cut and
+    /// what bed it wants, the silences it kept and called dead, the phrases
+    /// it repeats, and the forensics a "the mix sounds small" judgment
+    /// needs. Sixteen numbers were all it had before this; the ones that
+    /// drive pacing, the bed and the mix were measured and invisible.
+    #[test]
+    fn the_plan_layer_sees_the_readings_the_cut_spends() {
+        let log = vec![json!({
+            "audio": { "path": "/t/a.wav", "durationSec": 40.0 },
+            "directorHints": {
+                "cutStyle": "building",
+                "cutRule": "hold the first two, then cut on every onset",
+                "language": { "font": "Inter", "musicGenre": "minimal ambient" },
+                "bgm": { "recommendation": "duck_only", "reason": "dense speech" },
+                "questions": [1],
+            },
+            "wholeTake": {
+                "forensic": { "reverbTailSec": 0.8, "clippingRatio": 0.002,
+                              "musicLikelihood": 0.12, "onsetRatePerMin": 84.0,
+                              "samplePeakDbfs": -1.2 },
+                "loudness": { "loudnessRangeLu": 7.5 },
+                "phrases": [ { "startSec": 0.0, "endSec": 3.0, "label": "claim" },
+                             { "startSec": 3.0, "endSec": 6.0, "label": "evidence" } ],
+            },
+            "pauses": [
+                { "start": 4.0, "end": 4.3, "class": "breath", "keep": true },
+                { "start": 9.0, "end": 10.6, "class": "dead_air", "keep": false },
+            ],
+            "motifs": [ { "phrase": "the rain", "count": 3, "lineIndices": [0, 2, 5] } ],
+            "lines": [ { "start": 0.0, "end": 3.0, "text": "the rain dissolves the rock" } ],
+        })];
+        let measured = measured_values(&log);
+        let take = &measured["take"];
+        assert_eq!(take["cutStyle"], json!("building"));
+        assert_eq!(take["musicGenre"], json!("minimal ambient"));
+        assert_eq!(take["bgmDecision"], json!("duck_only"));
+        assert_eq!(take["bgmReason"], json!("dense speech"));
+        assert_eq!(take["font"], json!("Inter"));
+        assert_eq!(take["keptPauses"], json!(1));
+        assert_eq!(take["deadAirPauses"], json!(1));
+        assert_eq!(take["longestDeadAirSec"], json!(1.6));
+        assert_eq!(take["motifs"][0]["phrase"], json!("the rain"));
+        assert_eq!(take["phrases"], json!(2));
+        assert_eq!(take["questionLines"], json!(1));
+        assert_eq!(take["reverbTailSec"], json!(0.8));
+        assert_eq!(take["musicLikelihood"], json!(0.12));
+        assert_eq!(take["loudnessRangeLu"], json!(7.5));
+        // A reading the reply never carried stays out, exactly as before.
+        assert!(take.get("dominantPeriodSec").is_none(), "{take:?}");
+
     }
 
     /// The critic's structured fixes are spent, not ignored: a fix that

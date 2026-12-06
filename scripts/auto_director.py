@@ -2976,9 +2976,33 @@ def run_pipeline(
     # at the plan's own contract first and again at each import call.
     brief = plan.get("creativeBrief")
     monetized = bool(brief.get("monetized")) if isinstance(brief, dict) else False
+    # The brief's companion frames (the Director skill's phase 1b:
+    # `aspects: ["9:16", "1:1"]` asks AUTO EDIT to ship companion exports
+    # beside the master). The platform pack that ships them - each its own
+    # editable project copy, re-filled to the new frame - is the Rust
+    # runner's own stage (director_program.rs). This watcher ships the
+    # master frame only, and the ask is answered here, out loud and in
+    # the audit, instead of dropped silently on a field the run's
+    # "nothing dropped silently" contract would otherwise never mention.
+    brief_aspects = (
+        [str(aspect).strip() for aspect in brief["aspects"] if str(aspect).strip()]
+        if isinstance(brief, dict) and isinstance(brief.get("aspects"), list) else []
+    )
+    if brief_aspects:
+        log(
+            "companion aspects " + ", ".join(brief_aspects)
+            + ": the watcher ships the master frame only; the Rust runner's"
+            " platform pack ships companion exports"
+        )
     _audit("creativeBrief", "executed",
            "validated: the creative gate answered ready against it"
-           + ("; monetized: the stock and BGM licence gates are armed" if monetized else ""))
+           + ("; monetized: the stock and BGM licence gates are armed" if monetized else "")
+           + (
+               "; aspects " + "/".join(brief_aspects)
+               + " refused: this watcher ships the master frame only - companions"
+                 " are the Rust runner's platform pack"
+               if brief_aspects else ""
+           ))
     _audit("aspect", "executed", "validated: the frame the plan promises")
     _audit("mode", "executed", "validated: the shape the plan is cut to")
     _audit("sections", "executed", "validated: the acts and their spans")
@@ -7014,6 +7038,33 @@ def self_test() -> int:
             print(f"FAIL: a repair write went in place: {repair_args}")
             return 1
     print("repair idempotent ok: every repair write targets its own out path, never the take")
+
+    # A plan that asks the brief for companion exports (SKILL phase 1b:
+    # `aspects: ["9:16", "1:1"]`) is answered by this watcher, not
+    # silently dropped: the companions are the Rust runner's platform
+    # pack to ship, and the watcher's own "nothing dropped silently"
+    # audit must say so in the run record a later session reads.
+    aspects_plan = copy.deepcopy(SELF_TEST_PLAN)
+    aspects_plan["creativeBrief"] = {
+        **(aspects_plan.get("creativeBrief") or {}),
+        "aspects": ["9:16", "1:1"],
+    }
+    aspects_project = selftest_path("project-aspects")
+    os.makedirs(aspects_project, exist_ok=True)
+    _scenario_state_clear(aspects_project)
+    run_pipeline(MockMcp(selftest_world()), aspects_project, audio, aspects_plan)
+    with open(
+        os.path.join(aspects_project, ".auto-director-runs.jsonl"), encoding="utf-8"
+    ) as handle:
+        aspects_record = json.loads(handle.read().strip().splitlines()[-1])
+    aspects_note = (
+        aspects_record.get("planAudit", {}).get("fields", {})
+        .get("creativeBrief", {}).get("note", "")
+    )
+    if "9:16" not in aspects_note or "master frame only" not in aspects_note:
+        print(f"FAIL: the brief's companion aspects were dropped silently: {aspects_note!r}")
+        return 1
+    print("aspects ok: a plan that asks for companions is answered in the audit, not dropped")
 
     rank = next(args for tool, args in by_tool if tool == "openvid_rank_for_slot")
     if rank["description"] != "A slow aerial drift across a dense city skyline at dusk":

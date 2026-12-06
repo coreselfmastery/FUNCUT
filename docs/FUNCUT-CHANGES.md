@@ -4029,3 +4029,21 @@ guard: the Rust test covers docs/FUNCUT.md and the Forge architecture
 doc only. The watcher's self-test now holds the README and the
 Director skill to the same two numbers, so the next tool added cannot
 ship with yesterday's counts.
+
+## 88. The brief's companion aspects are answered, not dropped
+
+The audit of 2026-12-06 suspected the runner did not implement the
+brief's `aspects` companion exports at all (the runner is the one
+file the audit could not fetch). Re-verified against the whole tree:
+the Rust runner ships them - `companion_aspects`
+(director_program.rs) reads the brief's ask and the platform pack
+renders each companion as its own editable project copy, re-filled to
+the new frame, skipped loudly when a copy cannot be made. What was
+actually missing is on the watcher's side: a plan handed to the
+Python watcher that asks for companions got the master frame and
+never a word about the rest - a plan field dropped silently, against
+the run's own "nothing dropped silently" contract. The watcher now
+answers the ask out loud (a log line) and in the run record's plan
+audit (`aspects 9:16/1:1 refused: this watcher ships the master frame
+only - companions are the Rust runner's platform pack`), and the
+self-test runs a plan that asks and holds the answer in the record.

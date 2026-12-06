@@ -40,8 +40,8 @@ use std::time::Instant;
 use serde_json::{Value as Json, json};
 
 use crate::cache;
-use crate::engine::MotionError;
 use crate::chromium::Chromium;
+use crate::engine::MotionError;
 use crate::progress;
 use crate::sequence::Plan;
 
@@ -541,7 +541,8 @@ mod tests {
 
             let mut changed = plan(&chromium);
             changed.document["output"]["encode"]["video"]["crf"] = Json::from(28u32);
-            let rerun = render(&chromium, &changed, &render_dir, &farm_dir, &out, 2).expect("farms");
+            let rerun =
+                render(&chromium, &changed, &render_dir, &farm_dir, &out, 2).expect("farms");
             assert_eq!(rerun.rendered, 3, "a new timeline re-renders every part");
         }
     }

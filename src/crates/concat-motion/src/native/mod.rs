@@ -1637,7 +1637,8 @@ mod tests {
             let comp = comp_of("distorted", vec![card]);
             assert!(comp.validate().is_empty(), "{effect:?}");
             assert!(
-                comp.chromium_inexpressible().contains(&"a distortion effect"),
+                comp.chromium_inexpressible()
+                    .contains(&"a distortion effect"),
                 "{effect:?}"
             );
             let (_, frame) = first_frame(&comp);

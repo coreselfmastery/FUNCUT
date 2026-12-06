@@ -226,10 +226,7 @@ fn valid_motion_reference(comp: &str, hash: &str, engine: &str) -> bool {
         })
         && hash.len() == 16
         && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-        && matches!(
-            engine,
-            "chromium" | "native" | "lottie" | "geneva"
-        )
+        && matches!(engine, "chromium" | "native" | "lottie" | "geneva")
 }
 
 /// `Option<Option<T>>` over JSON: absent → None, null → Some(None).

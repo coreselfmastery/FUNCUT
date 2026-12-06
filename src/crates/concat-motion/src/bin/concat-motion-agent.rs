@@ -30,10 +30,10 @@
 use std::path::{Path, PathBuf};
 
 use concat_motion::authoring::{CompSummary, apply_json};
+use concat_motion::chromium::Chromium;
 use concat_motion::comp::{Asset, Comp};
 use concat_motion::critic::Fix;
 use concat_motion::engine::{BakeRequest, CompEngine, EnginePreference};
-use concat_motion::chromium::Chromium;
 use concat_motion::presets;
 use concat_motion::sequence::SceneLayer;
 use concat_motion::storyboard;
@@ -165,7 +165,8 @@ fn reel(args: &[String]) -> Result<serde_json::Value, String> {
     // tighter. A call that outlives its cap is killed and named, and a
     // sidecar that fails three times in a minute is refused with the
     // fallback story instead of being asked a fourth.
-    let chromium_timeout = flag(args, "--chromium-timeout").and_then(|value| value.parse::<f64>().ok());
+    let chromium_timeout =
+        flag(args, "--chromium-timeout").and_then(|value| value.parse::<f64>().ok());
     if let Some(secs) = chromium_timeout
         && !(5.0..=3600.0).contains(&secs)
     {
@@ -293,7 +294,8 @@ fn render(args: &[String]) -> Result<serde_json::Value, String> {
     if farm_dir.is_some() && parts.is_some() && args.iter().any(|arg| arg == "--frame") {
         return Err("--farm renders the whole board; --frame is one still".to_owned());
     }
-    let chromium_timeout = flag(args, "--chromium-timeout").and_then(|value| value.parse::<f64>().ok());
+    let chromium_timeout =
+        flag(args, "--chromium-timeout").and_then(|value| value.parse::<f64>().ok());
     if let Some(secs) = chromium_timeout
         && !(5.0..=3600.0).contains(&secs)
     {
@@ -729,8 +731,9 @@ fn write_comp(comp: &Comp, path: &Path) -> Result<(), String> {
 
 fn engine() -> Result<Chromium, String> {
     let preference = EnginePreference::default();
-    let chromium = Chromium::discover(preference.chromium.as_deref())
-        .ok_or("no chromium binary: set CONCAT_CHROMIUM_BIN, put it on PATH, or install the sidecar")?;
+    let chromium = Chromium::discover(preference.chromium.as_deref()).ok_or(
+        "no chromium binary: set CONCAT_CHROMIUM_BIN, put it on PATH, or install the sidecar",
+    )?;
     let probe = chromium.probe();
     if !probe.available {
         return Err(format!("chromium does not run: {}", probe.detail));

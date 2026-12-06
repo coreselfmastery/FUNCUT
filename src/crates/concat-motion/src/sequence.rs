@@ -39,10 +39,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json, json};
 
 use crate::authoring::{self, Op};
+use crate::chromium::Chromium;
 use crate::comp::{Asset, Blend, Comp, Fit, Rgba};
 use crate::curve::Curve;
 use crate::engine::{BakeRequest, MotionError};
-use crate::chromium::Chromium;
 
 /// One comp placed in a sequence.
 #[derive(Clone, Debug)]
@@ -4399,7 +4399,9 @@ mod tests {
         // And the plain render still takes the plain verb: two doors,
         // one document.
         let _ = std::fs::remove_file(&log);
-        planned.render(&chromium, &render_dir, &out).expect("renders");
+        planned
+            .render(&chromium, &render_dir, &out)
+            .expect("renders");
         let calls = std::fs::read_to_string(&log).expect("the call was logged");
         assert!(calls.contains("render"), "{calls}");
         assert!(!calls.contains("farm"), "{calls}");

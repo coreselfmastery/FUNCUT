@@ -35,11 +35,11 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use concat_motion::authoring::{self, CompSummary};
+use concat_motion::chromium::{Breaker, Chromium};
 use concat_motion::comp::{AssetKind, Comp, NodeKind, Paint, Rgba};
 use concat_motion::engine::{
     BakeRequest, CompEngine, EngineKind, EnginePreference, Route, Sidecar,
 };
-use concat_motion::chromium::{Breaker, Chromium};
 use concat_motion::native::Native;
 use concat_motion::presets;
 use concat_motion::sequence::{self, SceneLayer};

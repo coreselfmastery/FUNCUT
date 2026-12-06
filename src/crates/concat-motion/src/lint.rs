@@ -534,7 +534,9 @@ fn assets(comp: &Comp, source_dir: &Path, found: &mut Vec<Finding>) {
         let extension = Path::new(&asset.src)
             .extension()
             .map(|ext| ext.to_string_lossy().to_lowercase());
-        let inferred = extension.as_deref().and_then(crate::chromium::extension_kind);
+        let inferred = extension
+            .as_deref()
+            .and_then(crate::chromium::extension_kind);
         if asset.kind.is_none() && inferred.is_none() {
             found.push(
                 Finding::new(

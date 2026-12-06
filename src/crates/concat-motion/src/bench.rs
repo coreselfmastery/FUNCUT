@@ -43,8 +43,8 @@ mod tests {
     use std::time::Instant;
 
     use crate::cache;
-    use crate::engine::BakeRequest;
     use crate::chromium::Chromium;
+    use crate::engine::BakeRequest;
     use crate::noise::Noise;
     use crate::presets;
     use crate::track::{Key, Track, Value};

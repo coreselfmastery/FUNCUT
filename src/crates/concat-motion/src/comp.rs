@@ -2096,8 +2096,9 @@ impl Comp {
                 };
                 if let Some(said) = problem {
                     found.push(
-                        Diagnostic::new(format!("/nodes/{i}/effects"), said)
-                            .with_help("the native engine draws every distortion; Chromium does not"),
+                        Diagnostic::new(format!("/nodes/{i}/effects"), said).with_help(
+                            "the native engine draws every distortion; Chromium does not",
+                        ),
                     );
                 }
             }
@@ -3539,7 +3540,8 @@ mod phase1_tests {
             ..TextNode::default()
         }));
         assert!(
-            comp.chromium_inexpressible().contains(&"inline span markup"),
+            comp.chromium_inexpressible()
+                .contains(&"inline span markup"),
             "{:?}",
             comp.chromium_inexpressible()
         );

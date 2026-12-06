@@ -2579,7 +2579,8 @@ mod tests {
         comp.nodes.push(child);
 
         assert!(comp.chromium_inexpressible().is_empty());
-        let (document, warnings) = Chromium::at("chromium").timeline(&comp, &BakeRequest::default());
+        let (document, warnings) =
+            Chromium::at("chromium").timeline(&comp, &BakeRequest::default());
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(
             document["layers"][1]["clips"][0]["transform"]["position"],
@@ -2598,7 +2599,8 @@ mod tests {
         child.transform.position = None;
         comp.nodes.push(child);
 
-        let (document, warnings) = Chromium::at("chromium").timeline(&comp, &BakeRequest::default());
+        let (document, warnings) =
+            Chromium::at("chromium").timeline(&comp, &BakeRequest::default());
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(
             document["layers"][1]["clips"][0]["transform"]["position"],
@@ -2643,7 +2645,8 @@ mod tests {
         comp.nodes = vec![grandparent, parent, child];
 
         assert!(comp.chromium_inexpressible().is_empty());
-        let (document, warnings) = Chromium::at("chromium").timeline(&comp, &BakeRequest::default());
+        let (document, warnings) =
+            Chromium::at("chromium").timeline(&comp, &BakeRequest::default());
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(
             document["layers"][2]["clips"][0]["transform"]["position"],
@@ -2700,7 +2703,8 @@ mod tests {
         comp.nodes = vec![grandparent, parent, child];
 
         assert!(comp.chromium_inexpressible().is_empty());
-        let (document, warnings) = Chromium::at("chromium").timeline(&comp, &BakeRequest::default());
+        let (document, warnings) =
+            Chromium::at("chromium").timeline(&comp, &BakeRequest::default());
         assert!(warnings.is_empty(), "{warnings:?}");
         let position = &document["layers"][2]["clips"][0]["transform"]["position"];
         assert_eq!(position["keyframes"][0], json!(["0s", [40.0, 20.0]]));
@@ -2751,7 +2755,8 @@ mod tests {
                 Key::new(1.0, Value::number(1.0)),
             ]),
         );
-        let (document, warnings) = Chromium::at("chromium").timeline(&comp, &BakeRequest::default());
+        let (document, warnings) =
+            Chromium::at("chromium").timeline(&comp, &BakeRequest::default());
         assert!(warnings.is_empty(), "{warnings:?}");
         let opacity = &document["layers"][0]["clips"][0]["opacity"]["keyframes"];
         assert_eq!(opacity[0][0], json!("0s"));

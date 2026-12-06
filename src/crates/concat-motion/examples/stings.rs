@@ -19,11 +19,11 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use concat_motion::chromium::Chromium;
 use concat_motion::comp::{
     Comp, FORMAT, Length, Node, NodeKind, Paint, Point, Rgba, TextNode, Transform,
 };
 use concat_motion::engine::{BakeRequest, CompEngine};
-use concat_motion::chromium::Chromium;
 
 /// One placement: a composition source at a place, time and size.
 fn place(id: &str, comp: &str, start: f64, x: f64, y: f64, scale: f64, rotation: f64) -> Node {

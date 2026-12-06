@@ -11,8 +11,8 @@
 
 use std::path::PathBuf;
 
-use concat_motion::engine::{BakeRequest, CompEngine, EnginePreference};
 use concat_motion::chromium::Chromium;
+use concat_motion::engine::{BakeRequest, CompEngine, EnginePreference};
 use concat_motion::presets;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -44,8 +44,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let preference = EnginePreference::default();
-    let chromium = Chromium::discover(preference.chromium.as_deref())
-        .ok_or("no chromium binary: set CONCAT_CHROMIUM_BIN, put it on PATH, or install the sidecar")?;
+    let chromium = Chromium::discover(preference.chromium.as_deref()).ok_or(
+        "no chromium binary: set CONCAT_CHROMIUM_BIN, put it on PATH, or install the sidecar",
+    )?;
     let probe = chromium.probe();
     println!("engine {} - {}", probe.available, probe.detail);
     if !probe.available {

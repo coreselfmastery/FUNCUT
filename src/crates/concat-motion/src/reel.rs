@@ -51,9 +51,9 @@ use std::time::Instant;
 
 use serde_json::json;
 
+use crate::chromium::Chromium;
 use crate::comp::Asset;
 use crate::engine::MotionError;
-use crate::chromium::Chromium;
 use crate::sequence::{Curtain, Sequence};
 use crate::storyboard::Storyboard;
 
@@ -906,7 +906,12 @@ fn join_segments(chromium: &Chromium, segments: &[PathBuf], out: &Path) -> Resul
 }
 
 /// Mix one bed's audio over the picture.
-fn mix_audio(chromium: &Chromium, video: &Path, audio: &Path, out: &Path) -> Result<(), MotionError> {
+fn mix_audio(
+    chromium: &Chromium,
+    video: &Path,
+    audio: &Path,
+    out: &Path,
+) -> Result<(), MotionError> {
     // `working_dir`, not `parent()`: a bare relative name's parent is the
     // empty string, and a child asked to run in the empty string's
     // directory is refused with the one error that looks like the
@@ -1134,7 +1139,8 @@ mod tests {
                 "scene 1's key moves"
             );
 
-            let second = render_reel(&chromium, &changed, &root, &out, &cache, 18).expect("renders");
+            let second =
+                render_reel(&chromium, &changed, &root, &out, &cache, 18).expect("renders");
             assert_eq!(second.renders, 1, "only the changed scene draws");
             assert!(second.scenes[0].cached, "scene 0 is served");
             assert!(!second.scenes[1].cached, "scene 1 is drawn");
@@ -1201,7 +1207,8 @@ mod tests {
                 first.duration
             );
 
-            let second = render_reel(&chromium, &whipped, &root, &out, &cache, 18).expect("renders");
+            let second =
+                render_reel(&chromium, &whipped, &root, &out, &cache, 18).expect("renders");
             assert_eq!(second.renders, 0, "the run serves whole");
             assert!(second.joined_from_cache, "and so does the join");
 
@@ -1249,7 +1256,8 @@ mod tests {
                 "a graded scene is a changed scene"
             );
 
-            let second = render_reel(&chromium, &changed, &root, &out, &cache, 18).expect("renders");
+            let second =
+                render_reel(&chromium, &changed, &root, &out, &cache, 18).expect("renders");
             assert_eq!(second.renders, 1, "only the graded scene draws");
             assert!(second.scenes[0].cached, "scene 0 is served");
             assert!(!second.scenes[1].cached, "scene 1 is drawn with its grade");
@@ -1285,7 +1293,8 @@ mod tests {
                 "a restyled scene is a changed scene"
             );
 
-            let second = render_reel(&chromium, &changed, &root, &out, &cache, 18).expect("renders");
+            let second =
+                render_reel(&chromium, &changed, &root, &out, &cache, 18).expect("renders");
             assert_eq!(second.renders, 1, "only the restyled scene draws");
             assert!(!second.scenes[1].cached, "scene 1 is drawn in its style");
         }

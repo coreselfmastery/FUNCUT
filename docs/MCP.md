@@ -125,23 +125,23 @@ Tools are named for what they do, and their argument schemas are generated from 
 
 | Area | Tools |
 | --- | --- |
-| Projects | `project_list`, `project_create`, `project_open`, `project_save`, `project_close`, `project_set_video` |
-| Reading | `timeline_read` (compact: lanes, clips in time order, media, ids), `project_get` (everything), `concat_version` |
+| Projects | `project_list`, `project_create`, `project_open`, `project_save`, `project_close`, `project_set_video`, `project_document` (the complete document shape) |
+| Reading | `timeline_read` (lanes, clips in time order, full non-default settings, media, ids), `project_get` (full editor state), `project_document`, `concat_version` |
 | Media | `media_probe`, `media_import` |
 | Stock clips | `openvid_status`, `openvid_prepare`, `openvid_search`, `openvid_get`, `openvid_fetch`, `openvid_import` |
 | Sound effects | `sounds_search`, `sounds_add` |
 | Music | `bgm_status`, `bgm_prepare`, `bgm_search`, `bgm_fetch`, `bgm_import` |
 | Stickers | `magick_status`, `magick_prepare`, `magick_search`, `magick_fetch`, `magick_add` |
-| Editing | `clip_add`, `clips_add_sequence`, `clip_trim`, `clips_split`, `clips_move`, `clips_remove`, `clip_update`, `clip_transform`, `clip_speed`, `clip_frame`, `track_add` |
+| Editing | `edit_help` (discover every edit command and its full schema), `clip_add`, `clips_add_sequence`, `clip_trim`, `clips_split`, `clips_move`, `clips_remove`, `clip_update`, `clip_transform`, `clip_speed`, `clip_frame`, `track_add` |
 | Picture | `clip_mask`, `clip_stabilize`, `timeline_background` |
 | Titles and captions | `title_add`, `captions_add` |
 | Keyframes and effects | `keyframe_set`, `keyframe_clear`, `effects_list`, `effect_layer_add`, `effect_key_set` |
 | Anything else | `edit_apply` (any edit command, or a batch of them as one undo step), `edit_undo`, `edit_redo` |
-| Templates | `template_list`, `template_instantiate` |
+| Templates | `template_list`, `template_instantiate`, `template_save` |
 | Export | `export_start`, `export_status`, `export_wait` (with progress), `export_cancel` |
 | Looking | `preview_frame` (the composited frame as an image; a requested output path is created only if it does not already exist) |
 
-Edits stay in memory until `project_save`, as in the window. Times are seconds; a keyframe's position is a fraction of its clip (0 to 1); sizes and offsets are fractions of the frame.
+Edits stay in memory until `project_save`, as in the window. Call `edit_help` without arguments to see the complete edit-command vocabulary, or pass an `op` to get that command's full schema and documentation; `edit_apply` accepts every command, including ones without a dedicated shortcut tool. `timeline_read` includes non-default clip settings and full effect/keyframe values so an agent can inspect edits before replacing them. Times are seconds; a keyframe's position is a fraction of its clip (0 to 1); sizes and offsets are fractions of the frame.
 
 ## Protocol
 

@@ -152,6 +152,7 @@ fn an_agent_edits_previews_and_exports_a_project_headless() {
     let tools = listed["result"]["tools"].as_array().expect("tools");
     for name in [
         "project_create",
+        "edit_help",
         "edit_apply",
         "title_add",
         "preview_frame",
@@ -163,6 +164,20 @@ fn an_agent_edits_previews_and_exports_a_project_headless() {
             .unwrap_or_else(|| panic!("no {name}"));
         assert_eq!(tool["inputSchema"]["type"], "object");
     }
+    let command_catalogue = agent.tool("edit_help", json!({}));
+    assert!(
+        command_catalogue["structuredContent"]["commands"]
+            .as_array()
+            .is_some_and(|commands| commands
+                .iter()
+                .any(|command| command["op"] == "setClipCutout"))
+    );
+    let command_help = agent.tool("edit_help", json!({ "op": "setClipCutout" }));
+    assert!(
+        command_help["structuredContent"]["inputSchema"]["description"]
+            .as_str()
+            .is_some_and(|description| description.contains("cutout"))
+    );
 
     let version = agent.tool("concat_version", json!({}));
     assert_eq!(version["structuredContent"]["mcp"]["mode"], "headless");

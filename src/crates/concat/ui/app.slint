@@ -1002,6 +1002,9 @@ export component App inherits Window {
         y: 0;
         width: root.width;
         height: root.height;
+        inset-left: root.safe-area-insets.left;
+        inset-right: root.safe-area-insets.right;
+        inset-bottom: root.safe-area-insets.bottom;
         data: root.toast;
     }
 }

@@ -127,6 +127,10 @@ impl ExportPane {
                 self.open = true;
                 self.phase = ExportPhase::Idle;
                 self.message.clear();
+                let encodable = concat_media::VideoCodec::ALL.map(|codec| codec.encodable());
+                if let Some(index) = preferred_codec(self.codec, encodable) {
+                    self.codec = index;
+                }
                 // The timeline's own size: the one rung that can be picked;
                 // and its own rate, first on the rate list.
                 self.resolution = Self::own_rung(studio);
@@ -405,6 +409,11 @@ impl ExportPane {
             self.message = t("export.nothingTimelineExport");
             return;
         }
+        if !self.codec(studio).encodable() {
+            self.phase = ExportPhase::Failed;
+            self.message = t("export.notOnThisDevice");
+            return;
+        }
         // The name is a file's, or the sheet says what is wrong with it: an
         // empty one wrote a hidden `.mp4`, and a slash made folders (audit
         // 2026-10-09, finding 7).
@@ -646,6 +655,14 @@ fn file_name(typed: &str) -> Option<String> {
     (!name.chars().any(refused)).then(|| name.to_owned())
 }
 
+fn preferred_codec(current: usize, encodable: [bool; 3]) -> Option<usize> {
+    if encodable.get(current).copied().unwrap_or(false) {
+        Some(current)
+    } else {
+        encodable.iter().position(|available| *available)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -680,5 +697,12 @@ mod tests {
         assert_eq!(ExportPane::rate_name((25, 1)), "25 fps");
         assert_eq!(ExportPane::rate_name((15, 1)), "15 fps");
         assert_eq!(ExportPane::rate_name((12500, 1000)), "12.5 fps");
+    }
+
+    #[test]
+    fn export_prefers_a_supported_codec_and_refuses_when_none_are_available() {
+        assert_eq!(preferred_codec(0, [false, true, true]), Some(1));
+        assert_eq!(preferred_codec(2, [true, true, true]), Some(2));
+        assert_eq!(preferred_codec(0, [false, false, false]), None);
     }
 }

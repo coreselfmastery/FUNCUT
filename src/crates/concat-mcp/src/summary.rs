@@ -68,6 +68,12 @@ pub fn view(view: &Value) -> Value {
             .map(|media| media.iter().map(media_of).collect::<Vec<_>>())
             .unwrap_or_default(),
     });
+    if let Some(background) = timeline.get("background").filter(|value| !value.is_null()) {
+        summary["timeline"]["background"] = background.clone();
+    }
+    if let Some(video) = timeline.get("video").filter(|value| !value.is_null()) {
+        summary["timeline"]["video"] = video.clone();
+    }
     if timelines.len() > 1 {
         summary["timelines"] = timelines
             .iter()
@@ -119,6 +125,12 @@ fn clip_of(clip: &Value) -> Value {
     if let Some(shape) = clip.pointer("/shape/kind") {
         out.insert("shape".into(), shape.clone());
     }
+    if let Some(text) = clip.get("text").filter(|value| !value.is_null()) {
+        out.insert("textStyle".into(), text.clone());
+    }
+    if let Some(shape) = clip.get("shape").filter(|value| !value.is_null()) {
+        out.insert("shapeStyle".into(), shape.clone());
+    }
     for (key, default) in [
         ("speed", 1.0),
         ("volume", 1.0),
@@ -139,6 +151,24 @@ fn clip_of(clip: &Value) -> Value {
     if clip["muted"] == json!(true) {
         out.insert("muted".into(), json!(true));
     }
+    for (key, default) in [("stretchX", 1.0), ("stretchY", 1.0)] {
+        if let Some(value) = clip[key].as_f64()
+            && (value - default).abs() > 1e-9
+        {
+            out.insert(key.into(), json!(round(value, 4)));
+        }
+    }
+    for key in ["flipH", "flipV", "preservePitch"] {
+        if clip[key].is_boolean() && clip[key] != json!(key == "preservePitch") {
+            out.insert(key.into(), clip[key].clone());
+        }
+    }
+    if clip["blend"]
+        .as_str()
+        .is_some_and(|blend| !blend.is_empty())
+    {
+        out.insert("blend".into(), clip["blend"].clone());
+    }
     for (key, name) in [("videoEffects", "effects"), ("filters", "audioFilters")] {
         let ids: Vec<Value> = clip[key]
             .as_array()
@@ -146,10 +176,30 @@ fn clip_of(clip: &Value) -> Value {
             .unwrap_or_default();
         if !ids.is_empty() {
             out.insert(name.into(), Value::Array(ids));
+            out.insert(key.into(), clip[key].clone());
         }
     }
-    if let Some(transition) = clip.get("transitionIn").filter(|value| !value.is_null()) {
-        out.insert("transitionIn".into(), transition.clone());
+    for key in [
+        "crop",
+        "mask",
+        "stabilize",
+        "speedCurve",
+        "audioStream",
+        "detachedFrom",
+        "transitionIn",
+        "background",
+        "enhanced",
+        "keys",
+    ] {
+        if let Some(value) = clip.get(key).filter(|value| !value.is_null()) {
+            let nonempty = value.as_array().is_none_or(|items| !items.is_empty());
+            if nonempty {
+                out.insert(key.into(), value.clone());
+            }
+        }
+    }
+    if let Some(cutout) = clip.get("cutout").filter(|value| !value.is_null()) {
+        out.insert("cutoutSettings".into(), cutout.clone());
     }
     if let Some(keys) = clip["keys"].as_array().filter(|keys| !keys.is_empty()) {
         let mut properties: Vec<Value> = Vec::new();
@@ -186,6 +236,14 @@ fn media_of(item: &Value) -> Value {
     if item["placeholder"] == json!(true) {
         out["placeholder"] = json!(true);
     }
+    for key in ["audioTracks", "colorRange", "colorSpace", "origin"] {
+        if let Some(value) = item.get(key).filter(|value| !value.is_null()) {
+            let nonempty = value.as_array().is_none_or(|items| !items.is_empty());
+            if nonempty {
+                out[key] = value.clone();
+            }
+        }
+    }
     out
 }
 
@@ -213,11 +271,17 @@ mod tests {
                       "clips": [
                         { "id": "c2", "kind": "text", "trackId": "t1", "start": 4.0, "duration": 2.0,
                           "name": "Hi", "mediaId": "", "volume": 1.0, "opacity": 0.5, "speed": 1.0,
-                          "text": { "content": "Hi" } },
+                          "muted": false, "text": { "content": "Hi" } },
                         { "id": "c1", "kind": "video", "trackId": "t2", "start": 0.0, "duration": 5.0,
                           "mediaId": "m1", "sourceStart": 1.0, "volume": 1.0, "opacity": 1.0, "speed": 2.0,
-                          "videoEffects": [{ "id": "concat.warm" }],
-                          "keys": [{ "property": "scale" }, { "property": "scale" }] }
+                          "stretchX": 1.2, "flipH": true, "preservePitch": false,
+                          "crop": { "left": 0.1 }, "mask": { "shape": "circle", "width": 0.5 },
+                          "muted": true,
+                          "cutout": { "mode": "custom", "feather": 0.1 },
+                          "stabilize": { "smoothness": 0.7 },
+                          "videoEffects": [{ "id": "concat.warm", "params": { "amount": 0.4 } }],
+                          "keys": [{ "property": "scale", "at": 0.0, "value": 1.0 },
+                                   { "property": "scale", "at": 1.0, "value": 2.0 }] }
                       ] }
                 ]
             },
@@ -235,10 +299,22 @@ mod tests {
         assert_eq!(clips[0]["id"], "c1", "time order");
         assert_eq!(clips[0]["speed"], 2.0);
         assert_eq!(clips[0]["effects"], json!(["concat.warm"]));
+        assert_eq!(clips[0]["videoEffects"][0]["params"]["amount"], 0.4);
+        assert_eq!(clips[0]["keys"][1]["value"], 2.0);
+        assert_eq!(clips[0]["stretchX"], 1.2);
+        assert_eq!(clips[0]["mask"]["shape"], "circle");
+        assert_eq!(clips[0]["cutout"], true);
+        assert_eq!(clips[0]["cutoutSettings"]["mode"], "custom");
+        assert_eq!(clips[0]["stabilize"]["smoothness"], 0.7);
+        assert_eq!(clips[0]["crop"]["left"], 0.1);
+        assert_eq!(clips[0]["flipH"], true);
+        assert_eq!(clips[0]["preservePitch"], false);
+        assert_eq!(clips[0]["muted"], true);
         assert_eq!(clips[0]["keyframed"], json!(["scale"]));
         assert!(clips[0].get("volume").is_none(), "a default is left out");
         assert_eq!(clips[1]["text"], "Hi");
         assert_eq!(clips[1]["opacity"], 0.5);
+        assert!(clips[1].get("muted").is_none(), "a default is left out");
         assert!(clips[1].get("media").is_none());
         let tracks = summary["timeline"]["tracks"].as_array().expect("tracks");
         assert_eq!(

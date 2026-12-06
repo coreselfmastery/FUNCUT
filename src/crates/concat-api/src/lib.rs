@@ -1751,6 +1751,8 @@ impl Api {
         path: &str,
         name: &str,
     ) -> Result<concat_host::templates::TemplateInfo, ApiError> {
+        let target = templates::templates_dir(&self.dirs.config).join(projects::folder_name(name));
+        self.writable(&target.to_string_lossy())?;
         let session = self.session(path)?;
         templates::save(
             &self.dirs.config,
@@ -2945,12 +2947,24 @@ mod tests {
         assert_eq!(refused.code, ErrorCode::Refused);
         assert!(!scratch.path().join("elsewhere").exists(), "nothing made");
         let inside = allowed.to_string_lossy().into_owned();
+        let path = format!("{inside}/In");
         ok(api.dispatch(Request::ProjectCreate {
             location: inside.clone(),
             name: "In".to_owned(),
             video: None,
         }));
-        let path = format!("{inside}/In");
+        let refused = err(api.dispatch(Request::TemplateSave {
+            path: path.clone(),
+            name: "Outside root".to_owned(),
+        }));
+        assert_eq!(refused.code, ErrorCode::Refused);
+        assert!(
+            !scratch
+                .path()
+                .join("config/templates/Outside root/template.json")
+                .exists(),
+            "a refused template save writes nothing"
+        );
         for output in [
             format!("{inside}/../elsewhere/frame.png"),
             format!("{outside}/frame.png"),

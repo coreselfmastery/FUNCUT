@@ -3952,3 +3952,16 @@ fails the run naming the stalled call. `FUNCUT_MCP_HANDSHAKE_TIMEOUT`
 and `FUNCUT_MCP_TIMEOUT` (positive numbers) tune the two budgets per
 deployment; a self-test spawns a genuinely silent child and holds the
 line: the handshake refuses, named, not hung.
+
+## 83. The wire is UTF-8 on every parent locale
+
+The watcher spawned the MCP server with `text=True` and no encoding,
+so the PARENT's locale decided how the server's bytes decoded - and
+only the child got `LANG=C.UTF-8`. On a POSIX/ASCII parent, any
+non-ASCII reply (a multilingual caption, a non-English transcript)
+raised `UnicodeDecodeError`, which is not a `PipelineError`: it
+escaped the retry logic and, in watch mode, surfaced as a raw
+traceback. The transport decodes as UTF-8 with replacement now - the
+JSON-RPC contract's own codec, never the locale's - and a self-test
+reads a real `café` through a real pipe both ways, including under
+`LC_ALL=C`.

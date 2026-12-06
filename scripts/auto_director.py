@@ -373,6 +373,18 @@ class McpStdio:
             stdout=subprocess.PIPE,
             text=True,
             bufsize=1,
+            # The wire is UTF-8 by the JSON-RPC contract (and by the
+            # child's own LANG=C.UTF-8); the PARENT's locale is not the
+            # wire. On a POSIX/ASCII locale, text=True alone decodes the
+            # server's bytes with the locale's codec, and any non-ASCII
+            # reply - a multilingual caption, a non-English transcript -
+            # raised UnicodeDecodeError, which is not a PipelineError:
+            # it escaped the retry logic and, in watch mode, surfaced as
+            # a raw traceback. Decoding as UTF-8 with replacement can
+            # never crash the run; a truly broken byte degrades to a
+            # logged unparseable line instead.
+            encoding="utf-8",
+            errors="replace",
             env=_server_env(),
         )
 
@@ -6785,6 +6797,28 @@ def self_test() -> int:
             silent.close()
     finally:
         os.environ.pop("FUNCUT_MCP_HANDSHAKE_TIMEOUT", None)
+
+    # A non-ASCII reply must read on every parent locale: the wire is
+    # UTF-8 by contract, and a POSIX/ASCII parent must decode a café as
+    # a café, not raise UnicodeDecodeError out past the retry logic.
+    # The reply is real bytes from a real child through a real pipe.
+    utf8 = McpStdio(
+        'python3 -c "import json; print(json.dumps({'
+        "'jsonrpc': '2.0', 'id': 1, 'result': {'serverInfo': {'name': 'café'}}"
+        '}, ensure_ascii=False), flush=True); import time; time.sleep(60)"'
+    )
+    try:
+        utf8.start()
+    except UnicodeDecodeError as error:
+        print(f"FAIL: the server's UTF-8 reply did not decode on this locale: {error}")
+        return 1
+    except PipelineError as error:
+        print(f"FAIL: the UTF-8 test server never answered: {error}")
+        return 1
+    else:
+        print("utf-8 ok: a non-ASCII reply decoded - the wire is UTF-8, not the locale")
+    finally:
+        utf8.close()
 
     # The world lives under this invocation's own private root first
     # (P2): every mock path and assertion below it is re-rooted in one

@@ -23768,7 +23768,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         baked["engine"].as_str().filter(|engine| {
                                             matches!(
                                                 *engine,
-                                                "chromium" | "native" | "lottie" | "chromium"
+                                                "chromium" | "native" | "lottie" | "geneva"
                                             )
                                         })
                                     {

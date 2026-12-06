@@ -9492,8 +9492,8 @@ mod tests {
         assert_eq!(
             left_off,
             [
-                "export_cancel",
                 "chromium_explain",
+                "export_cancel",
                 "motion_farm_cloud",
                 "motion_farm_progress",
                 "motion_preview",

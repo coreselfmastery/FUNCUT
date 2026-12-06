@@ -5398,109 +5398,6 @@ fn entity_graphics(log: &[Value], takes: &[TakePaths]) -> Vec<Entity> {
     // grants one card per ~50 seconds of runtime, floored at four so a
     // short reel still shows its key stats, capped at sixteen so a
     // twenty-minute video does not become a slideshow of tickers.
-    // What the picture is made of, as the gather measured it. The sheet's
-    // readings reached the layer only as a family name and a confidence:
-    // the scale mix, the camera travel, the quality verdicts, the scene
-    // cuts and the grade's own temperature split were invisible, so a
-    // judgment like "the B-roll is a slideshow of close-ups" could not be
-    // made from the numbers the run actually took. This is that block.
-    let shots = {
-        let reads = crate::visual_read::visual_reads(log);
-        if reads.is_empty() {
-            Value::Null
-        } else {
-            let mut scales: BTreeMap<&str, usize> = BTreeMap::new();
-            let mut cameras: BTreeMap<&str, usize> = BTreeMap::new();
-            let mut verdicts: BTreeMap<&str, usize> = BTreeMap::new();
-            let mut temperatures: BTreeMap<&str, usize> = BTreeMap::new();
-            let mut stills = 0usize;
-            let mut blurred = 0usize;
-            let mut cuts = 0usize;
-            let mut scores: Vec<f64> = Vec::new();
-            for read in &reads {
-                if !read.scale.is_empty() && read.scale != "unknown" {
-                    *scales.entry(read.scale.as_str()).or_default() += 1;
-                }
-                if !read.camera.is_empty() && read.camera != "static" {
-                    *cameras.entry(read.camera.as_str()).or_default() += 1;
-                }
-                if !read.verdict.is_empty() && read.verdict != "unknown" {
-                    *verdicts.entry(read.verdict.as_str()).or_default() += 1;
-                }
-                if let Some(temperature) = read.temperature.as_deref()
-                    && !temperature.is_empty()
-                {
-                    *temperatures.entry(temperature).or_default() += 1;
-                }
-                stills += usize::from(read.still);
-                blurred += usize::from(read.blurred);
-                cuts += read.scene_cuts;
-                if let Some(score) = read.visual_score {
-                    scores.push(score);
-                }
-            }
-            let mean = |values: &[f64]| -> Option<f64> {
-                (!values.is_empty()).then(|| {
-                    let total: f64 = values.iter().sum();
-                    (total / values.len() as f64 * 1000.0).round() / 1000.0
-                })
-            };
-            json!({
-                "clips": reads.len(),
-                "stills": stills,
-                "blurred": blurred,
-                "sceneCuts": cuts,
-                "scales": scales,
-                "cameraMoves": cameras,
-                "quality": verdicts,
-                "palette": temperatures,
-                "meanScore": mean(&scores),
-            })
-        }
-    };
-    // The dialogue's own boundaries, as the footage planner proposed them:
-    // a J-cut before each stretch of speech, an L-cut after. The planner
-    // has computed these since it was written and no stage in this program
-    // ever read one - the split-edit craft the skills teach was measured
-    // and dropped. They ride to the layer, which chooses entrances and
-    // pattern breaks; nothing is applied blind, because a J-cut means an
-    // audio lead the timeline does not yet place.
-    let split_edits = {
-        let mut j_cuts: Vec<f64> = Vec::new();
-        let mut l_cuts: Vec<f64> = Vec::new();
-        for reply in log {
-            for cut in reply["cuts"].as_array().into_iter().flatten() {
-                let (Some(at), Some(kind)) = (
-                    cut.get("atS").and_then(Value::as_f64),
-                    cut.get("type").and_then(Value::as_str),
-                ) else {
-                    continue;
-                };
-                let bucket = match kind {
-                    "j_cut" => &mut j_cuts,
-                    "l_cut" => &mut l_cuts,
-                    _ => continue,
-                };
-                if !bucket.iter().any(|known| (known - at).abs() < 0.01) {
-                    bucket.push(at);
-                }
-            }
-        }
-        if j_cuts.is_empty() && l_cuts.is_empty() {
-            Value::Null
-        } else {
-            j_cuts.sort_by(f64::total_cmp);
-            l_cuts.sort_by(f64::total_cmp);
-            j_cuts.truncate(12);
-            l_cuts.truncate(12);
-            json!({
-                "jCuts": j_cuts.iter().map(|at| round3(*at)).collect::<Vec<f64>>(),
-                "lCuts": l_cuts.iter().map(|at| round3(*at)).collect::<Vec<f64>>(),
-                "why": "the planner's split edits: audio leads the picture on a \
-                        J-cut, trails it on an L-cut",
-            })
-        }
-    };
     let runtime = latest_view(log)
         .and_then(|view| view["timeline"]["clips"].as_array())
         .map(|clips| {
@@ -11185,6 +11082,109 @@ fn enrich_arguments(log: &[Value], source: &[TakePaths], project: &str, monetize
                 "unsupportedClaims": unsupported_claims,
                 "fleschReadingEase": readability,
                 "readingLevel": reading_level,
+            })
+        }
+    };
+    // What the picture is made of, as the gather measured it. The sheet's
+    // readings reached the layer only as a family name and a confidence:
+    // the scale mix, the camera travel, the quality verdicts, the scene
+    // cuts and the grade's own temperature split were invisible, so a
+    // judgment like "the B-roll is a slideshow of close-ups" could not be
+    // made from the numbers the run actually took. This is that block.
+    let shots = {
+        let reads = crate::visual_read::visual_reads(log);
+        if reads.is_empty() {
+            Value::Null
+        } else {
+            let mut scales: BTreeMap<&str, usize> = BTreeMap::new();
+            let mut cameras: BTreeMap<&str, usize> = BTreeMap::new();
+            let mut verdicts: BTreeMap<&str, usize> = BTreeMap::new();
+            let mut temperatures: BTreeMap<&str, usize> = BTreeMap::new();
+            let mut stills = 0usize;
+            let mut blurred = 0usize;
+            let mut cuts = 0usize;
+            let mut scores: Vec<f64> = Vec::new();
+            for read in &reads {
+                if !read.scale.is_empty() && read.scale != "unknown" {
+                    *scales.entry(read.scale.as_str()).or_default() += 1;
+                }
+                if !read.camera.is_empty() && read.camera != "static" {
+                    *cameras.entry(read.camera.as_str()).or_default() += 1;
+                }
+                if !read.verdict.is_empty() && read.verdict != "unknown" {
+                    *verdicts.entry(read.verdict.as_str()).or_default() += 1;
+                }
+                if let Some(temperature) = read.temperature.as_deref()
+                    && !temperature.is_empty()
+                {
+                    *temperatures.entry(temperature).or_default() += 1;
+                }
+                stills += usize::from(read.still);
+                blurred += usize::from(read.blurred);
+                cuts += read.scene_cuts;
+                if let Some(score) = read.visual_score {
+                    scores.push(score);
+                }
+            }
+            let mean = |values: &[f64]| -> Option<f64> {
+                (!values.is_empty()).then(|| {
+                    let total: f64 = values.iter().sum();
+                    (total / values.len() as f64 * 1000.0).round() / 1000.0
+                })
+            };
+            json!({
+                "clips": reads.len(),
+                "stills": stills,
+                "blurred": blurred,
+                "sceneCuts": cuts,
+                "scales": scales,
+                "cameraMoves": cameras,
+                "quality": verdicts,
+                "palette": temperatures,
+                "meanScore": mean(&scores),
+            })
+        }
+    };
+    // The dialogue's own boundaries, as the footage planner proposed them:
+    // a J-cut before each stretch of speech, an L-cut after. The planner
+    // has computed these since it was written and no stage in this program
+    // ever read one - the split-edit craft the skills teach was measured
+    // and dropped. They ride to the layer, which chooses entrances and
+    // pattern breaks; nothing is applied blind, because a J-cut means an
+    // audio lead the timeline does not yet place.
+    let split_edits = {
+        let mut j_cuts: Vec<f64> = Vec::new();
+        let mut l_cuts: Vec<f64> = Vec::new();
+        for reply in log {
+            for cut in reply["cuts"].as_array().into_iter().flatten() {
+                let (Some(at), Some(kind)) = (
+                    cut.get("atS").and_then(Value::as_f64),
+                    cut.get("type").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                let bucket = match kind {
+                    "j_cut" => &mut j_cuts,
+                    "l_cut" => &mut l_cuts,
+                    _ => continue,
+                };
+                if !bucket.iter().any(|known| (known - at).abs() < 0.01) {
+                    bucket.push(at);
+                }
+            }
+        }
+        if j_cuts.is_empty() && l_cuts.is_empty() {
+            Value::Null
+        } else {
+            j_cuts.sort_by(f64::total_cmp);
+            l_cuts.sort_by(f64::total_cmp);
+            j_cuts.truncate(12);
+            l_cuts.truncate(12);
+            json!({
+                "jCuts": j_cuts.iter().map(|at| round3(*at)).collect::<Vec<f64>>(),
+                "lCuts": l_cuts.iter().map(|at| round3(*at)).collect::<Vec<f64>>(),
+                "why": "the planner's split edits: audio leads the picture on a \
+                        J-cut, trails it on an L-cut",
             })
         }
     };

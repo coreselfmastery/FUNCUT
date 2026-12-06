@@ -138,6 +138,48 @@ POWERS = {
 }
 
 
+# The payload blocks the layer is handed whole, each with the local it is
+# built into. A block is a reading the spine already spends; if its builder
+# or its key goes missing the layer silently loses a sense. Listed rather
+# than inferred because these three arrived in one round and a wrong
+# insertion point (a block placed in a different function) compiles only if
+# nothing checks that the definition precedes the key.
+BLOCKS = {
+    "shots": "shots",
+    "splitEdits": "split_edits",
+    "narrative": "narrative",
+}
+
+# The ask that must carry its requirement: the run's own emotional read is
+# a MODEL read, so the emotion door is asked with `require`.
+REQUIRED_ASKS = {
+    'action\": \"extract': "require",
+}
+
+
+def audit_blocks():
+    """Every payload block is built before the key that spends it."""
+    text = PROGRAM.read_text()
+    problems = []
+    start = text.index("fn enrich_arguments(")
+    end = text.index("\nfn ", start)
+    body = text[start:end]
+    for key, local in BLOCKS.items():
+        if f'"{key}": {local}' not in body:
+            problems.append(f"the layer's payload has no `{key}` block")
+            continue
+        declare = body.find(f"let {local} = ")
+        spend = body.find(f'"{key}": {local}')
+        if declare < 0:
+            problems.append(f"`{key}` is spent but never built in enrich_arguments")
+        elif declare > spend:
+            problems.append(f"`{key}` is spent before it is built")
+    # The run's own emotion ask requires a model.
+    if '"require": "model"' not in text:
+        problems.append("the run's emotion ask does not require a model")
+    return problems
+
+
 def catalogue():
     spec = importlib.util.spec_from_file_location("voice_signals", VOICE)
     module = importlib.util.module_from_spec(spec)
@@ -155,8 +197,13 @@ def payload_source():
     brief = text.index("fn signal_brief(log: &[Value]) -> Value {")
     brief_end = text.index("\nfn ", brief)
     enrich = text.index("fn enrich_arguments(")
+    # The whole function, not a fixed window: the payload grew a shots,
+    # a splitEdits and a narrative block, and a 6000-character slice began
+    # to cut the payload off mid-object - a false "the key is gone" that
+    # would have hidden a real one.
+    enrich_end = text.index("\nfn ", enrich)
     return (text[start:end] + text[brief:brief_end]
-            + text[enrich:enrich + 6000])
+            + text[enrich:enrich_end])
 
 
 def classify(entry):
@@ -267,7 +314,7 @@ def main():
     args = parser.parse_args()
     rows, problems = audit()
     powers, power_problems = audit_powers()
-    problems = problems + power_problems
+    problems = problems + power_problems + audit_blocks()
     if problems:
         for problem in problems:
             print(f"FAIL {problem}")

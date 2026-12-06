@@ -2036,7 +2036,18 @@ fn plan_with_chain(
         layers.push(json!({
             "id": "curtain",
             "clips": [{
-                "source": { "kind": "solid", "color": curtain.color.to_hex() },
+                // A shape, not a solid: the chromium engine's timeline
+                // schema knows shape/text/html/image/composition sources
+                // and refuses anything else as E101, and the old sidecar
+                // takes the shape too - the comp bake path already emits
+                // one this way, so the curtain now speaks the same form.
+                "source": {
+                    "kind": "shape",
+                    "shape": "rect",
+                    "width": f64::from(sequence.width),
+                    "height": f64::from(sequence.height),
+                    "fill": curtain.color.to_hex(),
+                },
                 "start": "0s",
                 "duration": seconds(duration),
                 "opacity": { "keyframes": keys },
@@ -4079,7 +4090,9 @@ mod tests {
             "{css}"
         );
         assert!(css.contains("background:rgba(24,68,102,0.28);"), "{css}");
-        assert!(css.contains("mix-blend-mode:soft-light;"), "{css}");
+        // No blend mode: the cast veil composites normally, which is the
+        // cast the acceptance claims measure on the rendered frames.
+        assert!(!css.contains("mix-blend-mode"), "{css}");
         // The paint order is the layer order: the plate, then the grade,
         // then the comp's own wordmark.
         let at = |id: &str| {

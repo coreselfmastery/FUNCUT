@@ -1,5 +1,18 @@
 #!/usr/bin/env python3
-"""Keep the Geneva installer URLs and SHA-256 pins aligned with CI's lockfile."""
+"""Keep the motion engine's installer honest.
+
+The closed-source geneva sidecar is gone: the motion engine is the
+chromium one (chrome-headless-shell staged by chromium-engine/install.sh,
+wrapped by the geneva-chromium shim). This gate holds the removal and
+the wiring, the way it once held the sidecar's SHA-256 pins:
+
+- the installer must not download a geneva release binary any more;
+- it must stage the chromium engine and link the geneva-chromium
+  wrapper where the engine's own discovery finds it;
+- the wrapper it links must be a shim that execs the checkout's real
+  wrapper (a copy would resolve the wrong directory);
+- the Rust engine must still speak the wrapper's major version.
+"""
 
 from __future__ import annotations
 
@@ -8,72 +21,74 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / "install-linux.sh"
-LOCK = ROOT / "scripts" / "ci" / "deps.lock"
+ENGINE_INSTALL = ROOT / "chromium-engine" / "install.sh"
+ENGINE_WRAPPER = ROOT / "chromium-engine" / "geneva-chromium"
 
 
 def main() -> int:
     installer = INSTALLER.read_text(encoding="utf-8")
-    lock_lines = LOCK.read_text(encoding="utf-8").splitlines()
-    lock = {}
-    for line in lock_lines:
-        fields = line.split()
-        if len(fields) >= 3:
-            lock[fields[0]] = (fields[1], fields[2])
 
-    case = re.search(r'case "\$ARCH" in(.*?)\n\s*esac', installer, re.S)
-    if not case:
-        raise SystemExit("could not find the installer architecture case")
-    block = case.group(1)
-
-    architectures = {
-        "x86_64": "geneva-linux64",
-        "aarch64": "geneva-linuxarm64",
-    }
-    versions = set()
-    for arch, lock_key in architectures.items():
-        match = re.search(
-            rf"{arch}\)\s*GENEVA_URL=\"([^\"]+)\"\s*"
-            rf"GENEVA_SHA256=\"([0-9a-f]{{64}})\"",
-            block,
-            re.S,
+    # 1. No closed-source sidecar downloads: a geneva-render release URL
+    #    anywhere in the installer is the binary sneaking back.
+    if re.search(r"geneva-render/geneva/releases/download", installer):
+        raise SystemExit(
+            "install-linux.sh still downloads the closed-source geneva binary; "
+            "the chromium engine (chromium-engine/install.sh) is the motion engine"
         )
-        if not match:
-            raise SystemExit(f"installer has no complete Geneva pin for {arch}")
-        url, digest = match.groups()
-        if lock_key not in lock:
-            raise SystemExit(f"deps.lock has no {lock_key} entry")
-        locked_url, locked_digest = lock[lock_key]
-        if (url, digest) != (locked_url, locked_digest):
-            raise SystemExit(
-                f"{arch} Geneva pin differs between install-linux.sh and deps.lock"
-            )
-        version = re.search(r"/download/v([0-9]+\.[0-9]+\.[0-9]+)/", url)
-        if not version:
-            raise SystemExit(f"{arch} Geneva URL has no pinned release version")
-        versions.add(version.group(1))
-        print(f"{arch}: Geneva {version.group(1)} URL and SHA-256 match deps.lock")
+    if "GENEVA_URL=" in installer:
+        raise SystemExit("install-linux.sh still carries a GENEVA_URL pin")
+    print("no closed-source geneva download remains in the installer")
 
-    if len(versions) != 1:
-        raise SystemExit(f"installer architectures disagree on Geneva version: {sorted(versions)}")
-    tested = re.search(
-        r'pub const TESTED_VERSION: &str = "([^"]+)"',
-        (ROOT / "src" / "crates" / "concat-motion" / "src" / "geneva.rs").read_text(
-            encoding="utf-8"
-        ),
-    )
-    if not tested or tested.group(1) not in versions:
-        raise SystemExit("installer and deps.lock versions differ from the Rust-tested Geneva version")
-
-    sidecar_section = installer.split("# ── the motion sidecar", 1)[1].split(
+    # 2. The motion-engine section, whole.
+    section = installer.split("# ── the motion engine", 1)[-1].split(
         "# ── the motion fonts", 1
     )[0]
-    if 'GENEVA_CHECKED="no-tool"' not in sidecar_section:
-        raise SystemExit("installer must refuse an unchecked Geneva install")
-    if "refusing to install an unverified sidecar" not in sidecar_section:
-        raise SystemExit("installer must explain why an unverified sidecar was skipped")
-    if "unchecked" in sidecar_section:
-        raise SystemExit("installer must not retain an unchecked Geneva install path")
-    print("Geneva installer integrity policy: fail closed")
+    for needed in (
+        'ENGINE_DIR=',
+        '"$ENGINE_DIR/install.sh"',
+        "$HOME/.local/bin/geneva-chromium",
+    ):
+        if needed not in section:
+            raise SystemExit(f"the motion-engine section lost its {needed!r} wiring")
+    # The wrapper it installs must exec the checkout's own wrapper, never
+    # a copy: the wrapper resolves its engine beside itself.
+    if 'exec "%s/geneva-chromium"' not in section:
+        raise SystemExit(
+            "the geneva-chromium on PATH must be a shim exec-ing the checkout's wrapper"
+        )
+    print("the installer stages the chromium engine and links the wrapper")
+
+    # 3. The pieces the installer stages exist in the tree.
+    if not ENGINE_INSTALL.is_file() or not ENGINE_WRAPPER.is_file():
+        raise SystemExit("chromium-engine/install.sh or geneva-chromium is missing")
+    if "chrome-headless-shell" not in ENGINE_INSTALL.read_text(encoding="utf-8"):
+        raise SystemExit("chromium-engine/install.sh no longer fetches chrome-headless-shell")
+    print("chromium-engine/install.sh and the geneva-chromium wrapper are in the tree")
+
+    # 4. The Rust engine and the wrapper still speak the same major:
+    #    the wrapper's ENGINE_VERSION major must equal the crate's
+    #    TESTED_VERSION major, the handshake every bake depends on.
+    engine_py = (ROOT / "chromium-engine" / "chromium_motion.py").read_text(
+        encoding="utf-8"
+    )
+    wrapper = re.search(r'ENGINE_VERSION = "([^"]+)"', engine_py)
+    geneva_rs = (ROOT / "src" / "crates" / "concat-motion" / "src" / "geneva.rs").read_text(
+        encoding="utf-8"
+    )
+    tested = re.search(r'pub const TESTED_VERSION: &str = "([^"]+)"', geneva_rs)
+    if not wrapper or not tested:
+        raise SystemExit("could not read the wrapper's or the crate's engine version")
+    if wrapper.group(1).split(".")[0] != tested.group(1).split(".")[0]:
+        raise SystemExit(
+            f"geneva-chromium {wrapper.group(1)} and the crate's tested "
+            f"{tested.group(1)} disagree on the major the handshake checks"
+        )
+    print(
+        f"the wrapper ({wrapper.group(1)}) and the crate "
+        f"({tested.group(1)}) agree on the protocol major"
+    )
+
+    print("Motion engine installer policy: fail closed")
     return 0
 
 

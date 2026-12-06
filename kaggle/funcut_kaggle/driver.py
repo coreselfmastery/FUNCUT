@@ -46,6 +46,15 @@ TREATMENT_KINDS = [
 
 ORIENTATIONS = {"vertical": "vertical", "horizontal": "horizontal", "square": "square"}
 
+# The forge's own aspect vocabulary, keyed by the orientation the register
+# edits in: a vertical run gets vertical stills, not crops of horizontal
+# ones.
+ASPECT_BY_ORIENTATION = {
+    "vertical": "9:16 (Shorts / Reels)",
+    "horizontal": "16:9 (long-form)",
+    "square": "1:1 (feed)",
+}
+
 DELIVERIES = ("neutral", "conversational", "urgent", "excited", "calm",
               "awed", "somber", "authoritative")
 
@@ -176,7 +185,16 @@ class FuncutSession:
         job = self._call("tts_generate", args)
         return self._wait_job_output(job)
 
-    def _wait_job_output(self, job: Any, max_minutes: int = 20) -> dict[str, Any]:
+    def _wait_job_output(self, job: Any, max_minutes: int = 20) -> Any:
+        """A job's own output, whatever shape the wire carries it in.
+
+        The real server keeps a speech job's SpeakResult as JSON **text**
+        inside `JobStatus.output`; the first version of this helper read the
+        text, saw it was not a dict, and handed back the whole status -
+        whose `path` is the project folder, so the placement walk probed a
+        directory and died. The text is returned now, and the caller's own
+        decoder reads the wav out of it.
+        """
         job_id = _job_id(job)
         if not job_id:
             return job if isinstance(job, dict) else {}
@@ -185,7 +203,7 @@ class FuncutSession:
             status = self._call("analysis_wait", {"job": job_id, "timeoutSeconds": 590})
             if _job_state(status) in ("done", "failed", "cancelled"):
                 out = _job_output(status)
-                if isinstance(out, dict):
+                if isinstance(out, (dict, str)) and out:
                     return out
                 return status if isinstance(status, dict) else {}
             time.sleep(1.0)
@@ -194,13 +212,42 @@ class FuncutSession:
     # -- the voice, spoken before the run (real voice control) ------------------
 
     def ensure_tts_models(self) -> list[str]:
-        """Every missing voice row downloaded; returns the ids spent."""
+        """The voice row a script-voiced run needs, downloaded; returns its id.
+
+        The shelf reports `downloaded` and `sizeBytes`, not the
+        `missingBytes` the first version of this walk filtered on - so a
+        fresh install answered an empty list, skipped the download, and
+        the run died at speech with a model-not-downloaded refusal. The
+        compact Kokoro row is the one the engine's default voice speaks
+        with; the other banks (Chatterbox, Pocket, the full-precision
+        Kokoro) stay on the shelf until a caller asks for them by name.
+        A download that does not finish is raised here, with the model
+        named, instead of being discovered three stages later.
+        """
         models = self.models_list()
-        missing = [row.get("id") for row in models.get("tts", [])
-                   if isinstance(row, dict) and row.get("missingBytes")]
-        for target in missing:
-            self.models_download("tts", target)
-        return [m for m in missing if m]
+        rows = [row for row in models.get("tts", []) if isinstance(row, dict)]
+        missing = [row for row in rows
+                   if row.get("id")
+                   and (row.get("missingBytes") or row.get("downloaded") is False)]
+        if not missing:
+            return []
+        # The engine's own default: the compact Kokoro build. A shelf that
+        # does not carry it falls back to any Kokoro row, then to the first
+        # missing row - never to silence.
+        preferred = ([row for row in missing if "int8" in str(row.get("id", ""))]
+                     or [row for row in missing if row.get("family") == "kokoro"]
+                     or missing[:1])
+        spent: list[str] = []
+        for row in preferred:
+            target = str(row.get("id"))
+            state = self.models_download("tts", target)
+            if state not in ("done", "already on disk"):
+                raise McpError(
+                    f"the TTS model {target} did not download ({state}) - "
+                    "the run cannot speak its script; download it with "
+                    "models_download {kind: 'tts'} or Settings > Speech")
+            spent.append(target)
+        return spent
 
     def speak_sections(self, project_path: str, script: str, voice: int = 8,
                        delivery: str = "auto", speed: float = 1.0,
@@ -308,6 +355,43 @@ class FuncutSession:
             return []
         return self.place_takes(project_path, wavs, on_each=on_each)
 
+    # -- the forge, before the spine -------------------------------------------
+
+    def forge_stills(self, project_path: str, script: str, orientation: str = "vertical",
+                     style: str = "cinematic b-roll", per_beat: int = 1,
+                     forge: Any = None, on_each=None) -> dict[str, Any]:
+        """The image forge as the gather's first shelf — or its honest skip.
+
+        On a CUDA machine the script's beats become stills, named for the
+        words they say (the local-bin shelf answers a slot by the words in a
+        file's own name), and they are imported into the project before the
+        register walks. On a CPU machine the forge stays closed and the run
+        keeps the shelf-and-typography edit it always ran. The cards are
+        given back before the walk: NVENC and the chromium engine want them,
+        and the lazy pipelines reload on the next batch.
+        """
+        from . import imagen as imagen_mod
+
+        forge = forge if forge is not None else imagen_mod.ImageForge()
+        if not getattr(forge, "available", False):
+            return {"files": [], "imported": [], "skipped": True,
+                    "note": ("no CUDA device — the forge is a GPU room; "
+                             "the register keeps its shelf edit")}
+        aspect = ASPECT_BY_ORIENTATION.get(orientation, ASPECT_BY_ORIENTATION["vertical"])
+        result = forge.storyboard(script, style=style, aspect=aspect,
+                                  per_beat=per_beat, on_each=on_each)
+        imported = imagen_mod.send_to_project_bin(self, project_path, result.files)
+        # The register owns the machine while it walks; the forge's VRAM is
+        # furniture until the next batch, and the lazy holders reload then.
+        freed = forge.unload() if hasattr(forge, "unload") else ""
+        placed = [path for path in imported if path]
+        note = (f"{len(placed)} forged still(s) in the bin" if placed
+                else "the forge made no stills — the register keeps its shelf edit")
+        if freed:
+            note += f"; the forge gave the cards back ({freed})"
+        return {"files": result.files, "imported": placed, "skipped": False,
+                "seconds": result.seconds, "note": note}
+
     # -- the spine ----------------------------------------------------------------
 
     def auto_edit(self, project_path: str, script: str | None = None,
@@ -315,7 +399,10 @@ class FuncutSession:
                   monetized: bool = True, brief: dict[str, Any] | None = None,
                   orientation: str | None = None,
                   voice: int | None = None, delivery: str = "auto",
-                  speed: float = 1.0, on_each=None, on_stage=None) -> dict[str, Any]:
+                  speed: float = 1.0, on_each=None, on_stage=None,
+                  no_export: bool = False, caption_style: str | None = None,
+                  creative: str | None = None,
+                  resume_from: str | None = None) -> dict[str, Any]:
         """One call, the whole 22-stage register — started, then watched home.
 
         The brief is merged field-by-field into creative-brief.json before the
@@ -334,16 +421,31 @@ class FuncutSession:
         its own defaults, exactly the GUI's one-click behaviour).
         """
         if voice is not None and script and script.strip():
+            # A script-voiced run speaks before the register opens the
+            # project, so the TTS call needs it open here.
+            self._call("project_open", {"path": project_path})
             self.voice_project(project_path, script, voice=int(voice),
                                delivery=delivery, speed=speed, on_each=on_each)
         arguments: dict[str, Any] = {"path": project_path, "copy": copy}
         if script:
             arguments["script"] = script
         arguments["stockProvider"] = stock_provider
+        # The licence word is the run's, not a default the server has to
+        # guess: without it every Studio run was read as monetized and the
+        # OpenVid shelf it had just been handed stayed shut.
+        arguments["monetized"] = bool(monetized)
         if orientation:
             arguments["orientation"] = ORIENTATIONS[orientation]
         if brief:
             arguments["brief"] = _clean_brief(brief)
+        if no_export:
+            arguments["noExport"] = True
+        if caption_style:
+            arguments["captionStyle"] = caption_style
+        if creative:
+            arguments["creative"] = creative
+        if resume_from:
+            arguments["resumeFrom"] = resume_from
         reply = self._call("auto_edit", arguments)
         if not isinstance(reply, dict):
             return {}
@@ -606,22 +708,32 @@ def _probe_duration(probe: Any) -> float | None:
 
 
 def _clean_brief(brief: dict[str, Any]) -> dict[str, Any]:
-    """Drop the empty rows; a malformed row drops itself, never the run."""
+    """Drop the empty rows; a malformed row drops itself, never the run.
+
+    `director` is the one field whose wire shape is not the shape a caller
+    naturally writes: the schema wants an OBJECT (`{treatments: [...]}`),
+    while the Studio's rows and a hand-written brief both arrive as a bare
+    list. The list is wrapped here, so the plan validator sees the object
+    it requires instead of refusing the whole brief with "is not
+    [\\"object\\"]" - the failure the first B-roll run on the clean machine
+    paid for.
+    """
     cleaned: dict[str, Any] = {}
     for key, value in brief.items():
         if value is None or value == "" or value == [] or value == {}:
             continue
-        if key == "director" and isinstance(value, list):
-            rows = []
-            for row in value:
+        if key == "director":
+            rows = value.get("treatments") if isinstance(value, dict) else value
+            kept_rows = []
+            for row in rows if isinstance(rows, list) else []:
                 if not isinstance(row, dict):
                     continue
                 kept = {k: row[k] for k in ("start", "end", "kind", "words", "query", "note")
                         if row.get(k) not in (None, "", [])}
                 if kept.get("start") is not None and kept.get("end") is not None and kept.get("kind"):
-                    rows.append(kept)
-            if rows:
-                cleaned["director"] = rows
+                    kept_rows.append(kept)
+            if kept_rows:
+                cleaned["director"] = {"treatments": kept_rows}
             continue
         cleaned[key] = value
     return cleaned

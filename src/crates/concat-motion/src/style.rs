@@ -383,6 +383,7 @@ mod tests {
                 effects: Vec::new(),
                 tracks,
                 kind: NodeKind::Html {
+                    extra: crate::comp::HtmlExtra::default(),
                     markup: "<div class=\"card\">42</div>".into(),
                     css: css.into(),
                     width: crate::comp::Length::Percent(100.0),

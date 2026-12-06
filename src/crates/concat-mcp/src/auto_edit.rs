@@ -82,13 +82,33 @@ fn preserve_recorded_take(project: &Path, index: usize, path: &Path) -> Result<(
         return Ok(());
     }
     let folder = project.join("auto-edit");
-    let metadata = std::fs::symlink_metadata(&folder).map_err(|error| {
-        format!(
-            "could not inspect the recorded-takes folder {}: {error}",
-            folder.display()
-        )
-    })?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+    let metadata = match std::fs::symlink_metadata(&folder) {
+        Ok(metadata) => Some(metadata),
+        // The folder the runner would create has not been created yet: a
+        // --no-copy run that preserves a take before any stage walked
+        // once read that as a hard error and the run died at its first
+        // recorded take. Create it the way the runner does - the same
+        // parent the project already owns - and keep going (audit 1,
+        // FC-012).
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(&folder).map_err(|error| {
+                format!(
+                    "could not create the recorded-takes folder {}: {error}",
+                    folder.display()
+                )
+            })?;
+            None
+        }
+        Err(error) => {
+            return Err(format!(
+                "could not inspect the recorded-takes folder {}: {error}",
+                folder.display()
+            ));
+        }
+    };
+    if let Some(metadata) = metadata
+        && (!metadata.is_dir() || metadata.file_type().is_symlink())
+    {
         return Err(format!(
             "the recorded-takes folder {} is not a real directory",
             folder.display()
@@ -633,6 +653,14 @@ fn walk(
             None
         }
     };
+    // The craft journal the next run learns from belongs to the source:
+    // a copied run writes its passes into the copy, so carry them home.
+    if copy && project.as_path() != Path::new(&source) {
+        let from = project.join("craft-history.json");
+        if from.is_file() {
+            let _ = std::fs::copy(&from, Path::new(&source).join("craft-history.json"));
+        }
+    }
     // Leave the project closed: a headless server holds its locks until
     // it exits, and the next call may be the window opening this edit.
     // The close saves what the run left - though the run's own edits
@@ -695,7 +723,34 @@ pub fn run(toolbox: &Toolbox, arguments: Value, context: Context<'_>) -> Result<
     } = context;
     let args = parse_arguments(&arguments)?;
     let ground = groundwork(&args)?;
-    let (value, failed) = walk(toolbox, backend, cancelled, progress, ground, args.words)?;
+    let (mut value, failed) = walk(
+        toolbox,
+        // The reborrow, not the move: the walk takes the backend for the
+        // run and the park below takes it back the moment the run ends.
+        &mut *backend,
+        cancelled,
+        progress,
+        ground,
+        args.words,
+    )?;
+    // The run is over: hand the backend what it can release - the headless
+    // backend parks the whisper and the voice the run loaded - and the
+    // same park the started run's own thread makes beside it: a walk
+    // whose process stays alive holds no claim on the critic's server
+    // either, and this door - the command line's - is the one whose
+    // process ends with the answer, where an unparked server is pure
+    // residue.
+    let parked_models = backend.idle();
+    let mut parked_line = park_vision_critic();
+    if !parked_models.is_empty() {
+        parked_line = format!(
+            "{parked_line}; the loaded models parked: {}",
+            parked_models.join(", ")
+        );
+    }
+    if let Some(object) = value.as_object_mut() {
+        object.insert("parked".to_owned(), json!(parked_line));
+    }
     let mut result = Outcome::json(value);
     if failed {
         result.is_error = true;
@@ -874,6 +929,30 @@ pub fn start(arguments: Value, context: Context<'_>) -> Result<Outcome, ApiError
     Ok(Outcome::json(value))
 }
 
+/// Park the local vision critic's llama.cpp server, best-effort, and
+/// say the line it answered. The watch gate's critique started a server
+/// nothing ever stopped - it outlived every process that could have
+/// named it, and half a gigabyte of RAM a finished run no longer needed
+/// stayed resident on a machine whose next export needed it more. The
+/// park stops only the loopback server this app itself started (never
+/// an endpoint someone configured); a run that wants the critic again
+/// starts it again.
+fn park_vision_critic() -> String {
+    crate::sense::local_vlm(json!({ "action": "park" }))
+        .ok()
+        .and_then(|outcome| outcome.structured.clone())
+        .and_then(|value| value.get("parked").cloned())
+        .map(|parked| {
+            if parked.get("stopped") == Some(&json!(true)) {
+                "the vision critic's server is parked"
+            } else {
+                "the vision critic's server stays as it was"
+            }
+            .to_owned()
+        })
+        .unwrap_or_else(|| "the vision critic's server stays as it was".to_owned())
+}
+
 /// Send one started run on its walk, in a thread of its own. A toolbox
 /// of its own - the same one the protocol serves, so a call the runner
 /// makes means exactly what the same call from an agent would - and a
@@ -893,9 +972,35 @@ fn spawn_walk(mode: Mode, ground: Groundwork, words: Words, job: Arc<Job>) {
         let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let toolbox = Toolbox::new();
             let mut backend = crate::backend::open(mode).map_err(ApiError::failed)?;
-            walk(&toolbox, backend.as_mut(), &stop, None, ground, words)
+            let walked = walk(&toolbox, backend.as_mut(), &stop, None, ground, words);
+            // The run is over, on every ending it can have - the answer
+            // or the refusal: the backend releases what the run loaded,
+            // the headless backend parking the whisper and the voice a
+            // finished run has no further claim on. The names ride the
+            // walk's own answer; a refusal is parked just as fully, with
+            // no answer to carry the line.
+            let parked_models = backend.idle();
+            walked.map(|(mut value, failed)| {
+                if !parked_models.is_empty()
+                    && let Some(object) = value.as_object_mut()
+                {
+                    object.insert(
+                        "parked".to_owned(),
+                        json!(format!(
+                            "the loaded models parked: {}",
+                            parked_models.join(", ")
+                        )),
+                    );
+                }
+                (value, failed)
+            })
         }));
-        let (value, failed) = match made {
+        // Park the local vision critic's llama.cpp server: the started
+        // run outlives its walk, and the machine gets its half
+        // gigabyte back the moment the answer lands. [`park_vision_critic`]
+        // names what it did, and the line rides the answer below.
+        let parked_line = park_vision_critic();
+        let (mut value, failed) = match made {
             Ok(Ok(answer)) => answer,
             Ok(Err(error)) => (
                 json!({
@@ -927,6 +1032,25 @@ fn spawn_walk(mode: Mode, ground: Groundwork, words: Words, job: Arc<Job>) {
                 )
             }
         };
+        // The park's own line rides the answer, so a watcher that reads
+        // the run's end sees the RAM handed back named - and a park that
+        // could not happen says so, instead of silence either way. A
+        // walk that already parked its models said so in the same field:
+        // the two lines join, and nothing the run handed back goes
+        // unnamed.
+        if let Some(object) = value.as_object_mut() {
+            let earlier = object
+                .get("parked")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let line = if earlier.is_empty() {
+                parked_line
+            } else {
+                format!("{earlier}; {parked_line}")
+            };
+            object.insert("parked".to_owned(), json!(line));
+        }
         *job.answer
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((value, failed));

@@ -636,6 +636,17 @@ impl Transcriber {
         loaded.as_ref().map(|model| model.id.clone())
     }
 
+    /// Drops the model loaded from the last run, freeing the memory it
+    /// held, and names the id it dropped. The file on disk stays; a
+    /// transcription after it loads the model again, exactly as a cold
+    /// one would. `None` when nothing was loaded - or when a
+    /// transcription is running, which is a model in use, not a model
+    /// parked.
+    pub fn unload(&self) -> Option<String> {
+        let mut loaded = self.model.try_lock().ok()?;
+        loaded.take().map(|model| model.id)
+    }
+
     /// Transcribes one clip's audio window into caption segments using
     /// Whisper's automatic language behavior (English for English-only
     /// models). Timestamps come back relative to the window: 0 is

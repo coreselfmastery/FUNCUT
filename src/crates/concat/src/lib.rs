@@ -210,6 +210,27 @@ pub fn smoke_headless() -> Result<(), slint::PlatformError> {
     Ok(())
 }
 
+/// The everything download, for `concat --prefetch`: every model row,
+/// every sound file, every sticker picture, both music catalogs' census,
+/// the stock index and the vision rerank pair, fetched through the same
+/// code paths a first use takes and printed a line at a time, with no
+/// window and no GPU. The installer runs it right after the app lands,
+/// so the one command that installs FUNCUT also fills it and a first
+/// run asks for nothing; a warm machine's run walks past what is
+/// already there and fetches only the rest. A refusal is a named line,
+/// never a stop - the editor offers each one again on first use, exactly
+/// as before.
+pub fn prefetch() -> Result<(), String> {
+    let dirs = concat_host::AppDirs::locate()?;
+    println!(
+        "prefetch: filling {} (the everything walk - every model, every sound, every sticker,",
+        dirs.data.display()
+    );
+    println!("prefetch: both music catalogs, the stock index, the vision rerank pair)");
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    concat_api::prefetch::everything(&dirs, &cancel, &|line| println!("prefetch: {line}"))
+}
+
 /// Runs one way out of the open project, in the order that keeps the work
 /// safe: `close` writes the project and lets its session go, and `leave` -
 /// hiding the window, quitting the loop, starting a replacement build - runs

@@ -321,6 +321,25 @@ impl Library {
             .map(|held| held.of(source).len() as u64)
     }
 
+    /// Every picture's id, once ready: the shelf's own order, the order
+    /// the index carries. The whole-shelf prefetch walk's answer to
+    /// "which pictures" - a walk that asked `search` would be guessing
+    /// at words, and a row the walk never fetched is a picture the
+    /// editor fetches on first use, the one thing the walk exists to
+    /// prevent.
+    pub fn ids(&self, source: Source) -> Vec<String> {
+        self.shelves
+            .get()
+            .and_then(|shelves| shelves.lock().ok())
+            .map(|held| {
+                held.of(source)
+                    .iter()
+                    .map(|row| row.id.clone())
+                    .collect::<Vec<String>>()
+            })
+            .unwrap_or_default()
+    }
+
     /// Brings the shelf's index in: downloaded once - from this
     /// repository's release, checked against [`INDEX_SHA256`] - and
     /// parsed. Blocks - run it on a worker - and reports its per-cent

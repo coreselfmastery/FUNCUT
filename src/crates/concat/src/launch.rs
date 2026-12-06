@@ -6,7 +6,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: concat [--project <PROJECT_DIRECTORY> | --software | --mcp [auto|window|headless] | --version | --smoke | --whisper-cpu]";
+const USAGE: &str = "usage: concat [--project <PROJECT_DIRECTORY> | --software | --mcp [auto|window|headless] | --version | --smoke | --prefetch | --whisper-cpu]";
 
 /// What `--help` prints: the usage line, then one line per option in
 /// the order the parser knows them - the same words the source's own
@@ -15,7 +15,7 @@ const USAGE: &str = "usage: concat [--project <PROJECT_DIRECTORY> | --software |
 pub const HELP: &str = "\
 Concat - the video editor.
 
-usage: concat [--project <PROJECT_DIRECTORY> | --software | --mcp [auto|window|headless] | --version | --smoke | --whisper-cpu]
+usage: concat [--project <PROJECT_DIRECTORY> | --software | --mcp [auto|window|headless] | --version | --smoke | --prefetch | --whisper-cpu]
 
   (no arguments)     the editor window, on its launch screen
   --project DIR      the editor window, on the project in DIR
@@ -25,6 +25,11 @@ usage: concat [--project <PROJECT_DIRECTORY> | --software | --mcp [auto|window|h
   --version          print the version and exit
   --smoke            start the way a launch does, exit at the first
                      frame - for CI
+  --prefetch         download everything the editor would otherwise
+                     fetch on first use - every model, every sound,
+                     every sticker, both music catalogs, the stock
+                     index and the vision rerank pair - and exit; the
+                     installer runs this so a first install is ready
   --whisper-cpu      load whisper's CPU kernels, print the CPU, exit";
 
 /// What one run of the binary was asked to do.
@@ -56,6 +61,13 @@ pub enum Launch {
     /// the window's models, and exit instead of entering the event loop.
     /// For CI, which has no one to close a window.
     Smoke,
+    /// The everything download: every model row, every sound file, every
+    /// sticker picture, both music catalogs' census, the stock index and
+    /// the vision rerank pair - fetched headless, through the same paths
+    /// a first use takes, then exit. The installer runs it so a first
+    /// install asks for nothing; a warm machine's run walks past what is
+    /// already there and fetches only the rest.
+    Prefetch,
     /// Load whisper's CPU kernels the way the first transcription does,
     /// print the CPU they run on and exit, before logging, the GPU or a
     /// window. For CI on an emulated older CPU: where the kernels are one
@@ -78,6 +90,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Launch, String>
         Launch::Help
     } else if option == "--smoke" {
         Launch::Smoke
+    } else if option == "--prefetch" {
+        Launch::Prefetch
     } else if option == "--software" {
         Launch::Software
     } else if option == "--whisper-cpu" {
@@ -131,6 +145,7 @@ mod tests {
     fn version_and_smoke_take_no_arguments() {
         assert_eq!(parse_strs(&["--version"]).unwrap(), Launch::Version);
         assert_eq!(parse_strs(&["--smoke"]).unwrap(), Launch::Smoke);
+        assert_eq!(parse_strs(&["--prefetch"]).unwrap(), Launch::Prefetch);
         assert_eq!(parse_strs(&["--software"]).unwrap(), Launch::Software);
         assert_eq!(parse_strs(&["--whisper-cpu"]).unwrap(), Launch::WhisperCpu);
         for args in [
@@ -139,6 +154,7 @@ mod tests {
             vec!["--smoke", "--project", "one"],
             vec!["--version", "extra"],
             vec!["--project", "one", "--smoke"],
+            vec!["--prefetch", "extra"],
         ] {
             assert!(parse_strs(&args).is_err(), "{args:?}");
         }

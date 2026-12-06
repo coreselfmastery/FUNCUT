@@ -390,7 +390,9 @@ fn kinetic_line(base: &Comp, line: &Line, caps: &Captions, width: u32) -> Comp {
         built.mask = node.mask.clone();
         built.tracks = node.tracks.clone();
         if let NodeKind::Html {
-            width: box_width, ..
+            extra: _,
+            width: box_width,
+            ..
         } = &mut built.kind
         {
             *box_width = Length::Px(f64::from(width) * 0.88);

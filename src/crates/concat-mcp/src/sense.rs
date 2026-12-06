@@ -3172,7 +3172,7 @@ pub(crate) fn sense_family_schema(name: &str) -> Value {
                 "type": "array",
                 "items": { "type": "string" },
                 "maxItems": 8,
-                "description": "models: open these doors now, by registry id (e.g. clip-vit-b32), so the run's first frame pays a load that already happened. A door that is not on disk is reported, never fatal.",
+                "description": "models: load these doors now, by registry id (clip-vit-b32), so the first frame pays a load that already happened; one not on disk is reported, never fatal.",
             }),
         );
         props.insert(
@@ -3180,7 +3180,7 @@ pub(crate) fn sense_family_schema(name: &str) -> Value {
             json!({
                 "type": "boolean",
                 "default": false,
-                "description": "models: close every ONNX session this sidecar holds and return the memory. Called once after the deliverable exists - a session kept for the next run is an arena that grows until the box swaps.",
+                "description": "models: close every ONNX session and return the memory, once, after the deliverable exists.",
             }),
         );
         props.insert(

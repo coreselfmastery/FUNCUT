@@ -11265,7 +11265,7 @@ fn apply_llm_cuts(enriched: Option<&Value>, segments: &mut [Value], signal_log: 
                 continue;
             };
             let distance = (start - at).abs();
-            if best.map_or(true, |(known, _)| distance < known) {
+            if best.is_none_or(|(known, _)| distance < known) {
                 best = Some((distance, index));
             }
         }
@@ -14659,7 +14659,10 @@ fn measured_values(log: &[Value]) -> Value {
                     .fold(None::<f64>, |worst, span| {
                         Some(worst.map_or(span, |known: f64| known.max(span)))
                     })
-                    .map(|v| json!(v)),
+                    // A reported duration, not a float artefact: 6.4 - 4.8
+                    // is 1.5999999999999996 in binary and "1.6 s of dead
+                    // air" in every plan and receipt that reads it.
+                    .map(|v| json!(round3(v))),
             );
             insert(
                 "motifs",
@@ -31338,7 +31341,14 @@ mod tests {
             vec![
                 ToolCall {
                     tool: "sense_visual".to_owned(),
-                    arguments: json!({ "action": "models" }),
+                    // The capability ask warms the three doors this run is
+                    // about to open; a door that is not on disk lands in
+                    // `refused`, so warming changes nothing a reader of
+                    // the reply can see.
+                    arguments: json!({
+                        "action": "models",
+                        "warm": ["clip-vit-b32", "transnetv2", "film-shot-classifier"],
+                    }),
                 },
                 ToolCall {
                     tool: "project_open".to_owned(),
@@ -31999,6 +32009,11 @@ mod tests {
                 "verify",
                 "watch",
                 "export",
+                "deliver",
+                // The delivery's own second step: the shelf the run
+                // warmed at the handoff is released once the deliverable
+                // exists, so the next press starts from a clean machine
+                // rather than an arena that grew with the last run.
                 "deliver",
             ]
         );

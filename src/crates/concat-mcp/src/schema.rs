@@ -664,8 +664,16 @@ mod tests {
         // own doors and fields rode the catalogue together - measured
         // 295,589 on the merged tree, before three descriptions that
         // had grown past their one line were trimmed back to it.
+        // 296,000 -> 300,000: the lifecycle and the licence gate. The
+        // visual family declares the two verbs a run now spends - `warm`
+        // (load the doors the gather is about to open, at the handoff)
+        // and `release` (close them once the deliverable exists) - and the
+        // emotion door declares `require`, the field that stops a lexicon
+        // standing in for a model. Three fields, ~2.1 KB, measured on this
+        // tree at 298,102 after their descriptions were cut to one line
+        // each; the room is theirs, not slack.
         // Function, not prose.
-        assert!(total < 296_000, "{total}: {sizes:?}");
+        assert!(total < 300_000, "{total}: {sizes:?}");
 
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");

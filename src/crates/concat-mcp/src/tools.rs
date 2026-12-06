@@ -2142,7 +2142,7 @@ fn sense_schema(name: &str) -> Option<Value> {
             "chatModel": string("The chat model id that reads the lines when apiBase is given (e.g. glm-4.5); FUNCUT_LLM_MODEL / OPENAI_MODEL otherwise."),
             "llmKey": string("The bearer token for apiBase; FUNCUT_LLM_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY otherwise."),
             "engine": { "type": "string", "enum": ["auto", "llm", "hf", "lexicon"], "default": "auto", "description": "Which engine answers: the connected chat model, the hosted classifier, or the stem lexicon. 'auto' prefers the chat model, then the classifier, and only then the lexicon." },
-            "require": { "type": "string", "enum": ["model", "lexicon"], "description": "With 'model' the read comes from a model or the call fails with the reason - the lexicon never stands in silently. A run that has a model armed is treated as 'model' already; FUNCUT_EMOTION_ALLOW_LEXICON=1 restores the old degrade." },
+            "require": { "type": "string", "enum": ["model", "lexicon"], "description": "With 'model' the read comes from a model or the call fails naming why; the lexicon never stands in silently. FUNCUT_EMOTION_ALLOW_LEXICON=1 restores the old degrade." },
             "lexicon": { "type": "boolean", "description": "false gives the model's read undiluted; the default blends the model 75% with the lexicon 25%, which still sees punctuation and caps." },
             "segment": { "type": "object", "description": "With action 'gate': the beat a candidate is up for, {emotion: one of the 7, act: one of the 7}." },
             "candidates": { "type": "array", "description": "With action 'gate': openvid_search / stock_contact_sheet results carrying caption, keywords or query.", "items": { "type": "object" } },

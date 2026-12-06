@@ -32067,6 +32067,10 @@ mod tests {
                 "preview",
                 "revise",
                 "watch",
+                // The delivery rides two steps here as well: its own
+                // render, then the release that hands the warmed shelf's
+                // memory back once the deliverable exists.
+                "deliver",
                 "deliver"
             ]
         );
@@ -34457,7 +34461,8 @@ mod tests {
             "lines": [ {
                 "start": 0.0, "end": 3.0, "text": "the rain dissolves the rock",
                 "sentence": { "type": "statement" },
-                "emphasis": [ { "word": "rock", "at": 2.4, "strength": 0.82 } ],
+                "prosody": { "emphasisWords": [
+                    { "word": "rock", "t": 2.4, "strength": 0.82 } ] },
                 "fillers": [ { "word": "um", "kind": "safe", "start": 1.1 } ],
             } ],
         })];

@@ -790,8 +790,14 @@ mod tests {
         // the two doors a watched run needs on the surface that
         // serves it (auto_edit_status, job_cancel) - both lines'
         // words on one surface; function, not prose.
+        // 285,000 -> 287,000: the lifecycle and the licence gate on the
+        // surface that serves the run - `warm` and `release` on the visual
+        // family (the two verbs the handoff and the delivery now spend)
+        // and `require` on the emotion door (the field that stops a
+        // lexicon standing in for a model). 286,215 measured with their
+        // descriptions cut to one line each; function, not prose.
         assert!(
-            director < 285_000,
+            director < 287_000,
             // 275,000 -> 277,000: the semantic pool the openvid shelf
             // serves (A8-4) rides the surface beside the sibling growths -
             // the words a query vector spells to join the first page by

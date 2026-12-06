@@ -306,6 +306,12 @@ impl Headless {
     /// roots are for.
     fn finish_with(mut api: Api, roots: Vec<PathBuf>) -> Headless {
         api.add_capability("mcp");
+        // A headless session serves one request per process, so a shelf
+        // prepare started on a thread of its own is killed with the reply
+        // that started it: the fetch never lands and the next status reads
+        // `Failed` for good. On the caller's thread it is still running
+        // when the reply is written, which is the only way it can finish.
+        api.join_prepares();
         // The stock index, opened on a background thread the moment the
         // headless session exists: an agent's first openvid search arrives
         // seconds after the session opens, and the cold open of a 435 MB

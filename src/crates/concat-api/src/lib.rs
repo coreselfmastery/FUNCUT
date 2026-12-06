@@ -313,6 +313,17 @@ pub struct Api {
     /// The voice, when this build speaks.
     #[cfg(feature = "speech")]
     speech: Arc<concat_speech::Speech>,
+    /// Whether a shelf's one-time prepare runs on the caller's thread
+    /// instead of a thread of its own. A windowed API spawns: the request
+    /// answers at once and the window keeps drawing while a few
+    /// megabytes land. A headless one-shot process cannot - the thread
+    /// is killed with the process the moment the reply is written, so
+    /// the fetch never lands and every later status reads `Failed` while
+    /// the shelf stays empty for good. The OpenVid index was the first of
+    /// these to be found: 435 MB that no run could ever write. The
+    /// embedder that knows it is one-shot says so with
+    /// [`Api::join_prepares`].
+    join_prepares: std::sync::atomic::AtomicBool,
 }
 
 /// A way to stop the jobs of one [`Api`] from any thread, without waiting
@@ -490,6 +501,35 @@ impl Api {
             transcriber: Arc::new(concat_speech::Transcriber::new()),
             #[cfg(feature = "speech")]
             speech: Arc::new(concat_speech::Speech::new()),
+            join_prepares: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// Runs every shelf prepare this API starts on the caller's thread
+    /// from now on: what an embedder calls when it serves one request per
+    /// process, where a spawned thread would be killed before it finished
+    /// the work it was started for. A windowed API never calls it, so its
+    /// prepares stay off the caller's thread exactly as before.
+    pub fn join_prepares(&self) {
+        self.join_prepares
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Starts one shelf prepare the way this API is configured to: on the
+    /// caller's thread when the embedder said it is one-shot, otherwise
+    /// on a thread of its own, where the outcome lands in the status the
+    /// next caller reads rather than in a log line.
+    fn start_prepare<F>(&self, work: F)
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        if self
+            .join_prepares
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            work();
+        } else {
+            std::thread::spawn(work);
         }
     }
 
@@ -1542,7 +1582,7 @@ impl Api {
     /// ordering holds wherever the warm starts from.
     pub fn warm_openvid(&self) {
         let library = self.library();
-        std::thread::spawn(move || {
+        self.start_prepare(move || {
             let _ = library.status();
         });
     }
@@ -2424,11 +2464,12 @@ impl Api {
             ) {
                 continue;
             }
-            std::thread::spawn(move || {
+            self.start_prepare(move || {
                 // This flag is never set: the fetch runs to its end. A
-                // cancel is the process going away, which takes the thread
-                // with it; the catalogs are re-read from the cache either
-                // way.
+                // cancel is the process going away - which, on a one-shot
+                // embedder, is why this prepare runs on the caller's
+                // thread instead of one of its own; the catalogs are
+                // re-read from the cache either way.
                 let cancel = std::sync::atomic::AtomicBool::new(false);
                 // The outcome lands in the status the next caller reads:
                 // `Failed`, with these words, rather than a log line this
@@ -2707,13 +2748,15 @@ impl Api {
             ) {
                 continue;
             }
-            std::thread::spawn(move || {
+            self.start_prepare(move || {
                 // This flag is never set: the fetch runs to its end. A
-                // cancel is the process going away, which takes the
-                // thread with it; the indexes are re-read from the cache
-                // either way. The outcome lands in the status the next
-                // caller reads: `Failed`, with these words, rather than
-                // a log line this crate has no facade for.
+                // cancel is the process going away - which, on a one-shot
+                // embedder, is why this prepare runs on the caller's
+                // thread rather than one of its own; the indexes are
+                // re-read from the cache either way. The outcome lands in
+                // the status the next caller reads: `Failed`, with these
+                // words, rather than a log line this crate has no facade
+                // for.
                 let cancel = std::sync::atomic::AtomicBool::new(false);
                 let _ = library.prepare(source, &cancel);
             });

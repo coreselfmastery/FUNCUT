@@ -706,7 +706,7 @@ impl Api {
     /// Waits for every running job to end. A transport calls this before
     /// it exits, so an export begun on its last line still finishes.
     pub fn finish(&mut self) {
-        self.jobs.finish();
+        self.jobs.finish(&self.book);
     }
 
     /// Runs one request. The response is what the request is worth; a job
@@ -3370,9 +3370,10 @@ impl Jobs {
     }
 
     /// Waits for the rest.
-    fn finish(&mut self) {
-        for (_, thread) in self.threads.drain(..) {
+    fn finish(&mut self, book: &job::Book) {
+        for (name, thread) in self.threads.drain(..) {
             let _ = thread.join();
+            book.abandon(&name);
         }
     }
 }
@@ -3803,6 +3804,25 @@ mod tests {
             Arc::new(move |event| sink.lock().expect("events").push(event)),
         );
         (api, scratch, events)
+    }
+
+    #[test]
+    fn finishing_a_panicked_job_records_its_failure() {
+        let book = job::Book::default();
+        book.start(
+            JobStatus::running("j1", "/project", "/output.mp4"),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
+        let mut jobs = Jobs::default();
+        jobs.threads.push((
+            "j1".to_owned(),
+            std::thread::spawn(|| panic!("render panic")),
+        ));
+
+        jobs.finish(&book);
+
+        let status = book.status("j1").expect("failed job is kept");
+        assert_eq!(status.state, JobState::Failed);
     }
 
     #[test]

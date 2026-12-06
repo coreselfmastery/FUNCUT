@@ -247,24 +247,28 @@ impl Geneva {
         {
             candidates.push(dir.join("geneva"));
             candidates.push(dir.join("geneva-chromium"));
-            for ancestor in dir.ancestors().take(6) {
-                candidates.push(ancestor.join("chromium-engine/geneva-chromium"));
-            }
-        }
-        if let Some(manifest_dir) = option_env!("CARGO_MANIFEST_DIR") {
-            for ancestor in Path::new(manifest_dir).ancestors().take(5) {
-                candidates.push(ancestor.join("chromium-engine/geneva-chromium"));
-            }
+            candidates.push(
+                dir.parent()
+                    .map(|p| p.join("chromium-engine/geneva-chromium"))
+                    .unwrap_or_default(),
+            );
         }
         if let Some(home) = std::env::var_os("HOME") {
             let home = PathBuf::from(home);
+            // The chromium engine first: it is the shipped motion engine,
+            // and its wrapper speaks this same CLI - an install that
+            // carries both (an old sidecar beside a new checkout) bakes
+            // through the browser, which is the engine this fork ships.
+            candidates.push(home.join(".local/bin/geneva-chromium"));
             candidates.push(home.join(".local/bin/geneva"));
+            candidates.push(home.join("bin/geneva-chromium"));
             candidates.push(home.join("bin/geneva"));
             candidates.push(home.join(".local/bin/geneva-chromium"));
             candidates.push(home.join("bin/geneva-chromium"));
         }
         if let Some(paths) = std::env::var_os("PATH") {
             for dir in std::env::split_paths(&paths) {
+                candidates.push(dir.join("geneva-chromium"));
                 candidates.push(dir.join("geneva"));
                 candidates.push(dir.join("geneva-chromium"));
             }
@@ -2039,11 +2043,11 @@ fn source_of(comp: &Comp, node: &Node, scope: &str, warnings: &mut Vec<String>) 
                 "width": length(*width),
                 "height": length(*height),
             });
-            if let Some(module) = &extra.module {
-                obj["module"] = json!(module);
+            if let Some(m) = &extra.module {
+                obj["module"] = json!(m);
             }
-            if let Some(lang) = &extra.lang {
-                obj["lang"] = json!(lang);
+            if let Some(l) = &extra.lang {
+                obj["lang"] = json!(l);
             }
             if !extra.frameworks.is_empty() {
                 obj["frameworks"] = json!(extra.frameworks);
@@ -2319,7 +2323,7 @@ pub fn asset_map(comp: &Comp) -> BTreeMap<String, Asset> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::comp::{Comp, Node, Transform, Word};
+    use crate::comp::{Comp, HtmlExtra, Node, Transform, Word};
     use crate::engine::{bake_assets_key, bake_cache_hit};
     use crate::track::Key;
 
@@ -2400,6 +2404,7 @@ mod tests {
     fn a_markup_comp_with_native_only_content_is_refused_instead_of_degraded() {
         let mut comp = text_comp();
         comp.nodes[0].kind = NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup: "<div>title</div>".into(),
             css: String::new(),
             width: Length::Auto,
@@ -2433,6 +2438,7 @@ mod tests {
     fn bake_and_frame_refuse_mixed_markup_before_contacting_the_sidecar() {
         let mut comp = text_comp();
         comp.nodes[0].kind = NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup: "<div>title</div>".into(),
             css: String::new(),
             width: Length::Auto,
@@ -2475,6 +2481,7 @@ mod tests {
     fn a_markup_comp_without_native_only_content_remains_geneva_expressible() {
         let mut comp = text_comp();
         comp.nodes[0].kind = NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup: "<div>title</div>".into(),
             css: String::new(),
             width: Length::Auto,

@@ -353,9 +353,8 @@ fn mobileclip(dirs: &AppDirs, cancel: &AtomicBool) -> Result<bool, String> {
                 std::fs::rename(&partial, &target)
                     .map_err(|error| format!("could not keep {}: {error}", target.display()))
             })
-            .map_err(|error| {
+            .inspect_err(|_| {
                 let _ = std::fs::remove_file(&partial);
-                error
             })?;
     }
     std::fs::write(

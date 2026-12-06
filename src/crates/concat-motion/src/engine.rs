@@ -776,7 +776,7 @@ impl std::error::Error for MotionError {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::comp::{Blend, Comp, Length, Node, NodeKind, Paint, Rgba, Transform};
+    use crate::comp::{Blend, Comp, HtmlExtra, Length, Node, NodeKind, Paint, Rgba, Transform};
 
     fn comp_with(kind: NodeKind) -> Comp {
         Comp {
@@ -818,6 +818,7 @@ mod tests {
     #[test]
     fn a_markup_comp_stays_with_geneva_when_the_sidecar_is_missing() {
         let comp = comp_with(NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup: "<div>x</div>".into(),
             css: String::new(),
             width: Length::Auto,
@@ -855,6 +856,7 @@ mod tests {
             comp: "inner".into(),
         });
         let inner = comp_with(NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup: "<div>nested</div>".into(),
             css: String::new(),
             width: Length::Auto,
@@ -872,6 +874,7 @@ mod tests {
     #[test]
     fn mixed_markup_selection_explains_the_safe_refusal() {
         let mut comp = comp_with(NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup: "<div>title</div>".into(),
             css: String::new(),
             width: Length::Auto,
@@ -1102,6 +1105,7 @@ mod tests {
     fn a_markup_comp_keeps_geneva_even_when_the_breaker_is_open() {
         let preference = EnginePreference::default();
         let markup = comp_with(NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup: "<div>x</div>".into(),
             css: String::new(),
             width: Length::Auto,
@@ -1123,6 +1127,7 @@ mod tests {
     #[test]
     fn the_one_engine_surface_routes_markup_to_geneva() {
         let comp = comp_with(NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup: "<div>title</div>".into(),
             css: String::new(),
             width: Length::Auto,
@@ -1196,6 +1201,7 @@ mod tests {
         assert_eq!(routed.reason, RouteReason::SidecarMissing);
 
         let markup = comp_with(NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup: "<div>x</div>".into(),
             css: String::new(),
             width: Length::Auto,

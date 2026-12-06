@@ -1091,94 +1091,53 @@ if [ "$MODELS" != none ] && [ "$LIST_ONLY" = no ]; then
     fi
 fi
 
-# ── the motion sidecar ───────────────────────────────────────
-# Geneva draws a markup comp: the browserless HTML/CSS renderer the
-# motion layer bakes with, one pinned binary. The Linux .deb/.rpm/
-# AppImage built by CI already bundle it beside the executable - /opt/
-# concat/geneva for the packages, which the engine's own discovery finds
-# next to the binary without it being on PATH - so those installs are
-# covered here too and not re-downloaded. What is left is source and
-# tarball installs, where a machine that never touches a comp need
-# never download one. The editor runs without it (a comp with no
-# markup bakes on the native engine), so every failure here is said
-# and carried on, never fatal.
-if ! command -v geneva >/dev/null 2>&1 \
-    && [ ! -x /opt/concat/geneva ] \
-    && [ ! -x "$HOME/.local/bin/geneva" ]; then
+# ── the motion engine ────────────────────────────────────────
+# The chromium engine draws a markup comp: chrome-headless-shell, the
+# headless-only Chromium the motion layer bakes through, staged with
+# its pinned font set by the engine's own installer. It replaced the
+# closed-source geneva sidecar - same CLI protocol, the whole web
+# platform instead of the sidecar's documented limits - and the
+# engine's own discovery finds the wrapper it installs. The Linux
+# .deb/.rpm/AppImage built by CI bundle the old sidecar beside the
+# executable (/opt/concat/geneva), which discovery still honours, so
+# those installs are covered here too and never re-download. What is
+# left is source and tarball installs, where a machine that never
+# touches a comp need never download a browser. The editor runs
+# without it (a comp with no markup bakes on the native engine), so
+# every failure here is said and carried on, never fatal.
+ENGINE_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/chromium-engine"
+if command -v geneva >/dev/null 2>&1 \
+    || [ -x /opt/concat/geneva ] \
+    || [ -x "$HOME/.local/bin/geneva" ]; then
     say ""
-    case "$ARCH" in
-        x86_64)
-            GENEVA_URL="https://github.com/geneva-render/geneva/releases/download/v1.6.0/geneva-v1.6.0-x86_64-unknown-linux-gnu.tar.gz"
-            GENEVA_SHA256="c2c9d3b2f82621ba6e7cfd36b36a8a3df9d9ba2b7374d06245248e2fb4120e16"
-            ;;
-        aarch64)
-            GENEVA_URL="https://github.com/geneva-render/geneva/releases/download/v1.6.0/geneva-v1.6.0-aarch64-unknown-linux-gnu.tar.gz"
-            GENEVA_SHA256="8066d4ff388b5f2557678e168bca1e70c49d9624ee61cedad2bfcf0d008f1243"
-            ;;
-    esac
-    say "the motion sidecar: geneva v1.6.0 (~16 MB, checksum-checked)"
-    if fetch "$GENEVA_URL" "$TMP/geneva.tar.gz"; then
-        GENEVA_CHECKED="no"
-        if command -v sha256sum >/dev/null 2>&1; then
-            if printf '%s  %s\n' "$GENEVA_SHA256" "$TMP/geneva.tar.gz" | sha256sum -c - >/dev/null 2>&1; then
-                GENEVA_CHECKED="yes"
-            fi
-        elif command -v shasum >/dev/null 2>&1; then
-            if printf '%s  %s\n' "$GENEVA_SHA256" "$TMP/geneva.tar.gz" | shasum -a 256 -c - >/dev/null 2>&1; then
-                GENEVA_CHECKED="yes"
-            fi
+    say "the motion engine: geneva is already installed - left as it is"
+elif command -v geneva-chromium >/dev/null 2>&1 \
+    || [ -x "$HOME/.local/bin/geneva-chromium" ]; then
+    say ""
+    say "the motion engine: geneva-chromium is already installed - left as it is"
+elif [ -x "$ENGINE_DIR/install.sh" ]; then
+    say ""
+    say "the motion engine: chromium (chrome-headless-shell + fonts, ~250 MB)"
+    if sh "$ENGINE_DIR/install.sh" >/dev/null 2>&1; then
+        # The wrapper execs its own directory's engine, so what lands on
+        # PATH is a one-line shim carrying the absolute path - a copy or
+        # symlink would resolve the wrong directory.
+        mkdir -p "$HOME/.local/bin"
+        printf '#!/bin/sh\nexec "%s/geneva-chromium" "$@"\n' "$ENGINE_DIR" \
+            > "$HOME/.local/bin/geneva-chromium"
+        chmod +x "$HOME/.local/bin/geneva-chromium"
+        ENGINE_VERSION=$("$HOME/.local/bin/geneva-chromium" --version 2>/dev/null || true)
+        if [ -n "$ENGINE_VERSION" ]; then
+            say "  installed: $HOME/.local/bin/geneva-chromium ($ENGINE_VERSION)"
         else
-            GENEVA_CHECKED="no-tool"
+            say "  installed but it did not run here - the editor runs without it"
         fi
-        case "$GENEVA_CHECKED" in
-            yes)
-                say "  checksum ok"
-                mkdir -p "$TMP/geneva-out" "$HOME/.local/bin"
-                tar -xzf "$TMP/geneva.tar.gz" -C "$TMP/geneva-out" ||
-                    { say "  could not unpack it - the editor runs without it"; }
-                GENEVA_BIN=$(find "$TMP/geneva-out" -type f -name geneva 2>/dev/null | head -n 1 || true)
-                if [ -n "$GENEVA_BIN" ]; then
-                    cp "$GENEVA_BIN" "$HOME/.local/bin/geneva"
-                    chmod +x "$HOME/.local/bin/geneva"
-                    GENEVA_VERSION=$("$HOME/.local/bin/geneva" --version 2>/dev/null || true)
-                    if [ -n "$GENEVA_VERSION" ]; then
-                        say "  installed: $HOME/.local/bin/geneva ($GENEVA_VERSION)"
-                    else
-                        say "  installed but it did not run here - the editor runs without it"
-                    fi
-                else
-                    say "  the tarball held no binary - the editor runs without it"
-                fi
-                ;;
-            no-tool)
-                say "  no sha256 tool found - refusing to install an unverified sidecar"
-                ;;
-            *)
-                say "  checksum mismatch - not installed; the editor runs without it"
-                ;;
-        esac
     else
-        say "  could not download it - the editor runs without it"
+        say "  could not stage it - the editor runs without it (markup comps will refuse)"
     fi
-
 else
     say ""
-    say "the motion sidecar: geneva is already installed - left as it is"
-fi
-
-# The Chromium motion engine is the other sidecar: full HTML/CSS comps,
-# drawn by headless Chromium. A checkout that ships it gets its runtime
-# staged here (chrome-headless-shell + the OFL fonts); the native geneva
-# above stays the default, and CONCAT_GENEVA_BIN points a run at this one.
-ENGINE_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/chromium-engine"
-if [ -x "$ENGINE_DIR/install.sh" ]; then
-    say ""
-    say "the chromium motion engine: staging its runtime (best effort)"
-    if sh "$ENGINE_DIR/install.sh" >/dev/null 2>&1; then
-        say "  installed; point CONCAT_GENEVA_BIN at $ENGINE_DIR/geneva-chromium to use it"
-    else
-        say "  could not stage it - the native geneva above still draws comps"
-    fi
+    say "the motion engine: no chromium-engine/ checkout beside the installer - skipped"
 fi
 
 # ── the motion fonts ──────────────────────────────────────

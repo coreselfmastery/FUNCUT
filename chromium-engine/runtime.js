@@ -386,6 +386,7 @@
     var compositions = (doc.compositions || {});
     GC.layers = [];
     GC.htmlClips = [];
+    GC.clipSeq = 0;
     GC.onFrameHooks = [];
     GC.moduleJobs = [];
     GC._moduleRecord = null;
@@ -527,6 +528,15 @@
       }
       node.appendChild(shape);
     } else if (src.kind === 'image') {
+      // An image clip's own box is the frame, and the picture is fitted
+      // inside it: cover fills (cropping), contain letterboxes. Left to
+      // its natural size the clip's div shrink-wrapped the img instead -
+      // a 256x256 grain tile rendered as a 256x256 corner of the frame
+      // and every sub-frame-sized asset stopped covering the stage it
+      // was pinned over. The fit is the picture's relation to the frame,
+      // so the node carries the frame's size and the img the fit.
+      node.style.width = '100%';
+      node.style.height = '100%';
       var asset = assets[src.asset];
       var img = el('img', 'gc-img');
       if (asset) img.src = asset.__url || asset.src;
@@ -544,7 +554,18 @@
       box.style.height = lengthCss(src.height, GC.height);
       box.innerHTML = src.html || src.markup || '';
       if (src.css) {
-        var st = el('style'); st.textContent = src.css; box.appendChild(st);
+        // The page is one flat document: two comp nodes that each say
+        // `.funcut-grade` in their own stylesheet would otherwise let the
+        // later rule restyle the earlier node's box - a reel's cold scene
+        // wearing its warm scene's grade, one rule beating another that
+        // never named it. @scope pins each clip's stylesheet to its own
+        // subtree, so a clip's words style only its own markup, and two
+        // same-named classes from two comps coexist as two grades.
+        var scopeClass = 'gc-scope-' + (GC.clipSeq++);
+        box.className += ' ' + scopeClass;
+        var st = el('style');
+        st.textContent = '@scope (.' + scopeClass + ') { ' + src.css + ' }';
+        box.appendChild(st);
       }
       node.appendChild(box);
       record.htmlRoot = box;
@@ -783,11 +804,25 @@
       if (Array.isArray(sv)) { sx = sv[0]; sy = sv[1]; } else { sx = sv; sy = sv; }
     }
     if (tr.rotation) rot = valueAt(tr.rotation, local);
-    var transform = 'translate(calc(' + x + 'px - ' + tr.anchorX + '%), calc(' + y + 'px - ' + tr.anchorY + '%))' +
-      (rot ? ' rotate(' + rot + 'deg)' : '') +
-      ((Math.abs(sx - 1) > 1e-9 || Math.abs(sy - 1) > 1e-9) ? ' scale(' + sx + ',' + sy + ')' : '');
+    // A clip without a position stays at its natural placement - laid
+    // out by the document itself (a stage-covering image, an html box at
+    // its own coordinates). The translate that pins the anchor point of
+    // a POSITIONED clip at (x, y) is only for a clip that carries one:\n    // writing it unconditionally translated every positioned-less clip
+    // by minus half its own size, which parked the full-frame plate in
+    // the top-left quadrant and shrank the card into its corner.
+    var has_position = tr.position !== null && tr.position !== undefined;
+    var transform = '';
+    if (has_position) {
+      transform += 'translate(calc(' + x + 'px - ' + tr.anchorX + '%), calc(' + y + 'px - ' + tr.anchorY + '%))';
+    }
+    if (rot) {
+      transform += (transform ? ' ' : '') + 'rotate(' + rot + 'deg)';
+    }
+    if ((Math.abs(sx - 1) > 1e-9 || Math.abs(sy - 1) > 1e-9)) {
+      transform += (transform ? ' ' : '') + 'scale(' + sx + ',' + sy + ')';
+    }
     node.style.transformOrigin = tr.anchorX + '% ' + tr.anchorY + '%';
-    node.style.transform = transform;
+    node.style.transform = transform || 'none';
 
     if (record.opacity) {
       var o = Number(valueAt(record.opacity, local)) || 0;

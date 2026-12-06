@@ -3962,26 +3962,30 @@ fn director_run_prompt(
 }
 
 /// Whether a model key is saved for the harness: one of the eight LLM
-/// provider keys the pane hands the harness for thinking. The HuggingFace
-/// key is not among them - it only feeds the emotion sidecar - and a bare
-/// `FUNCUT_FORGE_MODEL` names a model without paying for one, so neither
-/// can carry a Director run on its own. A harness with no key cannot
-/// think, so a Director run without one would only fail after the sibling
-/// was built.
+/// provider keys the pane hands the harness for thinking, saved on the
+/// page or exported into the environment the harness itself reads. The
+/// HuggingFace key is not among them - it only feeds the emotion
+/// sidecar - and a bare `FUNCUT_FORGE_MODEL` names a model without
+/// paying for one, so neither can carry a Director run on its own. A
+/// harness with no key cannot think, so a Director run without one
+/// would only fail after the sibling was built. A key the shell already
+/// exports counts exactly as a saved one: the harness reads the same
+/// spelling, and a machine that exported `GEMINI_API_KEY` once was
+/// refused the agent for never having pasted the key into the page.
 fn a_model_key_is_saved(studio: &Studio) -> bool {
     let forge = &studio.prefs.forge;
     [
-        &forge.groq,
-        &forge.gemini,
-        &forge.zai,
-        &forge.openrouter,
-        &forge.mistral,
-        &forge.cerebras,
-        &forge.sambanova,
-        &forge.nim,
+        (&forge.groq, "GROQ_API_KEY"),
+        (&forge.gemini, "GEMINI_API_KEY"),
+        (&forge.zai, "ZAI_API_KEY"),
+        (&forge.openrouter, "OPENROUTER_API_KEY"),
+        (&forge.mistral, "MISTRAL_API_KEY"),
+        (&forge.cerebras, "CEREBRAS_API_KEY"),
+        (&forge.sambanova, "SAMBANOVA_API_KEY"),
+        (&forge.nim, "NVIDIA_API_KEY"),
     ]
     .iter()
-    .any(|key| !key.trim().is_empty())
+    .any(|(key, name)| !key.trim().is_empty() || env_configured(name))
 }
 
 /// Whether the AUTO EDIT can hand its edit to the Director: the harness

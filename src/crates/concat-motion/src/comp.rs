@@ -712,7 +712,7 @@ pub enum NodeKind {
         /// Box height.
         #[serde(default = "auto_length")]
         height: Length,
-        /// Optional module/framework bindings for rich Chromium scenes.
+        /// Extra module and framework bindings for chromium engine.
         #[serde(default)]
         extra: HtmlExtra,
     },
@@ -2571,6 +2571,7 @@ mod tests {
     fn a_static_transform_in_a_stylesheet_is_refused_and_named() {
         let mut comp = rect_comp();
         comp.nodes[0].kind = NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup: "<div class=\"layer\"></div>".into(),
             css: ".layer { transform: translateX(120px); }".into(),
             width: Length::Auto,
@@ -2592,6 +2593,7 @@ mod tests {
     fn a_static_transform_inside_a_style_block_is_refused_too() {
         let mut comp = rect_comp();
         comp.nodes[0].kind = NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup: "<style>.layer { translate: -100% 0; }</style><div></div>".into(),
             css: String::new(),
             width: Length::Auto,
@@ -2610,6 +2612,7 @@ mod tests {
     fn the_same_transform_inside_keyframes_validates_clean() {
         let mut comp = rect_comp();
         comp.nodes[0].kind = NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup: "<div class=\"layer\"></div>".into(),
             css: ".layer { animation: slide 0.5s ease-out; }\n\
                   @keyframes slide { from { translate: -100% 0 } to { translate: 0 0 } }"
@@ -2630,6 +2633,7 @@ mod tests {
     fn an_animated_weight_in_a_stylesheet_is_refused_and_named() {
         let mut comp = rect_comp();
         comp.nodes[0].kind = NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup: "<div class=\"headline\"></div>".into(),
             css: ".headline { animation: flex 0.9s both; }\n\
                   @keyframes flex { from { font-variation-settings: 'wght' 100 } \
@@ -2663,6 +2667,7 @@ mod tests {
     fn a_base_style_variation_setting_is_refused_too() {
         let mut comp = rect_comp();
         comp.nodes[0].kind = NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup: "<div class=\"word\"></div>".into(),
             css: ".word { font-variation-settings: 'wght' 650; }".into(),
             width: Length::Auto,
@@ -2686,6 +2691,7 @@ mod tests {
     fn a_static_font_weight_validates_clean() {
         let mut comp = rect_comp();
         comp.nodes[0].kind = NodeKind::Html {
+            extra: HtmlExtra::default(),
             markup: "<div class=\"headline\"><span style=\"font-weight: 100\">Make</span>\
                      <span style=\"font-weight: 900\">move</span></div>"
                 .into(),
@@ -3663,19 +3669,21 @@ mod phase1_tests {
     }
 }
 
-/// Optional module, language, framework, and parameter bindings for HTML nodes.
+/// Extra module and framework bindings for HTML nodes rendered by chromium.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct HtmlExtra {
-    /// Optional JS module entry point for HTML scenes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The module source a free-composition clip carries: real code the
+    /// chromium engine compiles and imports against the vendored shelf.
     pub module: Option<String>,
-    /// Optional script/language tag for Chromium font/layout shaping.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The module's language (ts, tsx, js ...): how the chromium engine
+    /// compiles the code before it is imported.
     pub lang: Option<String>,
-    /// Additional JS/CSS framework names requested by the scene.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// The vendored libraries the module imports by name.
     pub frameworks: Vec<String>,
-    /// Structured scene parameters forwarded to the Chromium module.
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    /// Extra parameters the scene layer passes the module.
     pub params: serde_json::Map<String, serde_json::Value>,
 }

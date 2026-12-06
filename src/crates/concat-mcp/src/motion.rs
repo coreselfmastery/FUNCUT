@@ -69,8 +69,9 @@ fn geneva() -> Result<Geneva, ApiError> {
     concat_motion::geneva::Geneva::discover(EnginePreference::default().geneva.as_deref())
         .ok_or_else(|| {
             ApiError::failed(
-                "the Geneva motion sidecar is not on this machine - the app's installer \
-                 brings it (install-linux.sh), or set CONCAT_GENEVA_BIN to its path"
+                "the chromium motion engine is not on this machine - the app's installer \
+                 stages it (install-linux.sh runs chromium-engine/install.sh), or set \
+                 CONCAT_GENEVA_BIN to the geneva-chromium wrapper's path"
                     .to_owned(),
             )
         })
@@ -3043,7 +3044,7 @@ pub fn engine_available() -> bool {
 pub fn engine_missing() -> ApiError {
     ApiError::new(
         ErrorCode::Refused,
-        "the Geneva motion sidecar is not on this machine",
+        "the chromium motion engine is not on this machine",
     )
 }
 

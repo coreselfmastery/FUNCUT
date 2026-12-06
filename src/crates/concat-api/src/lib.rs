@@ -517,6 +517,10 @@ impl Api {
         if concat_host::memory::total().is_none_or(|total| total > PARK_UNDER) {
             return Vec::new();
         }
+        // The `mut` is only spent by the speech feature's two unloads; a
+        // build without it parks nothing and must not warn for the
+        // emptiness that is its own answer.
+        #[cfg_attr(not(feature = "speech"), allow(unused_mut))]
         let mut parked = Vec::new();
         #[cfg(feature = "speech")]
         {

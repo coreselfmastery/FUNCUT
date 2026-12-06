@@ -3993,3 +3993,21 @@ clean `STOP:` line and exit 1 now - no run record is invented for a
 run that never began, and the log line is the record. Verified
 end-to-end against a real spawned server that answers the handshake
 and then hangs the baseline call.
+
+## 86. The audio-repair retry is idempotent by construction - verified, and now guarded
+
+The audit of 2026-12-06 claimed the audio-repair retry stacked
+processing ("overwrite-in-place on the take ... cumulative processing
+the DEG provenance then misrecords as a single chain"). Re-verified
+against both implementations: the premise is false. Neither side ever
+writes the take in place. The watcher's chain reads the untouched take
+into `<stem>-enhanced.wav`, the enhanced file into
+`<stem>-cleaned.wav`, and the loudness remedy into
+`-normalized.mp4`; the Rust program's chain is the same shape with
+its own intermediate paths (proven by the runner's own tests at
+`runner.rs:2784ff`). A retry re-reads an input the call itself never
+writes and overwrites the same out file once - there is no second
+pass to stack, and the DEG-10 record stays a chain of one. The
+self-test now guards the construction it stands on: a repair write
+whose `out` equals its `audio` fails the test, so the idempotency
+cannot be regressed away one refactor at a time.

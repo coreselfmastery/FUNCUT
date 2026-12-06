@@ -6916,6 +6916,23 @@ def self_test() -> int:
         return 1
     print("repair ok: the readings and the timeline both run on the repaired, cleaned take")
 
+    # The repair chain is idempotent by construction, and this guard
+    # holds the construction: every repair WRITE reads an input the
+    # call itself never writes and lands on its own fresh out path
+    # (-enhanced/-cleaned/-normalized, never the take in place), so a
+    # retry re-reads the untouched input and overwrites the same output
+    # once - it can never stack a filter on an already-filtered take.
+    # An in-place call (out == audio) would break exactly that, and
+    # the DEG-10 provenance with it (a chain recorded as one pass that
+    # actually ran two).
+    for repair_tool, repair_args in by_tool:
+        if repair_tool != "sense_audio_repair" or not repair_args.get("out"):
+            continue
+        if str(repair_args.get("out")) == str(repair_args.get("audio")):
+            print(f"FAIL: a repair write went in place: {repair_args}")
+            return 1
+    print("repair idempotent ok: every repair write targets its own out path, never the take")
+
     rank = next(args for tool, args in by_tool if tool == "openvid_rank_for_slot")
     if rank["description"] != "A slow aerial drift across a dense city skyline at dusk":
         print(f"FAIL: rank did not use the segment's creative description: {rank}")

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -92,10 +93,10 @@ def ensure_repo(lay: Layout | None = None, ref: str = "main") -> Layout:
     repo = os.path.join(lay.repo, ".git")
     if not os.path.isdir(repo):
         banner(f"cloning FUNCUT ({ref}) into {lay.repo}")
-        sh(f"git clone --depth 1 --branch {ref} {REPO_URL} {lay.repo!r}", timeout=1800)
+        sh(f"git clone --depth 1 --branch {shlex.quote(ref)} {REPO_URL} {shlex.quote(str(lay.repo))}", timeout=1800)
     else:
-        sh(f"git -C {lay.repo!r} fetch -q --depth 1 origin {ref} && "
-           f"git -C {lay.repo!r} checkout -q -f FETCH_HEAD", timeout=1800)
+        sh(f"git -C {shlex.quote(str(lay.repo))} fetch -q --depth 1 origin {shlex.quote(ref)} && "
+           f"git -C {shlex.quote(str(lay.repo))} checkout -q -f FETCH_HEAD", timeout=1800)
     return lay
 
 
@@ -213,7 +214,7 @@ def install_release(lay: Layout | None = None, models: str = "core",
     apply_session_env(lay)
     flags = {"core": "", "all": " --all-models", "none": " --no-models"}[models]
     banner(f"installing the newest published release (+{models} models)")
-    sh(f"./install-linux.sh --bin-dir {lay.bin_dir!r}{flags}",
+    sh(f"./install-linux.sh --bin-dir {shlex.quote(str(lay.bin_dir))}{flags}",
        cwd=lay.repo, timeout=7200, capture=not verbose)
     version = smoke(lay)
     return {"version": version, "mode": "release", "models": models}
@@ -233,8 +234,8 @@ def install_source(lay: Layout | None = None, ref: str = "main",
     ensure_repo(lay, ref=ref)
     install_chromium_engine(lay, verbose=verbose)
     banner(f"building concat from source ({ref}) — first run is the long one")
-    sh(f"git -C {lay.repo!r} fetch --depth 1 origin {ref} && "
-       f"git -C {lay.repo!r} checkout -q FETCH_HEAD", timeout=600)
+    sh(f"git -C {shlex.quote(str(lay.repo))} fetch --depth 1 origin {shlex.quote(ref)} && "
+       f"git -C {shlex.quote(str(lay.repo))} checkout -q FETCH_HEAD", timeout=600)
 
     if not _apt_ok():
         sh(f"apt-get update -qq && apt-get install -y -qq {SOURCE_APT}", timeout=3600)
@@ -298,7 +299,7 @@ def _stage_binary(lay: Layout, env: dict[str, str]) -> str:
         try:
             sh("bash scripts/ci/fetch.sh geneva-linux64 geneva.tar.gz", cwd=lay.repo,
                env=env, timeout=1200)
-            sh(f"tar -xzf geneva.tar.gz && cp -f geneva {geneva!r} && "
+            sh(f"tar -xzf geneva.tar.gz && cp -f geneva {shlex.quote(str(geneva))} && "
                f"cp -f geneva {os.path.join(stage, 'geneva')!r}", cwd=lay.repo, env=env, timeout=300)
         except RuntimeError:
             pass  # best-effort, as the installer itself says
@@ -335,7 +336,7 @@ def _source_env_file(lay: Layout) -> dict[str, str]:
     path = os.path.join(lay.repo, "scripts", "funcut-env.sh")
     if not os.path.exists(path):
         return env
-    out = sh(f"bash -c 'source {path!r} && env'", cwd=lay.repo, timeout=120)
+    out = sh("bash -c " + shlex.quote(f"source {shlex.quote(str(path))} && env"), cwd=lay.repo, timeout=120)
     for line in out.splitlines():
         if "=" in line:
             key, _, value = line.partition("=")

@@ -443,12 +443,20 @@ def _pil_open(path: str) -> Any:
 
 
 def send_to_project_bin(session: Any, project_path: str, files: list[str]) -> list[str]:
-    """Forged stills into the project's bin — the gather's first shelf."""
+    """Forged stills into the project's bin - the gather's first shelf.
+
+    Returns only the files that really landed. A failed import is printed with
+    its reason instead of vanishing, and an error reply counts as a failure.
+    """
     imported: list[str] = []
     for path in files:
         try:
             reply = session.media_import(project_path, path)
-            imported.append(path)
-        except Exception:
-            imported.append(None)  # type: ignore[arg-type]
+        except Exception as error:
+            print(f"[forge] could not import {path}: {error}")
+            continue
+        if isinstance(reply, dict) and (reply.get("ok") is False or reply.get("error")):
+            print(f"[forge] import refused for {path}: {reply.get('error') or reply}")
+            continue
+        imported.append(path)
     return imported

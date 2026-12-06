@@ -16640,9 +16640,10 @@ fn avoid_terms(project: &str) -> Vec<String> {
             rows.iter()
                 .filter_map(Value::as_str)
                 .map(|term| term.trim().to_lowercase())
-                // A two-letter "term" would match half the shelf; the
-                // author's guard has to be specific to be a guard.
-                .filter(|term| term.chars().count() >= 3)
+                // A term must name something: one character guards
+                // nothing, and dropping it silently would be worse than
+                // the floor itself.
+                .filter(|term| !term.is_empty())
                 .collect()
         })
         .unwrap_or_default()
@@ -16650,12 +16651,27 @@ fn avoid_terms(project: &str) -> Vec<String> {
 
 /// Whether a shelf caption names one of the brief's avoided terms. Case
 /// folded: the shelf writes "Handshake", the brief "generic handshake".
+///
+/// A phrase is matched as a run of words; a single word is matched as a
+/// WHOLE word. Substring matching would let a two-letter term - "AI", which
+/// an author may well write - empty the shelf on "said" and "plain", and a
+/// guard that over-fires is a guard authors turn off.
 fn avoided(terms: &[String], text: &str) -> bool {
     if terms.is_empty() || text.trim().is_empty() {
         return false;
     }
     let low = text.to_lowercase();
-    terms.iter().any(|term| low.contains(term.as_str()))
+    let words: Vec<&str> = low
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    terms.iter().any(|term| {
+        if term.contains(' ') {
+            low.contains(term.as_str())
+        } else {
+            words.iter().any(|word| *word == term)
+        }
+    })
 }
 
 fn brand_kit(project: &str) -> Option<Value> {
@@ -34183,9 +34199,13 @@ mod tests {
         )
         .unwrap();
         let terms = avoid_terms(dir.to_str().unwrap());
-        assert_eq!(terms, vec!["generic handshake".to_string()]);
+        assert_eq!(terms, vec!["generic handshake".to_string(), "ai".to_string()]);
         assert!(avoided(&terms, "Business people in a Generic Handshake"));
         assert!(!avoided(&terms, "A river at dawn"));
+        // "AI" is a whole word here, so it matches; it must not fire on the
+        // "ai" inside ordinary words.
+        assert!(avoided(&terms, "AI avatar reading a script"));
+        assert!(!avoided(&terms, "She said it plainly"));
         // An empty caption is never a match: there is nothing to name.
         assert!(!avoided(&terms, "   "));
         // No brief, no terms, nothing filtered.

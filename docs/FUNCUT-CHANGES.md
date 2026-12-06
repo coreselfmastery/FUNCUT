@@ -3904,3 +3904,20 @@ render, between the browser and an Actions runner.
   [`docs/FUNCUT-WEB.md`](FUNCUT-WEB.md): cloud-side `zoom`/`pop` entrances
   degrade to fades, cloud text wrap is measured by average character width,
   and the local render is a real-time capture.
+
+## 80. The retry seam, read off the other side's own tables
+
+The audit of 2026-12-06 caught the Python watcher's `_is_retryable`
+matching numeric markers by plain substring, so a permanent "clip
+815024 not found" bought two useless retries (2 s + 4 s of sleep) on a
+"502" sitting inside an id - while the Rust runner
+(`concat-director/src/error.rs`) had already fixed exactly that with a
+word-boundary match whose own comment claimed the watcher was "kept
+word for word". It was not, and neither was the tool table: the Rust
+side had grown five entries (`bgm_prepare`, `captions_animate`,
+`motion_bake`, `project_open`, `project_save`) the watcher never got,
+two of which the watcher itself spends (the BGM library's prepare, the
+kinetic captions reel). The boundary match is ported, the five entries
+are in, and the self-test now reads both tables out of `error.rs` and
+fails on any drift between the two deciders - the third drift will be
+a test failure, not a production surprise.

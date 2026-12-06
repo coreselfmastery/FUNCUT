@@ -197,6 +197,18 @@ RETRYABLE_TOOLS = frozenset({
     # under a long encode - a blip there must retry the wait, not
     # rebuild the sibling project from scratch.
     "motion_probe", "export_wait",
+    # The chromium engine's own spine, the Rust table's own tail
+    # (error.rs): a prepared shelf answers the same questions asked
+    # again, a caption bake and a motion bake render the same frames
+    # from the same ask, and the open and the save are the run's own
+    # bookkeeping - a retried open finds the project where it was, and
+    # a retried save writes the state the first one was already
+    # writing. The watcher itself spends the first two (the BGM
+    # library's prepare, the kinetic captions reel); the last three
+    # are parity with the runner the table is kept word for word
+    # with, held there by the self-test's own parity check.
+    "bgm_prepare", "captions_animate", "motion_bake",
+    "project_open", "project_save",
 })
 
 _RETRYABLE_MARKERS = (
@@ -221,8 +233,29 @@ class PipelineError(RuntimeError):
 
 
 def _is_retryable(message: str) -> bool:
+    """Whether a failure sounds like the network's side of the
+    contract, decided the way the Rust runner decides it
+    (concat-director/src/error.rs): the numeric markers keep a word
+    boundary, because a "connection reset" is the network's, but
+    "clip 815024 not found" is a clip's - a plain substring scan
+    would buy a permanent refusal two useless retries (2 s + 4 s of
+    sleep) on a "502" that happened to sit inside an id. The two
+    deciders are held to the same tables by the self-test's parity
+    check."""
     lowered = message.lower()
-    return any(marker in lowered for marker in _RETRYABLE_MARKERS)
+    for marker in _RETRYABLE_MARKERS:
+        if not marker.isdigit():
+            if marker in lowered:
+                return True
+            continue
+        at = lowered.find(marker)
+        while at != -1:
+            before = at > 0 and lowered[at - 1].isdigit()
+            after = at + len(marker) < len(lowered) and lowered[at + len(marker)].isdigit()
+            if not (before or after):
+                return True
+            at = lowered.find(marker, at + len(marker))
+    return False
 
 
 def log(message: str) -> None:
@@ -6545,8 +6578,82 @@ def selftest_media() -> bool:
     return rendered
 
 
+def _rust_retry_tables() -> tuple[set[str], set[str]] | None:
+    """The Rust runner's own two retry tables, read out of
+    concat-director/src/error.rs - or None when this script stands
+    alone, without its repository around it. The two deciders answer
+    one seam; this is the watcher reading the other side's tables
+    straight off the tree it ships beside, so the parity check below
+    fails on the next drift instead of shipping it."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.normpath(os.path.join(
+        here, os.pardir, "src", "crates", "concat-director", "src", "error.rs",
+    ))
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as handle:
+        source = handle.read()
+
+    def table(const: str) -> set[str] | None:
+        at = source.find(f"const {const}")
+        if at < 0:
+            return None
+        start = source.find("= [", at)
+        end = source.find("];", start)
+        if start < 0 or end < 0:
+            return None
+        return set(re.findall(r'"([^"]+)"', source[start:end]))
+
+    tools = table("RETRYABLE_TOOLS")
+    markers = table("RETRYABLE_MARKERS")
+    if tools is None or markers is None:
+        return None
+    return tools, markers
+
+
 def self_test() -> int:
     """A synthetic canonical plan exercises the real execution contract."""
+    # The two retry deciders, held to the same two tables before
+    # anything else runs: the watcher's (this file) and the Rust
+    # runner's (concat-director/src/error.rs). The seam has drifted
+    # twice already - the five dead sense action names, then the
+    # word-boundary fix the Rust side took and the Python side missed -
+    # so the parity check is the guard that makes the third drift a
+    # test failure instead of a production surprise.
+    rust_tables = _rust_retry_tables()
+    if rust_tables is None:
+        log("retry parity: error.rs not found (a standalone script); the tables go unchecked")
+    else:
+        rust_tools, rust_markers = rust_tables
+        if set(RETRYABLE_TOOLS) != rust_tools:
+            print(
+                "FAIL: the retry tables drifted between the watcher and "
+                f"the Rust runner: only in Python {sorted(set(RETRYABLE_TOOLS) - rust_tools)}; "
+                f"only in Rust {sorted(rust_tools - set(RETRYABLE_TOOLS))}"
+            )
+            return 1
+        if set(_RETRYABLE_MARKERS) != rust_markers:
+            print(
+                "FAIL: the retry markers drifted: "
+                f"python {sorted(_RETRYABLE_MARKERS)}; rust {sorted(rust_markers)}"
+            )
+            return 1
+        print("retry parity ok: the watcher and the Rust runner retry the same calls on the same sounds")
+    # The word boundary the Rust side ported and a substring scan
+    # forgets: a permanent "not found" that happens to carry "502"
+    # inside a clip id must not buy two useless retries, and a real
+    # "502" alone on its word still must.
+    if _is_retryable("transcribe: clip 815024 not found"):
+        print("FAIL: 'clip 815024 not found' read as retryable - a '502' matched inside an id")
+        return 1
+    if not _is_retryable("transcribe: the shelf answered 502"):
+        print("FAIL: a plain '502' stopped reading as retryable")
+        return 1
+    if not _is_retryable("transcribe: the connection was reset"):
+        print("FAIL: 'the connection was reset' stopped reading as retryable")
+        return 1
+    print("retry markers ok: the numeric markers match on word boundaries")
+
     # The world lives under this invocation's own private root first
     # (P2): every mock path and assertion below it is re-rooted in one
     # pass, before the media is rendered under the same root and any

@@ -1198,13 +1198,25 @@ def _decimated_momentary(series, most=256):
     return [[round(t, 3), round(m, 1)] for t, m in picked]
 
 
+# The pause classifier's thresholds, named. They are the policy the skill,
+# the spine's filter and the plan's signal log all quote, and they lived as
+# four literals here and three different sentences there: the skill called
+# a 0.5 s span removable, its own example called 2.1 s dead air, and this
+# classifier only ever returned `dead_air` at 2.5 s or more. One number,
+# one place, so the rule cannot be three rules again.
+BREATH_SEC = 0.25      # under this: a breath
+BEAT_SEC = 0.6         # under this: a beat
+TURN_SEC = 2.5         # at or above this: dead air, the one cut candidate
+
+
 def _classify_pauses(spans, lines):
     """breath / beat / dramatic / scene_turn / dead_air.
 
     A pause is a dramatic hold when it sits inside a sentence (the next
     line does not start a new sentence); it is a scene turn when it does.
     Both are KEEP signals - the dead air edit must not cut a hold. Only
-    dead air (over 2.5 s, or a turn over 4 s) is a cut candidate.
+    dead air, a span of ``TURN_SEC`` (2.5 s) or more, is a cut candidate;
+    everything shorter is the performance and is kept.
     """
     timed = [(i, l) for i, l in enumerate(lines)
              if isinstance(l.get("start"), (int, float)) and isinstance(l.get("end"), (int, float))]
@@ -1219,14 +1231,18 @@ def _classify_pauses(spans, lines):
             if line.get("start") >= end - 0.05 and after is None:
                 after = (i, str(line.get("text") or ""))
         next_lower = bool(after and after[1][:1].islower())
-        if dur < 0.25:
+        if dur < BREATH_SEC:
             kind, keep = "breath", True
-        elif dur < 0.6:
+        elif dur < BEAT_SEC:
             kind, keep = "beat", True
-        elif dur < 1.2 and next_lower:
-            kind, keep = "dramatic", True
-        elif dur < 2.5:
-            kind, keep = "scene_turn", True
+        elif dur < TURN_SEC:
+            # Below the dead-air line, the company decides the class, not
+            # the length: a pause inside a sentence is a hold the editor
+            # must keep, and only a pause the next sentence starts after is
+            # a turn a visual may change on. The old rule capped the hold
+            # at 1.2 s and called a 1.5 s mid-sentence pause a scene turn -
+            # a visual cue to cut in the middle of a sentence.
+            kind, keep = ("dramatic", True) if next_lower else ("scene_turn", True)
         else:
             kind, keep = "dead_air", False
         out.append({
@@ -2861,6 +2877,51 @@ def _synth_take(path):
     return len(samples) / rate
 
 
+def _pause_policy_failures():
+    """The classifier's own boundaries, proven with no ffmpeg.
+
+    This is the rule the tighten stage cuts by - only `dead_air` is a cut
+    candidate, every hold is kept - and until now it was exercised only
+    when ffmpeg happened to be installed, on whatever take the machine
+    synthesised. The spans here are chosen at the boundaries themselves.
+    """
+    failures = []
+    lines = [
+        {"text": "The market opened lower,", "start": 0.0, "end": 2.0},
+        {"text": "and the mood turned cautious.", "start": 2.4, "end": 4.0},
+        {"text": "Analysts watched the report.", "start": 7.4, "end": 9.0},
+    ]
+    # a breath, a beat, and a gap no editor calls performance
+    got = _classify_pauses([(2.0, 2.1), (4.0, 4.5), (9.0, 12.2)], lines)
+    want = [("breath", True), ("beat", True), ("dead_air", False)]
+    for pause, (kind, keep) in zip(got, want):
+        if (pause["class"], pause["keep"]) != (kind, keep):
+            failures.append(
+                f"{pause['durationSec']}s classified {pause['class']}/keep="
+                f"{pause['keep']}, the rule says {kind}/keep={keep}"
+            )
+    # A hold is a hold whether it crosses a sentence or not: it is kept.
+    held_mid = _classify_pauses(
+        [(2.0, 3.5)],
+        [{"text": "a sentence that runs", "start": 0.0, "end": 2.0},
+         {"text": "on without a break.", "start": 3.5, "end": 5.0}],
+    )
+    held_turn = _classify_pauses(
+        [(2.0, 3.5)],
+        [{"text": "A sentence that ends.", "start": 0.0, "end": 2.0},
+         {"text": "Another one starts.", "start": 3.5, "end": 5.0}],
+    )
+    for pause, kind in ((held_mid[0], "dramatic"), (held_turn[0], "scene_turn")):
+        if pause["class"] != kind:
+            failures.append(f"a 1.5 s pause at a {kind} came back {pause['class']}")
+        if not pause["keep"]:
+            failures.append(f"a {kind} hold was marked cuttable")
+    # The one cut candidate is the one long enough to be nobody's breath.
+    if not all(p["keep"] for p in got if p["class"] != "dead_air"):
+        failures.append("a keep-class pause was marked cuttable")
+    return failures
+
+
 def selftest():
     """Prove the Python signals without the Rust ears or whisperx: a
     synthetic take, a fake transcript, and assertions on every family."""
@@ -2926,7 +2987,7 @@ def selftest():
         # Keep the selftest honest about the Rust ears: they run if the
         # binary is built, and their absence is a note, not a failure.
         result = extract(spec)
-        failures = []
+        failures = _pause_policy_failures()
         # A runtime copy can be only one directory below its temporary
         # root. The checkout-root walk must then be empty, not an IndexError
         # that aborts the entire voice-signals stage when its Rust binary is

@@ -378,8 +378,9 @@ reads; if they are not served, use the served scene and cut tools and say
 so. No edit tool is called in this phase.
 
 **Phase 7 — Tighten the voice.** Feed the silence spans to `clip_cut_spans`
-(remove dead air; `-35` dB threshold, ≥0.5 s spans) — but the Phase 4
-reading already classified them: cut ONLY the `dead_air` pauses, keep every
+(the detector's own words: `-35` dB, ≥0.5 s spans) — but the Phase 4
+reading already classified them, and its word is the one that decides: cut
+ONLY the `dead_air` pauses, a span of 2.5 s or more, and keep every
 `breath`, `beat` and `dramatic` hold (a hold is the performance — removing
 it is the classic auto-edit failure), and treat each `scene_turn` as a
 placement cue, not a cut candidate. **The padding rule the
@@ -429,7 +430,7 @@ footage treatment, continuity rules) and the **retention contract** in
 `signalLog` — the decision log**: one entry per cut, caption highlight,
 graphic, BGM choice and transition, naming the Phase 4 signals that drove
 it (`{"at": 4.2, "decision": "cut", "signals": ["pause.class=dead_air",
-"emphasisWords"], "confidence": 0.8, "note": "2.1s of dead air before the emphasis word"}`).
+"emphasisWords"], "confidence": 0.8, "note": "3.2s of dead air before the emphasis word"}`).
 Every entry carries the confidence the profile rated its signals at and a
 one-sentence basis; an entry with no note, no confidence, or confidence 0
 is a claim the validator refuses, and a `cut` entry must land on a real

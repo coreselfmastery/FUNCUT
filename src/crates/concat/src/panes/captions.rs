@@ -155,6 +155,8 @@ pub struct CaptionsPane {
     pub message: String,
     /// The clip under the running transcription.
     subject: Option<Subject>,
+    next_run_id: u64,
+    active_run_id: Option<u64>,
     /// How long each model took this session, for the next run's bar.
     timings: Timings,
     /// The number of the run under way, and the only one whose reports
@@ -258,9 +260,6 @@ impl CaptionsPane {
                 }
                 match result {
                     Ok(segments) => {
-                        let Some(subject) = subject else {
-                            return;
-                        };
                         let look = subject.look;
                         let base = studio.prefs.title_style.clone();
                         let commands: Vec<Command> = segments
@@ -575,14 +574,13 @@ impl CaptionsPane {
             (Stage::Loading, load),
             (Stage::Working, windows * per_window),
         ]);
-        self.subject = Some(Subject {
+        let run_id = self.begin_run(Subject {
             start: clip.start,
             speed: clip.speed,
             look: self.look(),
             model,
             windows,
         });
-        self.running = true;
         self.message.clear();
         // This run's number, and the one every report and the result will
         // carry back: see the field. `self.run` has moved by the time they
@@ -603,6 +601,30 @@ impl CaptionsPane {
                 studio.handle(Msg::Captions(CaptionsMsg::Finished { run, result }))
             },
         );
+    }
+
+    fn begin_run(&mut self, subject: Subject) -> u64 {
+        self.next_run_id = self.next_run_id.wrapping_add(1).max(1);
+        let run_id = self.next_run_id;
+        self.active_run_id = Some(run_id);
+        self.subject = Some(subject);
+        self.running = true;
+        run_id
+    }
+
+    fn finish_run(&mut self, run_id: u64) -> Option<Subject> {
+        if self.active_run_id != Some(run_id) {
+            return None;
+        }
+        self.active_run_id = None;
+        self.running = false;
+        self.subject.take()
+    }
+
+    fn cancel_run(&mut self) {
+        self.active_run_id = None;
+        self.running = false;
+        self.subject = None;
     }
 
     /// The sheet as Slint shows it.
@@ -915,7 +937,42 @@ fn wrap_caption(sentence: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{script_captions, source_label};
+    use super::{CaptionsPane, Subject, script_captions, source_label};
+
+    #[test]
+    fn a_stale_completion_cannot_take_the_new_run_subject() {
+        let mut pane = CaptionsPane::default();
+        let old_run = pane.begin_run(Subject {
+            start: 1.0,
+            speed: 1.0,
+            look: (0.0, 0.05),
+            model: "base.en".to_owned(),
+            windows: 1.0,
+        });
+        pane.cancel_run();
+        let new_run = pane.begin_run(Subject {
+            start: 9.0,
+            speed: 1.5,
+            look: (0.35, 0.04),
+            model: "small.en".to_owned(),
+            windows: 2.0,
+        });
+
+        assert_ne!(old_run, new_run);
+        assert!(pane.finish_run(old_run).is_none());
+        assert_eq!(pane.active_run_id, Some(new_run));
+        assert_eq!(
+            pane.subject.as_ref().map(|subject| subject.start),
+            Some(9.0)
+        );
+        assert!(pane.running);
+
+        assert_eq!(
+            pane.finish_run(new_run).map(|subject| subject.start),
+            Some(9.0)
+        );
+        assert!(!pane.running);
+    }
 
     #[test]
     fn imported_srt_preserves_short_cues_and_multiline_text() {

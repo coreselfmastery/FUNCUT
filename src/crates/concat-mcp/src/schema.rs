@@ -54,6 +54,14 @@ impl Schemas {
         Some(self.finish(without(variant.clone(), "method")))
     }
 
+    /// Every API method, by its serialized request name.
+    pub fn method_names(&self) -> Vec<String> {
+        self.methods
+            .iter()
+            .filter_map(|variant| tag_of(variant, "method").map(str::to_owned))
+            .collect()
+    }
+
     /// The arguments of the edit command `op`, plus the project's `path`
     /// it is applied to. `None` for a command the API does not have.
     pub fn command(&self, op: &str) -> Option<Value> {
@@ -64,6 +72,34 @@ impl Schemas {
         let mut schema = without(variant, "op");
         add_required(&mut schema, "path", self.path_property());
         Some(self.finish(schema))
+    }
+
+    /// Every edit operation the API accepts, with its full description.
+    pub fn command_names(&self) -> Vec<(String, String)> {
+        self.commands()
+            .iter()
+            .filter_map(|variant| {
+                let op = tag_of(variant, "op")?.to_owned();
+                let description = variant
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                Some((op, description))
+            })
+            .collect()
+    }
+
+    /// The complete input schema for one edit operation, without
+    /// abbreviating descriptions in shared command definitions.
+    pub fn command_detailed(&self, op: &str) -> Option<Value> {
+        let variant = self
+            .commands()
+            .into_iter()
+            .find(|variant| tag_of(variant, "op") == Some(op))?;
+        let mut schema = without(variant, "op");
+        add_required(&mut schema, "path", self.path_property());
+        Some(self.finish_with(schema, false))
     }
 
     /// One type's schema by its Rust name - a `TextStyle`, say - inlined,
@@ -99,6 +135,10 @@ impl Schemas {
     /// to its first sentence: complete, and a few thousand tokens of an
     /// agent's context rather than twenty.
     fn finish(&self, schema: Value) -> Value {
+        self.finish_with(schema, true)
+    }
+
+    fn finish_with(&self, schema: Value, compact_definitions: bool) -> Value {
         let mut kept = BTreeSet::new();
         let mut schema = inline(schema, &self.defs, &mut Vec::new(), &mut kept);
         if schema.get("type").is_none() {
@@ -126,7 +166,11 @@ impl Schemas {
                 let Some(def) = self.defs.get(&name) else {
                     continue;
                 };
-                let body = compact(def.clone());
+                let body = if compact_definitions {
+                    compact(def.clone())
+                } else {
+                    def.clone()
+                };
                 pending.extend(
                     references(&body)
                         .into_iter()

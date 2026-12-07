@@ -171,25 +171,49 @@ fn locate() -> Result<(SocketAddr, String), String> {
     }
 }
 
-/// The window's server, over a connection that is reopened once if it
-/// drops - the window restarted its server, say.
+/// The window's server, over a connection that is reopened if it drops.
 pub struct Window {
     client: Client,
+    target: Target,
+}
+
+/// How a window connection is found again after it drops.
+enum Target {
+    Discovery,
+    Fixed { address: SocketAddr, token: String },
+}
+
+impl Target {
+    fn connect(&self) -> Result<Client, String> {
+        match self {
+            Self::Discovery => {
+                let (address, token) = locate()?;
+                Client::connect(address, &token, PATIENCE)
+            }
+            Self::Fixed { address, token } => Client::connect(*address, token, PATIENCE),
+        }
+    }
 }
 
 impl Window {
     /// Connects to the window's server.
     pub fn find() -> Result<Window, String> {
-        let (address, token) = locate()?;
-        let client = Client::connect(address, &token, PATIENCE)
+        let target = Target::Discovery;
+        let client = target
+            .connect()
             .map_err(|error| format!("{error} (if the window has closed, its listing is stale)"))?;
-        Ok(Window { client })
+        Ok(Window { client, target })
     }
 
     /// Connects to the server at `address` with `token`.
     pub fn connect(address: SocketAddr, token: &str) -> Result<Window, String> {
+        let target = Target::Fixed {
+            address,
+            token: token.to_owned(),
+        };
         Ok(Window {
-            client: Client::connect(address, token, PATIENCE)?,
+            client: target.connect()?,
+            target,
         })
     }
 }
@@ -202,14 +226,16 @@ impl Backend for Window {
                     .message
                     .starts_with("the connection to the Concat server") =>
             {
-                let again = Window::find().map_err(|why| {
+                self.client = self.target.connect().map_err(|why| {
                     ApiError::failed(format!(
-                        "{} - and reconnecting failed: {why}",
+                        "{}; the request's outcome is unknown, and reconnecting failed: {why}",
                         error.message
                     ))
                 })?;
-                *self = again;
-                self.client.call(&request)
+                Err(ApiError::failed(format!(
+                    "{}; the request's outcome is unknown. The connection was restored; inspect the project before retrying.",
+                    error.message
+                )))
             }
             outcome => outcome,
         }

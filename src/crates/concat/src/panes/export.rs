@@ -1512,4 +1512,11 @@ mod tests {
         assert_eq!(ExportPane::rate_name((15, 1)), "15 fps");
         assert_eq!(ExportPane::rate_name((12500, 1000)), "12.5 fps");
     }
+
+    #[test]
+    fn export_prefers_a_supported_codec_and_refuses_when_none_are_available() {
+        assert_eq!(preferred_codec(0, [false, true, true]), Some(1));
+        assert_eq!(preferred_codec(2, [true, true, true]), Some(2));
+        assert_eq!(preferred_codec(0, [false, false, false]), None);
+    }
 }

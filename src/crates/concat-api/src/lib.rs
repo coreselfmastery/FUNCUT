@@ -322,6 +322,7 @@ pub struct Api {
 pub struct Stopper {
     book: Arc<job::Book>,
     cutouts: Arc<Cutouts>,
+    stabilizers: Arc<Stabilizers>,
 }
 
 /// How many of the most recent idempotency keys keep the recorded view
@@ -442,11 +443,10 @@ impl Stopper {
     pub fn cancel_all(&self) -> usize {
         let running = self.book.cancel_all();
         if self.book.exports_running() {
-            // A job still finding masks is in the analysis, not the
-            // render; the analysis is this API's own - and only an
-            // export of this API's is running, so the pool is this
-            // API's to cancel.
+            // Analyses have their own flags; only this API's export can
+            // be using these services.
             self.cutouts.cancel();
+            self.stabilizers.cancel();
         }
         running
     }
@@ -549,6 +549,7 @@ impl Api {
         Stopper {
             book: Arc::clone(&self.book),
             cutouts: Arc::clone(&self.cutouts),
+            stabilizers: Arc::clone(&self.stabilizers),
         }
     }
 
@@ -705,7 +706,7 @@ impl Api {
     /// Waits for every running job to end. A transport calls this before
     /// it exits, so an export begun on its last line still finishes.
     pub fn finish(&mut self) {
-        self.jobs.finish();
+        self.jobs.finish(&self.book);
     }
 
     /// Runs one request. The response is what the request is worth; a job
@@ -1141,6 +1142,8 @@ impl Api {
         video: VideoSettings,
     ) -> Result<EditorView, ApiError> {
         self.writable(location)?;
+        checked_size(video.width, video.height)?;
+        checked_rate(video.rate_num, video.rate_den)?;
         let info = projects::create(
             location,
             name,
@@ -1230,6 +1233,7 @@ impl Api {
 
     /// [`Request::ProjectSave`].
     pub fn save(&mut self, path: &str, name: Option<&str>) -> Result<(), ApiError> {
+        self.writable(path)?;
         self.session_mut(path)?.save(name).map_err(ApiError::failed)
     }
 
@@ -2957,6 +2961,8 @@ impl Api {
         path: &str,
         name: &str,
     ) -> Result<concat_host::templates::TemplateInfo, ApiError> {
+        let target = templates::templates_dir(&self.dirs.config).join(projects::folder_name(name));
+        self.writable(&target.to_string_lossy())?;
         let session = self.session(path)?;
         let document = session.document().map_err(ApiError::failed)?;
         templates::save(
@@ -3364,9 +3370,10 @@ impl Jobs {
     }
 
     /// Waits for the rest.
-    fn finish(&mut self) {
-        for (_, thread) in self.threads.drain(..) {
+    fn finish(&mut self, book: &job::Book) {
+        for (name, thread) in self.threads.drain(..) {
             let _ = thread.join();
+            book.abandon(&name);
         }
     }
 }
@@ -3725,7 +3732,7 @@ fn refused(message: String) -> ApiError {
     ApiError::new(ErrorCode::Refused, message)
 }
 
-/// Writes RGBA pixels as a PNG, creating the folder above the file.
+/// Writes RGBA pixels as a new PNG, creating the folder above the file.
 fn write_png(output: &Path, width: u32, height: u32, pixels: &[u8]) -> Result<(), ApiError> {
     let could_not = |error: &dyn std::fmt::Display| {
         ApiError::failed(format!("could not write {}: {error}", output.display()))
@@ -3737,7 +3744,23 @@ fn write_png(output: &Path, width: u32, height: u32, pixels: &[u8]) -> Result<()
             ApiError::failed(format!("could not create {}: {error}", parent.display()))
         })?;
     }
-    let file = std::fs::File::create(output).map_err(|error| could_not(&error))?;
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output)
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                ApiError::new(
+                    ErrorCode::Refused,
+                    format!(
+                        "{} already exists; preview does not replace files",
+                        output.display()
+                    ),
+                )
+            } else {
+                could_not(&error)
+            }
+        })?;
     encode_png(std::io::BufWriter::new(file), width, height, pixels)
         .map_err(|error| could_not(&error))
 }
@@ -3781,6 +3804,25 @@ mod tests {
             Arc::new(move |event| sink.lock().expect("events").push(event)),
         );
         (api, scratch, events)
+    }
+
+    #[test]
+    fn finishing_a_panicked_job_records_its_failure() {
+        let book = job::Book::default();
+        book.start(
+            JobStatus::running("j1", "/project", "/output.mp4"),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
+        let mut jobs = Jobs::default();
+        jobs.threads.push((
+            "j1".to_owned(),
+            std::thread::spawn(|| panic!("render panic")),
+        ));
+
+        jobs.finish(&book);
+
+        let status = book.status("j1").expect("failed job is kept");
+        assert_eq!(status.state, JobState::Failed);
     }
 
     #[test]
@@ -4545,6 +4587,71 @@ mod tests {
     }
 
     #[test]
+    fn project_creation_refuses_invalid_video_settings_before_making_a_folder() {
+        let (mut api, scratch, _) = api();
+        let location = scratch.path().to_string_lossy().into_owned();
+        let invalid = [
+            (
+                "Bad size",
+                VideoSettings {
+                    width: 0,
+                    height: 1080,
+                    rate_num: 30,
+                    rate_den: 1,
+                    color_space: Default::default(),
+                },
+            ),
+            (
+                "Bad rate",
+                VideoSettings {
+                    width: 1920,
+                    height: 1080,
+                    rate_num: 30,
+                    rate_den: 0,
+                    color_space: Default::default(),
+                },
+            ),
+        ];
+
+        for (name, video) in invalid {
+            let refused = err(api.dispatch(Request::ProjectCreate {
+                location: location.clone(),
+                name: name.to_owned(),
+                video: Some(video),
+            }));
+            assert_eq!(refused.code, ErrorCode::Invalid);
+            assert!(
+                !scratch.path().join(name).exists(),
+                "invalid settings must not leave a broken project folder"
+            );
+        }
+    }
+
+    #[test]
+    fn saving_an_open_project_outside_write_roots_is_refused() {
+        let (mut api, scratch, _) = api();
+        let outside = scratch.path().join("outside");
+        std::fs::create_dir_all(&outside).expect("outside folder");
+        let info = projects::create(&outside.to_string_lossy(), "External", 1920, 1080, 30, 1)
+            .expect("project");
+        let allowed = scratch.path().join("allowed");
+        std::fs::create_dir_all(&allowed).expect("allowed folder");
+        api.restrict_writes_to(vec![allowed]);
+        api.open(&info.path).expect("opening remains allowed");
+
+        let refused = api
+            .save(&info.path, None)
+            .expect_err("outside save is refused");
+        assert_eq!(refused.code, ErrorCode::Refused);
+        assert!(
+            !std::path::Path::new(&info.path)
+                .join("concat.json")
+                .exists(),
+            "refused saves must not write the project document"
+        );
+    }
+
+    #[test]
     fn the_catalogue_lists_packages_with_their_knobs() {
         let packages = catalogue(Some("filter")).expect("kind");
         assert!(!packages.is_empty());
@@ -4946,12 +5053,24 @@ mod tests {
         assert_eq!(refused.code, ErrorCode::Refused);
         assert!(!scratch.path().join("elsewhere").exists(), "nothing made");
         let inside = allowed.to_string_lossy().into_owned();
+        let path = format!("{inside}/In");
         ok(api.dispatch(Request::ProjectCreate {
             location: inside.clone(),
             name: "In".to_owned(),
             video: None,
         }));
-        let path = format!("{inside}/In");
+        let refused = err(api.dispatch(Request::TemplateSave {
+            path: path.clone(),
+            name: "Outside root".to_owned(),
+        }));
+        assert_eq!(refused.code, ErrorCode::Refused);
+        assert!(
+            !scratch
+                .path()
+                .join("config/templates/Outside root/template.json")
+                .exists(),
+            "a refused template save writes nothing"
+        );
         for output in [
             format!("{inside}/../elsewhere/frame.png"),
             format!("{outside}/frame.png"),
@@ -4967,7 +5086,7 @@ mod tests {
         }
         // Under the root, into a folder not there yet, is fine.
         let written = serde_json::to_value(ok(api.dispatch(Request::PreviewFrame {
-            path,
+            path: path.clone(),
             time: 0.0,
             output: Some(format!("{inside}/frames/first.png")),
             width: Some(16),
@@ -4979,6 +5098,18 @@ mod tests {
                 .as_str()
                 .is_some_and(|written| written.ends_with("first.png"))
         );
+        let output = format!("{inside}/frames/first.png");
+        let before = std::fs::read(&output).expect("reads preview");
+        let refused = err(api.dispatch(Request::PreviewFrame {
+            path,
+            time: 0.0,
+            output: Some(output.clone()),
+            width: Some(16),
+            height: Some(9),
+        }));
+        assert_eq!(refused.code, ErrorCode::Refused);
+        assert!(refused.message.contains("preview does not replace files"));
+        assert_eq!(std::fs::read(output).expect("preview remains"), before);
     }
 
     #[test]

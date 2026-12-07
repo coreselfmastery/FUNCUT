@@ -8990,10 +8990,18 @@ impl Studio {
             return;
         }
         sources.sort_by(|left, right| right.start.total_cmp(&left.start));
+        self.flush_commit();
         let mut last = None;
         for source in &sources {
-            self.duplicate(source);
-            last = self.selection.first().cloned();
+            let end = source.start + source.duration;
+            let track_id = source.track_id.clone();
+            if let Some(created) = self.place_copy(source, &track_id, end, Some("duplicate")) {
+                self.selection = vec![created.clone()];
+                last = Some(created);
+            }
+        }
+        if let Some(session) = self.session.as_mut() {
+            session.end_gesture();
         }
         if let Some(id) = last {
             self.selection = vec![id];
@@ -9002,9 +9010,13 @@ impl Studio {
 
     /// A copy of `source` laid right after it on its own lane, selected.
     pub fn duplicate(&mut self, source: &Clip) {
+        self.flush_commit();
         let end = source.start + source.duration;
         let track_id = source.track_id.clone();
-        if let Some(created) = self.place_copy(source, &track_id, end, None) {
+        if let Some(created) = self.place_copy(source, &track_id, end, Some("duplicate")) {
+            if let Some(session) = self.session.as_mut() {
+                session.end_gesture();
+            }
             self.selection = vec![created];
         }
     }
@@ -14328,6 +14340,92 @@ mod tests {
                 "at speed {speed}"
             );
         }
+    }
+
+    /// Adding a duplicate and shaping it are one user action, so one undo
+    /// removes the copy without touching its source.
+    #[test]
+    fn a_duplicate_is_one_undo_step() {
+        use concat_project::Editor;
+        use concat_project::commands::NewMedia;
+        use concat_project::model::MediaKind;
+
+        let mut editor = Editor::new();
+        let item = NewMedia {
+            path: "/a.mp4".to_owned(),
+            name: "a.mp4".to_owned(),
+            duration: Some(10.0),
+            kind: MediaKind::Video,
+            width: Some(1920),
+            height: Some(1080),
+            frame_rate: Some(30.0),
+            frame_rate_fraction: Some("30/1".to_owned()),
+            video_codec: Some("h264".to_owned()),
+            audio_codec: None,
+            has_audio: false,
+            audio_tracks: Vec::new(),
+            origin: None,
+            color_space: Default::default(),
+        };
+        let media_id = editor
+            .apply(Command::AddMedia { item })
+            .expect("media")
+            .created_id
+            .expect("media id");
+        let track_id = editor.project().active().tracks[0].id.clone();
+        let source_id = editor
+            .apply(Command::AddClip {
+                media_id,
+                track_id: track_id.clone(),
+                start: 0.0,
+                ripple: false,
+            })
+            .expect("source clip")
+            .created_id
+            .expect("source id");
+        let source = editor
+            .project()
+            .active()
+            .clip(&source_id)
+            .expect("source")
+            .clone();
+        let end = source.start + source.duration;
+        editor.end_gesture();
+
+        let created_id = editor
+            .apply_within(
+                Some("duplicate"),
+                Command::AddClip {
+                    media_id: source.media_id.clone(),
+                    track_id: track_id.clone(),
+                    start: end,
+                    ripple: false,
+                },
+            )
+            .expect("add duplicate")
+            .created_id
+            .expect("duplicate id");
+        let placed = editor
+            .project()
+            .active()
+            .clip(&created_id)
+            .expect("duplicate")
+            .clone();
+        let commands = super::copy_commands(&source, &placed, &track_id, end);
+        editor
+            .apply_within(Some("duplicate"), Command::Batch { commands })
+            .expect("shape duplicate");
+        editor.end_gesture();
+
+        assert!(editor.undo(), "duplicate should be undoable");
+        assert!(
+            editor.project().active().clip(&source_id).is_some(),
+            "undo must preserve the source"
+        );
+        assert!(
+            editor.project().active().clip(&created_id).is_none(),
+            "one undo must remove the whole duplicate"
+        );
     }
 
     /// A detach that cannot happen has a reason to give, and a picture

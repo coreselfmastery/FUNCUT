@@ -235,6 +235,7 @@ fn an_agent_edits_previews_and_exports_a_project_headless() {
     let tools = listed["result"]["tools"].as_array().expect("tools");
     for name in [
         "project_create",
+        "edit_help",
         "edit_apply",
         "title_add",
         "preview_frame",

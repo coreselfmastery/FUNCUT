@@ -1108,6 +1108,9 @@ export component App inherits Window {
         y: 0;
         width: root.width;
         height: root.height;
+        inset-left: root.safe-area-insets.left;
+        inset-right: root.safe-area-insets.right;
+        inset-bottom: root.safe-area-insets.bottom;
         data: root.toast;
         // Inside the system's own bars like every other overlay: the last
         // one to carry these was the last to sit over a phone's home

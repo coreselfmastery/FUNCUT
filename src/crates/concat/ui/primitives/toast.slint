@@ -30,6 +30,9 @@ export struct ToastData {
 
 export component ToastLayer inherits Rectangle {
     in property <ToastData> data;
+    in property <length> inset-left: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
 
     // Inside the system's own bars, on a phone or a tablet whose window is
     // drawn edge to edge: the notice keeps clear of the notch's side and

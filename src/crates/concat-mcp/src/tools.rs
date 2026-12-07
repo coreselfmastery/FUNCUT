@@ -77,6 +77,8 @@ pub enum Action {
     Version,
     /// `project.get`, summarised.
     TimelineRead,
+    /// Full help for the editor's edit command vocabulary.
+    EditHelp,
     /// Titles at the given times, as one batch.
     Captions,
     /// `export.status` until the job ends or the time is up.
@@ -217,6 +219,8 @@ pub struct Tool {
     pub destructive: bool,
     /// Calling it twice is calling it once.
     pub idempotent: bool,
+    /// May reach or write to a remote service.
+    pub open_world: bool,
     /// What it does.
     pub action: Action,
 }
@@ -235,6 +239,7 @@ const fn method(
         read_only: false,
         destructive: false,
         idempotent: false,
+        open_world: false,
         action: Action::Method { method, reply },
     }
 }
@@ -252,6 +257,7 @@ const fn command(
         read_only: false,
         destructive: false,
         idempotent: false,
+        open_world: false,
         action: Action::Command { op },
     }
 }
@@ -272,6 +278,11 @@ impl Tool {
         self.idempotent = true;
         self
     }
+
+    const fn open_world(mut self) -> Tool {
+        self.open_world = true;
+        self
+    }
 }
 
 /// Every tool, in the order `tools/list` gives them.
@@ -285,6 +296,7 @@ pub fn catalogue() -> Vec<Tool> {
             read_only: true,
             destructive: false,
             idempotent: true,
+            open_world: false,
             action: Action::Version,
         },
         method(
@@ -317,6 +329,8 @@ pub fn catalogue() -> Vec<Tool> {
             "project.save",
             Raw,
         )
+        .idempotent()
+        .destroying(),
         .idempotent(),
         Tool {
             name: "project_file_write",
@@ -336,12 +350,23 @@ pub fn catalogue() -> Vec<Tool> {
         )
         .destroying(),
         Tool {
+            name: "edit_help",
+            title: "Explore edit commands",
+            description: "Lists every edit command Concat currently accepts, or returns the complete argument schema and documentation for one `op`. Use this to discover and safely apply the editor's full command vocabulary through `edit_apply`.",
+            read_only: true,
+            destructive: false,
+            idempotent: true,
+            open_world: false,
+            action: Action::EditHelp,
+        },
+        Tool {
             name: "timeline_read",
             title: "Read the timeline",
             description: "The timeline as a compact summary: lanes, clips in time order with ids, the media bin - read it for the ids other tools need. `detail: \"keys\"` returns keyed clips' keyframes to rebase, not clear.",
             read_only: true,
             destructive: false,
             idempotent: true,
+            open_world: false,
             action: Action::TimelineRead,
         },
         method(
@@ -415,6 +440,14 @@ pub fn catalogue() -> Vec<Tool> {
         )
         .reading(),
         method(
+            "project_document",
+            "Read the saved document shape",
+            "The open project's document exactly as `project_save` writes it, including fields this MCP summary does not abbreviate. Use it when inspecting project data that `timeline_read` omits.",
+            "project.document",
+            Raw,
+        )
+        .reading(),
+        method(
             "project_set_video",
             "Set frame size and rate",
             "Set the active timeline's frame size and rate as one undoable edit.",
@@ -452,7 +485,8 @@ pub fn catalogue() -> Vec<Tool> {
             "openvid.prepare",
             Raw,
         )
-        .idempotent(),
+        .idempotent()
+        .open_world(),
         method(
             "openvid_search",
             "Search stock clips",
@@ -460,6 +494,8 @@ pub fn catalogue() -> Vec<Tool> {
             "openvid.search",
             Raw,
         )
+        .reading()
+        .open_world(),
         .reading(),
         Tool {
             name: "openvid_search_batch",
@@ -504,7 +540,8 @@ pub fn catalogue() -> Vec<Tool> {
             "openvid.get",
             Raw,
         )
-        .reading(),
+        .reading()
+        .open_world(),
         method(
             "openvid_fetch",
             "Fetch a clip",
@@ -512,14 +549,16 @@ pub fn catalogue() -> Vec<Tool> {
             "openvid.fetch",
             Raw,
         )
-        .idempotent(),
+        .idempotent()
+        .open_world(),
         method(
             "openvid_import",
             "Import stock clips",
             "Fetch stock clips and add them to a project's bin, each copied into the project's own openvid folder. Refuses when monetized is true: the OpenVid index carries no per-clip licence record.",
             "openvid.import",
             Raw,
-        ),
+        )
+        .open_world(),
         method(
             "stock_search",
             "Search live stock (Pexels, Pixabay)",
@@ -551,14 +590,16 @@ pub fn catalogue() -> Vec<Tool> {
             "sounds.search",
             Raw,
         )
-        .reading(),
+        .reading()
+        .open_world(),
         method(
             "sounds_add",
             "Add a sound",
             "Add one of the bundled CC0 sounds to an open project's bin, and place it on the timeline when asked.",
             "sounds.add",
             Raw,
-        ),
+        )
+        .open_world(),
         method(
             "bgm_status",
             "Music library status",
@@ -574,7 +615,8 @@ pub fn catalogue() -> Vec<Tool> {
             "bgm.prepare",
             Raw,
         )
-        .idempotent(),
+        .idempotent()
+        .open_world(),
         method(
             "bgm_search",
             "Search music",
@@ -590,14 +632,16 @@ pub fn catalogue() -> Vec<Tool> {
             "bgm.fetch",
             Raw,
         )
-        .idempotent(),
+        .idempotent()
+        .open_world(),
         method(
             "bgm_import",
             "Import music",
             "Fetch a music track and add it to a project's bin, optionally placing it on the timeline. Refuses MobyGratis (lofi) tracks when monetized is true - the shelf is non-commercial only.",
             "bgm.import",
             Raw,
-        ),
+        )
+        .open_world(),
         method(
             "magick_status",
             "Sticker library status",
@@ -613,7 +657,8 @@ pub fn catalogue() -> Vec<Tool> {
             "magick.prepare",
             Raw,
         )
-        .idempotent(),
+        .idempotent()
+        .open_world(),
         method(
             "magick_search",
             "Search stickers",
@@ -629,21 +674,24 @@ pub fn catalogue() -> Vec<Tool> {
             "magick.fetch",
             Raw,
         )
-        .idempotent(),
+        .idempotent()
+        .open_world(),
         method(
             "magick_add",
             "Add a sticker",
             "Add a sticker to an open project, on the timeline when asked.",
             "magick.add",
             Raw,
-        ),
+        )
+        .open_world(),
         method(
             "edit_apply",
             "Apply an edit",
             "Apply one or many edit commands as one undoable batch - the whole editing vocabulary in one call.",
             "edit.apply",
             Summary,
-        ),
+        )
+        .destroying(),
         method(
             "edit_undo",
             "Undo",
@@ -689,7 +737,8 @@ pub fn catalogue() -> Vec<Tool> {
              `paddingMs` keeps that much air at both ends of every span; the \
              reply's `cut` names the spans removed.",
             "removeSpans",
-        ),
+        )
+        .destroying(),
         command(
             "clips_move",
             "Move clips",
@@ -708,14 +757,16 @@ pub fn catalogue() -> Vec<Tool> {
             "Change a clip",
             "Change a clip's fields - transform, speed, volume, opacity, effects, text - as one undoable patch.",
             "updateClip",
-        ),
+        )
+        .destroying(),
         Tool {
             name: "clip_mask",
             title: "Mask a clip",
             description: "Set or clear one clip's mask: the shape that hides part of the picture.",
             read_only: false,
-            destructive: false,
+            destructive: true,
             idempotent: true,
+            open_world: false,
             action: Action::Mask,
         },
         command(
@@ -723,7 +774,8 @@ pub fn catalogue() -> Vec<Tool> {
             "Stabilize a clip",
             "Stabilize a clip's camera shake; a job whose progress analysis_wait reports.",
             "setClipStabilize",
-        ),
+        )
+        .destroying(),
         command(
             "clip_frame",
             "Fit or fill the frame",
@@ -779,6 +831,7 @@ pub fn catalogue() -> Vec<Tool> {
             read_only: false,
             destructive: false,
             idempotent: false,
+            open_world: false,
             action: Action::Captions,
         },
         command(
@@ -836,6 +889,14 @@ pub fn catalogue() -> Vec<Tool> {
             Summary,
         ),
         method(
+            "template_save",
+            "Save a project as a template",
+            "Packs an open project into a new template bundle under Concat's template library. Bundled media and fonts are copied into the template; placeholder media becomes fillable slots. Refuses an existing template with the same name.",
+            "template.save",
+            Raw,
+        )
+        .destroying(),
+        method(
             "export_start",
             "Start an export",
             "Start rendering the timeline to a movie; a job whose progress export_status reports. \
@@ -843,7 +904,8 @@ pub fn catalogue() -> Vec<Tool> {
              the picture's knobs.",
             "export.run",
             Raw,
-        ),
+        )
+        .destroying(),
         method(
             "export_status",
             "Export status",
@@ -859,6 +921,7 @@ pub fn catalogue() -> Vec<Tool> {
             read_only: true,
             destructive: false,
             idempotent: true,
+            open_world: false,
             action: Action::ExportWait,
         },
         method(
@@ -875,7 +938,8 @@ pub fn catalogue() -> Vec<Tool> {
             description: "One frame of the timeline as an image the agent can see; name width/height for bigger.",
             read_only: false,
             destructive: false,
-            idempotent: true,
+            idempotent: false,
+            open_world: false,
             action: Action::PreviewFrame,
         },
         method(
@@ -1569,7 +1633,7 @@ impl Toolbox {
                         "readOnlyHint": tool.read_only,
                         "destructiveHint": tool.destructive,
                         "idempotentHint": tool.idempotent,
-                        "openWorldHint": false,
+                        "openWorldHint": tool.open_world,
                     },
                 })
             })
@@ -3345,6 +3409,7 @@ fn run(
             };
             Ok(Outcome::json(shown))
         }
+        Action::EditHelp => edit_help(arguments, schemas),
         Action::Captions => {
             let result = backend.call(captions(arguments)?)?;
             Ok(Outcome::json(summary::view(&result)))
@@ -3408,6 +3473,36 @@ fn run(
             let result = backend.call(mask(arguments)?)?;
             Ok(Outcome::json(summary::view(&result)))
         }
+    }
+}
+
+/// Lists every edit command, or returns one command's full schema and docs.
+fn edit_help(mut arguments: Value, schemas: &Schemas) -> Result<Outcome, ApiError> {
+    let invalid = |why: &str| ApiError::invalid(format!("invalid arguments: {why}"));
+    let fields = arguments
+        .as_object_mut()
+        .ok_or_else(|| invalid("the arguments are an object"))?;
+    let op = match fields.remove("op") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(op)) => Some(op),
+        Some(_) => return Err(invalid("`op` is a command name")),
+    };
+    if let Some(unknown) = fields.keys().next() {
+        return Err(invalid(&format!("unknown field `{unknown}`")));
+    }
+
+    match op {
+        Some(op) => {
+            let schema = schemas
+                .command_detailed(&op)
+                .ok_or_else(|| invalid("`op` is not a command Concat accepts"))?;
+            Ok(Outcome::json(json!({ "op": op, "inputSchema": schema })))
+        }
+        None => Ok(Outcome::json(json!({
+            "commands": schemas.command_names().into_iter().map(|(op, description)| {
+                json!({ "op": op, "description": description })
+            }).collect::<Vec<_>>()
+        }))),
     }
 }
 
@@ -5968,6 +6063,7 @@ mod tests {
                 } }),
             ),
             ("project_get", json!({ "path": "/tmp/Cut" })),
+            ("project_document", json!({ "path": "/tmp/Cut" })),
             (
                 "project_set_video",
                 json!({ "path": "/tmp/Cut", "video": { "width": 1920, "height": 1080, "rateNum": 30000, "rateDen": 1001 } }),
@@ -6041,6 +6137,7 @@ mod tests {
                 json!({ "path": "/tmp/Cut", "id": "QlhA9gJbNR", "start": 1.0, "duration": 3.0,
                         "scale": 0.3, "offsetX": 0.2, "offsetY": -0.1 }),
             ),
+            ("edit_help", json!({})),
             (
                 "edit_apply",
                 json!({ "path": "/tmp/Cut", "command": { "op": "addTrack" } }),
@@ -6169,6 +6266,10 @@ mod tests {
             (
                 "template_instantiate",
                 json!({ "template": "/t", "location": "/tmp", "name": "From", "fills": [{ "mediaId": "m1", "file": "/tmp/a.mp4" }] }),
+            ),
+            (
+                "template_save",
+                json!({ "path": "/tmp/Cut", "name": "Reusable" }),
             ),
             (
                 "export_start",

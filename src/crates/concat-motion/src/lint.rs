@@ -1805,6 +1805,7 @@ mod tests {
                 .into(),
             width: crate::comp::Length::Auto,
             height: crate::comp::Length::Auto,
+            extra: Default::default(),
         };
         wired.assets.insert(
             "brand".into(),
@@ -1843,6 +1844,7 @@ mod tests {
             css: ".ad { background: url(data:image/png;base64,AAAA); }".into(),
             width: crate::comp::Length::Auto,
             height: crate::comp::Length::Auto,
+            extra: Default::default(),
         };
         honest.assets.insert(
             "brand".into(),

@@ -263,11 +263,14 @@ impl Geneva {
             candidates.push(home.join(".local/bin/geneva"));
             candidates.push(home.join("bin/geneva-chromium"));
             candidates.push(home.join("bin/geneva"));
+            candidates.push(home.join(".local/bin/geneva-chromium"));
+            candidates.push(home.join("bin/geneva-chromium"));
         }
         if let Some(paths) = std::env::var_os("PATH") {
             for dir in std::env::split_paths(&paths) {
                 candidates.push(dir.join("geneva-chromium"));
                 candidates.push(dir.join("geneva"));
+                candidates.push(dir.join("geneva-chromium"));
             }
         }
         let found = Geneva::pick(&candidates);
@@ -2406,6 +2409,7 @@ mod tests {
             css: String::new(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         };
         let mut shape = comp.nodes[0].clone();
         shape.id = "gradient".into();
@@ -2439,6 +2443,7 @@ mod tests {
             css: String::new(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         };
         let mut shape = comp.nodes[0].clone();
         shape.id = "gradient".into();
@@ -2481,6 +2486,7 @@ mod tests {
             css: String::new(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         };
         assert!(ensure_geneva_expressible(&comp).is_ok());
     }

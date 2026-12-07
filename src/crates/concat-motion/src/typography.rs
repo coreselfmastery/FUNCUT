@@ -905,6 +905,7 @@ fn html_node(id: &str, markup: &str, css: &str) -> Node {
             css: css.into(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         },
     }
 }

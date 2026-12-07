@@ -2576,6 +2576,7 @@ mod tests {
             css: ".layer { transform: translateX(120px); }".into(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         };
         let found = comp.validate();
         assert_eq!(found.len(), 1, "{found:?}");
@@ -2597,6 +2598,7 @@ mod tests {
             css: String::new(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         };
         let found = comp.validate();
         assert_eq!(found.len(), 1, "{found:?}");
@@ -2617,6 +2619,7 @@ mod tests {
                 .into(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         };
         assert!(comp.validate().is_empty(), "{:?}", comp.validate());
     }
@@ -2638,6 +2641,7 @@ mod tests {
                 .into(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         };
         let found = comp.validate();
         assert_eq!(found.len(), 1, "{found:?}");
@@ -2668,6 +2672,7 @@ mod tests {
             css: ".word { font-variation-settings: 'wght' 650; }".into(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         };
         let found = comp.validate();
         assert_eq!(found.len(), 1, "{found:?}");
@@ -2693,6 +2698,7 @@ mod tests {
             css: String::new(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         };
         assert!(comp.validate().is_empty(), "{:?}", comp.validate());
     }

@@ -388,6 +388,7 @@ mod tests {
                     css: css.into(),
                     width: crate::comp::Length::Percent(100.0),
                     height: crate::comp::Length::Percent(100.0),
+                    extra: Default::default(),
                 },
             }],
             slots: Vec::new(),

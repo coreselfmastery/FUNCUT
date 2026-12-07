@@ -305,6 +305,8 @@ pub fn sequence(words: &[Word], caps: &Captions, width: u32, height: u32, fps: f
     // (960, 900) lands near the right edge of a portrait frame and the
     // words clip: the "wrong text placement" every vertical video carried.
     let fit = f64::from(width) / f64::from(comp.width);
+    let authored_height = f64::from(comp.height.max(1));
+    let is_center_band = caps.comp.ends_with(".center");
     for node in &mut comp.nodes {
         if node.id != caps.node {
             continue;
@@ -323,9 +325,19 @@ pub fn sequence(words: &[Word], caps: &Captions, width: u32, height: u32, fps: f
                 text.max_width = Some(f64::from(width) * 0.88);
             }
         }
+        let y_ratio = if is_center_band
+            || node
+                .transform
+                .position
+                .is_some_and(|p| p.y / authored_height < 0.65)
+        {
+            0.5
+        } else {
+            0.75
+        };
         node.transform.position = Some(crate::comp::Point::new(
             f64::from(width) * 0.5,
-            f64::from(height) * 0.75,
+            f64::from(height) * y_ratio,
         ));
     }
     // The comp is authored on the reel's frame now - its text size, wrap
@@ -724,5 +736,28 @@ mod tests {
                 scene.comp.validate()
             );
         }
+    }
+
+    #[test]
+    fn kinetic_center_band_preset_keeps_vertical_center() {
+        let transcript = words(&[("Why", 0.0, 0.35), ("now?", 0.35, 0.8)]);
+        let caps = Captions {
+            comp: "funcut.caption.kinetic.center".into(),
+            kinetic: Some(Default::default()),
+            ..Captions::default()
+        };
+        let reel = sequence(&transcript, &caps, 1080, 1920, 30.0);
+        assert_eq!(reel.scenes.len(), 1);
+        let caption = reel.scenes[0]
+            .comp
+            .nodes
+            .iter()
+            .find(|node| node.id == "caption")
+            .expect("the caption node is there");
+        assert_eq!(
+            caption.transform.position.map(|point| (point.x, point.y)),
+            Some((540.0, 960.0)),
+            "center-band kinetic captions must sit in the center, not collide with lower-third captions"
+        );
     }
 }

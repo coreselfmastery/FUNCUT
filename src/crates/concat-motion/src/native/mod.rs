@@ -1204,6 +1204,7 @@ mod tests {
                         css: String::new(),
                         width: Length::Auto,
                         height: Length::Auto,
+                        extra: Default::default(),
                     },
                 ),
                 node(

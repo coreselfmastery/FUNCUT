@@ -439,6 +439,7 @@ pub fn apply(comp: &mut Comp, grade: &Grade) -> Result<(), String> {
             // authored sheet of paper.
             width: Length::Percent(100.0),
             height: Length::Percent(100.0),
+            extra: Default::default(),
         },
     };
     comp.nodes.insert(0, node);
@@ -668,6 +669,7 @@ mod tests {
                 css: String::new(),
                 width: Length::Px(1920.0),
                 height: Length::Px(1080.0),
+                extra: Default::default(),
             },
         };
         comp.nodes.push(existing);
@@ -683,6 +685,7 @@ mod tests {
             css,
             width,
             height,
+            ..
         } = &grade.kind
         else {
             panic!("the grade is a markup node");
@@ -717,6 +720,7 @@ mod tests {
                 css: String::new(),
                 width: Length::Percent(100.0),
                 height: Length::Percent(100.0),
+                extra: Default::default(),
             },
         };
         comp.nodes.push(first);

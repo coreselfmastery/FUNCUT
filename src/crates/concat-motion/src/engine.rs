@@ -823,6 +823,7 @@ mod tests {
             css: String::new(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         });
         let preference = EnginePreference::default();
         assert_eq!(preference.engine_for(&comp, true), EngineKind::Geneva);
@@ -860,6 +861,7 @@ mod tests {
             css: String::new(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         });
         outer.comps.insert("inner".into(), inner);
         assert!(outer.needs_markup());
@@ -877,6 +879,7 @@ mod tests {
             css: String::new(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         });
         let mut gradient = comp_with(NodeKind::Ellipse {
             width: Length::px(100.0),
@@ -1107,6 +1110,7 @@ mod tests {
             css: String::new(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         });
         // The native engine cannot draw markup, so the fallback would
         // quietly draw the wrong thing: the comp stays with Geneva and
@@ -1128,6 +1132,7 @@ mod tests {
             css: String::new(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         });
         let route = EnginePreference::default().route(&comp, Sidecar::Ready);
         assert_eq!(route.surface, EngineKind::Geneva);
@@ -1201,6 +1206,7 @@ mod tests {
             css: String::new(),
             width: Length::Auto,
             height: Length::Auto,
+            extra: Default::default(),
         });
         let kept = preference.route(&markup, Sidecar::Missing);
         assert_eq!(kept.surface, EngineKind::Geneva);

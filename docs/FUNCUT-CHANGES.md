@@ -4108,3 +4108,20 @@ in the same order:
   into 03 and 13 by PR #119 - and the module docstring now says so
   where it counts them (and catches up to 15 and 16, which the
   docstring had also missed).
+
+## 93. The silence tighten can be asked to fire on a script-voiced take
+
+The pause classifier called a pause dead air only over 2.5 s, and the
+spine's tighten cuts nothing else. A script-voiced take (TTS) has tight,
+even pauses and never holds one that long, so the tighten - and the
+manual-feeling "remove silence" the AUTO EDIT promises - never fired on it.
+The threshold is now asked for: `deadAirSec` in the voice-signals spec, in the
+project's `creative-brief.json` (an `auto_edit` `brief` object carries it; the
+take's folder is walked up to find the file), or `FUNCUT_DEAD_AIR_SEC` in the
+editor's environment, lowers it for
+sentence-boundary pauses (clamped to 0.9-2.5 s: the spine's own guard
+leaves a take whole unless it holds a silence of 0.9 s, so a lower number
+could cut nothing). The default stays 2.5 s, a mid-sentence dramatic hold
+is never dead air at any setting, and the selftest holds all three.
+Measured on a real 1.5 s gap: default `scene_turn` (kept); 1.2 `dead_air`
+(cut), the same through a brief file beside the take. Not a GUI control yet.

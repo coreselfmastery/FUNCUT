@@ -664,8 +664,11 @@ mod tests {
         // own doors and fields rode the catalogue together - measured
         // 295,589 on the merged tree, before three descriptions that
         // had grown past their one line were trimmed back to it.
+        // 296,000 -> 300,000: the chromium engine's own catalog door
+        // (motion_scenes) joined the surface - measured 299,070 on this
+        // tree.
         // Function, not prose.
-        assert!(total < 296_000, "{total}: {sizes:?}");
+        assert!(total < 300_000, "{total}: {sizes:?}");
 
         for (name, size) in &sizes {
             assert!(*size < 64_000, "{name}: {size}");
@@ -782,8 +785,11 @@ mod tests {
         // the two doors a watched run needs on the surface that
         // serves it (auto_edit_status, job_cancel) - both lines'
         // words on one surface; function, not prose.
+        // 285,000 -> 287,000: the chromium engine's own catalog door
+        // (motion_scenes) joined the director's surface - 286,536
+        // measured with it. Function, not prose.
         assert!(
-            director < 285_000,
+            director < 287_000,
             // 275,000 -> 277,000: the semantic pool the openvid shelf
             // serves (A8-4) rides the surface beside the sibling growths -
             // the words a query vector spells to join the first page by

@@ -23,8 +23,8 @@
 
 use std::path::PathBuf;
 
+use concat_motion::chromium::Chromium;
 use concat_motion::comp::{Asset, Blend, Fit};
-use concat_motion::geneva::Geneva;
 use concat_motion::grade::{Grade, Temperature};
 use concat_motion::presets;
 use concat_motion::sequence::{Scene, SceneLayer, Sequence};
@@ -133,7 +133,7 @@ fn main() {
         .unwrap_or_else(|| PathBuf::from("cache/layers"));
     args.clear();
 
-    let geneva = match Geneva::discover(None) {
+    let geneva = match Chromium::discover(None) {
         Some(geneva) => geneva,
         None => {
             eprintln!(

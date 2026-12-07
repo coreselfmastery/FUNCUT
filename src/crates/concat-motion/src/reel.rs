@@ -51,9 +51,9 @@ use std::time::Instant;
 
 use serde_json::json;
 
+use crate::chromium::Chromium;
 use crate::comp::Asset;
 use crate::engine::MotionError;
-use crate::geneva::Geneva;
 use crate::sequence::{Curtain, Sequence};
 use crate::storyboard::Storyboard;
 
@@ -171,7 +171,7 @@ pub fn scene_key(board: &Storyboard, root: &Path, index: usize) -> String {
             "style": scene.style,
         },
         "geometry": [board.width, board.height, board.fps],
-        "format": [crate::geneva::TIMELINE_VERSION, crate::geneva::TESTED_VERSION],
+        "format": [crate::chromium::TIMELINE_VERSION, crate::chromium::TESTED_VERSION],
         "curtain": board.curtain.as_ref().map(|c| json!([
             c.open, c.close, c.dip, c.depth, c.color,
             // The boundaries this scene sits at: the first scene carries
@@ -371,7 +371,7 @@ fn marker_duration(segment: &Path) -> Option<f64> {
 /// exactly these keys exists. See [`render_reel_budgeted`] for the same
 /// render with an explicit cache budget.
 pub fn render_reel(
-    geneva: &Geneva,
+    geneva: &Chromium,
     board: &Storyboard,
     root: &Path,
     out: &Path,
@@ -394,7 +394,7 @@ pub fn render_reel(
 /// evicting its least-recently-used complete entries, and the report
 /// carries what it did.
 pub fn render_reel_budgeted(
-    geneva: &Geneva,
+    geneva: &Chromium,
     board: &Storyboard,
     root: &Path,
     out: &Path,
@@ -631,7 +631,7 @@ pub fn render_reel_budgeted(
 /// standing in for the board's. Returns the segment's duration, so the
 /// caller can place the run after it.
 fn render_run(
-    geneva: &Geneva,
+    geneva: &Chromium,
     board: &Storyboard,
     root: &Path,
     from: usize,
@@ -771,7 +771,7 @@ fn render_run(
 /// door's, written at the crate's own three decimals: a fade of
 /// 0.6666666666666666 s is a refusal (E103), not a fade.
 fn render_bed(
-    geneva: &Geneva,
+    geneva: &Chromium,
     board: &Storyboard,
     root: &Path,
     index: usize,
@@ -780,7 +780,7 @@ fn render_bed(
 ) -> Result<(), MotionError> {
     let bed = board.audio.get(index).expect("the bed exists");
     let mut document = json!({
-        "geneva": crate::geneva::TIMELINE_VERSION,
+        "geneva": crate::chromium::TIMELINE_VERSION,
         "output": {
             "width": board.width, "height": board.height, "fps": board.fps,
             "duration": format!("{duration:.3}s"),
@@ -878,7 +878,7 @@ fn working_dir(path: &Path) -> PathBuf {
 /// Join the segments, back to back, in order. A reel of one scene is
 /// its own join - the engine's concat takes two inputs or more, and a
 /// copy is faster and exactly the bytes anyway.
-fn join_segments(geneva: &Geneva, segments: &[PathBuf], out: &Path) -> Result<(), MotionError> {
+fn join_segments(geneva: &Chromium, segments: &[PathBuf], out: &Path) -> Result<(), MotionError> {
     if segments.len() == 1 {
         return std::fs::copy(&segments[0], out)
             .map(|_| ())
@@ -906,7 +906,7 @@ fn join_segments(geneva: &Geneva, segments: &[PathBuf], out: &Path) -> Result<()
 }
 
 /// Mix one bed's audio over the picture.
-fn mix_audio(geneva: &Geneva, video: &Path, audio: &Path, out: &Path) -> Result<(), MotionError> {
+fn mix_audio(geneva: &Chromium, video: &Path, audio: &Path, out: &Path) -> Result<(), MotionError> {
     // `working_dir`, not `parent()`: a bare relative name's parent is the
     // empty string, and a child asked to run in the empty string's
     // directory is refused with the one error that looks like the
@@ -931,18 +931,18 @@ fn mix_audio(geneva: &Geneva, video: &Path, audio: &Path, out: &Path) -> Result<
 
 /// The engine's own probe, for a caller deciding what to draw with; see
 /// [`EnginePreference::choose`], which folds the breaker into the choice.
-pub fn sidecar_state(geneva: Option<&Geneva>) -> crate::engine::Sidecar {
+pub fn sidecar_state(geneva: Option<&Chromium>) -> crate::engine::Sidecar {
     match geneva {
         None => crate::engine::Sidecar::Missing,
         Some(geneva) => match geneva.breaker() {
-            crate::geneva::Breaker::Closed => {
+            crate::chromium::Breaker::Closed => {
                 if geneva.probe().available {
                     crate::engine::Sidecar::Ready
                 } else {
                     crate::engine::Sidecar::Missing
                 }
             }
-            crate::geneva::Breaker::Open { failures } => {
+            crate::chromium::Breaker::Open { failures } => {
                 crate::engine::Sidecar::Failing { failures }
             }
         },
@@ -966,14 +966,14 @@ mod tests {
         use tempfile::TempDir;
 
         fn serial() -> std::sync::MutexGuard<'static, ()> {
-            let guard = crate::geneva::BREAKER_TEST_LOCK
+            let guard = crate::chromium::BREAKER_TEST_LOCK
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
-            crate::geneva::reset_breaker_for_tests();
+            crate::chromium::reset_breaker_for_tests();
             guard
         }
 
-        fn stub_geneva(dir: &TempDir) -> Geneva {
+        fn stub_geneva(dir: &TempDir) -> Chromium {
             let path = dir.path().join("geneva-stub");
             std::fs::write(
                 &path,
@@ -1016,7 +1016,7 @@ mod tests {
                 .expect("the stub is executable");
             let log = dir.path().join("calls.log");
             let _ = std::fs::remove_file(&log);
-            Geneva::at(&path)
+            Chromium::at(&path)
         }
 
         fn board_text() -> String {

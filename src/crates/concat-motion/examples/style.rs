@@ -22,8 +22,8 @@
 
 use std::path::PathBuf;
 
+use concat_motion::chromium::Chromium;
 use concat_motion::comp::Asset;
-use concat_motion::geneva::Geneva;
 use concat_motion::presets;
 use concat_motion::sequence::{Scene, Sequence};
 use concat_motion::style::Style;
@@ -89,7 +89,7 @@ fn main() {
         .unwrap_or_else(|| PathBuf::from("cache/style"));
     args.clear();
 
-    let geneva = match Geneva::discover(None) {
+    let geneva = match Chromium::discover(None) {
         Some(geneva) => geneva,
         None => {
             eprintln!(

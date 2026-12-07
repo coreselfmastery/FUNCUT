@@ -1098,20 +1098,17 @@ fi
 # closed-source geneva sidecar - same CLI protocol, the whole web
 # platform instead of the sidecar's documented limits - and the
 # engine's own discovery finds the wrapper it installs. The Linux
-# .deb/.rpm/AppImage built by CI bundle the old sidecar beside the
-# executable (/opt/concat/geneva), which discovery still honours, so
-# those installs are covered here too and never re-download. What is
-# left is source and tarball installs, where a machine that never
+# .deb/.rpm/AppImage built by CI bundle the engine's own tree beside
+# the executable (/opt/concat/chromium-engine), so those installs are
+# covered here too and never re-download; a machine that still carries
+# the retired sidecar gets the chromium engine anyway, because the old
+# binary's names are no longer probed at all. What is left is source and
+# tarball installs, where a machine that never
 # touches a comp need never download a browser. The editor runs
 # without it (a comp with no markup bakes on the native engine), so
 # every failure here is said and carried on, never fatal.
 ENGINE_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/chromium-engine"
-if command -v geneva >/dev/null 2>&1 \
-    || [ -x /opt/concat/geneva ] \
-    || [ -x "$HOME/.local/bin/geneva" ]; then
-    say ""
-    say "the motion engine: geneva is already installed - left as it is"
-elif command -v geneva-chromium >/dev/null 2>&1 \
+if command -v geneva-chromium >/dev/null 2>&1 \
     || [ -x "$HOME/.local/bin/geneva-chromium" ]; then
     say ""
     say "the motion engine: geneva-chromium is already installed - left as it is"

@@ -9,7 +9,46 @@ git -C /workspace/project/FUNCUT checkout main
 git -C /workspace/project/FUNCUT pull --ff-only
 ```
 
-## Where this stands — 2026-11-29, the `.17` cut
+## Where this stands — 2026-12-06, the chromium engine is the only sidecar
+
+- The closed-source geneva sidecar is removed **totally**, on this branch:
+  no binary download anywhere (deps.lock rows, build-app.yml step,
+  isa-allow row, bootstrap.py fallback and install-linux.sh's "already
+  installed" branch are all gone), no legacy `geneva` discovery names at
+  any level (only `geneva-chromium` is probed), no `GENEVA_MASTER_LIST.md`
+  (deleted; FEATURES.md and KNOWN_ISSUES.md are the status pages), and the
+  THIRD_PARTY_NOTICES geneva entry is replaced by the chromium engine's
+  own notice. The Linux packages now bundle the engine tree
+  (`/opt/concat/chromium-engine`) instead of a binary; the browser and
+  fonts stay the engine's own `install.sh` fetch on target.
+- The Rust engine identity is renamed: `EngineKind::Chromium` (serde alias
+  `geneva` keeps old documents opening), struct `Chromium` in
+  `chromium.rs` (was `geneva.rs`/`Geneva`), `MotionClip::default_engine()`
+  is `"chromium"`, and `EnginePreference.chromium` is the wrapper path
+  field. `CONCAT_GENEVA_BIN` stays the env door (CI, installers, Kaggle
+  and docs all set it); the MCP wire names (`geneva_explain`,
+  `genevaTimeoutSecs`, the timeline's `"geneva": "1.1"` field) keep their
+  names for compatibility.
+- The auto edit pipeline now drives the chromium engine's scene system:
+  the engine grew `scene clip <id> [--duration s] [--params JSON]`
+  (ENGINE_VERSION 1.12.0), the MCP layer grew `motion_scenes` (the catalog
+  tool, in the director's default surface) and `motion_bake
+  {scene, params, duration}` (scenes resolve through `resolve_comp` into
+  one full-frame html-module comp), and the director's Motion stage
+  bakes scenes for the treatments that map cleanly (quote-card,
+  cinematic-title, lower-third, chapter-chip, logo-sting, cta-subscribe,
+  kinetic-type, typewriter, stat-counter, stats-triptych, three-dolly) -
+  with the native preset path kept as the fallback and the proof ladder
+  unchanged.
+- Verified in the sandbox: `cargo test -p concat-motion` 686 passed /
+  0 failed; `cargo check -p concat-motion -p concat-mcp` clean; the
+  engine's own suite `chromium-engine/tests/run_tests.py` all green
+  including the new `scene clip` checks (resolution, refusal, and a
+  48-frame render through the timeline door); `scripts/motion/
+  check-geneva-pins.py` green in its extended form (it also checks no
+  package stages a geneva binary any more).
+
+## Where this stood — 2026-11-29, the `.17` cut
 
 - PR #250 (`forge/all-signals-wired-2026-11-28`, head `f8188c0c`) is the
   `.17` release content: the 22-stage register, the three-shelf gather,

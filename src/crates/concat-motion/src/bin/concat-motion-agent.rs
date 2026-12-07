@@ -30,10 +30,10 @@
 use std::path::{Path, PathBuf};
 
 use concat_motion::authoring::{CompSummary, apply_json};
+use concat_motion::chromium::Chromium;
 use concat_motion::comp::{Asset, Comp};
 use concat_motion::critic::Fix;
 use concat_motion::engine::{BakeRequest, CompEngine, EnginePreference};
-use concat_motion::geneva::Geneva;
 use concat_motion::presets;
 use concat_motion::sequence::SceneLayer;
 use concat_motion::storyboard;
@@ -727,15 +727,20 @@ fn write_comp(comp: &Comp, path: &Path) -> Result<(), String> {
     std::fs::write(path, text).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-fn engine() -> Result<Geneva, String> {
+fn engine() -> Result<Chromium, String> {
     let preference = EnginePreference::default();
-    let geneva = Geneva::discover(preference.geneva.as_deref())
-        .ok_or("no geneva binary: set CONCAT_GENEVA_BIN, put it on PATH, or install the sidecar")?;
-    let probe = geneva.probe();
+    let engine = Chromium::discover(preference.chromium.as_deref()).ok_or(
+        "no chromium motion engine: set CONCAT_GENEVA_BIN to the geneva-chromium wrapper, put the \
+         wrapper on PATH, or run chromium-engine/install.sh",
+    )?;
+    let probe = engine.probe();
     if !probe.available {
-        return Err(format!("geneva does not run: {}", probe.detail));
+        return Err(format!(
+            "the chromium engine does not run: {}",
+            probe.detail
+        ));
     }
-    Ok(geneva)
+    Ok(engine)
 }
 
 fn frame(args: &[String]) -> Result<serde_json::Value, String> {
@@ -805,7 +810,7 @@ fn bake(args: &[String]) -> Result<serde_json::Value, String> {
     // `--encode out.mp4`: the timeline the bake staged is rendered once
     // more with its encode instruction switched to a video codec, straight
     // to a file the editor's timeline plays like any other footage. The
-    // codec is the extension's: `.webm` asks Geneva for VP9, `.mov` for
+    // codec is the extension's: `.webm` asks Chromium for VP9, `.mov` for
     // ProRes 4444, and anything else for the H.264 every player reads.
     let mut notes: Vec<String> = Vec::new();
     let file = match flag(args, "--encode") {

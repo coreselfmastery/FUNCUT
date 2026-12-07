@@ -135,7 +135,7 @@ the row above, labelled with what it ran on.
 
 A motion reel renders as **one document** — every scene, every layer, the
 curtain and the beds — so the whole-board render is the one place a long
-reel pays serially. `geneva farm` is the engine's own answer to that, and
+reel pays serially. The engine's own part farm is the answer to that, and
 `concat-motion-agent render <storyboard.json> -o reel.mp4 --parts N` is
 FUNCUT's door onto it: the render is cut into `N` parts, each part drawn
 by its own worker process, and the parts are joined **without a
@@ -161,15 +161,15 @@ its diagnostics attached, not as a wrong file.
 
 ### Workers on other machines
 
-`geneva farm` hands the parts to `geneva worker` processes, and the
+The part farm hands the parts to `render` worker processes, and the
 workers can live anywhere the timeline's assets can reach:
 
-- **A second machine** — run `geneva worker` there with the render
+- **A second machine** — run the engine's `render` there with the part
   directory shared (NFS, SSHFS, or a synced copy of what `Plan::write`
   stages — the folder is self-contained by design), and the farm's parts
   land where the workers are.
 - **A container** — one worker per container, the render directory a
-  volume; the image needs nothing but the `geneva` binary itself.
+  volume; the image needs nothing but the chromium engine itself.
 - **A serverless function** — a worker per invocation, the render
   directory in object storage; the parts join wherever the caller runs.
 
@@ -258,7 +258,7 @@ the farm's two verbs.
 ### The cache's own lifecycle: hashed in chunks, published in one piece, held to a budget
 
 The caches work because their keys are honest, and three rules keep
-them that way (`cache.rs`, `reel.rs`, `geneva.rs`):
+them that way (`cache.rs`, `reel.rs`, `chromium.rs`):
 
 - **Content, hashed in chunks.** A key covers the comp's JSON *and the
   bytes of every file it names* — a re-saved logo under the same name is

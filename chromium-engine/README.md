@@ -49,7 +49,13 @@ picks NVENC automatically when GPUs exist (both T4s on Kaggle).
 The geneva CLI surface: `--version · probe · explain · guide · validate [--
 probe] · frame --at · render [-o %04d.png | -o file.mp4] [--frames a..b] [--
 audio-only] · plan --parts · join [--audio] · frameworks [--probe]`, plus the
-scene layer: `scene list · scene demo [--free] [--quick] · scene render`.
+scene layer: `scene list · scene presets · scene preset <id> · scene clip <id>
+[--at s] [--duration s] [--params JSON] · scene demo [--free] [--quick] ·
+scene render`. `scene clip` is the director's seam: any template or preset,
+resolved without a browser into the ready timeline html clip (the `module`
+door) the Rust side's comp model bakes — the same clip the auto edit
+pipeline's Motion stage and the AI agent drive through `motion_scenes` /
+`motion_bake {scene}`.
 
 ## The framework shelf — free composition, no templates
 

@@ -83,7 +83,7 @@ concat-motion-agent            -     -     ~1000  -          -
 # it until the first CI run prints its real count.
 voice-signals                  -     -     ~1000  -          -
 
-# The motion sidecar, a prebuilt third-party binary staged beside the
-# editor: its kernels are its own business, picked by asking the CPU at
-# run time the way FFmpeg's are, so the vector classes are not limited.
-geneva                         any
+# The retired geneva sidecar row lived here: the motion engine is the
+# chromium one now, and its python/javascript tree has no vector code to
+# allow (chrome-headless-shell is fetched by the engine's own installer,
+# never staged beside the editor by CI).

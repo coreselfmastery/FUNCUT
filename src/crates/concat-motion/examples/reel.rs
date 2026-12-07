@@ -22,9 +22,9 @@
 use std::path::PathBuf;
 
 use concat_motion::authoring::Op;
+use concat_motion::chromium::Chromium;
 use concat_motion::comp::{Asset, Rgba};
 use concat_motion::curve::Curve;
-use concat_motion::geneva::Geneva;
 use concat_motion::presets;
 use concat_motion::sequence::{AudioBed, Curtain, Scene, Sequence};
 
@@ -421,7 +421,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let geneva = Geneva::discover(None)
+    let geneva = Chromium::discover(None)
         .ok_or("no geneva binary: set CONCAT_GENEVA_BIN or put geneva on the path")?;
     let sequence = reel(assets);
     let plan = concat_motion::sequence::plan(&geneva, &sequence)?;

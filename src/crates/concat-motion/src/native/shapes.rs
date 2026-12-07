@@ -6,7 +6,7 @@
 //! command-for-command morph a shape change blends, and the shaders a
 //! solid or a gradient paint builds.
 //!
-//! The trim and the morph are the two operations the Geneva sidecar
+//! The trim and the morph are the two operations the Chromium sidecar
 //! cannot draw at all - the reasons a comp with them routes here - so
 //! they are measured and cut exactly: a cubic's length by Gauss-Legendre
 //! quadrature, a cut inside one by de Casteljau subdivision at the

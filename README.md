@@ -11,7 +11,7 @@
 <a href="https://github.com/coreselfmastery/FUNCUT/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/coreselfmastery/FUNCUT/ci.yml?style=flat&logo=githubactions&logoColor=F8F8F8&label=Build&labelColor=000000" alt="Build Status" /></a>
 <a href="https://github.com/coreselfmastery/FUNCUT/releases"><img src="https://img.shields.io/badge/Version-0.2.8--funcut.18-0568FD?style=flat&logo=semver&logoColor=F8F8F8&labelColor=212123" alt="FUNCUT Version 0.2.8-funcut.18" /></a>
 <img src="https://img.shields.io/badge/Native_3D-CPU-7C3AED?style=flat&logo=three.js&logoColor=F8F8F8&labelColor=212123" alt="Native CPU 3D" />
-<img src="https://img.shields.io/badge/MCP-118_tools-0EA5E9?style=flat&logo=json&logoColor=F8F8F8&labelColor=212123" alt="121 MCP tools" />
+<img src="https://img.shields.io/badge/MCP-122_tools-0EA5E9?style=flat&logo=json&logoColor=F8F8F8&labelColor=212123" alt="122 MCP tools" />
 <a href="https://discord.gg/DVuPfpXfqP"><img src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?style=flat&logo=discord&logoColor=F8F8F8&labelColor=000000" alt="Join Concat Discord" /></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-0568FD?style=flat&logo=gnu&logoColor=F8F8F8&labelColor=212123" alt="License: AGPL-3.0-or-later" /></a>
 
@@ -24,7 +24,7 @@
 </div>
 
 > [!NOTE]
-> **FUNCUT is a fork of [Concat](https://github.com/jub0t/Concat)** — the native Rust + Slint video editor — tuned for small, low-memory Linux laptops (4–6 GB RAM), and extended with a full agent stack: a built-in MCP server with **121 tools**, a 30-phase director skill, emotion-driven editing, a motion-graphics engine with a **native CPU 3D scene layer**, local stock/music/sound/sticker shelves, and a Forge page that starts a whole faceless video with one click.
+> **FUNCUT is a fork of [Concat](https://github.com/jub0t/Concat)** — the native Rust + Slint video editor — tuned for small, low-memory Linux laptops (4–6 GB RAM), and extended with a full agent stack: a built-in MCP server with **122 tools**, a 30-phase director skill, emotion-driven editing, a motion-graphics engine with a **native CPU 3D scene layer**, local stock/music/sound/sticker shelves, and a Forge page that starts a whole faceless video with one click.
 >
 > It is **Linux-only** (x86_64 and aarch64). No account. No watermark. No upload. Your footage stays on your disk.
 
@@ -39,7 +39,7 @@
 | **Motion** | 33 presets and 31 authoring ops: lower thirds, kinetic captions, charts, counters, code, devices, maps, social cards, 3D showcase |
 | **AUTO EDIT** | One click or one MCP call: the 22-stage register — preflight, script voice, repair, transcription, voice signals, survey, understanding, plan, timeline, three-shelf gather (bin / OpenVid / live stock), captions, motion, music, SFX, preview, revise, verify, watch, export, deliver |
 | **Local AI** | Whisper transcription, Kokoro/Pocket/Chatterbox TTS, voice cloning, MediaPipe/RVM/IS-Net/SlimSAM cutout, Real-ESRGAN enhance |
-| **Agent stack** | 121 MCP tools (113 served to a director by default), 30-phase director skill, maestro and clip-skills judgment shelves, Forge harness |
+| **Agent stack** | 122 MCP tools (114 served to a director by default), 30-phase director skill, maestro and clip-skills judgment shelves, Forge harness |
 | **Libraries** | 937,957 OpenVid clips, 1,025 CC0 + 166 MobyGratis tracks, 530 CC0 sounds, 1,285 stickers, 41 fonts |
 | **Small machines** | Caches size themselves to RAM; proxies, decode ladder, measured 4 GB editing; 3D measured at ~0.7 s per 1080p frame |
 | **Export** | H.264, HEVC, AV1; up to 4K 60; 10-bit; HDR HLG/PQ; NVENC/QSV/AMF; faststart MP4 |
@@ -112,7 +112,7 @@ Or run it straight from the repository:
 curl -fsSL https://raw.githubusercontent.com/coreselfmastery/FUNCUT/main/install-linux.sh | bash
 ```
 
-`install-linux.sh` downloads the newest published release for your architecture, verifies its checksum, and drops the AppImage into `~/.local/bin` — no root. It also fetches the Geneva motion sidecar (v1.6.0, ~16 MB) on a best-effort basis, and pre-fetches everything AUTO EDIT can spend — the whole 51-model shelf (~5 GB: whisper sizes, the TTS banks, the picture and sound readers, both SFX generators and the BGM bed) plus the OpenVid stock index (~435 MB) — so the first edit asks for nothing but its local VLM (~546 MB, fetched on first run). `--core-models` narrows it to the ~1.8 GB core set; `--no-models` leaves all of it to Settings; `--no-openvid` skips the stock index. Other shapes:
+`install-linux.sh` downloads the newest published release for your architecture, verifies its checksum, and drops the AppImage into `~/.local/bin` — no root. It also stages the chromium motion engine (chrome-headless-shell plus its pinned OFL font set, ~250 MB, fetched by the engine's own installer on a best-effort basis), and pre-fetches everything AUTO EDIT can spend — the whole 51-model shelf (~5 GB: whisper sizes, the TTS banks, the picture and sound readers, both SFX generators and the BGM bed) plus the OpenVid stock index (~435 MB) — so the first edit asks for nothing but its local VLM (~546 MB, fetched on first run). `--core-models` narrows it to the ~1.8 GB core set; `--no-models` leaves all of it to Settings; `--no-openvid` skips the stock index. Other shapes:
 
 ```sh
 ./install-linux.sh --deb      # through apt, asks for sudo
@@ -199,8 +199,8 @@ Every cache sizes itself to installed RAM. Seven caches are retuned for ≤6 GB:
 - **33 presets**: lower thirds, kinetic captions, stat cards, wordmark sting, chapters, pull quote, CTA, code terminal, code diff, bar/progress/line/donut/area charts, before/after, counting number, mesh backdrop, bar race, comparison table, social quote/stat, headline flash, phone/tablet/laptop frames, pin route map, horizontal timeline, flowchart, and `funcut.scene3d.showcase`.
 - **31 authoring ops**: slots, text, words, markup, move, retime, tracks, track points, remap, track colours/size/noise, fade, slide, pop, groups, rects, text, charts, counters, particles, 3D scene add/set, delete, blend, opacity, duration, background, camera, ink.
 - **3D**: five geometries, three light types, camera path, per-pixel Phong, CPU z-buffer.
-- **Routing**: native for 3D-only comps; Geneva for markup; a warning when Geneva cannot draw the scene.
-- **Tools**: `motion_presets`, `motion_inspect`, `scene_analysis`, `motion_frame`, `motion_preview`, `motion_bake`, `motion_reel`, `motion_probe`, `motion_overlay`, `motion_import`, `motion_farm_progress`, `motion_farm_cloud`.
+- **Routing**: native for 3D-only comps; the chromium engine for markup; a warning when neither engine can draw the scene whole.
+- **Tools**: `motion_presets`, `motion_scenes`, `motion_inspect`, `scene_analysis`, `motion_frame`, `motion_preview`, `motion_bake`, `motion_reel`, `motion_probe`, `motion_overlay`, `motion_import`, `motion_farm_progress`, `motion_farm_cloud`.
 
 Full manual: [`docs/MOTION.md`](docs/MOTION.md).
 
@@ -208,9 +208,9 @@ Full manual: [`docs/MOTION.md`](docs/MOTION.md).
 
 ## The agent stack
 
-### 121 MCP tools
+### 122 MCP tools
 
-`concat --mcp` serves **121 tools** over stdio, with both protocol eras and schemas generated from the API’s own types. **113** are served to a director by default; the whole catalogue is behind `CONCAT_MCP_ALLOW=all`.
+`concat --mcp` serves **122 tools** over stdio, with both protocol eras and schemas generated from the API’s own types. **114** are served to a director by default; the whole catalogue is behind `CONCAT_MCP_ALLOW=all`.
 
 | Area | Tools |
 |---|---:|
@@ -231,8 +231,8 @@ Full manual: [`docs/MOTION.md`](docs/MOTION.md).
 | Templates | 2 |
 | Export | 4 |
 | Perception, emotion and creative | 19 |
-| Motion | 11 |
-| **Total** | **121** |
+| Motion | 12 |
+| **Total** | **122** |
 
 ### AUTO EDIT
 
@@ -348,7 +348,7 @@ Read-only flags, a per-tool allowlist, per-tool timeouts, project locks between 
 | [`docs/RELEASE-LETTER-0.2.8-funcut.17.md`](docs/RELEASE-LETTER-0.2.8-funcut.17.md) | The `.17` release note |
 | [`docs/MCP.md`](docs/MCP.md) | Connecting an agent; every tool area |
 | [`docs/SANDBOX.md`](docs/SANDBOX.md) | Install and run headless in a sandbox |
-| [`docs/MOTION.md`](docs/MOTION.md) | The Geneva comp document, its ops, presets, storyboard, farm |
+| [`docs/MOTION.md`](docs/MOTION.md) | The motion comp document, its ops, presets, scenes, storyboard, farm |
 | [`docs/EMOTION.md`](docs/EMOTION.md) | The emotion read and the gate |
 | [`docs/MAESTRO.md`](docs/MAESTRO.md) · [`docs/CLIPSKILLS.md`](docs/CLIPSKILLS.md) | The two judgment shelves |
 | [`docs/FUNCUT.md`](docs/FUNCUT.md) | Small-machine install, first run and tuning |
@@ -368,7 +368,7 @@ FUNCUT is in **beta**. It works, and it still has edges. The honest limits:
 - **3D is CPU-only.** No GPU path, no shadows, textures, normal maps or full PBR. Keep scenes to a few dozen objects at 1080p.
 - **AUTO EDIT delivers both.** The editable timeline is the deliverable, and the run renders its own MP4 (`export/auto-edit.mp4`) with a platform-loudness master (`auto-edit-platform.mp4`) beside it when the measured mix misses the target.
 - **Headless AUTO EDIT does not extract a talking head from raw video.** That is the GUI handoff’s work.
-- **The Geneva sidecar is a pinned closed-source binary (1.6.0).** It has no path drawing, no variable-font axes, and keyframes in px and % only.
+- **The chromium motion engine is headless Chromium, not the retired geneva sidecar.** The closed-source binary is gone entirely: what bakes markup now is chrome-headless-shell driving the full web platform (complete CSS, SVG, deterministic JS, the vendored framework shelf), staged by `chromium-engine/install.sh`.
 - **Hardware video is opt-in or NVIDIA-only, and unvalidated on real GPUs.** VAAPI decode and encode are opt-in; decode is NVDEC by default on a data-centre NVIDIA part (a T4 and the rest of the `Tesla` line); and the export sheet's GPU row now reaches NVENC as well as VAAPI. None of it has been accepted on real Intel, AMD or NVIDIA hardware yet.
 - **The FreePD music shelf depends on archive.org.**
 - **OpenVid is a research dataset**, not rights-cleared stock.

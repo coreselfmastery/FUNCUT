@@ -213,13 +213,13 @@ def main():
     alt = os.path.join(cache, "timeline-no-leak.json")
     json.dump(timeline, open(alt, "w"))
     out = os.path.join(render, "s1-t2.0-no-leak.png")
-    geneva = os.environ.get("CONCAT_GENEVA_BIN") or shutil.which("geneva")
+    geneva = os.environ.get("CONCAT_GENEVA_BIN") or shutil.which("geneva-chromium")
     if not geneva:
-        local = os.path.expanduser("~/.local/bin/geneva")
+        local = os.path.expanduser("~/.local/bin/geneva-chromium")
         if os.path.isfile(local):
             geneva = local
     if not geneva:
-        print("no geneva binary: set CONCAT_GENEVA_BIN", file=sys.stderr)
+        print("no chromium motion engine: set CONCAT_GENEVA_BIN to the geneva-chromium wrapper", file=sys.stderr)
         return 2
     subprocess.run(
         [geneva, "--format", "json", "frame", "timeline-no-leak.json",

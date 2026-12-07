@@ -14,75 +14,79 @@ tests on its own.
 
 | Engine | Draws | Needs |
 | --- | --- | --- |
-| `geneva` — **the default** | everything, markup included: flexbox, gradients, `backdrop-filter`, `box-shadow`, `background-clip: text`, CSS `@keyframes` | the pinned Geneva sidecar (one 17 MB binary, **no browser**) |
+| `chromium` — **the default** | everything, markup included: the whole web platform - flexbox, gradients, `backdrop-filter`, `box-shadow`, `background-clip: text`, CSS `@keyframes`, SVG, and deterministic JavaScript against a frozen virtual clock | chrome-headless-shell, staged by `chromium-engine/install.sh` (~250 MB with the pinned OFL font set) |
 | `native` | shapes, paths, text, images, nested comps, CPU 3D scenes | nothing (the shipped compositor) |
 | `lottie` | Lottie / dotLottie files | reserved; the player lands next |
 
-`EnginePreference::default()` is **Geneva**, and a motion clip records `engine: "geneva"` unless it says
-otherwise. Why: a comp written by a designer, a template or an agent is markup, and markup is the only
-way to get design-grade type, cards and gradients. A comp with no markup still bakes on Geneva, so one
-engine means one look. A machine without the sidecar falls back to `native` for the comps it can draw,
-rather than failing to open the project.
+`EnginePreference::default()` is **Chromium**, and a motion clip records `engine: "chromium"` unless it
+says otherwise (`"geneva"` is the historical spelling of the same engine - documents from before the
+swap still open and bake identically). Why: a comp written by a designer, a template or an agent is
+markup, and markup is the only way to get design-grade type, cards and gradients. A comp with no
+markup still bakes on Chromium, so one engine means one look. A machine without the engine falls back
+to `native` for the comps it can draw, rather than failing to open the project.
 
-Finding the sidecar: `CONCAT_GENEVA_BIN` → the setting → next to the executable → `~/.local/bin` → `PATH`.
-The Linux `.deb`, `.rpm` and AppImage ship the pinned v1.6.0 binary next to the executable, so a
-package install needs **no separate geneva install**; `install-linux.sh` still fetches it for source
-and tarball installs. `motion_presets` reports whether the engine was found on this machine.
-Version `1.6.0` is what this was written against - the Linux installer fetches exactly that one, pinned
-by checksum, into `~/.local/bin`. Another **major** version is reported as a risk by the probe and
+Finding the engine: `CONCAT_GENEVA_BIN` → the setting → next to the executable (or in a
+`chromium-engine/` folder beside it, where the packages stage it) → `~/.local/bin` → `PATH`.
+The Linux `.deb`, `.rpm` and AppImage ship the engine's own tree next to the executable, so a
+package install needs **no separate engine install**; `chromium-engine/install.sh` fetches the
+browser and fonts for source and tarball installs. `motion_presets` reports whether the engine
+was found on this machine. Another **major** version is reported as a risk by the probe and
 **refused at bake with the reason**, never silently used. Every bake records the version it used.
+The closed-source `geneva` binary is retired: only the `geneva-chromium` wrapper is probed, at
+every level.
 
 ### The one-engine surface
 
-The product has **one engine name**: Geneva. The other two are internal renderers, not choices a
+The product has **one engine name**: Chromium. The other two are internal renderers, not choices a
 user or an agent has to make. `EnginePreference::route` answers two questions for every comp:
 
-- `surface` - the engine the product promises (Geneva);
+- `surface` - the engine the product promises (Chromium);
 - `renderer` - the engine that will actually draw it.
 
-They differ when the Geneva surface **delegates** a comp the flattened timeline cannot draw:
+They differ when the Chromium surface **delegates** a comp the flattened timeline cannot draw:
 
 ```json
 {
-  "surface": "geneva",
+  "surface": "chromium",
   "renderer": "native",
   "reason": "native-only",
   "delegated": ["a vector path", "a track matte"],
-  "note": "Geneva's flattened timeline would drop or approximate a native-only feature; the one engine delegates this comp to the native rasterizer to preserve fidelity"
+  "note": "the flattened timeline would drop or approximate a native-only feature; the one engine delegates this comp to the native rasterizer to preserve fidelity"
 }
 ```
 
 The reasons are stable words: `simple`, `markup`, `markup-with-unsupported`, `native-only`,
 `lottie`, `sidecar-missing`, `sidecar-failing`, `requested`.
 
-- A **markup comp** stays on Geneva. Native cannot draw markup, so a missing sidecar is a refusal
+- A **markup comp** stays on Chromium. Native cannot draw markup, so a missing engine is a refusal
   with install instructions, never a silent wrong picture.
 - A comp with **paths, shape gradients, mattes, masks, adjustment layers, 3D transforms, cameras,
   rigs, audio reactions or supported effects** delegates to the native rasterizer. It still bakes
-  under the one Geneva surface, and the reply says what was delegated.
-- A **Lottie comp** delegates to the native rasterizer's `rasterlottie` player. Geneva has no Lottie
+  under the one Chromium surface, and the reply says what was delegated.
+- A **Lottie comp** delegates to the native rasterizer's `rasterlottie` player. Chromium has no Lottie
   player; the native engine draws the vector/solid subset and warns about the rest.
 - A **simple comp** with no sidecar installed falls back to native, and the route says
   `sidecar-missing`.
-- A **markup comp with a native-only feature** is the honest refusal: Geneva cannot draw the
+- A **markup comp with a native-only feature** is the honest refusal: the flattened timeline cannot draw the
   markup and the flattened timeline cannot draw the feature, so the bake refuses with both reasons
   rather than silently dropping one.
 
 Every `motion_inspect`, `motion_frame`, `motion_preview`, `motion_bake` and `motion_presets` reply
 carries this `route`, so an agent can see the decision before paying for a bake. `motion_presets`
 also carries a `capabilities` inventory - nodes, animation, shapes, effects, graphics, text,
-render and the exact Geneva limits - so an agent can plan against the engine without reading the
+render and the engine's own additions over the retired sidecar - so an agent can plan against the engine without reading the
 whole format first. The one-engine surface is a contract about *what the caller chooses*, not a
 claim that one binary draws every pixel: the reply is always honest about the renderer underneath.
 
-### Programmatic-video power, without a browser
+### Programmatic-video power, on a real Chromium page
 
 Remotion's power is not React itself; it is the primitives underneath: compositions with props,
-sequences, `interpolate`, springs, data-driven scenes, a still render and a video render. Geneva
-already carries those primitives in JSON, so the same power is available to an agent without a
-Node runtime or a headless browser:
+sequences, `interpolate`, springs, data-driven scenes, a still render and a video render. The JSON
+timeline carries those primitives already, and the engine that draws it is a real headless
+Chromium under a frozen virtual clock - so the whole web platform (SVG, WebGL, deterministic JS
+modules against the vendored shelf) is the floor, not a browserless subset:
 
-| Remotion idea | Geneva equivalent |
+| Remotion idea | Timeline equivalent |
 | --- | --- |
 | `<Composition>` | a `Comp` (JSON scene graph) with width, height, fps, duration |
 | props | `slots` plus `vars` for template placeholders |
@@ -110,11 +114,12 @@ without guessing at a name.
 1. **Expressions.** A `expr` track whose keys are written as a small formula over `t`, `frame`,
    other tracks and named signals (`sin`, `clamp`, `lerp`, `noise`). `remap` covers range
    mapping; expressions cover the non-linear cases without a JS runtime.
-2. **Conic and two-radius gradients.** The capability inventory lists both as Geneva limits: a
-   conic sweep for dials, progress rings and light cones, and a radial gradient with independent
-   horizontal and vertical radii for elliptical falloff.
-3. **Variable-font animation.** `font-variation-settings` on a text node, so one font file can
-   animate weight, width or optical size instead of swapping families at a cut. The typography
+2. **Conic and two-radius gradients.** Both retired with the geneva sidecar - Chromium draws
+   both in any html clip's CSS today: conic sweeps for dials, progress rings and light cones,
+   and radial gradients with independent horizontal and vertical radii for elliptical falloff.
+3. **Variable-font animation.** `font-variation-settings` in an html clip's CSS (Chromium
+   animates it natively; the sidecar never could), so one font file animates weight, width or
+   optical size instead of swapping families at a cut. The typography
    shelf already ramps weight by choosing faces; this animates the axis itself.
 4. **Typographic units in keyframes.** `em` and `%` lengths that resolve against the node's own
    font size, so a title's travel and blur scale with its type instead of being pinned in pixels.
@@ -222,7 +227,7 @@ retiming a comp does not retune its motion. Presets ship `SPRING` (one overshoot
 A comp is **validated** before it is baked, and the diagnostics point into the document
 (`/nodes/3/tracks/opacity`). `Comp::hash()` is the content key: the same comp gets the same bake, an
 edit gets a new hash and misses the cache by itself. And the bake honours its own
-key: `Geneva::bake` checks the target's `manifest.json` first, and a bake whose
+key: `Chromium::bake` checks the target's `manifest.json` first, and a bake whose
 comp hash, engine, engine version, size, rate, alpha and frame count all match —
 with the frames still on disk — answers from the cache without re-rendering
 (`cached: true` in the `motion_bake` reply). Bakes are also clamped to **4096**
@@ -306,7 +311,7 @@ the engine, the width and the time. A repeated look is a file read, not a render
 `cached: true` and the agent gets the same image. The engine in the key matters - a native frame
 drawn before the sidecar was installed is not the frame Geneva would draw.
 
-**Alpha is PNG only.** Geneva documents its transparent output for the PNG image sequence; ProRes 4444
+**Alpha is PNG only.** The engine writes its transparent output for the PNG image sequence; ProRes 4444
 and VP9 came back opaque in testing, so a comp bakes to PNG. Use `motion_overlay` to composite those
 RGBA frames over the actual shot; see "Where alpha actually lands" below.
 
@@ -328,23 +333,23 @@ a session:
   success closes it again. `EnginePreference::choose` folds the breaker into the engine choice: a
   failing sidecar is a missing one for every comp the native engine can draw (with the note that
   says so, because a fallback nobody can see is a fallback nobody can trust), and a markup comp
-  keeps Geneva - the native engine cannot draw it, and the honest answer is the fast refusal.
+  keeps Chromium - the native engine cannot draw it, and the honest answer is the fast refusal.
 - **Diagnostics that parse.** `--format json` is asked for on every invocation, so a refusal
-  arrives as [`geneva::Diagnostic`] - code, severity, the JSON-pointer `path` into the timeline,
+  arrives as [`chromium::Diagnostic`] - code, severity, the JSON-pointer `path` into the timeline,
   message, value, help - and `MotionError::Engine` carries the code, the message, the location and
-  the most specific help available: the engine's own suggestion, else what `geneva::fix_for`
+  the most specific help available: the engine's own suggestion, else what `chromium::fix_for`
   knows about that code in FUNCUT's terms (E302 is clip overlap, W405 is a font the machine
   lacks - the table is the sidecar's own `geneva guide errors`, said in storyboard words), else
   `geneva explain <code>`, asked of the sidecar itself.
 
 ```rust,ignore
-use concat_motion::geneva::{Breaker, CallLimits, Geneva};
+use concat_motion::chromium::{Breaker, CallLimits, Chromium};
 use std::time::Duration;
 
 // a render that must not take all day
 let geneva = Geneva::discover(None).expect("the sidecar")
     .with_limits(CallLimits::capped_at(Duration::from_secs(120)));
-match geneva.breaker() {
+match engine.breaker() {
     Breaker::Open { failures } => { /* draw natively, or wait a minute */ }
     Breaker::Closed => { /* call as usual; a hang costs its limit, not the session */ }
 }
@@ -361,7 +366,7 @@ a dip between them and a bed of music under the lot.
 ```rust
 use concat_motion::authoring::Op;
 use concat_motion::comp::{Asset, Blend};
-use concat_motion::{geneva::Geneva, presets, sequence};
+use concat_motion::{chromium::Chromium, presets, sequence};
 
 let mut reel = sequence::Sequence::new(1920, 1080, 30.0);
 reel.source_dir = ".".into();
@@ -385,7 +390,7 @@ reel.push(
 );
 reel.bed(sequence::AudioBed::new("score").at(-2.0));
 
-let geneva = Geneva::discover(None).ok_or("no geneva binary")?;
+let engine = Chromium::discover(None).ok_or("no chromium engine")?;
 let plan = sequence::plan(&geneva, &reel)?;
 let cache = std::path::Path::new("cache/reel");
 plan.frame(&geneva, cache, 12.4, std::path::Path::new("check.jpg"))?;    // one still

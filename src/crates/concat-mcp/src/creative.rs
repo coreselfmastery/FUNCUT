@@ -119,7 +119,7 @@ pub enum TreatmentKind {
 }
 
 impl TreatmentKind {
-    /// The Geneva preset the kind bakes, `None` for the kinds that
+    /// The Chromium preset the kind bakes, `None` for the kinds that
     /// carry no card of their own.
     pub fn preset(self) -> Option<&'static str> {
         Some(match self {

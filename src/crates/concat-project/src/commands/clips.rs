@@ -282,7 +282,7 @@ pub(super) fn apply(
         } => {
             let comp = comp.trim().to_owned();
             let hash = hash.trim().to_ascii_lowercase();
-            let engine = engine.as_deref().map(str::trim).unwrap_or("geneva");
+            let engine = engine.as_deref().map(str::trim).unwrap_or("chromium");
             if !valid_motion_reference(&comp, &hash, engine) {
                 return Err(CommandError::InvalidMotion);
             }
@@ -1925,7 +1925,7 @@ mod motion_clip_tests {
         let motion = clip.motion.as_ref().expect("motion payload");
         assert_eq!(motion.comp, "lower-third");
         assert_eq!(motion.hash, hash);
-        assert_eq!(motion.engine, "geneva");
+        assert_eq!(motion.engine, "chromium");
         assert_eq!((motion.width, motion.height), (0, 0));
     }
 

@@ -3661,7 +3661,7 @@ mod tests {
             built.nodes.extend(nodes);
             let problems = built.validate();
             assert!(problems.is_empty(), "{kind:?}: {problems:?}");
-            let (document, warnings) = crate::geneva::Geneva::at("geneva")
+            let (document, warnings) = crate::chromium::Chromium::at("geneva")
                 .timeline(&built, &crate::engine::BakeRequest::default());
             let layers = document["layers"].as_array().expect("layers");
             assert_eq!(
@@ -4775,7 +4775,7 @@ mod tests {
             let comp: Comp = serde_json::from_str(&text).expect("the example parses");
             let problems = comp.validate();
             assert!(problems.is_empty(), "{name}: {problems:?}");
-            let (document, warnings) = crate::geneva::Geneva::at("geneva")
+            let (document, warnings) = crate::chromium::Chromium::at("geneva")
                 .timeline(&comp, &crate::engine::BakeRequest::default());
             let layers = document["layers"].as_array().expect("layers");
             assert_eq!(
@@ -4985,7 +4985,7 @@ mod tests {
         let nodes = chart_nodes("g", &chart, area(), 0.0, 6.0).expect("builds");
         let mut built = comp();
         built.nodes.extend(nodes);
-        let inexpressible = built.geneva_inexpressible();
+        let inexpressible = built.chromium_inexpressible();
         assert!(
             inexpressible.contains(&"an animated size"),
             "the race's size tracks are named: {inexpressible:?}"

@@ -1,4 +1,4 @@
-> **Historical audit notice (11 November 2026):** This report is a dated investigation, not the live task list. Its original “Findings register” and “What remains” sections are superseded by the 3 November postscript below and by the current root-level [GENEVA_MASTER_LIST.md](../../GENEVA_MASTER_LIST.md). Use that master list for current status; retain this report for the original findings and their evidence.
+> **Historical audit notice (11 November 2026):** This report is a dated investigation, not the live task list. Its original “Findings register” and “What remains” sections are superseded by the 3 November postscript below. The root-level master list this report once pointed at was retired with the closed-source sidecar (the chromium engine replaced it); `docs/FEATURES.md` and `KNOWN_ISSUES.md` are the current status pages. Retain this report for the original findings and their evidence.
 
 # Geneva, audited against the four pillars: 1 November 2026
 

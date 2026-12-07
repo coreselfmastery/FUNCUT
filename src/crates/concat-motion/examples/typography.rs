@@ -10,7 +10,7 @@
 //! font-weight in a keyframe is E442) - a karaoke caption whose
 //! words light when a Whisper transcript says they are spoken - a
 //! three-line paragraph revealing one line after another - and a
-//! gradient-ink headline - one comp, validated, mapped onto a Geneva
+//! gradient-ink headline - one comp, validated, mapped onto a Chromium
 //! timeline, and written as a document a project can place.
 //!
 //! ```sh
@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 
 use concat_motion::comp::{Comp, Rgba, TextNode, Word};
 use concat_motion::typography::{Entrance, Kinetic};
-use concat_motion::{FORMAT, geneva};
+use concat_motion::{FORMAT, chromium};
 
 fn main() {
     let out = std::env::args()
@@ -135,7 +135,7 @@ fn main() {
 
     let problems = comp.validate();
     assert!(problems.is_empty(), "{problems:?}");
-    let (document, warnings) = geneva::Geneva::at("geneva")
+    let (document, warnings) = chromium::Chromium::at("geneva")
         .timeline(&comp, &concat_motion::engine::BakeRequest::default());
     assert!(warnings.is_empty(), "{warnings:?}");
     let layers = document["layers"].as_array().expect("layers");

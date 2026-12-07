@@ -856,10 +856,10 @@ fn an_agent_lists_models_and_is_refused_a_download_it_cannot_mean() {
     agent.end();
 }
 
-/// The sidecar the server would find: the environment's hint, then the
-/// usual places. The look-before-you-render tools are the engine's own
-/// reader, so a machine without the sidecar has nothing true to test
-/// and the test says so and passes.
+/// The chromium engine the server would find: the environment's hint,
+/// then the usual places. The look-before-you-render tools are the
+/// engine's own reader, so a machine without the engine has nothing true
+/// to test and the test says so and passes.
 fn engine() -> Option<std::path::PathBuf> {
     if let Some(bin) = std::env::var_os("CONCAT_GENEVA_BIN") {
         let bin = std::path::PathBuf::from(bin);
@@ -867,8 +867,26 @@ fn engine() -> Option<std::path::PathBuf> {
             return Some(bin);
         }
     }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        for beside in [
+            dir.join("geneva-chromium"),
+            dir.join("chromium-engine/geneva-chromium"),
+        ] {
+            if beside.is_file() {
+                return Some(beside);
+            }
+        }
+        if let Some(parent) = dir.parent() {
+            let beside = parent.join("chromium-engine/geneva-chromium");
+            if beside.is_file() {
+                return Some(beside);
+            }
+        }
+    }
     if let Some(home) = std::env::var_os("HOME") {
-        for tail in [".local/bin/geneva", "bin/geneva"] {
+        for tail in [".local/bin/geneva-chromium", "bin/geneva-chromium"] {
             let bin = std::path::Path::new(&home).join(tail);
             if bin.is_file() {
                 return Some(bin);
@@ -877,7 +895,7 @@ fn engine() -> Option<std::path::PathBuf> {
     }
     if let Some(paths) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&paths) {
-            let bin = dir.join("geneva");
+            let bin = dir.join("geneva-chromium");
             if bin.is_file() {
                 return Some(bin);
             }
@@ -920,7 +938,7 @@ fn tone_wav(path: &Path) {
 #[test]
 fn an_agent_probes_media_and_reads_the_validated_timeline_before_rendering() {
     let Some(engine) = engine() else {
-        eprintln!("skipping: no geneva sidecar on this machine");
+        eprintln!("skipping: no chromium motion engine on this machine");
         return;
     };
     let scratch = tempfile::tempdir().expect("scratch");

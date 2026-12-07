@@ -129,7 +129,7 @@ fn python() -> String {
 }
 
 /// The Rust ears' binary beside an executable, when it is there: the
-/// same place every bundle stages it and the Geneva sidecar. Pure, so a
+/// same place every bundle stages it and the Chromium sidecar. Pure, so a
 /// test can drive it with a made-up folder.
 pub(crate) fn voice_signals_beside(exe: &Path) -> Option<std::path::PathBuf> {
     let beside = exe.parent()?.join("voice-signals");
@@ -207,7 +207,7 @@ pub(crate) fn run_py(
         command.env("FUNCUT_APP_DIR", dir);
     }
     // The Rust ears' binary ships beside the executable in every bundle
-    // (AppImage, .deb, .rpm, Arch), the way the Geneva sidecar does. The
+    // (AppImage, .deb, .rpm, Arch), the way the Chromium sidecar does. The
     // Python bridge looks for it through FUNCUT_VOICE_SIGNALS_BIN first,
     // so the pin is handed over when the binary is there and the caller
     // has not pinned one of their own - and the prosody, forensic,
@@ -4189,7 +4189,7 @@ mod tests {
 
     /// The Rust ears' pin: a `voice-signals` beside the executable is
     /// found, and nothing else is - the bundle stages it exactly there,
-    /// beside the Geneva sidecar, and the bridge honours the pin first.
+    /// beside the Chromium sidecar, and the bridge honours the pin first.
     #[test]
     fn the_rust_ears_are_pinned_beside_the_executable() {
         let dir = std::env::temp_dir().join(format!(

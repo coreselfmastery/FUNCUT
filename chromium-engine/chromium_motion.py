@@ -38,7 +38,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-ENGINE_VERSION = "1.11.0"          # major 1 -> passes concat-motion's gate
+ENGINE_VERSION = "1.12.0"          # major 1 -> passes concat-motion's gate
 TIMELINE_VERSION = "1.1"
 ENGINE_DIR = Path(__file__).resolve().parent
 VENDOR_DIR = ENGINE_DIR / "vendor"
@@ -670,6 +670,34 @@ def read_under(root, rel):
 
 RUNTIME_JS = (ENGINE_DIR / "runtime.js").read_text()
 TEMPLATES_JS = (ENGINE_DIR / "templates.js").read_text() if (ENGINE_DIR / "templates.js").exists() else ""
+
+# The scene-template ids templates.js registers, read statically so the
+# `scene clip` verb can answer without a browser: the authoritative
+# catalog is `scene list` (which renders the registry in a page), but
+# resolving an id to its clip is a file read, not a render.
+TEMPLATE_IDS = frozenset(
+    re.findall(r"reg\(\{\s*id:\s*'([a-z0-9-]+)'", TEMPLATES_JS)
+) if TEMPLATES_JS else frozenset()
+
+# The module a scene template rides when it travels as a timeline html
+# clip (the `module` door): the engine has already evaluated templates.js
+# on the page, so the clip's module only looks the template up and builds
+# it with this clip's own box, params and clock - the same ctx shape
+# __GCS.build hands a scene track, so the template never knows which door
+# it came through. The params merge mirrors the scene door's own
+# (def.params first, the track's overrides second); the `{id!r}` marker
+# is replaced with the id's JSON literal, never str.format (the JS's own
+# braces are not format placeholders).
+TEMPLATE_CLIP_MODULE = """// scene clip module: the template rides the timeline door.
+const __def = window.__GCS && __GCS.templates && __GCS.templates[{id!r}];
+if (!__def) throw new Error("unknown scene template " + {id!r});
+const __p = Object.assign({}, __def.params || {}, (ctx && ctx.params) || {});
+__def.build({
+  root: ctx.root, params: __p,
+  theme: (ctx && ctx.params && ctx.params.theme) || {},
+  W: ctx.W, H: ctx.H, fps: ctx.fps, duration: ctx.duration,
+  api: (ctx && ctx.api) || window.geneva,
+});"""
 FRAMEWORKS_JS = (ENGINE_DIR / "frameworks.js").read_text() if (ENGINE_DIR / "frameworks.js").exists() else ""
 
 
@@ -1955,9 +1983,39 @@ def kind_of(path):
 # Scene system (the creativity layer beyond the geneva protocol)
 # --------------------------------------------------------------------------
 
+def scene_clip(clip_id, at=0.0, duration=5.0, params=None):
+    """One ready-to-paste clip for any scene id, both doors.
+
+    Templates (templates.js) and framework presets (motion_presets.py)
+    live in one namespace here: an id resolves to whichever registry
+    carries it. The return is ``(kind, sceneTrack, timelineClip)`` - the
+    track for the scene document door, and the html clip carrying a
+    module for the geneva timeline door, which is the door the Rust
+    side's comp model and motion_bake ride.
+    """
+    params = params or {}
+    if clip_id in TEMPLATE_IDS:
+        module = TEMPLATE_CLIP_MODULE.replace("{id!r}", json.dumps(clip_id))
+        track = {"template": clip_id, "at": at, "duration": duration, "z": 10}
+        if params:
+            track["params"] = dict(params)
+        source = {"kind": "html", "width": "100%", "height": "100%",
+                  "module": module, "lang": "js"}
+        if params:
+            source["params"] = dict(params)
+        return ("template", track, {"start": "%gs" % at, "duration": "%gs" % duration,
+                                    "source": source})
+    # The framework presets keep their own door pair; motion_presets
+    # raises the honest unknown-id error when neither registry has it.
+    from motion_presets import preset_track, preset_timeline_clip
+    track = preset_track(clip_id, at=at, duration=duration, z=10, params=params or None)
+    clip = preset_timeline_clip(clip_id, at=at, duration=duration, params=params or None)
+    return ("preset", track, clip)
+
+
 def scene_cli(rest):
     if not rest:
-        die("scene needs a verb: list | render | demo | presets | preset", code="E101")
+        die("scene needs a verb: list | clip | render | demo | presets | preset", code="E101")
     verb, args = rest[0], rest[1:]
     if verb == "list":
         catalog = scene_catalog()
@@ -2004,6 +2062,56 @@ def scene_cli(rest):
         if out:
             Path(out).write_text(json.dumps(report, indent=2))
             print(json.dumps({"ok": True, "summary": {"out": out, "preset": preset_id}}))
+        else:
+            print(json.dumps(report, indent=2))
+        return
+    if verb == "clip":
+        # One scene id - template or preset - as the timeline html clip
+        # the Rust comp model bakes: the seam the auto-edit director and
+        # the AI agent drive, because a clip carries params the caller
+        # fills with the sentence's own words. No browser needed: the
+        # module is generated, not rendered.
+        clip_id = args[0] if args else die("scene clip needs an id (scene list / scene presets name them)", code="E101")
+        at = 0.0
+        duration = 5.0
+        params = None
+        out = None
+        i = 1
+        while i < len(args):
+            if args[i] in ("-o", "--output") and i + 1 < len(args):
+                out = args[i + 1]; i += 2; continue
+            if args[i] == "--at" and i + 1 < len(args):
+                at = parse_secs(args[i + 1]); i += 2; continue
+            if args[i] == "--duration" and i + 1 < len(args):
+                duration = parse_secs(args[i + 1]); i += 2; continue
+            if args[i] == "--params" and i + 1 < len(args):
+                try:
+                    params = json.loads(args[i + 1])
+                except ValueError as exc:
+                    die("scene clip --params is not valid JSON: %s" % exc, code="E101")
+                if not isinstance(params, dict):
+                    die("scene clip --params must be a JSON object", code="E101")
+                i += 2; continue
+            i += 1
+        known = clip_id in TEMPLATE_IDS
+        if not known:
+            # The preset registry is importable without a browser; a
+            # miss there is an honest error naming both shelves.
+            try:
+                from motion_presets import PRESET_IDS
+                known = clip_id in PRESET_IDS
+            except ImportError:
+                known = False
+        if not known:
+            die("unknown scene %r - the shelves: scene list (templates) and scene presets (framework presets)"
+                % clip_id, code="E101")
+        kind, track, clip = scene_clip(clip_id, at=at, duration=duration, params=params)
+        report = {"ok": True, "engine": "chromium", "engineVersion": ENGINE_VERSION,
+                  "id": clip_id, "kind": kind,
+                  "sceneTrack": track, "timelineClip": clip}
+        if out:
+            Path(out).write_text(json.dumps(report, indent=2))
+            print(json.dumps({"ok": True, "summary": {"out": out, "scene": clip_id, "kind": kind}}))
         else:
             print(json.dumps(report, indent=2))
         return

@@ -1450,7 +1450,7 @@ mod tests {
                  ] }"##,
         );
         let sequence = storyboard.sequence(Path::new(".")).expect("a sequence");
-        let geneva = crate::geneva::Geneva::at("geneva");
+        let geneva = crate::chromium::Chromium::at("geneva");
         let planned = crate::sequence::plan(&geneva, &sequence).expect("a plan");
         let document = &planned.document;
         // The named scene is emitted once as a composition, its layers at
@@ -1572,7 +1572,7 @@ mod tests {
         let sequence = board
             .sequence(Path::new("."))
             .unwrap_or_else(|error| panic!("{name}: {error}"));
-        let geneva = crate::geneva::Geneva::at("geneva");
+        let geneva = crate::chromium::Chromium::at("geneva");
         crate::sequence::plan(&geneva, &sequence)
             .unwrap_or_else(|error| panic!("{name} does not plan: {error}"))
     }

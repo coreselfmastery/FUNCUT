@@ -444,6 +444,7 @@ PRESETS = [
 ]
 
 _BY_ID = {p["id"]: p for p in PRESETS}
+PRESET_IDS = frozenset(_BY_ID)
 
 
 def preset_catalog():

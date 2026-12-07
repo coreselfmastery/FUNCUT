@@ -106,7 +106,7 @@ pub(super) fn apply(
                     let comp = motion.comp.trim().to_owned();
                     let hash = motion.hash.trim().to_ascii_lowercase();
                     let engine = if motion.engine.trim().is_empty() {
-                        "geneva".to_owned()
+                        "chromium".to_owned()
                     } else {
                         motion.engine.trim().to_owned()
                     };

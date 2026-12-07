@@ -3737,7 +3737,6 @@ def selftest(only=None):
             def run(self, _names, _feeds):
                 return [self.array]
 
-        import tempfile
         handle = tempfile.NamedTemporaryFile(suffix=".onnx", delete=False)
         handle.write(b"stub")
         handle.close()

@@ -1088,9 +1088,7 @@ def plan_sound(spec):
     if index is None:
         return {"tool": "plan", "ok": False, "error": why}
     models = _models_for(spec)
-    beats = spec.get("beats") or []
     style = spec.get("style") or {}
-    duration = float(spec.get("durationSec") or 0.0)
     max_per_10s = float(style.get("maxAccentsPer10s") or 4.0)
     min_gap = float(style.get("minAccentGapSec") or 0.45)
     voice_lufs = spec.get("voiceLufs")

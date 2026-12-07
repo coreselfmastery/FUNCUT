@@ -25,7 +25,8 @@ pub mod flatten;
 mod resolve;
 
 use resolve::{
-    BuiltTimeline, TransitionSpan, Treatment, animation_of, build_timeline, quantise, quantise_at,
+    BuiltTimeline, TransitionSpan, Treatment, TreatmentScope, animation_of, build_timeline,
+    quantise, quantise_at,
 };
 
 use std::collections::{BTreeMap, HashMap};
@@ -697,14 +698,55 @@ fn resolve_transitions_at(
         if clip.hidden || !clip.kind.is_visual() {
             continue;
         }
-        // The outgoing clip is whatever ends where this one starts, on the
-        // same lane. No match - the cut was edited apart - means the
-        // transition is silently orphaned, exactly like the UI treats it.
+        // The outgoing clip is whatever this one CROSSES FROM: the
+        // picture that ends where it starts on the same lane, and - when
+        // the lane holds no such neighbour - the picture the cut actually
+        // leaves, the nearest visual clip that ends before this one
+        // starts, within the transition's own reach (audit 2, A3). An auto
+        // edit's B-roll rides one overlay lane in islands separated by
+        // A-roll gaps and sets its seam moves on every shot, so on the old
+        // same-lane-only test every transition after the first island was
+        // silently orphaned and each cut slammed in and out. A picture the
+        // incoming clip starts inside still outranks distance, exactly as
+        // it did.
         let outgoing = clips.iter().position(|other| {
             !other.hidden
                 && other.kind.is_visual()
                 && other.track == clip.track
                 && (other.start + other.duration - clip.start).abs() < frame / 2.0
+        });
+        // The crossing is the ORPHAN's rescue: a clip with a same-lane
+        // predecessor keeps that cut, exactly as before. Only an island -
+        // no picture ends where it starts on its lane - reaches backwards
+        // for the picture it leaves.
+        let outgoing = outgoing.or_else(|| {
+            // The picture the island's cut actually crosses FROM: the
+            // outgoing picture is whatever the frame beneath the island
+            // holds at the clip's own start - the A-roll under the gap,
+            // the island's predecessor across a short gap - and the
+            // dissolve ramps from THAT picture into the island. An island
+            // whose start nothing sits under needs no crossing at all
+            // (there is nothing to come from), and a clip within reach
+            // that ends before the clip starts is not the picture the
+            // viewer sees across the seam.
+            if clip.start <= 0.0 {
+                return None;
+            }
+            clips
+                .iter()
+                .enumerate()
+                .filter(|(index, other)| {
+                    *index != incoming
+                        && !other.hidden
+                        && other.kind.is_visual()
+                        && other.start <= clip.start + frame / 2.0
+                        && other.start + other.duration > clip.start + frame / 2.0
+                })
+                // The picture the frame beneath holds: the LANE the edit
+                // draws at the clip's start, not a distance - the lowest
+                // lane wins, exactly the way the compositor stacks them.
+                .min_by_key(|(_, other)| other.track)
+                .map(|(index, _)| index)
         });
         match outgoing {
             Some(outgoing) if outgoing != incoming => cuts.push(Cut {
@@ -859,19 +901,34 @@ fn resolve_transitions_at(
                 else {
                     continue;
                 };
-                let b = &mut clips[incoming];
-                // The dissolve a GPU-less path shows; the shader's own blend
-                // overrides it where a GPU runs the transition.
-                b.video_fade_in = d;
-                let start = quantise_at(b.start, rate, origin);
-                let end = start + quantise(d, rate);
-                spans.push(TransitionSpan {
-                    start,
-                    end,
-                    to_track: b.track,
-                    id: cut.kind.clone(),
-                    params: cut.params.clone(),
-                });
+                {
+                    let b = &mut clips[incoming];
+                    // The dissolve a GPU-less path shows; the shader's own
+                    // blend overrides it where a GPU runs the transition.
+                    b.video_fade_in = d;
+                }
+                // The span rides exactly the frames both pictures exist
+                // on - `overlap` makes that true even across a gap by
+                // running the outgoing tail on to meet the incoming head,
+                // but only as far as the gap reaches (audit 2, A3). A cut
+                // the gap outran the handle for is no span at all: the
+                // shader would combine a picture that isn't there with the
+                // A-roll under it, grading and dissolving frames the edit
+                // never made.
+                let a_end = clips[cut.outgoing].start + clips[cut.outgoing].duration;
+                let b_start = clips[incoming].start;
+                let b_track = clips[incoming].track;
+                if b_start <= a_end + frame / 2.0 {
+                    let start = quantise_at(b_start, rate, origin);
+                    let end = start + quantise(d, rate);
+                    spans.push(TransitionSpan {
+                        start,
+                        end,
+                        to_track: b_track,
+                        id: cut.kind.clone(),
+                        params: cut.params.clone(),
+                    });
+                }
             }
             // A kind this build does not know renders as a plain cut rather
             // than failing the export - the same degrade a missing effect
@@ -959,7 +1016,21 @@ fn overlap(clips: &mut Vec<ExportClip>, cut: &Cut, frame: f64) -> Option<Overlap
     let tail = length - lead;
     let a_track = a.track;
     let a_end = a.start + a.duration;
+    let b_start = b.start;
     let outgoing_runs = tail_handle(a, frame) + frame / 2.0 >= tail;
+    // The cut the UI drew flush vs the gapped crossing (audit 2, A3): an
+    // outgoing picture that does not reach the incoming clip's start
+    // (the B-roll island after an A-roll gap) is crossed on a lane of the
+    // incoming clip's own, one lane above both pictures - lifting the
+    // incoming clip onto a shared lane would cover the island's next
+    // shot. The crossing then makes the overlap REAL: the incoming head
+    // reaches back over the outgoing picture's end and the outgoing tail
+    // runs on to meet it - but only as far as the gap, never past it, so
+    // a cut that ended short of the island still lands as a cut, and the
+    // A-roll between the two is never painted with footage the edit left
+    // out. Both halves of the blend are real pictures at every frame of
+    // the overlap; the incoming clip's dissolve ramp owns the ramp.
+    let gapped = a_end < b_start - frame / 2.0;
 
     {
         let b = &mut clips[cut.incoming];
@@ -974,10 +1045,24 @@ fn overlap(clips: &mut Vec<ExportClip>, cut: &Cut, frame: f64) -> Option<Overlap
         // next track's own lane, which the old parity rule - one straight
         // above only when the outgoing sat even - could not promise, as a
         // chained outgoing sits odd and the +2 it was given climbs onto
-        // the next track's own lane.
-        b.track = a_track + 1;
+        // the next track's own lane. A gapped crossing rises one lane
+        // above BOTH pictures, whatever lane either sits on.
+        b.track = if gapped {
+            a_track.max(b.track) + 1
+        } else {
+            a_track + 1
+        };
     }
-    if outgoing_runs {
+    if gapped {
+        // Crossing a gap with the picture beneath the seam: the incoming
+        // clip's head handle reaches back over the outgoing picture's end
+        // (a flush cut re-made), the outgoing picture runs on by the
+        // other half - only as far as the gap it was cut short of, never
+        // past it - and the overlap is real without a lane of its own.
+        let a = &mut clips[cut.outgoing];
+        a.duration += tail.min((b_start - a_end).max(0.0));
+        a.fade_out = a.fade_out.max(length);
+    } else if outgoing_runs {
         let a = &mut clips[cut.outgoing];
         extend(a, 0.0, tail);
         a.fade_out = a.fade_out.max(length);
@@ -2523,10 +2608,22 @@ fn composite_treated(
         .filter(|treatment| treatment.covers(time))
         .collect();
     live.sort_by_key(|treatment| treatment.track);
+    // The scope travels with the treatment: a layer clip is a frame look
+    // over every lane while it runs, never a stack treatment under its
+    // own lane (audit 2, A2 - the look laid before the B-roll gathered
+    // graded only the A-roll).
+    // `strength_at` already eases the strength over the layer's own fade
+    // ramps - the frame look fades the grade with it, rather than
+    // snapping on and off at the layer's edges.
+    let scope = |treatment: &Treatment| match treatment.scope {
+        TreatmentScope::Below => concat_render::TreatmentScope::Below,
+        TreatmentScope::Frame => concat_render::TreatmentScope::Frame,
+    };
     let planned: Vec<PlannedTreatment> = live
         .iter()
         .map(|treatment| PlannedTreatment {
             track: treatment.track,
+            scope: scope(treatment),
             effects: treatment.passes_at(time),
             strength: treatment.strength_at(time),
         })
@@ -2608,10 +2705,15 @@ fn combine_transition(
     };
     // A layer's track is never the incoming clip's: lanes are spread when
     // the cuts are resolved, so each side of the incoming lane is clear.
-    let (below, over): (Vec<PlannedTreatment>, Vec<PlannedTreatment>) = treatments
-        .iter()
-        .cloned()
-        .partition(|treatment| treatment.track < span.to_track);
+    // A below-scoped layer grades the side of the cut it sits under; a
+    // FRAME look grades whatever it is drawn over, so it rides with the
+    // combined picture (`over`) - split across both sides it would grade
+    // the outgoing stack twice, once per stage.
+    let (below, over): (Vec<PlannedTreatment>, Vec<PlannedTreatment>) =
+        treatments.iter().cloned().partition(|treatment| {
+            treatment.scope == concat_render::TreatmentScope::Below
+                && treatment.track < span.to_track
+        });
     let (mut from_plan, mut to_plan) = transition_stages(plan, span);
     from_plan.treatments = below.clone();
     to_plan.treatments = below;
@@ -2910,13 +3012,23 @@ pub fn preview_sources_of(
         .filter(|treatment| treatment.covers(time))
         .map(|treatment| PlannedTreatment {
             track: treatment.track,
+            scope: match treatment.scope {
+                TreatmentScope::Below => concat_render::TreatmentScope::Below,
+                TreatmentScope::Frame => concat_render::TreatmentScope::Frame,
+            },
             effects: treatment.passes_at(time),
             strength: treatment.strength_at(time),
         })
         .collect();
+    // The compositor's spend order, applied here too so a caller drawing
+    // the plan itself gets frame looks last, exactly as `render` spends
+    // them (audit 2, A2).
     frame_plan
         .treatments
-        .sort_by_key(|treatment| treatment.track);
+        .sort_by_key(|treatment| match treatment.scope {
+            concat_render::TreatmentScope::Below => (0u8, treatment.track),
+            concat_render::TreatmentScope::Frame => (1u8, 0usize),
+        });
     Ok(PreviewSources {
         plan: frame_plan,
         treatments: treatments.clone(),
@@ -3162,6 +3274,7 @@ mod tests {
             start: Rational::ZERO,
             end: Rational::from_int(10),
             track: 1,
+            scope: TreatmentScope::Frame,
             effects: vec![AppliedFilter::new("concat.mono")],
             strength: 1.0,
             ramp_in: 0.0,
@@ -3257,6 +3370,7 @@ mod tests {
             start: Rational::ZERO,
             end: Rational::from_int(10),
             track: 3,
+            scope: TreatmentScope::Frame,
             effects: vec![AppliedFilter::new("concat.mono")],
             strength: 1.0,
             ramp_in: 0.0,

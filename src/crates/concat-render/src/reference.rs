@@ -727,6 +727,7 @@ mod tests {
         let mut frame_plan = plan(8, 8, vec![red, blue]);
         frame_plan.treatments = vec![PlannedTreatment {
             track: 1,
+            scope: crate::plan::TreatmentScope::Below,
             effects: vec![unknown],
             strength: 1.0,
         }];

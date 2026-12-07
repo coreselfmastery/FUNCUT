@@ -71,7 +71,7 @@ pub(crate) fn passes(
     // The fit solver answers a max_width with the mode the node names:
     // measure once unwrapped, then shrink the size, cut the line, or
     // leave the wrapping to the renderer below.
-    let text = solve_fit(text, &mut plain, &spans, frame, fonts, fits);
+    let text = solve_fit(text, &mut plain, &spans, frame, scale, fonts, fits);
     let content = if text.words.is_empty() {
         plain.clone()
     } else {
@@ -83,7 +83,7 @@ pub(crate) fn passes(
     };
     let needs_split = gradient_ink.is_some() || text.shadow.is_some();
 
-    let mut glyph_style = base_style(&text, frame);
+    let mut glyph_style = base_style(&text, frame, scale);
     let mut spans = spans;
     // A span the fit solver's cut left past the end is clipped, not
     // dropped whole: half a styled run is half a run.
@@ -100,7 +100,7 @@ pub(crate) fn passes(
         // paints through.
         glyph_style.color = "#ffffffff".into();
     }
-    let plate_style_base = base_style(&text, frame);
+    let plate_style_base = base_style(&text, frame, scale);
     let glyphs =
         match concat_text::render_frame(fonts, &glyph_style, frame.0 as u32, frame.1 as u32) {
             Ok(rendered) => rendered,
@@ -307,6 +307,7 @@ fn solve_fit(
     plain: &mut String,
     spans: &[crate::typography::Span],
     frame: (f64, f64),
+    scale: f64,
     fonts: &Fonts,
     memo: &mut FitMemo,
 ) -> TextNode {
@@ -314,6 +315,16 @@ fn solve_fit(
     let Some(max_width) = text.max_width else {
         return text.clone();
     };
+    // `max_width` is comp pixels and the measure is output pixels: the
+    // bound is taken to the output frame before the two compare (audit 2,
+    // B2). The fitted SIZE it answers stays in comp pixels, where the
+    // node authored it, and base_style takes it to the frame.
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let max_width = max_width * scale;
     let mode = text.fit.unwrap_or(TextFit::Wrap);
     if mode == TextFit::Wrap || text.words.is_empty() && text.text.trim().is_empty() {
         return text.clone();
@@ -336,7 +347,7 @@ fn solve_fit(
     probe.max_width = None;
     let measured = |probe: &TextNode, memo: &mut FitMemo| {
         memo.measures += 1;
-        let style = base_style(probe, frame);
+        let style = base_style(probe, frame, scale);
         concat_text::render_frame(fonts, &style, frame.0 as u32, frame.1 as u32)
             .map(|rendered| f64::from(rendered.block_width))
             .unwrap_or(f64::INFINITY)
@@ -584,7 +595,7 @@ fn passes_on_path(
             .iter()
             .rev()
             .find(|span| span.start <= start && start < span.end);
-        let mut style = base_style(text, frame);
+        let mut style = base_style(text, frame, scale);
         style.content = character.to_string();
         style.max_width = 0.0;
         if let Some(span) = span {
@@ -755,13 +766,26 @@ fn content_of(text: &TextNode) -> String {
 
 /// The style the glyphs pass starts from: the node's own fields, as
 /// the fractions of the output frame `concat-text` takes.
-fn base_style(text: &TextNode, frame: (f64, f64)) -> TitleStyle {
+///
+/// The node's fields are COMP pixels - the comp's own frame - and every
+/// fraction here is of the OUTPUT frame, so each length is scaled by the
+/// comp-to-output scale first (audit 2, B2). Dividing comp pixels straight
+/// by the output height read a 1400 px `max_width` authored at 1080p as
+/// 1.296 of a 1080-wide portrait frame - a line that overflowed the
+/// screen - and shrank every type face on a 2x-baked 4K frame to half its
+/// intended proportional size.
+fn base_style(text: &TextNode, frame: (f64, f64), scale: f64) -> TitleStyle {
     let height = frame.1.max(1.0);
     let width = frame.0.max(1.0);
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
     TitleStyle {
         content: content_of(text),
         font_family: text.font.clone(),
-        font_size: text.size / height,
+        font_size: text.size * scale / height,
         font_weight: f64::from(text.weight.clamp(100, 900)),
         italic: text.italic,
         underline: false,
@@ -775,7 +799,7 @@ fn base_style(text: &TextNode, frame: (f64, f64)) -> TitleStyle {
         stroke_width: text
             .outline
             .as_ref()
-            .map(|stroke| stroke.width / height)
+            .map(|stroke| stroke.width * scale / height)
             .unwrap_or(0.0),
         stroke_color: text
             .outline
@@ -788,12 +812,12 @@ fn base_style(text: &TextNode, frame: (f64, f64)) -> TitleStyle {
         } else {
             String::new()
         },
-        background_radius: text.radius / height,
-        background_padding_x: text.padding / height,
-        background_padding_y: text.padding / height,
+        background_radius: text.radius * scale / height,
+        background_padding_x: text.padding * scale / height,
+        background_padding_y: text.padding * scale / height,
         line_height: text.line_height,
-        tracking: text.letter_spacing / height,
-        max_width: text.max_width.map(|px| px / width).unwrap_or(0.0),
+        tracking: text.letter_spacing * scale / height,
+        max_width: text.max_width.map(|px| px * scale / width).unwrap_or(0.0),
         max_height: 0.0,
         runs: Vec::new(),
     }
@@ -987,7 +1011,15 @@ mod tests {
         let text = wide_line(TextFit::Ellipsis, 200.0);
         let mut plain = text.text.clone();
         let mut memo = FitMemo::default();
-        let solved = solve_fit(&text, &mut plain, &[], (640.0, 480.0), fonts(), &mut memo);
+        let solved = solve_fit(
+            &text,
+            &mut plain,
+            &[],
+            (640.0, 480.0),
+            1.0,
+            fonts(),
+            &mut memo,
+        );
         assert!(
             solved.text.ends_with('…') && solved.text.chars().count() < text.text.chars().count(),
             "the line was cut: {}",
@@ -1010,6 +1042,7 @@ mod tests {
             &mut first_plain,
             &[],
             (640.0, 480.0),
+            1.0,
             fonts(),
             &mut memo,
         );
@@ -1021,6 +1054,7 @@ mod tests {
             &mut second_plain,
             &[],
             (640.0, 480.0),
+            1.0,
             fonts(),
             &mut memo,
         );
@@ -1040,10 +1074,26 @@ mod tests {
         let text = wide_line(TextFit::ShrinkToFit, 200.0);
         let mut memo = FitMemo::default();
         let mut plain = text.text.clone();
-        let first = solve_fit(&text, &mut plain, &[], (640.0, 480.0), fonts(), &mut memo);
+        let first = solve_fit(
+            &text,
+            &mut plain,
+            &[],
+            (640.0, 480.0),
+            1.0,
+            fonts(),
+            &mut memo,
+        );
         assert!(first.size < text.size, "the size stepped down");
         let measures = memo.measures;
-        let second = solve_fit(&text, &mut plain, &[], (640.0, 480.0), fonts(), &mut memo);
+        let second = solve_fit(
+            &text,
+            &mut plain,
+            &[],
+            (640.0, 480.0),
+            1.0,
+            fonts(),
+            &mut memo,
+        );
         assert_eq!(memo.measures, measures, "the second solve read the memo");
         assert_eq!(first, second);
     }
@@ -1053,7 +1103,15 @@ mod tests {
         let mut memo = FitMemo::default();
         let text = wide_line(TextFit::Ellipsis, 200.0);
         let mut plain = text.text.clone();
-        solve_fit(&text, &mut plain, &[], (640.0, 480.0), fonts(), &mut memo);
+        solve_fit(
+            &text,
+            &mut plain,
+            &[],
+            (640.0, 480.0),
+            1.0,
+            fonts(),
+            &mut memo,
+        );
         let measures = memo.measures;
         // A different width is a different question.
         let mut tighter = text.clone();
@@ -1064,13 +1122,22 @@ mod tests {
             &mut plain,
             &[],
             (640.0, 480.0),
+            1.0,
             fonts(),
             &mut memo,
         );
         assert!(memo.measures > measures, "a new node was measured");
         // And so is a different frame.
         let mut plain = text.text.clone();
-        solve_fit(&text, &mut plain, &[], (1280.0, 720.0), fonts(), &mut memo);
+        solve_fit(
+            &text,
+            &mut plain,
+            &[],
+            (1280.0, 720.0),
+            1.0,
+            fonts(),
+            &mut memo,
+        );
         assert!(memo.measures > measures + 1, "a new frame was measured too");
     }
 
@@ -1079,7 +1146,15 @@ mod tests {
         let text = wide_line(TextFit::Ellipsis, 4000.0);
         let mut plain = text.text.clone();
         let mut memo = FitMemo::default();
-        let solved = solve_fit(&text, &mut plain, &[], (640.0, 480.0), fonts(), &mut memo);
+        let solved = solve_fit(
+            &text,
+            &mut plain,
+            &[],
+            (640.0, 480.0),
+            1.0,
+            fonts(),
+            &mut memo,
+        );
         assert_eq!(solved.text, text.text);
         assert_eq!(plain, text.text, "nothing was cut");
     }

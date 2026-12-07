@@ -726,18 +726,53 @@ impl Geometry {
     }
 }
 
-/// A layer clip live at this frame: its effects run over everything
-/// composited beneath its track, and the result is blended back over the
+/// What a treatment's effects reach: the stack beneath its lane, or the
+/// whole frame while its span is live.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TreatmentScope {
+    /// The stack beneath its lane: every layer on a lower track. The
+    /// compositor's original contract.
+    #[default]
+    Below,
+    /// The WHOLE frame, every lane above and below, while the span is
+    /// live. An auto edit lays its look and texture before the B-roll is
+    /// gathered, so the layer's lane ends up under the lanes the gather
+    /// and the captions mint later; a grade scoped to "beneath" left every
+    /// later picture ungraded (audit 2, A2). A frame scope is what a frame
+    /// look means: the whole picture wears the look while it runs.
+    Frame,
+}
+
+/// A layer clip live at this frame: its effects run over the stack its
+/// [`TreatmentScope`] covers, and the result is blended back over the
 /// untreated stack by its strength.
 #[derive(Clone, Debug)]
 pub struct PlannedTreatment {
-    /// The track the layer sits on; every layer on a lower track is under it.
+    /// The track the layer sits on; every layer on a lower track is under
+    /// it when the scope is [`TreatmentScope::Below`].
     pub track: usize,
-    /// The effects to run over the stack beneath, in order, resolved for
-    /// this frame.
+    /// What the effects run over. See [`TreatmentScope`].
+    pub scope: TreatmentScope,
+    /// The effects to run over the stack, in order, resolved for this
+    /// frame.
     pub effects: Vec<ShaderPass>,
     /// How much of the treated stack to keep over the untreated, `0..=1`.
     pub strength: f32,
+}
+
+impl PlannedTreatment {
+    /// The plan's live treatments in the order the compositor spends
+    /// them: frame looks last, ascending - each one includes every layer
+    /// (including the ones the earlier treatments' grounds hold), so a
+    /// frame look must run after every stack treatment or it re-grades
+    /// over a stack the stack treatment never saw. Below-treatments keep
+    /// ascending track order; ties are the caller's stable order.
+    pub fn spend_order(treatments: &mut [&PlannedTreatment]) {
+        treatments.sort_by_key(|treatment| match treatment.scope {
+            TreatmentScope::Below => (0u8, treatment.track),
+            TreatmentScope::Frame => (1u8, 0usize),
+        });
+    }
 }
 
 /// Everything needed to draw one output frame.

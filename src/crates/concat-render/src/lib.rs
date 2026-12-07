@@ -32,8 +32,8 @@ pub use compositor::Compositor;
 pub use gpu::WgpuCompositor;
 pub use metrics::ssim;
 pub use plan::{
-    Backdrop, Crop, FramePlan, Geometry, PlannedLayer, PlannedTreatment, Shading, Transition, Warp,
-    detached_clip, plan_frame,
+    Backdrop, Crop, FramePlan, Geometry, PlannedLayer, PlannedTreatment, Shading, Transition,
+    TreatmentScope, Warp, detached_clip, plan_frame,
 };
 #[cfg(test)]
 pub(crate) use reference::CpuCompositor;

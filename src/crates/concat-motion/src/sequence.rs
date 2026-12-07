@@ -1880,16 +1880,31 @@ fn plan_with_chain(
         // The plates go under everything else the scene paints.
         layers.extend(under);
 
-        // The comp's own layers, shifted to the scene's start.
-        let (document, scene_warnings) = geneva.timeline(
-            &comp,
-            &BakeRequest {
-                width: Some(sequence.width),
-                height: Some(sequence.height),
-                fps: Some(sequence.fps),
-                ..BakeRequest::default()
-            },
-        );
+        // The comp's own layers, shifted to the scene's start - mapped by
+        // the engine that will actually draw them (audit 2, B1). The old
+        // build asked the sidecar unconditionally, so a machine with no
+        // Geneva binary failed `sequence::plan` outright and
+        // `captions_animate` with it, and the director's Phase 4 then fell
+        // back to static titles under a warn. The mapping is chosen by the
+        // same `EnginePreference` the bake uses: markup goes to Geneva
+        // (only the sidecar draws it), everything else the native path can
+        // draw whole is mapped here, in process.
+        //
+        // The comp still gets the EXACT frame and clock the sidecar gave
+        // it - both keys are passed, `request.fps` overrides the
+        // document's own rate only where it exists - so the comp's
+        // geometry and the plan's frames are the timeline's.
+        let request = BakeRequest {
+            width: Some(sequence.width),
+            height: Some(sequence.height),
+            fps: Some(sequence.fps),
+            ..BakeRequest::default()
+        };
+        let (document, scene_warnings): (Json, Vec<String>) =
+            match crate::native::map_timeline(&comp, &request) {
+                Some(document) => (document, Vec::new()),
+                None => geneva.timeline(&comp, &request),
+            };
         warnings.extend(
             scene_warnings
                 .into_iter()

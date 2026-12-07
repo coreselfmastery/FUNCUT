@@ -1538,11 +1538,18 @@ pub fn bake(arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, ApiE
         let to = dirty.iter().rposition(|dirty| *dirty);
         match (from, to) {
             (Some(from), Some(to)) => {
-                render_range = Some((from as u32, to as u32 + 1));
-                request.frames = render_range;
-                // The engine draws `from..=to+1` (1-based inclusive):
-                // the inheritance fills the rest, to the comp's count.
-                let rendered = to + 1 - from + 1;
+                // `dirty` is 0-BASED (a Vec index) and `BakeRequest.frames`
+                // is 1-BASED INCLUSIVE (the engines draw `from..=to`): a
+                // 0-based range walked every bake one frame late and a
+                // change at the comp's very first frame (`from == 0`) was
+                // clamped up to frame 1 with its neighbour dropped
+                // (audit 2, B4). The conversion happens here, once.
+                let range = (from as u32 + 1, to as u32 + 1);
+                render_range = Some(range);
+                request.frames = Some(range);
+                // The engine draws `from..=to` (1-based inclusive): the
+                // inheritance fills the rest, to the comp's count.
+                let rendered = to - from + 1;
                 inherit_cap = Some(frames.saturating_sub(rendered));
             }
             (None, None) => {
@@ -2232,7 +2239,18 @@ pub fn captions_animate(arguments: Value, backend: &dyn Backend) -> Result<Outco
         }
     }
 
-    let engine = geneva()?;
+    // The reel's plan is engine-agnostic (audit 2, D6): `sequence::plan`
+    // maps every scene's comp through the same schema the native path
+    // uses, so a comp the native renderer could draw validates here on a
+    // machine with no sidecar. The RENDER is still Geneva's - a reel is
+    // the one carrier only the sidecar encodes - and the refusal below
+    // names the fallback the director already takes (static titles).
+    let engine = geneva().map_err(|error| {
+        ApiError::failed(format!(
+            "the kinetic caption reel needs the chromium motion engine to render: {error}. \
+             The static titles already placed on the lane stand instead"
+        ))
+    })?;
     let planned =
         sequence::plan(&engine, &reel).map_err(|error| ApiError::failed(error.to_string()))?;
     let cache = cache_dir(&project).join(format!("captions-{}x{}@{}", width, height, fps,));

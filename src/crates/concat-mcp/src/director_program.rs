@@ -576,6 +576,33 @@ fn dead_air_cuts(
             })
             .filter_map(|clip| {
                 let start = clip["start"].as_f64()?;
+                // A picture whose span crosses a removed window is not
+                // moved - it is CUT (audit 2, C4): the pause is gone from
+                // the voice, and a shot still holding it drifts out of
+                // sync with the words. The clip is split around the
+                // window and its lane closes up behind the cut, which is
+                // one removeSpans away.
+                let duration = clip["duration"].as_f64().unwrap_or(0.0);
+                let end = start + duration;
+                let mut spans: Vec<(f64, f64)> = Vec::new();
+                for (from, to) in &removed {
+                    let window = (*from, *to);
+                    if window.0 < end - 0.05 && window.1 > start + 0.05 {
+                        let local_from = (window.0 - start).max(0.0);
+                        let local_to = (window.1 - start).min(duration);
+                        if local_to > local_from + 0.05 {
+                            spans.push((round3(local_from), round3(local_to)));
+                        }
+                    }
+                }
+                if !spans.is_empty() {
+                    return Some(json!({
+                        "op": "removeSpans",
+                        "clipId": clip["id"].as_str().unwrap_or_default(),
+                        "spans": spans,
+                        "ripple": true,
+                    }));
+                }
                 let shift = removed_before_span(&removed, start);
                 if shift < 0.05 {
                     return None;
@@ -587,12 +614,29 @@ fn dead_air_cuts(
                 }))
             })
             .collect();
-        if !moves.is_empty() {
+        // The list now carries both shapes the fix needs: pictures that
+        // only shift (moveClips), and pictures a window crossed
+        // (removeSpans, each its own undoable cut). The ripple the cut
+        // asks for closes that lane up behind the span, exactly the shift
+        // the move would have made - except the shot no longer holds a
+        // frame of a pause the voice already cut away.
+        let (cut_clips, settle): (Vec<Value>, Vec<Value>) =
+            moves.into_iter().partition(|row| row.get("op").is_some());
+        for command in cut_clips {
             cuts.push(ToolCall {
                 tool: "edit_apply".to_owned(),
                 arguments: json!({
                     "path": project,
-                    "command": { "op": "moveClips", "moves": moves },
+                    "command": command,
+                }),
+            });
+        }
+        if !settle.is_empty() {
+            cuts.push(ToolCall {
+                tool: "edit_apply".to_owned(),
+                arguments: json!({
+                    "path": project,
+                    "command": { "op": "moveClips", "moves": settle },
                 }),
             });
         }
@@ -4669,12 +4713,30 @@ fn door_calls(
 /// The boundary the shot door measured for the top candidate, as a
 /// fraction of the clip's own span: the seam a cut can sit on, when the
 /// shot itself cuts inside. `None` when the door never answered - the
-/// entrance keeps the motion peak the read already measured.
+/// entrance keeps the motion peak the read already measured. The gather
+/// asks the subject-aware [`shot_boundary_for`]; this is the door's whole
+/// contract, and the tests hold it.
+#[cfg_attr(not(test), allow(dead_code))]
 fn shot_boundary_of(log: &[Value]) -> Option<f64> {
-    let row = log
-        .iter()
-        .rev()
-        .find(|reply| reply.get("action") == Some(&json!("shot_boundaries")))?;
+    shot_boundary_for(log, None)
+}
+
+/// The shot door's boundary for ONE clip's file (audit 2, C2). The old
+/// scan took the newest `shot_boundaries` reply anywhere in the run log -
+/// the last clip the gather's shell happened to read, whichever shot the
+/// program was currently placing - so a B-roll in-point was computed from
+/// an unrelated clip's cut. A reply that echoes its `path` is matched to
+/// `subject` exactly; only a reply that echoes nothing (a door older than
+/// the field) still answers positionally, the way it always did.
+fn shot_boundary_for(log: &[Value], subject: Option<&str>) -> Option<f64> {
+    let row = log.iter().rev().find(|reply| {
+        reply.get("action") == Some(&json!("shot_boundaries"))
+            && match (subject, reply.get("path").and_then(Value::as_str)) {
+                (Some(subject), Some(path)) => path == subject,
+                (Some(_), None) => true,
+                (None, _) => true,
+            }
+    })?;
     if row.get("ok").and_then(Value::as_bool) == Some(false) {
         return None;
     }
@@ -8815,6 +8877,15 @@ fn entrance_keys(clip_id: &str, duration: f64, placed: f64, ease: &[f64], pop: b
 /// motion read keeps the card as the preset drew it: unmeasured is not
 /// the same as measured-boring.
 fn card_entrance(log: &[Value], spec: &MotionSpec, clip_id: &str, hold: f64) -> Vec<Value> {
+    // `setClipKey`'s `at` is a fraction of the clip's own length, 0..=1 -
+    // and this entrance is authored in seconds. Writing the seconds as
+    // fractions (a 0.35 s fade became "at": 0.35, 87 % of the way through
+    // a 4 s card's life) made every motion card take up to 70 % of its
+    // own lifetime to fade in, stacked on the preset's internal entrance.
+    // Every moment below is authored in seconds and normalized here,
+    // once, against the card's own hold.
+    let hold = hold.max(0.001);
+    let at = |seconds: f64| round3((seconds / hold).clamp(0.0, 1.0));
     if motion_read_of(log, &spec.take).is_none() {
         return Vec::new();
     }
@@ -8853,7 +8924,12 @@ fn card_entrance(log: &[Value], spec: &MotionSpec, clip_id: &str, hold: f64) -> 
         .unwrap_or(1.0)
         .clamp(1.0, 1.35);
     let from_scale = (2.0 - kinetic).clamp(0.82, 1.0);
-    let scale_at = round3((span + stagger).min(0.7));
+    // The settle, in card seconds: the fade's span plus the rhythm's
+    // stagger, capped so the entrance always completes inside the first
+    // half of the card's life (a share of the hold, never the absolute
+    // 0.7 the constant pretended to be).
+    let settle_seconds = (span + stagger).min((hold * 0.5).max(span));
+    let scale_at = at(settle_seconds);
     keys.push(json!({
         "op": "setClipKey", "clipId": clip_id, "property": "scale",
         "at": 0.0, "value": round3(from_scale), "ease": ease,
@@ -8901,8 +8977,8 @@ fn card_entrance(log: &[Value], spec: &MotionSpec, clip_id: &str, hold: f64) -> 
         // floor now yields to the ceiling: on the deepest settles the
         // pop lands at 0.72, still after the settle, never past the
         // window the hold allows.
-        let floor = (scale_at + 0.1).min(0.72);
-        let fraction = ((hit_at - spec.at) / hold.max(0.001)).clamp(floor, 0.75);
+        let floor = at(settle_seconds + 0.1).min(0.72);
+        let fraction = ((hit_at - spec.at) / hold).clamp(floor, 0.75);
         let settle = (fraction + 0.25).min(0.95);
         let pop = hit_scale.clamp(1.0, 1.16);
         keys.push(json!({
@@ -13192,6 +13268,34 @@ fn fill_base(view: &Value, clip_id: &str) -> Option<f64> {
     )
 }
 
+/// Whether a picture's placement was fixed by a subject reframe: the
+/// gather writes the reframe as offsetX / offsetY with no scale keys of
+/// their own, and a later key on the same axis silently overrides the
+/// constant at every frame (audit 2, C1). The view carries the constant
+/// as the clip's own numbers; a nonzero one on either axis, on a clip
+/// with no offsetX ride, is that reframe.
+fn subject_reframed(view: &Value, clip_id: &str) -> bool {
+    let Some(clip) = view["timeline"]["clips"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|clip| clip["id"].as_str() == Some(clip_id))
+    else {
+        return false;
+    };
+    let keyed = clip["keyframed"]
+        .as_array()
+        .is_some_and(|keys| keys.iter().any(|key| key == &json!("offsetX")));
+    if keyed {
+        return false;
+    }
+    ["offsetX", "offsetY"].iter().any(|axis| {
+        clip.get(*axis)
+            .and_then(Value::as_f64)
+            .is_some_and(|value| value.abs() >= 1e-4)
+    })
+}
+
 /// The base a scale ride this program writes roots at, so a push-in is
 /// a push over a filled frame, never over the bars a fill just removed.
 /// A clip already carrying a ride (`keyed`) reads its constant nowhere -
@@ -14543,7 +14647,29 @@ fn revise_commands_with_plan(
             if n % 2 == 1 || *keyed || *duration < 1.2 {
                 continue;
             }
+            // A picture whose placement a subject reframe already fixed
+            // keeps it: the reframe wrote offsetX as the clip's constant,
+            // and a keyframe on the same property silently cancels it at
+            // every frame (audit 2, C1). The drift is for the shots the
+            // reframe had nothing to say about.
+            if subject_reframed(view, id) {
+                continue;
+            }
+            let base = scale_ride_base(view, id, *keyed, bars_fired);
             let side = if n % 4 == 0 { -1.0 } else { 1.0 };
+            // The pan needs room to travel: the same base the scale ride
+            // roots at, widened by the 2 % the drift moves on each side,
+            // so the frame never shows a black edge sliver (audit 2, C1 -
+            // the old keys rode a 0 % overscan and exposed 2-2.4 % of the
+            // frame behind the picture).
+            commands.push(json!({
+                "op": "setClipKey", "clipId": id, "property": "scale",
+                "at": 0.0, "value": round3(base * 1.03), "ease": ease,
+            }));
+            commands.push(json!({
+                "op": "setClipKey", "clipId": id, "property": "scale",
+                "at": 1.0, "value": round3(base * 1.03), "ease": ease,
+            }));
             commands.push(json!({
                 "op": "setClipKey", "clipId": id, "property": "offsetX",
                 "at": 0.0, "value": round3(0.02 * side), "ease": ease,
@@ -15050,6 +15176,19 @@ fn beat_snap_commands(view: &Value, beats: &[f64]) -> Vec<Value> {
         if clips.len() < 3 {
             continue;
         }
+        // The snap's premise is a lane the spine TILED: butt-joined
+        // pictures whose every boundary is a cut a beat can land on. A
+        // lane of islands separated by A-roll gaps (the gather's own
+        // B-roll lanes) breaks it - a ripple trim on one island slides
+        // every later cutaway away from the words it was anchored to
+        // (audit 2, C3). Only a lane whose pictures run contiguously is
+        // steered.
+        let contiguous = clips
+            .windows(2)
+            .all(|pair| (pair[1].1 - (pair[0].1 + pair[0].2)).abs() < 0.05);
+        if !contiguous {
+            continue;
+        }
         // The interior boundaries, walked in play order with the
         // accumulated ripple the earlier snaps already moved the lane
         // by: each boundary is judged where the previous trims left it,
@@ -15063,7 +15202,17 @@ fn beat_snap_commands(view: &Value, beats: &[f64]) -> Vec<Value> {
                 .copied()
                 .min_by(|a, b| (a - boundary).abs().total_cmp(&(b - boundary).abs()))
                 .unwrap_or(boundary);
-            let delta = nearest - boundary;
+            let mut delta = nearest - boundary;
+            // A positive trim is bounded by the clip's own length: the
+            // command door refuses a trim past the media, and the walk
+            // must accumulate what LANDED, not what was asked - the old
+            // `acc += delta` counted a refused extension anyway, and the
+            // tail trim then over-shrank the last clip by the difference
+            // (audit 2, C3).
+            if delta > 0.0 {
+                delta = delta.min(duration.max(0.0));
+            }
+            let delta = round3(delta);
             if delta.abs() > 0.35 || delta.abs() < 0.08 {
                 continue;
             }
@@ -21849,9 +21998,20 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // leaves the peak the read already measured.
                             if let Some(read) = read {
                                 let limit = (current - pending_len).max(0.0);
-                                let lead = match shot_boundary_of(log) {
-                                    Some(fraction) if pending_len > 0.0 => round3(
-                                        (fraction * pending_len - 0.25).clamp(0.0, limit.max(0.0)),
+                                // The boundary's own denominator is the
+                                // CANDIDATE file's duration (audit 2, C2):
+                                // the door measured the fraction over the
+                                // clip it read, and the slot's length is a
+                                // different denominator whenever the cut
+                                // trims the shot to the gap. A candidate
+                                // whose duration nobody knows keeps the
+                                // motion peak.
+                                let lead = match shot_boundary_for(
+                                    log,
+                                    Some(candidate.local_path.as_str()),
+                                ) {
+                                    Some(fraction) if current > 0.0 => round3(
+                                        (fraction * current - 0.25).clamp(0.0, limit.max(0.0)),
                                     ),
                                     _ => round3(read.in_point(limit)),
                                 };
@@ -21898,6 +22058,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 cover_scale(view, candidate.width, candidate.height, 0.0)
                             });
                             let drift_enabled = !moving && !hold_scale && base.is_some();
+                            // The ride roots at the fill's base, plus the
+                            // overscan a lateral pan needs - both of the
+                            // ride's scale keys carry it (audit 2, C1): a
+                            // pan eased from the bare base at the shot's
+                            // open showed the black edge in the first
+                            // frames the 1.03 was written to hide.
+                            let lateral_overscan = 1.03;
                             if drift_enabled
                                 && let Some(base) = base
                             {
@@ -22034,12 +22201,38 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         "ease": [0.0, 0.0, 0.58, 1.0],
                                     }));
                                 } else {
+                                    // A lateral ride carries the overscan
+                                    // on BOTH its scale keys: the ride's
+                                    // own `at 1.0` key is raised below,
+                                    // and the root written just above is
+                                    // replaced here so the pan never eases
+                                    // out of the bare base (audit 2, C1).
+                                    let ride_scale = if lateral {
+                                        base * drift * lateral_overscan
+                                    } else {
+                                        base * drift
+                                    };
+                                    if lateral {
+                                        // Replace the root the drift wrote:
+                                        // a clip can hold one scale key per
+                                        // moment, and the second write
+                                        // wins - making it the overscanned
+                                        // value the pan travels from.
+                                        commands.push(json!({
+                                            "op": "setClipKey",
+                                            "clipId": clip_id,
+                                            "property": "scale",
+                                            "at": 0.0,
+                                            "value": round3(ride_scale),
+                                            "ease": [0.0, 0.0, 0.58, 1.0],
+                                        }));
+                                    }
                                     commands.push(json!({
                                         "op": "setClipKey",
                                         "clipId": clip_id,
                                         "property": "scale",
                                         "at": 1.0,
-                                        "value": round3(base * drift),
+                                        "value": round3(ride_scale),
                                         "ease": [0.0, 0.0, 0.58, 1.0],
                                     }));
                                     if lateral {
@@ -22048,7 +22241,18 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         // than into it, the direction
                                         // flipping every second lateral
                                         // so the reel never leans one
-                                        // way.
+                                        // way. The ride's scale key is
+                                        // raised past the drift so the
+                                        // pan has overscan to travel in -
+                                        // a 2.4 % pan on a base-scale
+                                        // frame showed black edge slivers
+                                        // at both ends of the move (audit
+                                        // 2, C1) - and a clip a subject
+                                        // reframe already placed keeps its
+                                        // placement: the gather's own
+                                        // note says a constant offsetX
+                                        // is what the reframe wrote, and
+                                        // keys on the same axis cancel it.
                                         let side = if (placed_shots / 4).is_multiple_of(2) {
                                             -1.0
                                         } else {
@@ -22138,10 +22342,23 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 commands.push(json!({
                                     "op": "setClipSpeedCurve",
                                     "clipId": clip_id,
+                                    // Mean-preserving by arithmetic, not
+                                    // by hope: the curve's integral over
+                                    // [0,1] is exactly 1.0 x the clip's
+                                    // length - 0.3*1.22/2 + 0.4*(1.22+0.78)/2
+                                    // + 0.3*0.78/2 + 0.3*1.0/2 = 1.0 - so
+                                    // the ramp never changes the duration.
+                                    // The old 1.22/0.82 pair integrated to
+                                    // 1.014, and `setClipSpeedCurve`
+                                    // divides the duration by the mean
+                                    // without rippling: every ramped B-roll
+                                    // tail shrank 1.4 %, leaving black gaps
+                                    // and breaking same-lane transition
+                                    // adjacency (audit 2, A4).
                                     "curve": [
                                         { "at": 0.0, "speed": 1.0 },
                                         { "at": 0.3, "speed": 1.22 },
-                                        { "at": 0.7, "speed": 0.82 },
+                                        { "at": 0.7, "speed": 0.78 },
                                         { "at": 1.0, "speed": 1.0 },
                                     ],
                                     "ripple": false,
@@ -22151,8 +22368,20 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // The crop hint the sheet measured, spent on
                             // the axis the fill actually crops: the
                             // subject stands where the frame found it,
-                            // not where a centre crop guessed it.
-                            if let Some((offset_x, offset_y)) = reframe_offsets(
+                            // not where a centre crop guessed it. A shot
+                            // the batch above already keyed across (a
+                            // lateral drift) keeps the shot's own move:
+                            // the constant would be divided by the
+                            // ride's scale at export and the two centred
+                            // the subject AND panned it at once (audit 2,
+                            // C1).
+                            let reframed_before = commands
+                                .iter()
+                                .any(|command| command["property"] == json!("offsetX"));
+                            if reframed_before {
+                                // The ride owns the axis; the sheet's
+                                // hint cannot land on it this time.
+                            } else if let Some((offset_x, offset_y)) = reframe_offsets(
                                 &candidate.tile,
                                 &aspect,
                                 candidate.width,
@@ -22814,9 +23043,20 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     } else {
                                         style.width_wide
                                     },
-                                    "strokeWidth": 0.003,
-                                    "strokeColor": "#000000",
-                                    "shadow": true,
+                                    // The stroke and the shadow are the
+                                    // emotion-driven pair above, not a
+                                    // second hardcoded pair: the plateau
+                                    // floor - a hairline black stroke and a
+                                    // shadow - is what the conditional
+                                    // already lays for every line the edit
+                                    // can show, and the duplicate keys that
+                                    // sat here overwrote it inside the same
+                                    // json! literal, so "calm" was the only
+                                    // look a caption could ever wear (audit
+                                    // 2, D6). The floor itself is unchanged:
+                                    // stroke 0.0032 whenever the floor's own
+                                    // condition holds, 0 otherwise; the
+                                    // shadow beside it.
                                     "background": if style.plate {
                                         "#00000066"
                                     } else {
@@ -24300,7 +24540,16 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 _ => merged.push((at, to)),
                             }
                         }
-                        const MOST_KEYS: usize = 28;
+                        // The key budget: volume keys are a ride, not a
+                        // waveform - one key every third of a second is
+                        // already finer than the ear reads a duck at, so
+                        // the cap is the minutes of bed at that rate. The
+                        // old 28-key constant froze the ride 10-15 s into
+                        // any edit (often crushing the bed for the rest of
+                        // the video or leaving it loud over the voice): a
+                        // cap that follows the bed's own length can never
+                        // truncate a duck before its last line.
+                        let key_budget = (((bed_len / 0.33) as usize) + 24).clamp(28, 2048);
                         // The verdict's own share of the lift the duck
                         // sinks to: the same recording-quality word that
                         // set the base - 0.30 for a floor graded clean
@@ -24372,7 +24621,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             keyed.push((1.0, last_depth.max(lift * 0.6)));
                         }
                         if keyed.len() >= 2 {
-                            for (fraction, depth) in keyed.into_iter().take(MOST_KEYS) {
+                            for (fraction, depth) in keyed.into_iter().take(key_budget) {
                                 commands.push(json!({
                                     "op": "setClipKey", "clipId": bed_id,
                                     "property": "volume",
@@ -24384,7 +24633,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // shape the merged spans carry, the honest
                             // fallback a curve-less machine keeps.
                             for (at, to) in &merged {
-                                if commands.len() >= MOST_KEYS {
+                                if commands.len() >= key_budget {
                                     break;
                                 }
                                 let duck_at = at_fraction(*at);
@@ -24411,6 +24660,25 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     }));
                                 }
                             }
+                        }
+                        // The duck must come home: the last key of any
+                        // ride is unity at the bed's own end, or a batch
+                        // whose budget was spent under a line leaves the
+                        // bed crushed behind the closing shot. A key at
+                        // 1.0 is only appended when the ride does not
+                        // already end there - a ride whose last key is
+                        // already home needs nothing - and it never
+                        // counts against the budget the ride was given.
+                        let last_value = commands
+                            .last()
+                            .and_then(|command| command.get("value"))
+                            .and_then(Value::as_f64)
+                            .unwrap_or(lift);
+                        if (last_value - lift).abs() > 0.01 {
+                            commands.push(json!({
+                                "op": "setClipKey", "clipId": bed_id,
+                                "property": "volume", "at": 1.0, "value": round3(lift),
+                            }));
                         }
                         if commands.len() < 2 {
                             return None;
@@ -27731,6 +27999,11 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                 let preview_brief = preview_brief.clone();
                 let revise_plan = revise_plan.clone();
                 let mut phase = 0u8;
+                // Where this stage's own watch_render starts in the log:
+                // the phase-4 read looks only past this mark, so the only
+                // reply it can take is the one its own call drew (audit
+                // 2, C7).
+                let mut watch_mark = 0usize;
                 // The accents the retention editor's rotation earned:
                 // placed after the batch and leveled from the ids the
                 // placement mints, because a batch cannot level a clip
@@ -27834,6 +28107,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                     }
                     if phase == 3 {
                         phase = 4;
+                        watch_mark = log.len();
                         return Some(call(
                             "watch_render",
                             json!({
@@ -27847,17 +28121,19 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                         // As in the preview: a sheet that named no pixels
                         // ends the re-critique rather than sending the
                         // critic an empty path.
-                        // The sheet this stage asked for, by its own
-                        // file's name - the same equality the Watch
-                        // stage holds: a reply missing this render's
-                        // sheet (a failed watch_render, a watch_render
-                        // that named no pngPath) must not hand the critic
-                        // a stale earlier sheet - the gather's contact
-                        // sheet or the preview's own last pass - to
-                        // score a revision it never saw (audit 1,
-                        // FC-008).
+                        // ONLY this stage's own watch_render answers: the
+                        // reply this stage called and the runner recorded
+                        // immediately before this step. The whole log is
+                        // not consulted (audit 2, C7): a later reply from
+                        // anywhere else - a second watch, a deliver pass -
+                        // that happens to name the same sheet file must
+                        // not stand in for this render, and a revision
+                        // read off a sheet the run never drew scores the
+                        // wrong picture. `own` is the stage's own replies,
+                        // newest last.
+                        let own = &log[watch_mark.min(log.len())..];
                         let png =
-                            log.iter()
+                            own.iter()
                                 .rev()
                                 .find(|reply| {
                                     reply.get("pngPath").and_then(Value::as_str).is_some_and(
@@ -27871,7 +28147,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 .and_then(|reply| reply.get("pngPath").and_then(Value::as_str))
                                 .filter(|png| !png.trim().is_empty())?;
                         let sheet =
-                            log.iter()
+                            own.iter()
                                 .rev()
                                 .find(|reply| {
                                     reply.get("pngPath").and_then(Value::as_str).is_some_and(
@@ -28386,9 +28662,42 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 // Already on target: the export is its own
                                 // master, and the words are read from it.
                                 phase = 6;
-                            } else {
+                            } else if rendered == export_target {
+                                // The off-target mix is normalized ONTO the
+                                // requested export path itself. The old
+                                // pass wrote a sibling
+                                // `auto-edit-platform.mp4`, so the file the
+                                // run proved loudness on was never the
+                                // file at `source.export` - a caller who
+                                // opened the promised path heard the
+                                // un-normalized mix (audit 2, D5). The
+                                // pass re-encodes from the untouched
+                                // render and its output is written atomically
+                                // (part, then rename), so the replace lands
+                                // whole: a failed pass leaves the original
+                                // export standing and the stage's own
+                                // warning says so.
                                 phase = 5;
-                                let master = std::path::Path::new(&export_target)
+                                return Some(call(
+                                    "sense_audio_repair",
+                                    json!({
+                                        "action": "normalize_loudness",
+                                        "audio": rendered.clone(),
+                                        "out": export_target.clone(),
+                                        "overwrite": true,
+                                        "targetLufs": -14.0,
+                                        "targetTruePeakDbtp": -1.0,
+                                    }),
+                                ));
+                            } else {
+                                // The render's own word named a path the
+                                // program did not fix (a resumed or
+                                // re-timed job): the master lands beside
+                                // the file that was actually written, and
+                                // that path is what the rest of the stage
+                                // proves.
+                                phase = 5;
+                                let master = std::path::Path::new(&rendered)
                                     .parent()
                                     .map(|folder| folder.join("auto-edit-platform.mp4"))
                                     .unwrap_or_else(|| {
@@ -31974,7 +32283,11 @@ mod tests {
             panic!("the export stage derives its calls from the render's own word");
         };
         let rendered = "/edits/Reel edit/export/auto-edit.mp4";
-        let master = "/edits/Reel edit/export/auto-edit-platform.mp4";
+        // The master IS the export path now: the off-target mix is
+        // normalized onto the file at `source.export`, so the promised
+        // path holds the platform-ready audio (audit 2, D5). The old
+        // sibling `auto-edit-platform.mp4` is gone.
+        let master = rendered;
         let mut log: Vec<Value> = Vec::new();
         // The render: started, done.
         let start = (step.next)(&log)
@@ -32007,8 +32320,8 @@ mod tests {
             "truePeakDbtp": -3.5,
             "platformTargetMet": false,
         }));
-        // One normalize pass, to the master beside the export, at the
-        // spine's own target.
+        // One normalize pass, ONTO the export itself, at the spine's
+        // own target.
         let normalize = (step.next)(&log)
             .expect("the off-target mix is normalised")
             .expect("the derive owed a call");

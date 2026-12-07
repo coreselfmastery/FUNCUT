@@ -496,78 +496,7 @@ impl Geneva {
     /// from the one top-level map while the document holds one scope per
     /// comp.
     pub fn timeline(&self, comp: &Comp, request: &BakeRequest) -> (Json, Vec<String>) {
-        let mut warnings = Vec::new();
-        let width = request.width(comp);
-        let height = request.height(comp);
-        let fps = request.fps(comp);
-        // A comp authored on one frame, asked for another, is re-anchored
-        // before anything is mapped: the document's pixels are absolute
-        // (`left: 120px`, a position track at `(960, 554)`, a markup box of
-        // 1920x1080), so the same card that sits in the lower third of a
-        // landscape frame lands near the right edge of a portrait one and
-        // clips - the "wrong text placement" every vertical video carried.
-        // The pass is proportional and the comp is a clone, so a comp
-        // meeting its own frame pays nothing, and the caller's document is
-        // never rewritten under it. Only the captions pipeline re-anchored
-        // before, by hand, for exactly this reason.
-        let restyled;
-        let comp = if width == comp.width && height == comp.height {
-            comp
-        } else {
-            restyled = crate::restyle::for_frame(comp, width, height);
-            &restyled
-        };
-
-        let mut assets = serde_json::Map::new();
-        collect_assets(comp, "", &mut assets, &mut warnings);
-
-        let mut layers = Vec::new();
-        for node in comp.paint_order() {
-            if let Some(layer) = layer_of(comp, node, "", &mut warnings) {
-                layers.push(layer);
-            }
-        }
-
-        let mut output = serde_json::Map::new();
-        output.insert("width".into(), json!(width));
-        output.insert("height".into(), json!(height));
-        output.insert("fps".into(), json!(fps));
-        output.insert("duration".into(), Json::String(seconds(comp.duration)));
-        output.insert("background".into(), Json::String(comp.background.to_hex()));
-        // Frames with alpha: the one carrier the engine guarantees, and
-        // the one the compositor samples without a conversion. An
-        // image-sequence of PNGs carries its alpha channel whole - that
-        // is what the container is - so a motion card's bake lands
-        // translucent where the comp was, which is what lets it sit on
-        // footage in an export instead of covering it. (The engine's
-        // schema has no `pixel_format` field anywhere: the PNG sequence
-        // IS the alpha, and saying so twice was refused as E101 - a
-        // refusal every comp bake and every comp frame met.)
-        output.insert(
-            "encode".into(),
-            json!({
-                "container": "image-sequence",
-                "video": { "codec": "png" }
-            }),
-        );
-
-        let mut document = serde_json::Map::new();
-        document.insert("geneva".into(), Json::String(TIMELINE_VERSION.into()));
-        document.insert("output".into(), Json::Object(output));
-        if !assets.is_empty() {
-            document.insert("assets".into(), Json::Object(assets));
-        }
-        // Sub-compositions, flattened by scope into the one map the
-        // engine resolves names from: a comp's own `sting` stays `sting`,
-        // the `sting` inside a comp called `outer` lands as
-        // `outer::sting`, and a placement's reference is rewritten the
-        // same way - the document scopes, the timeline flattens.
-        let compositions = compositions_of(comp, request, "", &mut warnings);
-        if !compositions.is_empty() {
-            document.insert("compositions".into(), Json::Object(compositions));
-        }
-        document.insert("layers".into(), Json::Array(layers));
-        (Json::Object(document), warnings)
+        comp_to_timeline(comp, request)
     }
 
     /// Write the timeline and the assets a bake needs into `dir`.
@@ -1527,6 +1456,67 @@ fn time(value: f64) -> f64 {
 }
 
 /// A time as a Geneva value: seconds with at most three decimals.
+/// The timeline document a comp becomes - the engine's own schema - and
+/// what could not be expressed in it. Engine-agnostic: the mapping is the
+/// comp's geometry (paint order, clips, tracks, assets), not any one
+/// renderer's invention, so the native path plans the same document the
+/// sidecar does and `sequence::plan` can time a reel on a machine with no
+/// Geneva at all (audit 2, D6).
+///
+/// A comp authored on one frame and asked for another is re-anchored
+/// first, by the same `restyle::for_frame` the sidecar's own `timeline`
+/// ran.
+pub fn comp_to_timeline(comp: &Comp, request: &BakeRequest) -> (Json, Vec<String>) {
+    let mut warnings = Vec::new();
+    let width = request.width(comp);
+    let height = request.height(comp);
+    let fps = request.fps(comp);
+    let restyled;
+    let comp = if width == comp.width && height == comp.height {
+        comp
+    } else {
+        restyled = crate::restyle::for_frame(comp, width, height);
+        &restyled
+    };
+
+    let mut assets = serde_json::Map::new();
+    collect_assets(comp, "", &mut assets, &mut warnings);
+
+    let mut layers = Vec::new();
+    for node in comp.paint_order() {
+        if let Some(layer) = layer_of(comp, node, "", &mut warnings) {
+            layers.push(layer);
+        }
+    }
+
+    let mut output = serde_json::Map::new();
+    output.insert("width".into(), json!(width));
+    output.insert("height".into(), json!(height));
+    output.insert("fps".into(), json!(fps));
+    output.insert("duration".into(), Json::String(seconds(comp.duration)));
+    output.insert("background".into(), Json::String(comp.background.to_hex()));
+    output.insert(
+        "encode".into(),
+        json!({
+            "container": "image-sequence",
+            "video": { "codec": "png" }
+        }),
+    );
+
+    let mut document = serde_json::Map::new();
+    document.insert("geneva".into(), Json::String(TIMELINE_VERSION.into()));
+    document.insert("output".into(), Json::Object(output));
+    if !assets.is_empty() {
+        document.insert("assets".into(), Json::Object(assets));
+    }
+    let compositions = compositions_of(comp, request, "", &mut warnings);
+    if !compositions.is_empty() {
+        document.insert("compositions".into(), Json::Object(compositions));
+    }
+    document.insert("layers".into(), Json::Array(layers));
+    (Json::Object(document), warnings)
+}
+
 fn seconds(value: f64) -> String {
     // Geneva refuses a key at a time with more than nine decimals (E103), and
     // a floating-point division reaches seventeen: three decimals is

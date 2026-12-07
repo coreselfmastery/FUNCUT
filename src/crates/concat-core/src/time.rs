@@ -49,6 +49,11 @@ pub struct Rational {
     den: i64,
 }
 
+/// The largest frame index [`FrameRate::time_of_frame`] accepts before it
+/// holds the index: 2^40 frames is over a thousand years at 30 fps, and its
+/// product with any real frame duration stays inside an `i64` fraction.
+pub const MAX_FRAME_INDEX: i64 = 1 << 40;
+
 impl Rational {
     /// Zero seconds.
     pub const ZERO: Self = Self { num: 0, den: 1 };
@@ -401,7 +406,14 @@ impl FrameRate {
     }
 
     /// The timestamp at which frame `index` begins. Frame 0 begins at zero.
+    ///
+    /// An index beyond [`MAX_FRAME_INDEX`] (about a thousand years of video)
+    /// is held there: the product of a saturated index and a frame duration
+    /// would not fit an `i64` fraction and the multiplication would panic.
+    /// Callers reach this with a float turned into a frame number, so a
+    /// corrupt or infinite time must come out as a far-off time, not a crash.
     pub fn time_of_frame(self, index: i64) -> Rational {
+        let index = index.clamp(-MAX_FRAME_INDEX, MAX_FRAME_INDEX);
         Rational::from_int(index) * self.frame_duration()
     }
 
@@ -601,5 +613,34 @@ mod tests {
         let b = TimeRange::new(Rational::from_int(2), Rational::from_int(2));
         assert!(!a.overlaps(b));
         assert!(a.overlaps(TimeRange::new(Rational::ONE, Rational::from_int(2))));
+    }
+}
+
+#[cfg(test)]
+mod frame_index_bounds {
+    use super::*;
+
+    #[test]
+    fn a_saturated_frame_index_is_held_not_a_panic() {
+        for rate in [
+            FrameRate::new(Rational::new(30000, 1001)),
+            FrameRate::new(Rational::from_int(24)),
+            FrameRate::new(Rational::new(240000, 1001)),
+        ] {
+            let far = rate.time_of_frame(i64::MAX);
+            assert_eq!(far, rate.time_of_frame(MAX_FRAME_INDEX));
+            assert_eq!(
+                rate.time_of_frame(i64::MIN),
+                rate.time_of_frame(-MAX_FRAME_INDEX)
+            );
+            assert!(far > Rational::ZERO);
+        }
+    }
+
+    #[test]
+    fn an_ordinary_frame_index_is_unchanged() {
+        let rate = FrameRate::new(Rational::from_int(30));
+        assert_eq!(rate.time_of_frame(90), Rational::from_int(3));
+        assert_eq!(rate.time_of_frame(0), Rational::ZERO);
     }
 }

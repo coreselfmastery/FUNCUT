@@ -87,7 +87,9 @@ def _encode_args(out_path, chain):
     """
     suffix = Path(str(out_path)).suffix.lower()
     if suffix in _CONTAINERS:
-        return ["-map", "0:v", "-map", "0:a", "-c:v", "copy", "-af", chain,
+        # `0:v?` - the container suffix says video, but an audio-only
+        # take written into an .mp4 is a hard error on a bare 0:v map.
+        return ["-map", "0:v?", "-map", "0:a", "-c:v", "copy", "-af", chain,
                 "-c:a", "aac", "-b:a", "192k"]
     if suffix == ".mp3":
         return ["-af", chain, "-c:a", "libmp3lame", "-b:a", "192k"]
@@ -461,7 +463,12 @@ def _remove_hiss_hum_rumble(spec):
                          "measure": f"{hum_peaks} Hz standing 6 dB over their neighbourhood",
                          "fix": "14 dB notches, Q 8"})
     if hiss_db is not None and hiss_db > -18:
-        strength = min(24, max(12, int(-hiss_db)))
+        # Monotonic in the measured hiss: hiss_db is the high band's level
+        # against the speech band, so the closer to 0 the louder the hiss
+        # (-5 is severe, -17 mild) - and the stronger the denoise. The old
+        # max(12, int(-hiss_db)) ran the curve backwards: severe hiss got
+        # nr=12, mild got up to 18.
+        strength = min(24, max(12, 12 + int(hiss_db + 18)))
         filters.append(f"afftdn=nr={strength}:nf=-{max(30, int(-hiss_db) + 6)}")
         findings.append({"found": "hiss", "measure": f"high band {hiss_db:.1f} dB over the speech band in quiet",
                          "fix": f"afftdn nr={strength}"})
@@ -1022,7 +1029,7 @@ def _normalize_loudness(spec):
         good, why = _write_atomic(
             ff,
             ["-i", str(audio)]
-            + _encode_args(out_path, f"{chain},volume={gain_db:.2f}dB")
+            + _encode_args(out_path, f"volume={gain_db:.2f}dB,{chain}")
             + _source_rate_args(probe, audio),
             out_path)
         if good:
@@ -1294,9 +1301,15 @@ def _detect_music_segments(spec):
     dense = any(s["class"] == "music_or_dense_speech" for s in spans)
     clear_music = any(s["class"] == "music" for s in spans)
     whole_bpm, whole_strength = _tempo_autocorr(curve) if len(curve) >= 100 else (None, 0.0)
-    if clear_music:
+    # One 1-second window is not a take's verdict: a single clear-music
+    # span (a sting, a transient hit) forced musicPresent=True for the
+    # whole take and the repair treated speech as a bed. One window is a
+    # lead the whole-take tempo must corroborate; two or more stand on
+    # their own.
+    music_windows = sum(1 for s in spans if s["class"] == "music")
+    if clear_music and (music_windows >= 2 or whole_strength >= 0.1):
         has_music = True
-        evidence = "gate"
+        evidence = "gate" if music_windows >= 2 else "gate+tempo"
     elif dense and whole_strength >= 0.1:
         has_music = True
         evidence = "gate+tempo"

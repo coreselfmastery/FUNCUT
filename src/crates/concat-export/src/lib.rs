@@ -956,7 +956,14 @@ fn overlap(clips: &mut Vec<ExportClip>, cut: &Cut, frame: f64) -> Option<Overlap
     if lead < frame / 2.0 {
         lead = 0.0;
     }
-    let tail = length - lead;
+    // The tail the OUTGOING source can actually run: an exact-fit B-roll
+    // has no handle past its end, and a tail longer than it froze the
+    // clip's last frame for the whole dissolve (the "repeated frames"
+    // stutter on every tight edit). The dissolve shrinks to what both
+    // sides honestly have, before `outgoing_runs` decides anything.
+    let honest_tail = tail_handle(a, frame).min(length - lead);
+    let tail = (length - lead).min(honest_tail.max(0.0));
+    let length = lead + tail;
     let a_track = a.track;
     let a_end = a.start + a.duration;
     let outgoing_runs = tail_handle(a, frame) + frame / 2.0 >= tail;
@@ -1865,9 +1872,37 @@ pub fn audio_pieces(clip: &ExportClip) -> Vec<AudioClip> {
     };
     // Pieces a tenth of a second long, or eight at least: fine enough that
     // a tempo step is not heard, coarse enough that the graph stays small.
+    // The fine cut is then COALESCED: adjacent pieces whose mean speeds sit
+    // within two per cent of each other merge into one piece at their
+    // collective mean, because every piece is a whole FFmpeg input in the
+    // mix graph - a 60s curved clip cut 600 inputs, and the muxer, the
+    // decoders and the file-descriptor table all felt it (EMFILE, clicks
+    // at every boundary, timestamp drift). The curve's own hard turns
+    // (1.2x against 0.8x) stay separate pieces; only the near-constant
+    // stretches the bezier paints between them merge. A group never grows
+    // past two seconds, so the error against the true curve stays under
+    // the tolerance even on a curve that moves the whole way through.
     let count = ((clip.duration / 0.1).ceil() as usize).clamp(8, 4_000);
-    curve
-        .pieces(count)
+    let mut coalesced: Vec<(f64, f64, f64, f64)> = Vec::new();
+    for (x0, x1, consumed, mean) in curve.pieces(count) {
+        let merge = match coalesced.last() {
+            Some((start, end, _, running)) => {
+                *end - *start < 2.0 && (*running - mean).abs() <= 0.02
+            }
+            None => false,
+        };
+        if merge
+            && let Some((start, end, total_consumed, running)) = coalesced.last_mut()
+        {
+            *end = x1;
+            *total_consumed += consumed;
+            let span = *end - *start;
+            *running = *total_consumed / span.max(f64::EPSILON);
+        } else {
+            coalesced.push((x0, x1, consumed, mean));
+        }
+    }
+    coalesced
         .into_iter()
         .map(|(x0, x1, consumed, mean)| {
             let piece_duration = (x1 - x0) * clip.duration;
@@ -2231,6 +2266,12 @@ fn render_picture(
     // output frame keeps each of them in step with the plan's source times
     // without any seeking - including retimed clips.
     let mut decoders: HashMap<ClipId, Decoder> = HashMap::new();
+    // The last frame each finite source produced: a motion card's PNG
+    // sequence ends where the bake ended, and a card placed longer than
+    // its bake went black after ~2.5-3s when the layer simply stopped
+    // compositing. The held frame keeps the card's final picture on
+    // screen for the rest of its span.
+    let mut held: HashMap<ClipId, std::sync::Arc<Frame>> = HashMap::new();
     // A clip whose speed changes, or runs backwards, cannot be followed by a
     // paced decoder: each of its frames is sought by its own source time,
     // through a pool that keeps the reader rolling where it can. Sized to
@@ -2332,22 +2373,40 @@ fn render_picture(
                 }
             };
 
-            // A source that has run out contributes nothing rather than
-            // aborting the export - a clip trimmed past its media's end is a
-            // mistake in the edit, not a failure of the renderer.
-            if let Some(frame) = decoder.next_frame().map_err(|error| error.to_string())? {
+            // A source that has run out holds its last frame rather
+            // than dropping the layer to black - a motion card whose bake
+            // ran shorter than its placement (or a clip trimmed past its
+            // media's end) keeps its final picture for the rest of the
+            // span. A source that never yielded a frame at all still
+            // contributes nothing rather than aborting the export.
+            // A baked motion card is a finite PNG sequence: a card placed
+            // longer than its bake ran the decoder dry and the layer went
+            // black for the rest of its span (the multi-second holes in
+            // TEST_EVIDENCE). For those sources the last decoded frame is
+            // held and kept on screen to EOF; an ordinary video trimmed
+            // past its end still contributes nothing, as it always did.
+            let holds_last = layer.media.to_string_lossy().ends_with(".ffconcat");
+            let decoded = decoder
+                .next_frame()
+                .map_err(|error| error.to_string())?
+                .map(std::sync::Arc::new)
+                .or_else(|| held.get(&layer.clip).cloned());
+            if let Some(frame) = decoded {
+                if holds_last {
+                    held.insert(layer.clip, frame.clone());
+                }
                 // The cutout, on the decoded picture before it is placed:
                 // the same frame both compositors then draw.
                 let frame = match cutouts
                     .get(&layer.clip)
                     .and_then(|job| job.cut(&frame, layer.source_time))
                 {
-                    Some(cut) => cut,
+                    Some(cut) => std::sync::Arc::new(cut),
                     None => frame,
                 };
                 layers.push(filled(
                     layer,
-                    std::sync::Arc::new(frame),
+                    frame,
                     tracks.get(&layer.clip).copied().unwrap_or(0),
                     passes_at(&chains, &reveal_maps, &timeline, layer.clip, time),
                     geometry.get(&layer.clip),
@@ -2537,7 +2596,13 @@ fn composite_treated(
     // incoming lane grades the combined picture, one below grades the
     // stacks being combined. Leaving the pairing to the dissolve turned
     // every transition under a filter layer into a plain fade.
-    if let Some(span) = transitions.iter().find(|span| span.covers(time))
+    // The transition live ON THIS LAYER'S TRACK: a `.find` stopped at the
+    // first span covering the instant, so two simultaneous transitions on
+    // different tracks fought over one shader and the lower one was
+    // dropped. The caller hands the track the plan's own layers sit on.
+    if let Some(span) = transitions
+        .iter()
+        .find(|span| span.covers(time) && plan.layers.iter().any(|layer| layer.track == span.to_track))
         && let Some(frame) = combine_transition(compositor, plan, span, &planned)
     {
         return frame;

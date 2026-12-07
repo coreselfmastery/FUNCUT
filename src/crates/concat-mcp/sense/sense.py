@@ -1823,11 +1823,12 @@ def _flag_adjustments(flags, base_scores):
         nudge("shotChoice", -0.8, "the tiny vision model sees letterbox/pillarbox bars")
     if flags.get("readableText") is True:
         nudge("design", 0.4, "on-screen text is visible")
-    description = str(flags.get("description") or "").lower()
-    if any(word in description for word in ("black", "empty", "blank", "dark")):
-        nudge("hook", -0.3, "description also mentions dark or empty imagery")
-    if any(word in description for word in ("caption", "text", "title")):
-        nudge("design", 0.2, "description mentions on-screen type")
+    # The free-text `description` is NOT spent: a 0.5B model's prose is
+    # unverified narrative, and scoring on its adjectives let any caption
+    # that mentioned "dark" dock the hook and any that said "text" lift
+    # design - adjustments the measurements never made. Only the three
+    # schema-bound booleans (blackFrames, bars, readableText) move scores.
+    _ = str(flags.get("description") or "").lower()
     return adjusted, reasons
 
 
@@ -2591,7 +2592,10 @@ def overlay(spec):
     out = spec.get("out")
     if not frames_dir or not out:
         return {"ok": False, "error": "overlay needs `frames` (the bake's frames/ dir) and `out`"}
-    names = sorted(glob.glob(os.path.join(frames_dir, "[0-9][0-9][0-9][0-9].png")))
+    names = sorted(
+        glob.glob(os.path.join(frames_dir, "[0-9][0-9][0-9][0-9].png"))
+        + glob.glob(os.path.join(frames_dir, "[0-9][0-9][0-9][0-9][0-9].png"))
+    )
     if not names:
         return {"ok": False, "error": f"no 0001.png-style frames in {frames_dir}"}
     fps = max(1.0, min(120.0, float(spec.get("fps", 30))))

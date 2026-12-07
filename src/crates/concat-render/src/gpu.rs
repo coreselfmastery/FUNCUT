@@ -1393,6 +1393,13 @@ impl WgpuCompositor {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            // Anisotropic filtering: a layer shrunk by the compositor's
+            // transform samples along the shrink axis, and 4x anisotropy
+            // takes the shimmer off downscaled B-roll and cards without a
+            // mip chain (which a pooled RENDER_ATTACHMENT texture cannot
+            // cheaply carry). The clamp is a power of two as wgpu asks;
+            // backends without support ignore it.
+            anisotropy_clamp: 4,
             ..Default::default()
         });
 
@@ -3658,6 +3665,13 @@ impl Compositor for WgpuCompositor {
         if self.dead {
             return None;
         }
+        // The same error scopes render() carries: a transition frame is
+        // no place to learn the device ran out of memory by reading back
+        // silence. The export rebuilds the compositor when the scopes say
+        // the frame failed, exactly as it does for a plain frame.
+        let uncaught = self.uncaught.load(std::sync::atomic::Ordering::Relaxed);
+        let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         // The two pictures, uploaded into the working space as any frame
         // is, so the shader reads what the device-kept path hands it.
         self.used.values_mut().for_each(|used| *used = 0);
@@ -3709,8 +3723,22 @@ impl Compositor for WgpuCompositor {
             );
         }
         self.queue.submit([encoder.finish()]);
+        let refused = pollster::block_on(validation.pop());
+        let exhausted = pollster::block_on(memory.pop());
+        let errors = [exhausted, refused].into_iter().flatten();
+        let mut failed = false;
+        for error in errors {
+            log::error!("GPU transition at {time:.3}s failed: {error}");
+            failed = true;
+        }
+        if self.uncaught.load(std::sync::atomic::Ordering::Relaxed) != uncaught {
+            log::error!(
+                "GPU transition at {time:.3}s was drawn while the device reported an error"
+            );
+            failed = true;
+        }
         let frame = self.read_back();
-        if frame.is_none() {
+        if frame.is_none() || failed {
             self.dead = true;
         }
         frame

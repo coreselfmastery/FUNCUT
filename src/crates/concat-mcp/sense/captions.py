@@ -542,6 +542,13 @@ def _align_captions(spec):
     for i in range(1, len(cues)):
         if cues[i]["start"] < cues[i - 1]["end"]:
             cues[i]["start"] = cues[i - 1]["end"]
+        # A start clamped onto (or past) its own end - a silence snap can
+        # pull an end earlier than the next start - is an inverted cue:
+        # hold a minimal readable span instead of shipping start > end.
+        if cues[i]["end"] < cues[i]["start"] + 0.05:
+            cues[i]["end"] = round(cues[i]["start"] + 0.05, 3)
+    if cues and cues[0]["end"] < cues[0]["start"] + 0.05:
+        cues[0]["end"] = round(cues[0]["start"] + 0.05, 3)
     return _ok(
         "align_captions",
         cues=cues,
@@ -691,11 +698,18 @@ def _clean_subtitles(spec):
         if 0 < gap < 0.04:
             timed[i - 1]["end"] = timed[i]["start"]
             changes["gapsFixed"] += 1
-    # CPS enforcement: stretch end when text is dense
-    for cue in timed:
+    # CPS enforcement: stretch end when text is dense - but never past
+    # the next cue's start: an end stretched over the neighbour recreates
+    # the overlap the pass above just repaired.
+    for i, cue in enumerate(timed):
         dur = cue["end"] - cue["start"]
         if dur > 0 and len(cue["text"]) / dur > max_cps:
-            cue["end"] = round(cue["start"] + len(cue["text"]) / max_cps, 3)
+            want = round(cue["start"] + len(cue["text"]) / max_cps, 3)
+            ceiling = (timed[i + 1]["start"] - 0.04
+                       if i + 1 < len(timed) else None)
+            cue["end"] = (want if ceiling is None
+                          else min(want, max(cue["end"], ceiling)))
+            changes["cpsStretched"] = changes.get("cpsStretched", 0) + 1
 
     output_mode = str(spec.get("format") or "cues")
     payload = cleaned

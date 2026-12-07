@@ -816,6 +816,45 @@ fn auto_edit(
             )
         })?
         .to_owned();
+    // A folder with no project is a script the operator handed over
+    // unwrapped: the run cannot edit a `concat.json` that was never
+    // written (the copy stage would reserve the sibling, copy nothing,
+    // and fail reading the manifest the source never had). The project
+    // is created here, in the orientation the run was asked for - the
+    // same frames the director's own orientation words map to, so a
+    // vertical reel is born 1080x1920 and never re-framed later.
+    if !path.join("concat.json").is_file() {
+        let (width, height) = match orientation.map(str::trim) {
+            Some("horizontal") => (1920, 1080),
+            Some("square") => (1080, 1080),
+            // The house frame a bare `--script` run speaks into: the
+            // vertical reel the one-click edit ships as.
+            _ => (1080, 1920),
+        };
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("auto-edit")
+            .to_owned();
+        let folder = path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        concat_host::projects::create(
+            &folder.to_string_lossy(),
+            &name,
+            width,
+            height,
+            30,
+            1,
+        )
+        .map_err(|error| {
+            format!(
+                "could not make a project in {}: {error}",
+                path.display()
+            )
+        })?;
+    }
     // The headless backend confines writes to where the server was
     // started - right for a session, wrong for a command that names its
     // project anywhere on the disk: the run would pay for models,

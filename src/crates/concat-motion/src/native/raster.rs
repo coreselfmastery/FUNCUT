@@ -638,6 +638,11 @@ pub(crate) fn aberrate(pixmap: &mut Pixmap, amount: f64, centre: (f64, f64)) {
 /// storage: aberration moves channels, not colours, so the premultiply
 /// is kept and the channel is sampled where it is.
 fn bilinear_channel(data: &[u8], width: f32, height: f32, x: f32, y: f32, channel: usize) -> f32 {
+    // A zero-dimension buffer clamped to width-1 panics (lo > hi); an
+    // empty frame has nothing to sample - return the first pixel, or 0.
+    if width < 1.0 || height < 1.0 || data.is_empty() {
+        return data.get(channel).copied().map(f32::from).unwrap_or(0.0);
+    }
     let (x, y) = (x.clamp(0.0, width - 1.0), y.clamp(0.0, height - 1.0));
     let (x0, y0) = (x.floor() as usize, y.floor() as usize);
     let x1 = (x0 + 1).min(width as usize - 1);

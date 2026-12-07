@@ -297,6 +297,71 @@ def check_readme_counts(errors: list[str]) -> None:
                 )
 
 
+# The documents that make a *current* claim about the catalogue's size, and
+# the two numbers a reader is asked to trust: how many tools the build
+# carries and how many a director is served by default. History is not
+# checked - a release note that says what `.17` carried is telling the truth
+# about `.17` - so each guarded file is read for the claim it makes most
+# often, which is the one it makes about this tree.
+COUNT_DOCS = [
+    "README.md",
+    "docs/FEATURES.md",
+    "docs/MCP.md",
+    "GENEVA_MASTER_LIST.md",
+]
+CARRIED = re.compile(r"\b(\d{2,3})\s+(?:catalogue\s+|MCP\s+)?tools\b")
+SERVED = re.compile(r"\b(\d{2,3})\s+(?:of\s+(?:the\s+)?\d{2,3}\s+)?(?:are\s+)?served\b")
+ALLOWLIST_RS = ROOT / "src/crates/concat-mcp/src/protocol.rs"
+
+
+def dominant(numbers: list[str]) -> int | None:
+    if not numbers:
+        return None
+    return max(set(numbers), key=lambda number: (numbers.count(number), int(number)))
+
+
+def check_catalogue_counts(errors: list[str]) -> None:
+    carried: dict[int, list[str]] = {}
+    served: dict[int, list[str]] = {}
+    for name in COUNT_DOCS:
+        try:
+            text = (ROOT / name).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for counts, claim in ((carried, CARRIED.findall(text)), (served, SERVED.findall(text))):
+            number = dominant(claim)
+            if number is not None:
+                counts.setdefault(int(number), []).append(name)
+    for label, claims in (("carries", carried), ("serves", served)):
+        if len(claims) > 1:
+            stated = "; ".join(
+                f"{count} in {', '.join(sorted(files))}"
+                for count, files in sorted(claims.items())
+            )
+            errors.append(
+                f"the catalogue's tool count has more than one answer - {label} "
+                f"{stated}: the guarded documents must agree with each other"
+            )
+    # The allowlist is the served number's owner: its length is a fact this
+    # guard can read, so the documents answer to it.
+    try:
+        protocol = ALLOWLIST_RS.read_text(encoding="utf-8")
+    except OSError:
+        return
+    block = re.search(
+        r"DIRECTOR_ALLOWLIST: &\[&str\] = &\[(.*?)\n\];", protocol, flags=re.S
+    )
+    if not block:
+        return
+    allowed = len(re.findall(r'"[a-z0-9_]+"', block.group(1)))
+    for count, files in served.items():
+        if count != allowed:
+            errors.append(
+                f"{', '.join(sorted(files))} claim {count} tools served; "
+                f"DIRECTOR_ALLOWLIST serves {allowed}"
+            )
+
+
 def check_example_plan_signal_log(errors: list[str]) -> None:
     try:
         plan = json.loads(EXAMPLE_PLAN.read_text(encoding="utf-8"))
@@ -362,6 +427,7 @@ def main() -> int:
     check_door_routing(errors)
     check_sound_door_docs(errors)
     check_readme_counts(errors)
+    check_catalogue_counts(errors)
     check_example_plan_signal_log(errors)
     check_consumer_guards(errors, families, family_alias)
 
@@ -374,7 +440,7 @@ def main() -> int:
     print(
         f"Signal matrix OK: {readings} exact "
         f"readings across {len(families)} runtime families; SKILL.md claims, door routing, "
-        "sound-door docs and README counts all hold."
+        "sound-door docs, README counts and the catalogue counts all hold."
     )
     return 0
 

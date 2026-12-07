@@ -533,6 +533,7 @@ impl Api {
             concat_speech::Transcriber::status(&self.dirs).map_err(ApiError::failed)?;
         Ok(ModelsState {
             tts: tts.models,
+            voices: tts.voices,
             transcriber: transcriber.models,
             sound: sound_sets(&self.dirs.data),
             visual: picture_sets(&self.dirs.data),
@@ -1031,10 +1032,20 @@ impl SpeechJob {
                         refused[0]
                     ))
                 } else {
+                    // A warm machine fetched nothing and refused nothing:
+                    // that is a success, but an answer that says only
+                    // `fetched: []` reads exactly like a job that did
+                    // nothing at all. The word is said outright, so an
+                    // unattended caller gating on this reply does not have
+                    // to infer it from two empty lists.
+                    let already_present = fetched.is_empty()
+                        && refused.is_empty()
+                        && !self.cancel.load(Ordering::Relaxed);
                     Ok(serde_json::json!({
                         "kind": "all",
                         "id": "all",
                         "downloaded": true,
+                        "alreadyPresent": already_present,
                         "fetched": fetched,
                         "refused": refused,
                     })

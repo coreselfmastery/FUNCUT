@@ -178,25 +178,31 @@ const TREATMENTS: [&str; 26] = [
 /// Forge page's vision-critic key serve the judgment layer unchanged.
 const GEMINI_OPENAI_ROOT: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
 
-/// The house's Gemini default for the judgment layer: a model id the
-/// provider's catalogue actually serves today. The `gemini-3.5-*` strings
-/// 404'd on their first call on most keys, so the default is the mid-tier
-/// flash that is live now, and [`GEMINI_FALLBACK_MODELS`] walks the ladder
-/// below whenever a tier is retired or renamed under a key.
-/// `FUNCUT_LLM_MODEL` overrides it wherever the provider's own catalog
-/// prefers another name.
-const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-flash";
+/// The house's Gemini default for the judgment layer: the model the live
+/// catalogue actually serves at the budgets this layer spends. Probed on
+/// 2026-12-05: `gemini-2.5-flash` answers 404 ("no longer available to new
+/// users ... use models/gemini-3.5-flash-lite"), and `gemini-3.5-flash`
+/// spends its whole token budget thinking, answering with empty content at
+/// the small `max_tokens` a critique asks for - so the lite tier leads, and
+/// [`GEMINI_FALLBACK_MODELS`] still walks the rest when a tier is retired
+/// or renamed under a key. `FUNCUT_LLM_MODEL` overrides it wherever the
+/// provider's own catalog prefers another name.
+const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
 /// Model ids tried in order when the default answers 404/400 (retired,
-/// renamed or not served on this key's tier): the live flash tiers first,
-/// then the 3.5 strings a later catalogue revision may still route.
+/// renamed or not served on this key's tier): the lite tier first because
+/// it is the one that answers at these budgets, then the full flash tiers,
+/// then the retired names a later catalogue revision may still route.
 const GEMINI_FALLBACK_MODELS: [&str; 5] = [
     DEFAULT_GEMINI_MODEL,
     "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
     "gemini-3.5-flash",
-    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
 ];
 
+/// Every model to try, in order: the configured one first, and - when the
+/// default is the one configured - the ladder below it, so a retired or
+/// renamed tier under a key costs one round trip rather than the layer.
 fn candidate_models(config: &LlmConfig) -> Vec<String> {
     let mut models = vec![config.model.clone()];
     if config.base_url.trim_end_matches('/') == GEMINI_OPENAI_ROOT

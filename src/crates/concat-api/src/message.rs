@@ -921,8 +921,10 @@ pub enum Request {
         project: String,
         /// What to say.
         text: String,
-        /// The voice: 2 af_bella, 8 af_river, 11 am_adam, 14 am_fenrir,
-        /// 17 am_onyx - Kokoro 0-52.
+        /// The voice: an id from `models.list`'s `voices`, which names every
+        /// one this build reads with - Kokoro's speakers 0-52 (2 af_bella,
+        /// 8 af_river, 11 am_adam) and Pocket's own ids - each with the
+        /// family whose model must be on disk before it can speak.
         voice: i32,
         /// Speaking rate, 1.0 when absent.
         #[serde(default)]
@@ -948,7 +950,9 @@ pub enum Request {
         steps: Option<i32>,
     },
     /// The speech and transcriber models this build knows, with which are
-    /// on disk. The ids are what `models.download` takes.
+    /// on disk, and the voices those models read with. The model ids are
+    /// what `models.download` takes; the voice ids are what
+    /// `speech.generate` takes as `voice`.
     #[serde(rename = "models.list")]
     ModelsList,
     /// Downloads one model from Concat's mirror on a job of its own - the
@@ -1140,6 +1144,13 @@ pub enum Reply {
 pub struct ModelsState {
     /// The voice models, as the settings panel shows them.
     pub tts: Vec<concat_speech::tts::ModelStatus>,
+    /// Every voice this build reads with: the id `tts_generate` takes as
+    /// `voice`, the name it is called by, and the family whose model must
+    /// be on disk before it can speak. Published because it never was:
+    /// the settings panel's own voice table was built on every status
+    /// read and thrown away by this reply, so an agent that wanted to
+    /// speak had to guess that 8 meant af_river - or read the source.
+    pub voices: Vec<concat_speech::tts::VoiceInfo>,
     /// The transcriber models.
     pub transcriber: Vec<concat_speech::transcribe::ModelStatus>,
     /// The sound sets: CLAP and YAMNet, and the three generators. The ids

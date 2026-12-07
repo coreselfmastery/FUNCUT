@@ -138,6 +138,17 @@ impl Native {
         warnings: &mut Vec<String>,
         pictures: &mut Pictures,
     ) -> Result<tiny_skia::Pixmap, MotionError> {
+        // Re-anchor comps authored on another frame before drawing, matching
+        // Geneva's `timeline()` pass: otherwise a 1920x1080 preset drawn
+        // onto a 1080x1920 portrait canvas keeps landscape pixel coordinates
+        // and overflows the frame.
+        let restyled;
+        let comp = if width == comp.width && height == comp.height {
+            comp
+        } else {
+            restyled = crate::restyle::for_frame(comp, width, height);
+            &restyled
+        };
         let scale = if comp.width > 0 {
             f64::from(width) / f64::from(comp.width)
         } else {

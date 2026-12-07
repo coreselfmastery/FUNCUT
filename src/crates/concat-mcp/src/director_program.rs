@@ -4670,11 +4670,7 @@ fn door_calls(
 /// fraction of the clip's own span: the seam a cut can sit on, when the
 /// shot itself cuts inside. `None` when the door never answered - the
 /// entrance keeps the motion peak the read already measured.
-fn shot_boundary_of(log: &[Value]) -> Option<f64> {
-    let row = log
-        .iter()
-        .rev()
-        .find(|reply| reply.get("action") == Some(&json!("shot_boundaries")))?;
+fn shot_boundary_from_row(row: &Value) -> Option<f64> {
     if row.get("ok").and_then(Value::as_bool) == Some(false) {
         return None;
     }
@@ -4688,6 +4684,25 @@ fn shot_boundary_of(log: &[Value]) -> Option<f64> {
                 .and_then(Value::as_f64)
                 .filter(|at| at.is_finite() && (0.0..=1.0).contains(at))
         })
+}
+
+/// Latest `shot_boundaries` reading in `log` (test helper for un-pathed mocks).
+#[cfg(test)]
+fn shot_boundary_of(log: &[Value]) -> Option<f64> {
+    let row = log
+        .iter()
+        .rev()
+        .find(|reply| reply.get("action") == Some(&json!("shot_boundaries")))?;
+    shot_boundary_from_row(row)
+}
+
+/// Latest `shot_boundaries` reading in `log` whose `"path"` matches `path`.
+fn shot_boundary_for(log: &[Value], path: &str) -> Option<f64> {
+    let row = log.iter().rev().find(|reply| {
+        reply.get("action") == Some(&json!("shot_boundaries"))
+            && reply.get("path").and_then(Value::as_str) == Some(path)
+    })?;
+    shot_boundary_from_row(row)
 }
 
 /// The take's measured rhythm: the syllable period in seconds and the
@@ -8826,10 +8841,13 @@ fn card_entrance(log: &[Value], spec: &MotionSpec, clip_id: &str, hold: f64) -> 
     let speed = spec
         .motion_speed
         .or_else(|| motion_speed_at(log, &spec.take, spec.at));
-    let span = (0.35 / speed.unwrap_or(1.0)).clamp(0.2, 0.55);
+    let span_sec = (0.35 / speed.unwrap_or(1.0)).clamp(0.2, 0.55);
+    let dur = hold.max(0.001);
+    let fade_at = (span_sec / dur).clamp(0.04, 0.55);
     // The rhythm's own stagger: the scale lags the fade by the layers'
     // own count, so a multi-layer delivery enters as a sequence rather
-    // than a single block.
+    // than a single block. Both `span_sec` and `stagger` are in seconds and
+    // must be normalised by `hold` into setClipKey's 0..=1 clip fraction.
     let stagger = motion_rhythm_stagger(log, &spec.take, spec.at).unwrap_or(0.0);
     let mut keys = vec![
         json!({
@@ -8838,7 +8856,7 @@ fn card_entrance(log: &[Value], spec: &MotionSpec, clip_id: &str, hold: f64) -> 
         }),
         json!({
             "op": "setClipKey", "clipId": clip_id, "property": "opacity",
-            "at": round3(span), "value": 1.0, "ease": ease,
+            "at": round3(fade_at), "value": 1.0, "ease": ease,
         }),
     ];
     if unsure {
@@ -8853,7 +8871,7 @@ fn card_entrance(log: &[Value], spec: &MotionSpec, clip_id: &str, hold: f64) -> 
         .unwrap_or(1.0)
         .clamp(1.0, 1.35);
     let from_scale = (2.0 - kinetic).clamp(0.82, 1.0);
-    let scale_at = round3((span + stagger).min(0.7));
+    let scale_at = round3(((span_sec + stagger) / dur).min(0.7));
     keys.push(json!({
         "op": "setClipKey", "clipId": clip_id, "property": "scale",
         "at": 0.0, "value": round3(from_scale), "ease": ease,
@@ -14543,7 +14561,16 @@ fn revise_commands_with_plan(
             if n % 2 == 1 || *keyed || *duration < 1.2 {
                 continue;
             }
+            let base = scale_ride_base(view, id, *keyed, bars_fired);
             let side = if n % 4 == 0 { -1.0 } else { 1.0 };
+            commands.push(json!({
+                "op": "setClipKey", "clipId": id, "property": "scale",
+                "at": 0.0, "value": round3(base * 1.05), "ease": ease,
+            }));
+            commands.push(json!({
+                "op": "setClipKey", "clipId": id, "property": "scale",
+                "at": 1.0, "value": round3(base * 1.05), "ease": ease,
+            }));
             commands.push(json!({
                 "op": "setClipKey", "clipId": id, "property": "offsetX",
                 "at": 0.0, "value": round3(0.02 * side), "ease": ease,
@@ -15047,16 +15074,34 @@ fn beat_snap_commands(view: &Value, beats: &[f64]) -> Vec<Value> {
     }
     for (_lane, clips) in lanes.iter_mut() {
         clips.sort_by(|a, b| a.1.total_cmp(&b.1));
-        if clips.len() < 3 {
+        // Partition the lane into genuinely butt-joined contiguous runs so a
+        // ripple inside one run never shifts spaced B-roll islands off their
+        // spoken words. Only a trailing contiguous run of 3+ touching clips can
+        // safely ripple without moving later isolated clips.
+        let mut runs: Vec<Vec<(String, f64, f64)>> = Vec::new();
+        for clip in clips.drain(..) {
+            let joins = runs.last().and_then(|run| run.last()).is_some_and(|prev| {
+                (clip.1 - (prev.1 + prev.2)).abs() <= 0.05
+            });
+            if joins {
+                runs.last_mut().expect("run exists").push(clip);
+            } else {
+                runs.push(vec![clip]);
+            }
+        }
+        let Some(run) = runs.last() else {
+            continue;
+        };
+        if run.len() < 3 {
             continue;
         }
         // The interior boundaries, walked in play order with the
-        // accumulated ripple the earlier snaps already moved the lane
+        // accumulated ripple the earlier snaps already moved the run
         // by: each boundary is judged where the previous trims left it,
         // and its own delta joins the same walk.
         let mut acc = 0.0_f64;
         let mut snaps = 0usize;
-        for (id, start, duration) in clips.iter().take(clips.len().saturating_sub(2)) {
+        for (id, start, duration) in run.iter().take(run.len().saturating_sub(2)) {
             let boundary = start + duration + acc;
             let nearest = beats
                 .iter()
@@ -15064,7 +15109,7 @@ fn beat_snap_commands(view: &Value, beats: &[f64]) -> Vec<Value> {
                 .min_by(|a, b| (a - boundary).abs().total_cmp(&(b - boundary).abs()))
                 .unwrap_or(boundary);
             let delta = nearest - boundary;
-            if delta.abs() > 0.35 || delta.abs() < 0.08 {
+            if delta.abs() > 0.35 || delta.abs() < 0.08 || duration + delta < 0.5 {
                 continue;
             }
             acc += delta;
@@ -15077,21 +15122,20 @@ fn beat_snap_commands(view: &Value, beats: &[f64]) -> Vec<Value> {
                 "ripple": true,
             }));
         }
-        // The lane's tail: the snaps moved the last clip by `acc`; one
-        // trim against its own end restores the absolute end the lane
-        // always had, so the coverage the gather tiled is the coverage
-        // the export plays. A drift larger than half a second drops the
-        // tail trim and clamps the run at the last boundary instead -
-        // honesty over reach.
+        // The run's tail: the snaps moved the last clip by `acc`; one
+        // trim against its own end restores the absolute end the run
+        // always had, provided the tail keeps at least 0.5 s.
         if snaps > 0 && acc.abs() > 0.02 && acc.abs() <= 0.5 {
-            let (id, _, _) = clips.last().expect("the lane has clips");
-            commands.push(json!({
-                "op": "trimClip",
-                "clipId": id,
-                "edge": "end",
-                "delta": round3(-acc),
-                "ripple": false,
-            }));
+            let (id, _, last_dur) = run.last().expect("the run has clips");
+            if *last_dur - acc >= 0.5 {
+                commands.push(json!({
+                    "op": "trimClip",
+                    "clipId": id,
+                    "edge": "end",
+                    "delta": round3(-acc),
+                    "ripple": false,
+                }));
+            }
         }
     }
     commands
@@ -21805,7 +21849,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             let aspect = latest_view(log)
                                 .map(|view| aspect_of(view).to_owned())
                                 .unwrap_or_else(|| "16:9".to_owned());
-                            let found = latest_view(log).and_then(|view| {
+                            let latest = latest_view(log);
+                            let found = latest.and_then(|view| {
                                 view["timeline"]["clips"]
                                     .as_array()?
                                     .iter()
@@ -21814,12 +21859,13 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         (
                                             clip["id"].as_str().unwrap_or_default().to_owned(),
                                             clip["duration"].as_f64().unwrap_or(0.0),
+                                            clip["track"].as_str().unwrap_or_default().to_owned(),
                                         )
                                     })
                             });
                             placing += 1;
                             phase = GatherPhase::Import;
-                            let Some((clip_id, current)) = found else {
+                            let Some((clip_id, current, placed_track)) = found else {
                                 continue;
                             };
                             // The picture's own read of the chosen
@@ -21849,9 +21895,9 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // leaves the peak the read already measured.
                             if let Some(read) = read {
                                 let limit = (current - pending_len).max(0.0);
-                                let lead = match shot_boundary_of(log) {
-                                    Some(fraction) if pending_len > 0.0 => round3(
-                                        (fraction * pending_len - 0.25).clamp(0.0, limit.max(0.0)),
+                                let lead = match shot_boundary_for(log, &candidate.local_path) {
+                                    Some(fraction) if current > 0.0 => round3(
+                                        (fraction * current - 0.25).clamp(0.0, limit.max(0.0)),
                                     ),
                                     _ => round3(read.in_point(limit)),
                                 };
@@ -21894,22 +21940,16 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // probed media may still land, and a
                             // 1.0-rooted key would undo it (the .18
                             // pillarbox).
+                            let reframe = reframe_offsets(
+                                &candidate.tile,
+                                &aspect,
+                                candidate.width,
+                                candidate.height,
+                            );
                             let base = latest_view(log).and_then(|view| {
                                 cover_scale(view, candidate.width, candidate.height, 0.0)
                             });
                             let drift_enabled = !moving && !hold_scale && base.is_some();
-                            if drift_enabled
-                                && let Some(base) = base
-                            {
-                                commands.push(json!({
-                                    "op": "setClipKey",
-                                    "clipId": clip_id,
-                                    "property": "scale",
-                                    "at": 0.0,
-                                    "value": round3(base),
-                                    "ease": [0.0, 0.0, 0.58, 1.0],
-                                }));
-                            }
                             // The delivery over the gap sets how much the
                             // shot moves: a punchy stretch takes a livelier
                             // drift, a slow one a quieter, longer push. The
@@ -22007,7 +22047,10 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // ride roots at the fill's own base, the
                             // same law the first key wrote.
                             let variety = placed_shots % 4;
-                            let lateral = drift_enabled && variety == 1 && !hook_shot;
+                            let lateral = drift_enabled
+                                && variety == 1
+                                && !hook_shot
+                                && reframe.is_none_or(|(rx, _)| rx.abs() < 1e-4);
                             let pull_back = drift_enabled && variety == 3 && !hook_shot;
                             if drift_enabled
                                 && let Some(base) = base
@@ -22033,7 +22076,57 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         "value": round3(base),
                                         "ease": [0.0, 0.0, 0.58, 1.0],
                                     }));
+                                } else if lateral {
+                                    // Lateral pan: keep >= 6% overscan at
+                                    // both ends so +/-0.024 offsetX never
+                                    // exposes black edge bars.
+                                    let pan_start = drift.max(1.06);
+                                    commands.push(json!({
+                                        "op": "setClipKey",
+                                        "clipId": clip_id,
+                                        "property": "scale",
+                                        "at": 0.0,
+                                        "value": round3(base * 1.06),
+                                        "ease": [0.0, 0.0, 0.58, 1.0],
+                                    }));
+                                    commands.push(json!({
+                                        "op": "setClipKey",
+                                        "clipId": clip_id,
+                                        "property": "scale",
+                                        "at": 1.0,
+                                        "value": round3(base * pan_start),
+                                        "ease": [0.0, 0.0, 0.58, 1.0],
+                                    }));
+                                    let side = if (placed_shots / 4).is_multiple_of(2) {
+                                        -1.0
+                                    } else {
+                                        1.0
+                                    };
+                                    commands.push(json!({
+                                        "op": "setClipKey",
+                                        "clipId": clip_id,
+                                        "property": "offsetX",
+                                        "at": 0.0,
+                                        "value": round3(0.024 * side),
+                                        "ease": [0.0, 0.0, 0.58, 1.0],
+                                    }));
+                                    commands.push(json!({
+                                        "op": "setClipKey",
+                                        "clipId": clip_id,
+                                        "property": "offsetX",
+                                        "at": 1.0,
+                                        "value": round3(-0.024 * side),
+                                        "ease": [0.0, 0.0, 0.58, 1.0],
+                                    }));
                                 } else {
+                                    commands.push(json!({
+                                        "op": "setClipKey",
+                                        "clipId": clip_id,
+                                        "property": "scale",
+                                        "at": 0.0,
+                                        "value": round3(base),
+                                        "ease": [0.0, 0.0, 0.58, 1.0],
+                                    }));
                                     commands.push(json!({
                                         "op": "setClipKey",
                                         "clipId": clip_id,
@@ -22042,35 +22135,6 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                         "value": round3(base * drift),
                                         "ease": [0.0, 0.0, 0.58, 1.0],
                                     }));
-                                    if lateral {
-                                        // The lateral drift: the frame
-                                        // travels across the shot rather
-                                        // than into it, the direction
-                                        // flipping every second lateral
-                                        // so the reel never leans one
-                                        // way.
-                                        let side = if (placed_shots / 4).is_multiple_of(2) {
-                                            -1.0
-                                        } else {
-                                            1.0
-                                        };
-                                        commands.push(json!({
-                                            "op": "setClipKey",
-                                            "clipId": clip_id,
-                                            "property": "offsetX",
-                                            "at": 0.0,
-                                            "value": round3(0.024 * side),
-                                            "ease": [0.0, 0.0, 0.58, 1.0],
-                                        }));
-                                        commands.push(json!({
-                                            "op": "setClipKey",
-                                            "clipId": clip_id,
-                                            "property": "offsetX",
-                                            "at": 1.0,
-                                            "value": round3(-0.024 * side),
-                                            "ease": [0.0, 0.0, 0.58, 1.0],
-                                        }));
-                                    }
                                 }
                             }
                             // The pattern-interrupt burst: one shot in
@@ -22140,8 +22204,8 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "clipId": clip_id,
                                     "curve": [
                                         { "at": 0.0, "speed": 1.0 },
-                                        { "at": 0.3, "speed": 1.22 },
-                                        { "at": 0.7, "speed": 0.82 },
+                                        { "at": 0.3, "speed": 1.20 },
+                                        { "at": 0.7, "speed": 0.80 },
                                         { "at": 1.0, "speed": 1.0 },
                                     ],
                                     "ripple": false,
@@ -22152,12 +22216,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // the axis the fill actually crops: the
                             // subject stands where the frame found it,
                             // not where a centre crop guessed it.
-                            if let Some((offset_x, offset_y)) = reframe_offsets(
-                                &candidate.tile,
-                                &aspect,
-                                candidate.width,
-                                candidate.height,
-                            ) {
+                            if let Some((offset_x, offset_y)) = reframe {
                                 commands.push(json!({
                                     "op": "setClipTransform",
                                     "clipId": clip_id,
@@ -22175,6 +22234,38 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                     "transitionIn": { "id": chosen, "duration": blend },
                                 },
                             }));
+                            // Keep B-roll beneath "The look" and "The texture" so
+                            // the grade and film texture treat A-roll and B-roll
+                            // uniformly instead of grading only A-roll.
+                            if !placed_track.is_empty()
+                                && let Some(tracks) = latest
+                                    .and_then(|view| view["timeline"]["tracks"].as_array())
+                                && let Some(clips) = latest
+                                    .and_then(|view| view["timeline"]["clips"].as_array())
+                            {
+                                let track_index = |id: &str| {
+                                    tracks.iter().position(|t| t["id"].as_str() == Some(id))
+                                };
+                                if let Some(broll_idx) = track_index(&placed_track)
+                                    && let Some(treat_idx) = clips
+                                        .iter()
+                                        .filter(|c| {
+                                            matches!(
+                                                c["name"].as_str(),
+                                                Some("The look" | "The texture")
+                                            )
+                                        })
+                                        .filter_map(|c| c["track"].as_str().and_then(track_index))
+                                        .min()
+                                    && broll_idx > treat_idx
+                                {
+                                    commands.push(json!({
+                                        "op": "moveTrack",
+                                        "trackId": placed_track,
+                                        "index": treat_idx,
+                                    }));
+                                }
+                            }
                             return Some(call(
                                 "edit_apply",
                                 json!({
@@ -24300,7 +24391,6 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                                 _ => merged.push((at, to)),
                             }
                         }
-                        const MOST_KEYS: usize = 28;
                         // The verdict's own share of the lift the duck
                         // sinks to: the same recording-quality word that
                         // set the base - 0.30 for a floor graded clean
@@ -24372,7 +24462,7 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             keyed.push((1.0, last_depth.max(lift * 0.6)));
                         }
                         if keyed.len() >= 2 {
-                            for (fraction, depth) in keyed.into_iter().take(MOST_KEYS) {
+                            for (fraction, depth) in keyed {
                                 commands.push(json!({
                                     "op": "setClipKey", "clipId": bed_id,
                                     "property": "volume",
@@ -24384,9 +24474,6 @@ pub fn auto_edit_program(source: &AutoEditProgramSource) -> EditProgram {
                             // shape the merged spans carry, the honest
                             // fallback a curve-less machine keeps.
                             for (at, to) in &merged {
-                                if commands.len() >= MOST_KEYS {
-                                    break;
-                                }
                                 let duck_at = at_fraction(*at);
                                 let lift_at = at_fraction(to + 0.2);
                                 if duck_at > 0.0 && duck_at < 1.0 {
@@ -41729,20 +41816,20 @@ mod tests {
             slot: None,
             slots: Vec::new(),
         };
-        let read = |stagger: f64| {
+        let read = |stagger: f64, hit_at: f64| {
             vec![json!({
                 "audio": { "path": "/t/a.wav" },
                 "motion": {
                     "sentenceEntry": [{ "start": 0.0, "end": 4.0, "line": 0 }],
                     "rhythmStagger": [{ "line": 0, "staggerSec": stagger }],
-                    "emphasisHits": [{ "at": 0.5, "strength": 0.8, "scale": 1.2 }],
+                    "emphasisHits": [{ "at": hit_at, "strength": 0.8, "scale": 1.2 }],
                 },
             })]
         };
-        // The deep-settle shape: span 0.55 (speed 0.6) + stagger 0.25
+        // The deep-settle shape on a 1.0 s hold: span 0.55 (speed 0.6) + stagger 0.25
         // caps the settle at 0.7, and the pop answers at 0.72 - after
         // the settle, inside the window, never a panic.
-        let keys = card_entrance(&read(0.25), &card(Some(0.6)), "clip-1", 4.3);
+        let keys = card_entrance(&read(0.25, 0.5), &card(Some(0.6)), "clip-1", 1.0);
         let scale_at: Vec<f64> = keys
             .iter()
             .filter(|key| key["property"] == json!("scale"))
@@ -41756,11 +41843,9 @@ mod tests {
             scale_at.iter().filter(|at| **at > 0.0).all(|at| *at >= 0.7),
             "no scale key lands between the settle cap and the pop"
         );
-        // The fast line: an early settle (span 0.25, no stagger) puts the
-        // pop's floor at 0.35, and the hit's own moment (0.116 of the
-        // hold) waits for the settle the way the design reads - the pop
-        // lands at the floor, after the settle, never before it.
-        let quick = card_entrance(&read(0.0), &card(Some(1.4)), "clip-2", 4.3);
+        // The fast line on a 1.0 s hold: an early settle (span 0.25, no stagger)
+        // puts the pop's floor at 0.35, waiting for the settle.
+        let quick = card_entrance(&read(0.0, 0.1), &card(Some(1.4)), "clip-2", 1.0);
         let quick_at: Vec<f64> = quick
             .iter()
             .filter(|key| key["property"] == json!("scale") && key["value"] != json!(1.0))
@@ -41773,6 +41858,18 @@ mod tests {
         assert!(
             quick_at.iter().all(|at| *at >= 0.25),
             "no pop lands before the settle, got {quick_at:?}"
+        );
+        // On a multi-second hold (4.3 s), entrance keys are normalized to 0..=1
+        // fractions of hold rather than raw seconds.
+        let long = card_entrance(&read(0.25, 0.5), &card(Some(0.6)), "clip-3", 4.3);
+        let long_fade_at = long
+            .iter()
+            .find(|k| k["property"] == json!("opacity") && k["value"] == json!(1.0))
+            .and_then(|k| k["at"].as_f64())
+            .expect("opacity settle key");
+        assert!(
+            long_fade_at <= 0.15,
+            "4.3 s card should fade in ~0.55 s (~0.128), got {long_fade_at}"
         );
     }
 

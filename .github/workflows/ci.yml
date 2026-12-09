@@ -510,6 +510,22 @@ jobs:
           sudo dmesg | tail -n 40 || true
           exit 1
 
+      # Chromium's Linux sandbox uses unprivileged user namespaces. Ubuntu 24.04
+      # runners may ship AppArmor's userns restriction enabled; permit the
+      # namespace needed by Chromium, then prove it works before the e2e suite.
+      # This changes only the ephemeral CI host policy: Chromium still runs
+      # with its own sandbox enabled (we do not pass --no-sandbox).
+      - name: Enable user namespaces for Chromium sandbox tests
+        run: |
+          set -euo pipefail
+          if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          if [[ -e /proc/sys/kernel/unprivileged_userns_clone ]]; then
+            sudo sysctl -w kernel.unprivileged_userns_clone=1
+          fi
+          unshare --user --map-root-user true
+
       # CONCAT_REQUIRE_GPU: the GPU tests fail rather than skip when no
       # adapter is usable, so the parity suite is known to have run. The
       # report and the log are kept when it fails (the last step).

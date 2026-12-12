@@ -163,6 +163,11 @@ class Browser:
         self.user_data = tempfile.mkdtemp(prefix="gc-profile-")
         args = [
             self.binary,
+            # Do not infer headless mode from the executable's basename.
+            # A binary named chrome-headless-shell was observed selecting
+            # the X11 platform in the headless MCP integration environment.
+            # Request headless explicitly for every supported Chromium binary.
+            "--headless",
             "--no-sandbox",
             "--disable-gpu",
             # Software WebGL/WebGPU: the deterministic raster. A machine
@@ -189,8 +194,6 @@ class Browser:
             "--remote-debugging-port=0",
             "--user-data-dir=" + self.user_data,
         ]
-        if "headless" not in os.path.basename(self.binary):
-            args.insert(1, "--headless")
         # Chrome dies at startup under a borrowed LD_LIBRARY_PATH: a
         # `cargo run` checkout exports its target/debug dirs into the
         # env, chrome resolves a library against them, and exits before

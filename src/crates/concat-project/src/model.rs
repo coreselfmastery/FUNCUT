@@ -2110,9 +2110,11 @@ pub struct MotionClip {
     /// The comp's 16-digit hexadecimal cache key, matching the bake
     /// manifest and the leading part of its cache directory name.
     pub hash: String,
-    /// The engine that bakes it: `geneva` (the default), `native`, or
-    /// `lottie`. Recorded per clip rather than per project so one comp can be
-    /// markup while the next is a Lottie import.
+    /// The engine that bakes it: `chromium` (the default), `native`, or
+    /// `lottie` (`geneva` is the legacy spelling of `chromium`, accepted in
+    /// documents written before the rename). Recorded per clip rather than
+    /// per project so one comp can be markup while the next is a Lottie
+    /// import.
     #[serde(default = "MotionClip::default_engine")]
     pub engine: String,
     /// The bake resolution's width. Zero bakes at the comp's own width.
@@ -2124,11 +2126,11 @@ pub struct MotionClip {
 }
 
 impl MotionClip {
-    /// Geneva: the engine a comp is authored for, and the one that draws
+    /// Chromium: the engine a comp is authored for, and the one that draws
     /// markup. A project that wants the shipped compositor instead says
     /// `native` on the clip.
     pub fn default_engine() -> String {
-        "geneva".to_string()
+        "chromium".to_string()
     }
 
     /// Whether the bake is already at this clip's resolution.

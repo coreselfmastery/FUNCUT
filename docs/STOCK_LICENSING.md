@@ -49,7 +49,7 @@ the video aisle first, and a page that fits nothing earns one photo
 search - the same words, the same frame - before the gap is left
 empty; a still is admitted on its orientation alone. A still for a
 beat can also come from `preview_frame` on a clip, a generated image
-(`prompts/ai_media.md`), or a Geneva comp.
+(`prompts/ai_media.md`), or a Chromium comp.
 
 Additional facts from the code, not guesses:
 

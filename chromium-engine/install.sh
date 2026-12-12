@@ -107,4 +107,4 @@ else
   echo "python3 not found; skipping the framework shelf" >&2
 fi
 
-echo "done. verify with: $HERE/geneva-chromium --version"
+echo "done. verify with: $HERE/chromium-shell --version"

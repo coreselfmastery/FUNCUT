@@ -22,8 +22,8 @@
 
 use std::path::PathBuf;
 
+use concat_motion::chromium::Chromium;
 use concat_motion::comp::Asset;
-use concat_motion::geneva::Geneva;
 use concat_motion::presets;
 use concat_motion::sequence::{Scene, Sequence};
 use concat_motion::style::Style;
@@ -89,17 +89,17 @@ fn main() {
         .unwrap_or_else(|| PathBuf::from("cache/style"));
     args.clear();
 
-    let geneva = match Geneva::discover(None) {
-        Some(geneva) => geneva,
+    let chromium = match Chromium::discover(None) {
+        Some(chromium) => chromium,
         None => {
             eprintln!(
-                "no geneva binary: set CONCAT_GENEVA_BIN, put it on PATH, or install the sidecar"
+                "no chromium binary: set CONCAT_CHROMIUM_BIN, put it on PATH, or install the sidecar"
             );
             std::process::exit(1);
         }
     };
     let sequence = personalities(assets);
-    let planned = match concat_motion::sequence::plan(&geneva, &sequence) {
+    let planned = match concat_motion::sequence::plan(&chromium, &sequence) {
         Ok(planned) => planned,
         Err(error) => {
             eprintln!("{error}");
@@ -133,7 +133,7 @@ fn main() {
                 "{}-{name}.png",
                 out.file_name().and_then(|s| s.to_str()).unwrap_or("style")
             ));
-            match planned.frame(&geneva, &cache, start + at, &file) {
+            match planned.frame(&chromium, &cache, start + at, &file) {
                 Ok(report) => println!(
                     "{}",
                     serde_json::to_string_pretty(&report).unwrap_or_default()
@@ -147,7 +147,7 @@ fn main() {
         return;
     }
     let reel = out.with_extension("mp4");
-    match planned.render(&geneva, &cache, &reel) {
+    match planned.render(&chromium, &cache, &reel) {
         Ok(report) => println!(
             "{}",
             serde_json::to_string_pretty(&report).unwrap_or_default()

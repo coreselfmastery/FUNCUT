@@ -3,7 +3,7 @@
 
 //! The native engine: the project's own compositor, in process.
 //!
-//! One [`CompEngine`] implementation behind the same trait the Geneva
+//! One [`CompEngine`] implementation behind the same trait the Chromium
 //! sidecar sits behind, drawing the document itself rather than handing
 //! it to a binary: shapes, vector paths (fills, strokes, dash draw-ons,
 //! trims, morphs), text through the shaped-run path `concat-text`
@@ -16,8 +16,8 @@
 //! the GPU.
 //!
 //! What it does not draw it says in [`Baked::warnings`], never silently:
-//! markup (Geneva's alone), Lottie features outside the rasterlottie support
-//! profile, shader packages (the GPU catalogue's). What Geneva cannot draw - paths,
+//! markup (Chromium's alone), Lottie features outside the rasterlottie support
+//! profile, shader packages (the GPU catalogue's). What Chromium cannot draw - paths,
 //! shape gradients, adjustments, mattes, a scaled or rotated parent -
 //! this engine draws whole, which is the fallback story the preference
 //! keeps: a machine without the sidecar still bakes every comp that
@@ -719,7 +719,7 @@ mod tests {
         let (_, frame) = first_frame(&comp);
         // The child has no position of its own, so it rides the group's
         // to the group's origin, its 32x24 box centred on (32,24) - the
-        // same folded placement the Geneva timeline gives it - and not
+        // same folded placement the Chromium timeline gives it - and not
         // on the comp frame's centre the old fallback read as (64,48).
         assert_eq!(frame.pixel(32, 24).unwrap().alpha(), 255);
         assert_eq!(frame.pixel(24, 20).unwrap().alpha(), 255);
@@ -1590,7 +1590,7 @@ mod tests {
     }
 
     /// The distortion catalogue draws, and each of its members is named
-    /// in what Geneva cannot: a comp that carries one routes native.
+    /// in what Chromium cannot: a comp that carries one routes native.
     #[test]
     fn the_distortions_draw_and_route_native() {
         let distortions = [
@@ -1637,7 +1637,8 @@ mod tests {
             let comp = comp_of("distorted", vec![card]);
             assert!(comp.validate().is_empty(), "{effect:?}");
             assert!(
-                comp.geneva_inexpressible().contains(&"a distortion effect"),
+                comp.chromium_inexpressible()
+                    .contains(&"a distortion effect"),
                 "{effect:?}"
             );
             let (_, frame) = first_frame(&comp);

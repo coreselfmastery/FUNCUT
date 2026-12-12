@@ -6,10 +6,10 @@
 //! layer pipeline - content, mask, matte, effects, motion blur, then
 //! the blend and opacity onto what is under it.
 //!
-//! The semantics here are the document's, which the Geneva sidecar
+//! The semantics here are the document's, which the Chromium sidecar
 //! approximates on its flattened timeline: a parent's position, scale
 //! and rotation are inherited by its children (a scaled or rotated
-//! parent is a divergence Geneva refuses to draw, so the comps that
+//! parent is a divergence Chromium refuses to draw, so the comps that
 //! use them arrive here), percentages resolve against the nearest box
 //! ancestor and otherwise the comp's frame, and every pixel blends in
 //! linear light the way the project's compositor blends.
@@ -1336,7 +1336,7 @@ impl Scene<'_> {
             )),
             NodeKind::Html { .. } => {
                 self.warnings.push(format!(
-                    "node {:?}: markup is drawn by the Geneva engine; the native engine draws \
+                    "node {:?}: markup is drawn by the Chromium engine; the native engine draws \
                      the rest of the comp and leaves this node out",
                     node.id
                 ));
@@ -1527,7 +1527,7 @@ impl Scene<'_> {
         let grouped = matches!(node.kind, NodeKind::Group { .. } | NodeKind::Adjustment);
         // A positionless child of a positioned ancestor rides the
         // ancestor's transform to the ancestor's origin - the same
-        // folded placement the Geneva timeline gives it (the static
+        // folded placement the Chromium timeline gives it (the static
         // ancestor translations the sidecar folds into child
         // positions), so the one comp both engines claim renders the
         // same pixels whichever of the two draws it. The comp frame's
@@ -1584,7 +1584,7 @@ impl Scene<'_> {
     }
 
     /// Whether an ancestor within the graph's depth bound carries a
-    /// position of its own: the case the Geneva timeline answers by
+    /// position of its own: the case the Chromium timeline answers by
     /// folding the ancestor's position into a positionless child, which
     /// this engine's composed transforms answer the same way once the
     /// child's own fallback is the ancestor's origin rather than the

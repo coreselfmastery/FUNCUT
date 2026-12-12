@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 //
-// geneva-chromium scene templates — the creativity library.
+// chromium-shell scene templates — the creativity library.
 //
 // A scene document is plain JSON:
 //   { width, height, fps, duration, background,
@@ -9,7 +9,7 @@
 //     tracks: [ { template: "<id>", at, duration, z, params: {...} } ] }
 //
 // Each template builds DOM once and registers deterministic per-frame
-// updates through geneva.onFrame(fn) — fn receives the track's local time
+// updates through chromium.onFrame(fn) — fn receives the track's local time
 // in seconds. No wall clock is ever read; every value is a function of t.
 
 (function () {
@@ -2147,7 +2147,7 @@
           var freeCtx = {
             root: freeRoot, params: track.params || {}, assets: scene.assets || {}, theme: theme,
             W: W, H: H, width: W, height: H, fps: GC.fps,
-            duration: freeDuration, api: window.geneva,
+            duration: freeDuration, api: window.chromium,
           };
           var trackIndex = i;
           (function (idx, trk, rec, cxt) {
@@ -2181,7 +2181,7 @@
         var hooksBefore = GC.onFrameHooks.length;
         var ctx = {
           root: root, params: params, theme: theme, W: W, H: H,
-          fps: GC.fps, duration: track.duration || GC.duration, api: window.geneva,
+          fps: GC.fps, duration: track.duration || GC.duration, api: window.chromium,
         };
         try {
           def.build(ctx);

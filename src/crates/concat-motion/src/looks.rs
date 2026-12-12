@@ -23,7 +23,7 @@
 //!   warnings, the way the grade does.
 //! - [`Look::Chromatic`] - the edge fringe: a warm fall-off on the left,
 //!   a cool one on the right, over everything. This is the honest
-//!   approximation a browserless raster can draw; a true channel split
+//!   approximation the effect layer can draw; a true channel split
 //!   needs per-channel masks the engine has none of, and the module says
 //!   so rather than pretending.
 //! - [`Look::Vignette`] - the corners fall, the centre holds: a dark
@@ -113,7 +113,7 @@ pub enum Look {
         saturate: f64,
     },
     /// The chromatic fringe: a warm fall-off on the left edge, a cool one
-    /// on the right, over everything. The approximation a browserless
+    /// on the right, over everything. The approximation the effect layer
     /// raster can draw honestly - a true channel split needs per-channel
     /// masks the engine has none of, and this says so by being a fringe
     /// rather than pretending to be an aberration.
@@ -467,9 +467,9 @@ pub fn apply(comp: &mut Comp, look: &Look) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chromium::Chromium;
     use crate::comp::{Comp, FORMAT, Rgba};
     use crate::engine::BakeRequest;
-    use crate::geneva::Geneva;
     use std::collections::BTreeMap;
 
     fn empty_comp() -> Comp {
@@ -741,7 +741,8 @@ mod tests {
         )
         .expect("applies");
         comp.validate().into_iter().for_each(|d| panic!("{d:?}"));
-        let (_document, warnings) = Geneva::at("geneva").timeline(&comp, &BakeRequest::default());
+        let (_document, warnings) =
+            Chromium::at("chromium").timeline(&comp, &BakeRequest::default());
         assert!(
             warnings.is_empty(),
             "a worn look is drawn, not warned about: {warnings:?}"

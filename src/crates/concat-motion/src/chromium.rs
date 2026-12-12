@@ -1,27 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
-//! The Geneva engine: a comp drawn by the browserless HTML/CSS renderer.
+//! The Chromium engine: a comp drawn by the headless Chromium shell.
 //!
-//! Geneva is a single binary that reads a JSON *timeline*, draws HTML+CSS with
-//! its own layout and paint engine - no browser anywhere - and writes video,
-//! or, as here, a PNG sequence with alpha. Its contract is what makes it safe
-//! to bolt onto an editor:
+//! The engine is the `chromium-shell` wrapper in `chromium-engine/`: a
+//! headless Chromium (chrome-headless-shell) driven over CDP with a frozen
+//! virtual clock, reading a JSON *timeline*, drawing HTML+CSS+JS and writing
+//! video, or, as here, a PNG sequence with alpha. Its contract is what makes
+//! it safe to bolt onto an editor:
 //!
 //! - **JSON in, JSON out.** `--format json` prints exactly one document with
 //!   `ok`, `diagnostics` (each a stable `code`, a JSON-pointer `path`, a
 //!   `message` and a `help`) and a `summary`. Nothing has to be scraped.
 //! - **Deterministic.** The same timeline, assets and binary version produce
 //!   the same frames, so a bake can be cached by content hash.
-//! - **Bounded.** It cannot fetch anything, has no JavaScript, and refuses
-//!   asset paths that leave the timeline's own directory. Staging a comp's
+//! - **Bounded.** Renders are offline and local: the engine refuses asset
+//!   paths that leave the timeline's own directory. Staging a comp's
 //!   assets into the bake directory is therefore the whole sandbox.
 //!
-//! The binary is not vendored in the tree and is not a build dependency: it is
-//! discovered, version-checked and pinned by hash in the installer's manifest,
-//! and every bake records the version it used. If it is missing, the project
-//! still opens and the comp still bakes on the native engine when the comp can
-//! be drawn natively; only a markup comp needs it.
+//! The chrome-headless-shell binary is not vendored in the tree and is not a
+//! build dependency: `chromium-engine/install.sh` stages it with its pinned
+//! font set, and every bake records the version it used. If it is missing, the
+//! project still opens and the comp still bakes on the native engine when the
+//! comp can be drawn natively; only a markup comp needs it.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -39,30 +40,30 @@ use crate::curve::{Curve, StepPosition};
 use crate::engine::{BakeRequest, Baked, CompEngine, EngineKind, MotionError, Probe};
 use crate::track::{Track, Value};
 
-/// The Geneva timeline format this module writes.
+/// The Chromium timeline format this module writes.
 pub const TIMELINE_VERSION: &str = "1.1";
 
 /// The version this crate was written and tested against. A newer binary is
 /// accepted - the format only gains optional fields within a major version -
 /// but a different major version is refused with the reason.
-pub const TESTED_VERSION: &str = "1.6.0";
+pub const TESTED_VERSION: &str = "1.11.0";
 
-/// Refuse a Geneva bake when the canonical capability walk says the
+/// Refuse a Chromium bake when the canonical capability walk says the
 /// flattened timeline would lose native-only content. Engine selection routes
 /// non-markup comps to native; a mixed markup comp has no lossless fallback,
 /// so failing loudly is safer than exporting a silently degraded frame.
-fn ensure_geneva_expressible(comp: &Comp) -> Result<(), MotionError> {
-    let missing = comp.geneva_inexpressible();
+fn ensure_chromium_expressible(comp: &Comp) -> Result<(), MotionError> {
+    let missing = comp.chromium_inexpressible();
     if missing.is_empty() {
         return Ok(());
     }
     Err(MotionError::Unsupported {
         node: comp.id.clone(),
         what: format!(
-            "content Geneva cannot represent losslessly: {}",
+            "content Chromium cannot represent losslessly: {}",
             missing.join(", ")
         ),
-        engine: EngineKind::Geneva,
+        engine: EngineKind::Chromium,
     })
 }
 
@@ -74,16 +75,16 @@ fn major_mismatch(version: &str) -> Option<String> {
     let found = version.split('.').next().unwrap_or_default();
     (tested.is_empty() || found.is_empty() || tested != found).then(|| {
         format!(
-            "geneva {version} is a different major version than the {TESTED_VERSION} this was written for"
+            "chromium {version} is a different major version than the {TESTED_VERSION} this was written for"
         )
     })
 }
 
-/// The environment variable that points at the binary, for a build that brings
-/// its own.
-pub const ENV_BIN: &str = "CONCAT_GENEVA_BIN";
+/// The environment variable that points at the engine wrapper, for a build
+/// that brings its own.
+pub const ENV_BIN: &str = "CONCAT_CHROMIUM_BIN";
 
-/// How long one Geneva call may run before it is killed.
+/// How long one Chromium call may run before it is killed.
 ///
 /// Two limits, because the two kinds of call differ by an order of
 /// magnitude: a plan, a validate or a frame is a document read and one
@@ -112,7 +113,7 @@ impl Default for CallLimits {
 }
 
 impl CallLimits {
-    /// Limits from one cap, the shape a `--geneva-timeout` flag or a
+    /// Limits from one cap, the shape a `--chromium-timeout` flag or a
     /// tool parameter gives: no call may run past `cap`, and the quick
     /// calls are capped at their own default when the cap is looser
     /// than it.
@@ -124,7 +125,7 @@ impl CallLimits {
     }
 }
 
-/// The circuit breaker's state, as [`Geneva::breaker`] reports it: the
+/// The circuit breaker's state, as [`Chromium::breaker`] reports it: the
 /// count is the failures inside the window, and the window itself is
 /// [`BREAKER_WINDOW_SECS`] - three inside sixty seconds trips it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -203,16 +204,16 @@ fn breaker_state() -> Breaker {
     }
 }
 
-/// A discovered Geneva binary.
+/// A discovered Chromium binary.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Geneva {
+pub struct Chromium {
     exe: PathBuf,
     limits: CallLimits,
 }
 
 /// A candidate that can actually be run. A file is not yet a program:
 /// the exec bit is part of discoverability, because a candidate without
-/// it would be found by [`Geneva::discover`] and fail later at spawn with
+/// it would be found by [`Chromium::discover`] and fail later at spawn with
 /// an error that names the wrong thing. Unix carries the bit in the mode;
 /// elsewhere a file is all a program can be.
 #[cfg(unix)]
@@ -231,10 +232,10 @@ fn runnable(path: &Path) -> bool {
     path.is_file()
 }
 
-impl Geneva {
+impl Chromium {
     /// Find the binary: the environment's hint, then the setting, then the
     /// usual places a sidecar is installed, then `PATH`.
-    pub fn discover(preferred: Option<&Path>) -> Option<Geneva> {
+    pub fn discover(preferred: Option<&Path>) -> Option<Chromium> {
         let mut candidates: Vec<PathBuf> = Vec::new();
         if let Some(path) = std::env::var_os(ENV_BIN) {
             candidates.push(PathBuf::from(path));
@@ -245,48 +246,49 @@ impl Geneva {
         if let Ok(exe) = std::env::current_exe()
             && let Some(dir) = exe.parent()
         {
-            candidates.push(dir.join("geneva"));
-            candidates.push(dir.join("geneva-chromium"));
+            // The packaged layout: the engine tree ships beside the
+            // executable (chromium-engine/chromium-shell), found before
+            // anything on PATH.
+            candidates.push(dir.join("chromium-engine/chromium-shell"));
+            candidates.push(dir.join("chromium-shell"));
+            // The checkout layout: the binary sits in target/{profile}/ and
+            // the engine tree at the repository root.
             candidates.push(
                 dir.parent()
-                    .map(|p| p.join("chromium-engine/geneva-chromium"))
+                    .map(|p| p.join("chromium-engine/chromium-shell"))
                     .unwrap_or_default(),
             );
         }
         if let Some(home) = std::env::var_os("HOME") {
             let home = PathBuf::from(home);
-            // The chromium engine first: it is the shipped motion engine,
-            // and its wrapper speaks this same CLI - an install that
-            // carries both (an old sidecar beside a new checkout) bakes
-            // through the browser, which is the engine this fork ships.
-            candidates.push(home.join(".local/bin/geneva-chromium"));
-            candidates.push(home.join(".local/bin/geneva"));
-            candidates.push(home.join("bin/geneva-chromium"));
-            candidates.push(home.join("bin/geneva"));
+            // The user-wide install install-linux.sh links into
+            // ~/.local/bin - a one-line shim that execs the checkout's
+            // real wrapper, so it resolves the engine's own directory.
+            candidates.push(home.join(".local/bin/chromium-shell"));
+            candidates.push(home.join("bin/chromium-shell"));
         }
         if let Some(paths) = std::env::var_os("PATH") {
             for dir in std::env::split_paths(&paths) {
-                candidates.push(dir.join("geneva-chromium"));
-                candidates.push(dir.join("geneva"));
+                candidates.push(dir.join("chromium-shell"));
             }
         }
-        let found = Geneva::pick(&candidates);
-        found.map(|exe| Geneva {
+        let found = Chromium::pick(&candidates);
+        found.map(|exe| Chromium {
             exe,
             limits: CallLimits::default(),
         })
     }
 
     /// The first candidate that can be run, from a list a test can name:
-    /// the choosing half of [`Geneva::discover`], without the environment
+    /// the choosing half of [`Chromium::discover`], without the environment
     /// it reads. Public-in-crate for the same reason the tests are.
     pub(crate) fn pick(candidates: &[PathBuf]) -> Option<PathBuf> {
         candidates.iter().find(|path| runnable(path)).cloned()
     }
 
-    /// A Geneva at a known path, without checking that it runs.
-    pub fn at(exe: impl Into<PathBuf>) -> Geneva {
-        Geneva {
+    /// A Chromium at a known path, without checking that it runs.
+    pub fn at(exe: impl Into<PathBuf>) -> Chromium {
+        Chromium {
             exe: exe.into(),
             limits: CallLimits::default(),
         }
@@ -294,12 +296,12 @@ impl Geneva {
 
     /// Tighten or loosen the per-call limits, for a flag, a tool
     /// parameter or a test.
-    pub fn with_limits(mut self, limits: CallLimits) -> Geneva {
+    pub fn with_limits(mut self, limits: CallLimits) -> Chromium {
         self.limits = limits;
         self
     }
 
-    /// The limits this Geneva is called under.
+    /// The limits this Chromium is called under.
     pub fn limits(&self) -> CallLimits {
         self.limits
     }
@@ -340,7 +342,7 @@ impl Geneva {
         self.gate()?;
         let output = self.call("probing", &["--version".to_owned()], self.limits.plan)?;
         let text = String::from_utf8_lossy(&output.stdout);
-        // "geneva 1.6.0": the version is the first token that begins as one.
+        // "chromium 1.6.0": the version is the first token that begins as one.
         let version = text.split_whitespace().find(|token| {
             token
                 .split('.')
@@ -363,7 +365,7 @@ impl Geneva {
                     ),
                     path: None,
                     help: Some(
-                        "the sidecar is geneva-render/geneva; check what answers to its name"
+                        "the engine is the chromium-shell wrapper; check what answers to its name"
                             .into(),
                     ),
                 })
@@ -385,10 +387,10 @@ impl Geneva {
                     available: true,
                     version: Some(version.clone()),
                     detail: if major_ok {
-                        format!("geneva {version} at {}", self.exe.display())
+                        format!("chromium {version} at {}", self.exe.display())
                     } else {
                         format!(
-                            "geneva {version} is a different major version than the {TESTED_VERSION} this was written for; bakes are refused with the reason"
+                            "chromium {version} is a different major version than the {TESTED_VERSION} this was written for; bakes are refused with the reason"
                         )
                     },
                 }
@@ -414,7 +416,7 @@ impl Geneva {
     }
 
     /// What a diagnostic code means, in the sidecar's own words:
-    /// `geneva explain E302`. The answer's first line is the sentence a
+    /// `chromium explain E302`. The answer's first line is the sentence a
     /// caller wants to carry into its own message; the rest is a pointer
     /// at the guide page, which stays in the manual.
     pub fn explain(&self, code: &str) -> Option<String> {
@@ -439,7 +441,7 @@ impl Geneva {
             .map(str::to_owned)
     }
 
-    /// What a media file is, as the engine reads it: `geneva probe
+    /// What a media file is, as the engine reads it: `chromium probe
     /// <file>` - the streams, the frame size and rate, the duration, the
     /// audio's channels and layout, the diagnostics a broken file earns.
     /// The same reader the renderer will use, asked before anything is
@@ -460,7 +462,7 @@ impl Geneva {
         )
     }
 
-    /// The timeline as the engine reads it, checked: `geneva validate
+    /// The timeline as the engine reads it, checked: `chromium validate
     /// timeline.json --probe` - the engine's own validator over the
     /// staged folder, opening every asset to learn it is there and how
     /// long it runs, and reporting every problem it has with the
@@ -552,7 +554,7 @@ impl Geneva {
         );
 
         let mut document = serde_json::Map::new();
-        document.insert("geneva".into(), Json::String(TIMELINE_VERSION.into()));
+        document.insert("chromium".into(), Json::String(TIMELINE_VERSION.into()));
         document.insert("output".into(), Json::Object(output));
         if !assets.is_empty() {
             document.insert("assets".into(), Json::Object(assets));
@@ -592,7 +594,7 @@ impl Geneva {
         let text =
             serde_json::to_string_pretty(&document).map_err(|error| MotionError::Engine {
                 code: None,
-                message: format!("the comp could not be written as a geneva timeline: {error}"),
+                message: format!("the comp could not be written as a chromium timeline: {error}"),
                 path: None,
                 help: None,
             })?;
@@ -604,7 +606,7 @@ impl Geneva {
         Ok((document, warnings))
     }
 
-    /// Run one Geneva command in `dir` and hand back the report it printed.
+    /// Run one Chromium command in `dir` and hand back the report it printed.
     ///
     /// Public for the sequence builder: a sequence is a timeline of its own,
     /// not a comp, so it renders through the same door a bake does.
@@ -612,7 +614,7 @@ impl Geneva {
         self.run(dir, args)
     }
 
-    /// Run one Geneva command and hand back the report it printed.
+    /// Run one Chromium command and hand back the report it printed.
     ///
     /// The working directory is the bake's own: a timeline is opened by the
     /// name `timeline.json`, and its assets resolve against the directory it
@@ -679,12 +681,12 @@ impl Geneva {
             None => {
                 // A refusal that printed no JSON document still said why
                 // on stderr - "probing nope.wav: No such file or
-                // directory" is worth more to a caller than "geneva
+                // directory" is worth more to a caller than "chromium
                 // exited with 2", so it is the message when there is
                 // one, and the exit status only when there is not.
                 let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
                 let message = if stderr.is_empty() {
-                    format!("geneva exited with {}", output.status)
+                    format!("chromium exited with {}", output.status)
                 } else {
                     stderr
                 };
@@ -755,7 +757,7 @@ impl Geneva {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|source| MotionError::Io {
-                doing: "running geneva".into(),
+                doing: "running chromium".into(),
                 path: self.exe.clone(),
                 source,
             })?;
@@ -782,7 +784,7 @@ impl Geneva {
                 Ok(None) => {}
                 Err(source) => {
                     return Err(MotionError::Io {
-                        doing: "waiting for geneva".into(),
+                        doing: "waiting for chromium".into(),
                         path: self.exe.clone(),
                         source,
                     });
@@ -815,13 +817,13 @@ struct Output {
     stderr: Vec<u8>,
 }
 
-/// One diagnostic from a Geneva report, parsed whole: the stable code, the
+/// One diagnostic from a Chromium report, parsed whole: the stable code, the
 /// severity, the JSON-pointer path into the timeline, the message, the
 /// offending value and the engine's own suggested fix.
 ///
 /// `--format json` is asked for on every invocation, so every refusal the
 /// engine makes arrives as these rather than as an exit code to guess at;
-/// see `geneva guide errors` for the code tables.
+/// see `chromium guide errors` for the code tables.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Diagnostic {
     /// `error`, `warning` or `note`.
@@ -875,10 +877,10 @@ impl Diagnostic {
     }
 }
 
-/// What a Geneva diagnostic code means in FUNCUT's own terms: the same fix
+/// What a Chromium diagnostic code means in FUNCUT's own terms: the same fix
 /// the engine's help offers, said in the words of the storyboard and the
-/// comp that caused it. The codes are the sidecar's own tables (`geneva
-/// guide errors`); an unknown code falls back to [`Geneva::explain`],
+/// comp that caused it. The codes are the sidecar's own tables (`chromium
+/// guide errors`); an unknown code falls back to [`Chromium::explain`],
 /// which asks the sidecar itself.
 pub fn fix_for(code: &str) -> Option<&'static str> {
     match code {
@@ -890,11 +892,11 @@ pub fn fix_for(code: &str) -> Option<&'static str> {
         "E101" | "E102" | "E103" | "E104" | "E105" => Some(
             "the timeline a comp produced does not match the format the sidecar reads; a \
              hand-edited comp is the usual cause - check the comp's JSON against \
-             `geneva schema`",
+             `chromium schema`",
         ),
         "E110" => Some(
             "the sidecar is a different major version than the timeline this build writes; \
-             reinstall the pinned geneva (install-linux.sh) or point CONCAT_GENEVA_BIN at \
+             reinstall the pinned chromium (install-linux.sh) or point CONCAT_CHROMIUM_BIN at \
              the one this build was written for",
         ),
         // References: what a document names.
@@ -1071,13 +1073,13 @@ fn stage_assets(
     Ok(())
 }
 
-impl CompEngine for Geneva {
+impl CompEngine for Chromium {
     fn kind(&self) -> EngineKind {
-        EngineKind::Geneva
+        EngineKind::Chromium
     }
 
     fn probe(&self) -> Probe {
-        Geneva::probe(self)
+        Chromium::probe(self)
     }
 
     fn bake(&self, comp: &Comp, request: &BakeRequest, dir: &Path) -> Result<Baked, MotionError> {
@@ -1087,7 +1089,7 @@ impl CompEngine for Geneva {
                 diagnostics: problems,
             });
         }
-        ensure_geneva_expressible(comp)?;
+        ensure_chromium_expressible(comp)?;
         let version = self.version()?;
         if let Some(reason) = major_mismatch(&version) {
             return Err(MotionError::Engine {
@@ -1095,7 +1097,7 @@ impl CompEngine for Geneva {
                 message: reason,
                 path: None,
                 help: Some(format!(
-                    "point {ENV_BIN} at a geneva the comp was written for, or reinstall the sidecar"
+                    "point {ENV_BIN} at a chromium the comp was written for, or reinstall the sidecar"
                 )),
             });
         }
@@ -1113,7 +1115,7 @@ impl CompEngine for Geneva {
         // engine is a preference, not a dependency, and a machine without
         // it fails loudly rather than serving a bake it cannot name).
         if let Some(hit) =
-            crate::engine::bake_cache_hit(dir, comp, request, EngineKind::Geneva, &version)
+            crate::engine::bake_cache_hit(dir, comp, request, EngineKind::Chromium, &version)
         {
             return Ok(hit);
         }
@@ -1212,7 +1214,7 @@ impl CompEngine for Geneva {
             fps: request.fps(comp),
             hash: comp.hash(),
             assets: crate::engine::bake_assets_key(comp, &source_dir),
-            engine: EngineKind::Geneva,
+            engine: EngineKind::Chromium,
             engine_version: version,
             alpha: request.alpha,
             warnings,
@@ -1253,7 +1255,7 @@ impl CompEngine for Geneva {
                 diagnostics: problems,
             });
         }
-        ensure_geneva_expressible(comp)?;
+        ensure_chromium_expressible(comp)?;
         // One scratch directory a call, so two frames asked for one comp do
         // not write the same file over each other.
         static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1390,9 +1392,9 @@ fn staged_path(id: &str, asset: &Asset) -> String {
     format!("assets/{safe}.{name}")
 }
 
-/// The Geneva asset kind for an asset, or `None` when it does not read one.
-pub fn geneva_kind(asset: &Asset) -> Option<&'static str> {
-    geneva_asset_kind(asset)
+/// The Chromium asset kind for an asset, or `None` when it does not read one.
+pub fn chromium_kind(asset: &Asset) -> Option<&'static str> {
+    chromium_asset_kind(asset)
 }
 
 /// The asset kind a file extension names, in the engine's own table: the
@@ -1412,8 +1414,8 @@ pub fn extension_kind(extension: &str) -> Option<AssetKind> {
     })
 }
 
-/// The Geneva asset kind for an asset, or `None` when it does not read one.
-fn geneva_asset_kind(asset: &Asset) -> Option<&'static str> {
+/// The Chromium asset kind for an asset, or `None` when it does not read one.
+fn chromium_asset_kind(asset: &Asset) -> Option<&'static str> {
     let from_extension = Path::new(&asset.src)
         .extension()
         .map(|ext| ext.to_string_lossy().to_lowercase());
@@ -1440,7 +1442,7 @@ enum Kind {
     Point,
 }
 
-/// A track as a Geneva `keyframes` object, or `None` when it is empty.
+/// A track as a Chromium `keyframes` object, or `None` when it is empty.
 ///
 /// `span` is the node's length in seconds: a track's keys are stored at
 /// fractions of it, and the timeline wants seconds from the clip's start. A
@@ -1461,7 +1463,7 @@ fn keyframes(track: &Track, kind: Kind, span: f64, warnings: &mut Vec<String>) -
             (Kind::Point, Value::Point { x, y }) => json!([x, y]),
             (_, other) => {
                 warnings.push(format!(
-                    "a {other:?} value is not a keyframe geneva writes here"
+                    "a {other:?} value is not a keyframe chromium writes here"
                 ));
                 continue;
             }
@@ -1493,7 +1495,7 @@ fn keyframes(track: &Track, kind: Kind, span: f64, warnings: &mut Vec<String>) -
     (!out.is_empty()).then(|| json!({ "keyframes": out }))
 }
 
-/// A curve as Geneva writes it: a CSS ease name, `cubic-bezier()`, `steps()`,
+/// A curve as Chromium writes it: a CSS ease name, `cubic-bezier()`, `steps()`,
 /// `linear()`, or a spring.
 pub(crate) fn ease(curve: &Curve) -> Json {
     match curve {
@@ -1526,9 +1528,9 @@ fn time(value: f64) -> f64 {
     (value * 1000.0).round() / 1000.0
 }
 
-/// A time as a Geneva value: seconds with at most three decimals.
+/// A time as a Chromium value: seconds with at most three decimals.
 fn seconds(value: f64) -> String {
-    // Geneva refuses a key at a time with more than nine decimals (E103), and
+    // Chromium refuses a key at a time with more than nine decimals (E103), and
     // a floating-point division reaches seventeen: three decimals is
     // milliseconds, which is finer than any frame the renderer draws.
     let text = format!("{:.3}", value.max(0.0));
@@ -1537,7 +1539,7 @@ fn seconds(value: f64) -> String {
 }
 
 /// The clip's transform, with animated properties as tracks. What cannot
-/// be expressed in a geneva timeline is reported through `warnings`, like
+/// be expressed in a chromium timeline is reported through `warnings`, like
 /// every other thing the timeline leaves out.
 fn effective_transform(comp: &Comp, node: &Node, warnings: &mut Vec<String>) -> Option<Json> {
     let base = &node.transform;
@@ -1665,9 +1667,9 @@ fn translated_position_track(comp: &Comp, node: &Node, track: &Track) -> Track {
     translated
 }
 
-/// A shape's fill, as Geneva takes it: one colour.
+/// A shape's fill, as Chromium takes it: one colour.
 ///
-/// Geneva's `shape` source fills with a colour, not a gradient, and a
+/// Chromium's `shape` source fills with a colour, not a gradient, and a
 /// `linear-gradient()` string there is a hard `E103` that kills the whole
 /// bake. A comp is still allowed to ask for one - the native engine draws it -
 /// so the gradient is averaged to a solid and the node is named in the
@@ -1680,7 +1682,7 @@ fn shape_fill(node: &Node, fill: Option<&Paint>, warnings: &mut Vec<String>) -> 
         Some(Paint::Gradient { stops, .. }) => {
             let solid = average_color(stops);
             warnings.push(format!(
-                "node {:?}: Geneva fills a shape with one colour, so its gradient is \
+                "node {:?}: Chromium fills a shape with one colour, so its gradient is \
                  approximated by {} - put the gradient on an html node to draw it exactly",
                 node.id,
                 solid.to_hex()
@@ -1770,7 +1772,7 @@ fn layer_of(comp: &Comp, node: &Node, scope: &str, warnings: &mut Vec<String>) -
             // stand-in.
             None => warnings.push(format!(
                 "node {:?}: its {} blend is drawn by the native engine only; \
-                 geneva has no CSS name for it and draws the node normal-blended",
+                 chromium has no CSS name for it and draws the node normal-blended",
                 node.id,
                 blend_word(node.blend)
             )),
@@ -1784,7 +1786,7 @@ fn layer_of(comp: &Comp, node: &Node, scope: &str, warnings: &mut Vec<String>) -
     if let Some(matte) = &node.matte {
         warnings.push(format!(
             "node {:?}: its track matte (source {:?}) is drawn by the native engine only; \
-             geneva draws the node unmatted and the source as an ordinary layer",
+             chromium draws the node unmatted and the source as an ordinary layer",
             node.id, matte.source
         ));
     }
@@ -1802,7 +1804,7 @@ fn layer_of(comp: &Comp, node: &Node, scope: &str, warnings: &mut Vec<String>) -
                 effects.push(json!({ "kind": "blur", "radius": radius }));
             }
             Effect::Shadow { .. } => warnings.push(format!(
-                "node {:?}: a drop shadow is drawn by the native engine only; geneva has shadows inside markup",
+                "node {:?}: a drop shadow is drawn by the native engine only; chromium has shadows inside markup",
                 node.id
             )),
             Effect::Glow { .. } => warnings.push(format!(
@@ -1838,7 +1840,7 @@ fn layer_of(comp: &Comp, node: &Node, scope: &str, warnings: &mut Vec<String>) -
             "position" | "scale" | "rotation" | "opacity" | "blur"
         ) {
             warnings.push(format!(
-                "node {:?}: the {name:?} track is not expressible in a geneva timeline",
+                "node {:?}: the {name:?} track is not expressible in a chromium timeline",
                 node.id
             ));
         }
@@ -1857,9 +1859,9 @@ fn collect_assets(
     warnings: &mut Vec<String>,
 ) {
     for (id, asset) in &comp.assets {
-        let Some(kind) = geneva_asset_kind(asset) else {
+        let Some(kind) = chromium_asset_kind(asset) else {
             warnings.push(format!(
-                "asset {id:?} is a {:?}, which geneva does not read",
+                "asset {id:?} is a {:?}, which chromium does not read",
                 asset.kind
             ));
             continue;
@@ -1916,7 +1918,7 @@ fn compositions_of(
     map
 }
 
-/// What a node draws, as a Geneva source; `None` when this engine cannot.
+/// What a node draws, as a Chromium source; `None` when this engine cannot.
 /// `scope` rewrites an image's asset id and a composition's name to the
 /// flattened timeline spelling - the document scopes, the timeline
 /// flattens.
@@ -1988,7 +1990,7 @@ fn source_of(comp: &Comp, node: &Node, scope: &str, warnings: &mut Vec<String>) 
             morph,
             ..
         } => {
-            // Geneva draws rectangles and ellipses, not paths. Being explicit
+            // Chromium draws rectangles and ellipses, not paths. Being explicit
             // here is the whole point: a logo mark must not silently vanish.
             let extras = [
                 ("a dash offset", dash.is_some()),
@@ -2015,7 +2017,7 @@ fn source_of(comp: &Comp, node: &Node, scope: &str, warnings: &mut Vec<String>) 
         NodeKind::Adjustment => {
             warnings.push(format!(
                 "node {:?} is an adjustment layer, applied by the native engine only; \
-                 geneva draws the comp ungraded by it",
+                 chromium draws the comp ungraded by it",
                 node.id
             ));
             None
@@ -2078,7 +2080,7 @@ fn source_of(comp: &Comp, node: &Node, scope: &str, warnings: &mut Vec<String>) 
     }
 }
 
-/// A text node as a Geneva `text` source, word timing included.
+/// A text node as a Chromium `text` source, word timing included.
 ///
 /// `span` is how long the node runs, which is what an open-ended last word is
 /// closed at: the timeline format requires every word to have an end, and a
@@ -2215,7 +2217,7 @@ fn paint(paint: &Paint) -> String {
     }
 }
 
-/// A length as a Geneva value.
+/// A length as a Chromium value.
 fn length(length: Length) -> Json {
     match length {
         Length::Px(value) => json!(value),
@@ -2224,12 +2226,12 @@ fn length(length: Length) -> Json {
     }
 }
 
-/// A mask as a Geneva mask.
+/// A mask as a Chromium mask.
 fn mask_json(mask: &Mask, warnings: &mut Vec<String>, node: &str) -> Option<Json> {
     if mask.expansion != 0.0 {
         warnings.push(format!(
             "node {node:?}: mask expansion is drawn by the native engine only; \
-             geneva masks the unexpanded shape"
+             chromium masks the unexpanded shape"
         ));
     }
     let shape = match &mask.shape {
@@ -2238,7 +2240,7 @@ fn mask_json(mask: &Mask, warnings: &mut Vec<String>, node: &str) -> Option<Json
         MaskShape::Path { .. } => {
             warnings.push(format!(
                 "node {node:?}: a path mask is drawn by the native engine only; \
-                 geneva masks nothing, so the node shows whole"
+                 chromium masks nothing, so the node shows whole"
             ));
             return None;
         }
@@ -2251,8 +2253,8 @@ fn mask_json(mask: &Mask, warnings: &mut Vec<String>, node: &str) -> Option<Json
     }))
 }
 
-/// A blend mode as Geneva names it - the CSS `mix-blend-mode` spelling,
-/// because a browserless HTML engine is the one that reads it. `None` for
+/// A blend mode as Chromium names it - the CSS `mix-blend-mode` spelling,
+/// because a headless-Chromium engine is the one that reads it. `None` for
 /// the modes CSS cannot spell, which the caller must say out loud rather
 /// than draw a silent stand-in for.
 fn blend_name(blend: Blend) -> Option<&'static str> {
@@ -2422,9 +2424,9 @@ mod tests {
         };
         comp.nodes.push(shape);
         assert!(matches!(
-            ensure_geneva_expressible(&comp),
+            ensure_chromium_expressible(&comp),
             Err(MotionError::Unsupported {
-                engine: EngineKind::Geneva,
+                engine: EngineKind::Chromium,
                 ..
             })
         ));
@@ -2454,26 +2456,26 @@ mod tests {
             }),
         };
         comp.nodes.push(shape);
-        let engine = Geneva::at("/no/such/geneva");
+        let engine = Chromium::at("/no/such/chromium");
         let dir = tempfile::tempdir().expect("temporary bake directory");
         assert!(matches!(
             engine.bake(&comp, &BakeRequest::default(), dir.path()),
             Err(MotionError::Unsupported {
-                engine: EngineKind::Geneva,
+                engine: EngineKind::Chromium,
                 ..
             })
         ));
         assert!(matches!(
             engine.frame(&comp, 0.5, None, dir.path()),
             Err(MotionError::Unsupported {
-                engine: EngineKind::Geneva,
+                engine: EngineKind::Chromium,
                 ..
             })
         ));
     }
 
     #[test]
-    fn a_markup_comp_without_native_only_content_remains_geneva_expressible() {
+    fn a_markup_comp_without_native_only_content_remains_chromium_expressible() {
         let mut comp = text_comp();
         comp.nodes[0].kind = NodeKind::Html {
             extra: HtmlExtra::default(),
@@ -2482,15 +2484,15 @@ mod tests {
             width: Length::Auto,
             height: Length::Auto,
         };
-        assert!(ensure_geneva_expressible(&comp).is_ok());
+        assert!(ensure_chromium_expressible(&comp).is_ok());
     }
 
     #[test]
     fn a_comp_becomes_a_timeline_with_a_png_sequence_and_alpha() {
-        let geneva = Geneva::at("/nonexistent/geneva");
-        let (document, warnings) = geneva.timeline(&text_comp(), &BakeRequest::default());
+        let chromium = Chromium::at("/nonexistent/chromium");
+        let (document, warnings) = chromium.timeline(&text_comp(), &BakeRequest::default());
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(document["geneva"], "1.1");
+        assert_eq!(document["chromium"], "1.1");
         assert_eq!(document["output"]["encode"]["container"], "image-sequence");
         assert_eq!(document["output"]["encode"]["video"]["codec"], "png");
         // No `pixel_format`: the engine's schema does not carry one, and
@@ -2548,8 +2550,8 @@ mod tests {
 
     #[test]
     fn word_timing_and_its_highlight_survive_the_mapping() {
-        let geneva = Geneva::at("/nonexistent/geneva");
-        let (document, _) = geneva.timeline(&text_comp(), &BakeRequest::default());
+        let chromium = Chromium::at("/nonexistent/chromium");
+        let (document, _) = chromium.timeline(&text_comp(), &BakeRequest::default());
         let source = &document["layers"][0]["clips"][0]["source"];
         assert_eq!(source["kind"], "text");
         assert_eq!(source["words"][0][0], "make");
@@ -2576,8 +2578,9 @@ mod tests {
         child.transform.position = Some(crate::comp::Point::new(10.0, 20.0));
         comp.nodes.push(child);
 
-        assert!(comp.geneva_inexpressible().is_empty());
-        let (document, warnings) = Geneva::at("geneva").timeline(&comp, &BakeRequest::default());
+        assert!(comp.chromium_inexpressible().is_empty());
+        let (document, warnings) =
+            Chromium::at("chromium").timeline(&comp, &BakeRequest::default());
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(
             document["layers"][1]["clips"][0]["transform"]["position"],
@@ -2596,7 +2599,8 @@ mod tests {
         child.transform.position = None;
         comp.nodes.push(child);
 
-        let (document, warnings) = Geneva::at("geneva").timeline(&comp, &BakeRequest::default());
+        let (document, warnings) =
+            Chromium::at("chromium").timeline(&comp, &BakeRequest::default());
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(
             document["layers"][1]["clips"][0]["transform"]["position"],
@@ -2640,8 +2644,9 @@ mod tests {
 
         comp.nodes = vec![grandparent, parent, child];
 
-        assert!(comp.geneva_inexpressible().is_empty());
-        let (document, warnings) = Geneva::at("geneva").timeline(&comp, &BakeRequest::default());
+        assert!(comp.chromium_inexpressible().is_empty());
+        let (document, warnings) =
+            Chromium::at("chromium").timeline(&comp, &BakeRequest::default());
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(
             document["layers"][2]["clips"][0]["transform"]["position"],
@@ -2697,8 +2702,9 @@ mod tests {
 
         comp.nodes = vec![grandparent, parent, child];
 
-        assert!(comp.geneva_inexpressible().is_empty());
-        let (document, warnings) = Geneva::at("geneva").timeline(&comp, &BakeRequest::default());
+        assert!(comp.chromium_inexpressible().is_empty());
+        let (document, warnings) =
+            Chromium::at("chromium").timeline(&comp, &BakeRequest::default());
         assert!(warnings.is_empty(), "{warnings:?}");
         let position = &document["layers"][2]["clips"][0]["transform"]["position"];
         assert_eq!(position["keyframes"][0], json!(["0s", [40.0, 20.0]]));
@@ -2707,8 +2713,8 @@ mod tests {
 
     #[test]
     fn a_position_becomes_a_point_on_the_frame() {
-        let geneva = Geneva::at("/nonexistent/geneva");
-        let (document, _) = geneva.timeline(&text_comp(), &BakeRequest::default());
+        let chromium = Chromium::at("/nonexistent/chromium");
+        let (document, _) = chromium.timeline(&text_comp(), &BakeRequest::default());
         assert_eq!(
             document["layers"][0]["clips"][0]["transform"]["position"],
             json!([960.0, 900.0])
@@ -2716,7 +2722,7 @@ mod tests {
     }
 
     #[test]
-    fn curves_become_the_ease_forms_geneva_writes() {
+    fn curves_become_the_ease_forms_chromium_writes() {
         assert_eq!(ease(&Curve::Linear), json!("linear"));
         assert_eq!(
             ease(&Curve::EASE_OUT),
@@ -2749,7 +2755,8 @@ mod tests {
                 Key::new(1.0, Value::number(1.0)),
             ]),
         );
-        let (document, warnings) = Geneva::at("geneva").timeline(&comp, &BakeRequest::default());
+        let (document, warnings) =
+            Chromium::at("chromium").timeline(&comp, &BakeRequest::default());
         assert!(warnings.is_empty(), "{warnings:?}");
         let opacity = &document["layers"][0]["clips"][0]["opacity"]["keyframes"];
         assert_eq!(opacity[0][0], json!("0s"));
@@ -2774,7 +2781,7 @@ mod tests {
                 Key::new(0.5, Value::number(1.0)),
             ]),
         );
-        let (document, _) = Geneva::at("geneva").timeline(&comp, &BakeRequest::default());
+        let (document, _) = Chromium::at("chromium").timeline(&comp, &BakeRequest::default());
         assert_eq!(
             document["layers"][0]["clips"][0]["opacity"]["keyframes"][1][0],
             json!("4s")
@@ -2792,7 +2799,7 @@ mod tests {
     #[test]
     fn a_time_is_written_to_milliseconds_and_never_more() {
         // A key at a fraction of a span divides into seventeen digits, and
-        // geneva refuses a time with more than nine decimals (E103).
+        // chromium refuses a time with more than nine decimals (E103).
         assert_eq!(seconds(1.1 / 6.0), "0.183s");
         assert_eq!(seconds(0.18333333333333335), "0.183s");
         assert_eq!(seconds(-0.5), "0s");
@@ -2813,15 +2820,15 @@ mod tests {
             stroke: None,
             dash: Some((10.0, 4.0)),
         };
-        let geneva = Geneva::at("/nonexistent/geneva");
-        let (document, warnings) = geneva.timeline(&comp, &BakeRequest::default());
+        let chromium = Chromium::at("/nonexistent/chromium");
+        let (document, warnings) = chromium.timeline(&comp, &BakeRequest::default());
         assert!(warnings.iter().any(|w| w.contains("path")), "{warnings:?}");
         assert!(document["layers"].as_array().unwrap().is_empty());
     }
 
     #[test]
     fn a_gradient_on_a_shape_becomes_one_colour_and_says_so() {
-        // Geneva fills a shape with a colour: a gradient string there is a
+        // Chromium fills a shape with a colour: a gradient string there is a
         // fatal E103 for the whole document, so the mapper averages it and
         // reports the node instead of losing the bake.
         let mut comp = text_comp();
@@ -2839,8 +2846,8 @@ mod tests {
                 to: 1.0,
             }),
         };
-        let geneva = Geneva::at("/nonexistent/geneva");
-        let (document, warnings) = geneva.timeline(&comp, &BakeRequest::default());
+        let chromium = Chromium::at("/nonexistent/chromium");
+        let (document, warnings) = chromium.timeline(&comp, &BakeRequest::default());
         assert!(
             warnings
                 .iter()
@@ -2856,7 +2863,7 @@ mod tests {
     }
 
     /// The mapper is the whole contract between a comp and the engine: a
-    /// preset that needs something geneva does not draw would bake with a
+    /// preset that needs something chromium does not draw would bake with a
     /// hole in it and no one would notice until the cut screen.
     #[test]
     fn every_preset_maps_onto_a_timeline_with_nothing_skipped() {
@@ -2866,7 +2873,7 @@ mod tests {
             }
             let comp = crate::presets::build(preset.id).expect("a preset");
             let (document, warnings) =
-                Geneva::at("geneva").timeline(&comp, &BakeRequest::default());
+                Chromium::at("chromium").timeline(&comp, &BakeRequest::default());
             assert!(warnings.is_empty(), "{}: {warnings:?}", preset.id);
             assert_eq!(
                 document["layers"].as_array().map(|l| l.len()),
@@ -2889,11 +2896,11 @@ mod tests {
             let problems = comp.validate();
             assert!(problems.is_empty(), "{name}: {problems:?}");
             let (document, warnings) =
-                Geneva::at("geneva").timeline(&comp, &BakeRequest::default());
+                Chromium::at("chromium").timeline(&comp, &BakeRequest::default());
             let layers = document["layers"].as_array().expect("layers");
             assert!(layers.len() >= 5, "{name}: {} layers", layers.len());
             // The spectrum's slab asks for a native-only shadow; everything
-            // else these comps rely on is drawn by geneva.
+            // else these comps rely on is drawn by chromium.
             for warning in &warnings {
                 assert!(
                     warning.contains("drop shadow"),
@@ -2905,12 +2912,12 @@ mod tests {
 
     #[test]
     fn discovery_finds_nothing_when_there_is_nothing_to_find() {
-        // The test environment has no geneva on PATH; the point is that this
+        // The test environment has no chromium on PATH; the point is that this
         // returns rather than panicking, and that a missing engine is a probe
         // result, not an error.
-        let found = Geneva::discover(None);
-        if let Some(geneva) = found {
-            assert!(geneva.exe().is_file());
+        let found = Chromium::discover(None);
+        if let Some(chromium) = found {
+            assert!(chromium.exe().is_file());
         }
     }
 
@@ -2922,23 +2929,23 @@ mod tests {
     fn discovery_skips_a_candidate_that_cannot_be_run() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("scratch");
-        let plain = dir.path().join("geneva");
+        let plain = dir.path().join("chromium");
         std::fs::write(&plain, "#!/bin/sh\n").expect("write");
         std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o644)).expect("mode");
-        let program = dir.path().join("geneva-runnable");
+        let program = dir.path().join("chromium-runnable");
         std::fs::write(&program, "#!/bin/sh\n").expect("write");
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("mode");
         // The plain file alone: nothing to run.
         assert!(
-            Geneva::pick(std::slice::from_ref(&plain)).is_none(),
+            Chromium::pick(std::slice::from_ref(&plain)).is_none(),
             "a file without the exec bit is not a program"
         );
         // Both, in order: the runnable one is picked over the plain one
         // ahead of it.
-        let found = Geneva::pick(&[plain, program]).expect("the runnable candidate");
-        assert!(found.ends_with("geneva-runnable"), "{found:?}");
+        let found = Chromium::pick(&[plain, program]).expect("the runnable candidate");
+        assert!(found.ends_with("chromium-runnable"), "{found:?}");
         // A path that is not there at all: also nothing.
-        assert!(Geneva::pick(&[dir.path().join("nope")]).is_none());
+        assert!(Chromium::pick(&[dir.path().join("nope")]).is_none());
     }
 
     /// The two inspection doors, held to their calls: a media probe is
@@ -2955,7 +2962,7 @@ mod tests {
         let _serial = BREAKER_TEST_LOCK.lock().expect("the breaker's test lock");
         reset_breaker_for_tests();
         let dir = tempfile::TempDir::new().expect("a scratch dir");
-        let stub = dir.path().join("geneva-stub");
+        let stub = dir.path().join("chromium-stub");
         std::fs::write(
             &stub,
             concat!(
@@ -2967,12 +2974,12 @@ mod tests {
         .expect("the stub is written");
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
             .expect("the stub is executable");
-        let geneva = Geneva::at(&stub);
+        let chromium = Chromium::at(&stub);
         let log = dir.path().join("calls.log");
 
         // The media probe names the file in full.
         let media = dir.path().join("clip.mp4");
-        geneva.probe_media(&media).expect("probes");
+        chromium.probe_media(&media).expect("probes");
         let calls = std::fs::read_to_string(&log).expect("the call was logged");
         assert!(calls.contains("probe"), "{calls}");
         assert!(calls.contains(&media.display().to_string()), "{calls}");
@@ -2985,7 +2992,7 @@ mod tests {
         std::fs::create_dir_all(&render).expect("the render dir");
         std::fs::write(render.join("timeline.json"), "{}").expect("a timeline");
         let _ = std::fs::remove_file(&log);
-        geneva.validate_timeline(&render).expect("validates");
+        chromium.validate_timeline(&render).expect("validates");
         let calls = std::fs::read_to_string(&log).expect("the call was logged");
         assert!(calls.contains("validate"), "{calls}");
         assert!(calls.contains("timeline.json"), "{calls}");
@@ -3038,7 +3045,7 @@ mod tests {
             fps: comp.fps,
             hash: comp.hash(),
             assets: None,
-            engine: EngineKind::Geneva,
+            engine: EngineKind::Chromium,
             engine_version: "1.6.0".to_owned(),
             alpha: true,
             warnings: Vec::new(),
@@ -3055,7 +3062,7 @@ mod tests {
             source_dir: ".".into(),
             ..BakeRequest::default()
         };
-        let hit = bake_cache_hit(&dir, &comp, &request, EngineKind::Geneva, "1.6.0")
+        let hit = bake_cache_hit(&dir, &comp, &request, EngineKind::Chromium, "1.6.0")
             .expect("a cache hit");
         assert!(hit.cached);
         assert_eq!(hit.frames, 1);
@@ -3067,7 +3074,7 @@ mod tests {
         assert!(!on_disk.cached);
 
         assert!(
-            bake_cache_hit(&dir, &comp, &request, EngineKind::Geneva, "1.7.0").is_none(),
+            bake_cache_hit(&dir, &comp, &request, EngineKind::Chromium, "1.7.0").is_none(),
             "an engine change must miss"
         );
         let narrow = BakeRequest {
@@ -3078,7 +3085,7 @@ mod tests {
             ..BakeRequest::default()
         };
         assert!(
-            bake_cache_hit(&dir, &comp, &narrow, EngineKind::Geneva, "1.6.0").is_none(),
+            bake_cache_hit(&dir, &comp, &narrow, EngineKind::Chromium, "1.6.0").is_none(),
             "a size change must miss"
         );
         let ranged = BakeRequest {
@@ -3088,12 +3095,12 @@ mod tests {
             ..BakeRequest::default()
         };
         assert!(
-            bake_cache_hit(&dir, &comp, &ranged, EngineKind::Geneva, "1.6.0").is_none(),
+            bake_cache_hit(&dir, &comp, &ranged, EngineKind::Chromium, "1.6.0").is_none(),
             "a ranged bake is never a cache hit"
         );
         std::fs::remove_file(frames.join("0001.png")).expect("the frame is removed");
         assert!(
-            bake_cache_hit(&dir, &comp, &request, EngineKind::Geneva, "1.6.0").is_none(),
+            bake_cache_hit(&dir, &comp, &request, EngineKind::Chromium, "1.6.0").is_none(),
             "a cache that lost its frames must miss"
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -3128,7 +3135,7 @@ mod tests {
                 fps: comp.fps,
                 hash: comp.hash(),
                 assets,
-                engine: EngineKind::Geneva,
+                engine: EngineKind::Chromium,
                 engine_version: "1.6.0".to_owned(),
                 alpha: true,
                 warnings: Vec::new(),
@@ -3150,7 +3157,7 @@ mod tests {
         // it did not know what the files were.
         write_manifest(&dir, &comp, &frames, None);
         assert!(
-            bake_cache_hit(&dir, &comp, &request, EngineKind::Geneva, "1.6.0").is_none(),
+            bake_cache_hit(&dir, &comp, &request, EngineKind::Chromium, "1.6.0").is_none(),
             "a manifest that never hashed the files cannot promise them"
         );
 
@@ -3158,7 +3165,7 @@ mod tests {
         let key = bake_assets_key(&comp, scratch.path()).expect("the comp has assets");
         write_manifest(&dir, &comp, &frames, Some(key));
         assert!(
-            bake_cache_hit(&dir, &comp, &request, EngineKind::Geneva, "1.6.0").is_some(),
+            bake_cache_hit(&dir, &comp, &request, EngineKind::Chromium, "1.6.0").is_some(),
             "the same files, the same key: a hit"
         );
 
@@ -3166,7 +3173,7 @@ mod tests {
         // see, and the whole reason this one exists.
         std::fs::write(scratch.path().join("logo.png"), b"logo-bytes-v2").expect("the new logo");
         assert!(
-            bake_cache_hit(&dir, &comp, &request, EngineKind::Geneva, "1.6.0").is_none(),
+            bake_cache_hit(&dir, &comp, &request, EngineKind::Chromium, "1.6.0").is_none(),
             "a re-saved logo must miss, not render the old one"
         );
 
@@ -3178,7 +3185,7 @@ mod tests {
         comp.assets.clear();
         write_manifest(&dir, &comp, &frames, None);
         assert!(
-            bake_cache_hit(&dir, &comp, &request, EngineKind::Geneva, "1.6.0").is_some(),
+            bake_cache_hit(&dir, &comp, &request, EngineKind::Chromium, "1.6.0").is_some(),
             "an asset-free comp keeps its old cache"
         );
     }
@@ -3241,13 +3248,13 @@ mod tests {
         /// A stub executable at `dir/name`, run under tight limits, and
         /// the breaker reset so one test's failures are not the next
         /// test's open circuit.
-        fn stub(dir: &TempDir, name: &str, body: &str) -> Geneva {
+        fn stub(dir: &TempDir, name: &str, body: &str) -> Chromium {
             let path = dir.path().join(name);
             std::fs::write(&path, body).expect("the stub is written");
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
                 .expect("the stub is executable");
             reset_breaker();
-            Geneva::at(&path).with_limits(CallLimits {
+            Chromium::at(&path).with_limits(CallLimits {
                 plan: Duration::from_millis(400),
                 render: Duration::from_millis(400),
             })
@@ -3265,9 +3272,9 @@ mod tests {
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
             let dir = TempDir::new().unwrap();
-            let geneva = stub(&dir, "sleepy", "#!/bin/sh\nexec sleep 30\n");
+            let chromium = stub(&dir, "sleepy", "#!/bin/sh\nexec sleep 30\n");
             let started = Instant::now();
-            let error = geneva
+            let error = chromium
                 .run_in(
                     dir.path(),
                     &["--format".into(), "json".into(), "render".into()],
@@ -3296,13 +3303,13 @@ mod tests {
             // A sidecar that answers with nothing parseable and exits
             // badly, three times, then a fourth call that must not reach
             // it at all.
-            let geneva = stub(&dir, "broken", "#!/bin/sh\necho 'garbage'\nexit 1\n");
+            let chromium = stub(&dir, "broken", "#!/bin/sh\necho 'garbage'\nexit 1\n");
             for _ in 0..3 {
-                assert!(geneva.run_in(dir.path(), &["--format".into()]).is_err());
+                assert!(chromium.run_in(dir.path(), &["--format".into()]).is_err());
             }
-            assert_eq!(geneva.breaker(), Breaker::Open { failures: 3 });
+            assert_eq!(chromium.breaker(), Breaker::Open { failures: 3 });
             let started = Instant::now();
-            let error = geneva
+            let error = chromium
                 .run_in(dir.path(), &["--format".into()])
                 .expect_err("the breaker refuses");
             assert!(
@@ -3328,7 +3335,7 @@ mod tests {
             // Two failures, then a call that succeeds: the breaker
             // forgets them, and the next failure is a first failure
             // again.
-            let geneva = stub(
+            let chromium = stub(
                 &dir,
                 "moody",
                 "#!/bin/sh\nif [ -f mood ]; then echo '{\"ok\":true,\"diagnostics\":[],\"summary\":{}}'; exit 0; fi\necho 'nope'; exit 1\n",
@@ -3336,22 +3343,22 @@ mod tests {
             let mood = dir.path().join("mood");
             for _ in 0..2 {
                 let _ = std::fs::remove_file(&mood);
-                let _ = geneva.run_in(dir.path(), &[]);
+                let _ = chromium.run_in(dir.path(), &[]);
             }
             assert_eq!(
-                geneva.breaker(),
+                chromium.breaker(),
                 Breaker::Closed,
                 "two failures do not trip it"
             );
             std::fs::write(&mood, "good").unwrap();
-            geneva
+            chromium
                 .run_in(dir.path(), &[])
                 .expect("the third call succeeds");
-            assert_eq!(geneva.breaker(), Breaker::Closed);
+            assert_eq!(chromium.breaker(), Breaker::Closed);
             let _ = std::fs::remove_file(&mood);
-            let _ = geneva.run_in(dir.path(), &[]);
+            let _ = chromium.run_in(dir.path(), &[]);
             assert_eq!(
-                geneva.breaker(),
+                chromium.breaker(),
                 Breaker::Closed,
                 "a success cleared the two failures, so one more is not three"
             );
@@ -3363,7 +3370,7 @@ mod tests {
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
             let dir = TempDir::new().unwrap();
-            let geneva = stub(
+            let chromium = stub(
                 &dir,
                 "fussy",
                 concat!(
@@ -3377,7 +3384,7 @@ mod tests {
                     "EOF\n",
                 ),
             );
-            let error = geneva
+            let error = chromium
                 .run_in(dir.path(), &["--format".into()])
                 .expect_err("ok:false is a refusal");
             match error {
@@ -3406,7 +3413,7 @@ mod tests {
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
             let dir = TempDir::new().unwrap();
-            let geneva = stub(
+            let chromium = stub(
                 &dir,
                 "terse",
                 concat!(
@@ -3417,7 +3424,7 @@ mod tests {
                     "EOF\n",
                 ),
             );
-            let error = geneva
+            let error = chromium
                 .run_in(dir.path(), &["--format".into()])
                 .expect_err("refused");
             let help = match error {
@@ -3435,7 +3442,7 @@ mod tests {
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
             let dir = TempDir::new().unwrap();
-            let geneva = stub(
+            let chromium = stub(
                 &dir,
                 "explainer",
                 concat!(
@@ -3451,7 +3458,7 @@ mod tests {
                     "EOF\n",
                 ),
             );
-            let error = geneva
+            let error = chromium
                 .run_in(dir.path(), &["--format".into()])
                 .expect_err("refused");
             match error {
@@ -3471,7 +3478,7 @@ mod tests {
             let _serial = ONE_AT_A_TIME
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
-            // The table's codes come from `geneva guide errors`; a code
+            // The table's codes come from `chromium guide errors`; a code
             // the sidecar has never defined is a typo in the table, and
             // an unknown one falls through to explain(). The shape of
             // the check: every tabled code parses as E/W/N + digits.
@@ -3508,8 +3515,8 @@ mod tests {
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
             let dir = TempDir::new().unwrap();
-            let geneva = stub(&dir, "versioned", "#!/bin/sh\necho 'geneva 1.6.0'\n");
-            assert_eq!(geneva.version().expect("a version"), "1.6.0");
+            let chromium = stub(&dir, "versioned", "#!/bin/sh\necho 'chromium 1.6.0'\n");
+            assert_eq!(chromium.version().expect("a version"), "1.6.0");
             let slow = stub(&dir, "slow-version", "#!/bin/sh\nexec sleep 30\n");
             assert!(matches!(
                 slow.version().expect_err("a sleeper has no version"),
@@ -3527,12 +3534,12 @@ mod tests {
     /// document holds one scope per comp; the flattening is the bridge.
     #[test]
     fn sub_compositions_flatten_into_the_engines_map() {
-        let geneva = Geneva::at("geneva");
+        let chromium = Chromium::at("chromium");
         let mut comp = text_comp();
         comp.comps.insert("sting".into(), the_sting());
         comp.nodes.push(place("one", "sting", 0.0));
         comp.nodes.push(place("two", "sting", 0.8));
-        let (document, warnings) = geneva.timeline(&comp, &crate::engine::BakeRequest::default());
+        let (document, warnings) = chromium.timeline(&comp, &crate::engine::BakeRequest::default());
         assert!(warnings.is_empty(), "{warnings:?}");
         let compositions = &document["compositions"];
         assert!(compositions.is_object(), "{document}");
@@ -3570,7 +3577,7 @@ mod tests {
     /// placement inside the outer names the scoped spelling.
     #[test]
     fn a_sub_comps_assets_and_references_are_scoped() {
-        let geneva = Geneva::at("geneva");
+        let chromium = Chromium::at("chromium");
         let mut sting = the_sting();
         sting.assets.insert(
             "logo".into(),
@@ -3615,7 +3622,7 @@ mod tests {
         comp.comps.insert("sting".into(), sting);
         comp.nodes.push(place("one", "sting", 0.0));
 
-        let (document, warnings) = geneva.timeline(&comp, &crate::engine::BakeRequest::default());
+        let (document, warnings) = chromium.timeline(&comp, &crate::engine::BakeRequest::default());
         assert!(warnings.is_empty(), "{warnings:?}");
         let assets = &document["assets"];
         assert_eq!(assets["logo"]["src"], json!("assets/logo.parent-logo.png"));

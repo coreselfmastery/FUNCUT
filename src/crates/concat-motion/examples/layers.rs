@@ -23,8 +23,8 @@
 
 use std::path::PathBuf;
 
+use concat_motion::chromium::Chromium;
 use concat_motion::comp::{Asset, Blend, Fit};
-use concat_motion::geneva::Geneva;
 use concat_motion::grade::{Grade, Temperature};
 use concat_motion::presets;
 use concat_motion::sequence::{Scene, SceneLayer, Sequence};
@@ -133,17 +133,17 @@ fn main() {
         .unwrap_or_else(|| PathBuf::from("cache/layers"));
     args.clear();
 
-    let geneva = match Geneva::discover(None) {
-        Some(geneva) => geneva,
+    let chromium = match Chromium::discover(None) {
+        Some(chromium) => chromium,
         None => {
             eprintln!(
-                "no geneva binary: set CONCAT_GENEVA_BIN, put it on PATH, or install the sidecar"
+                "no chromium binary: set CONCAT_CHROMIUM_BIN, put it on PATH, or install the sidecar"
             );
             std::process::exit(1);
         }
     };
     let sequence = layered(assets);
-    let planned = match concat_motion::sequence::plan(&geneva, &sequence) {
+    let planned = match concat_motion::sequence::plan(&chromium, &sequence) {
         Ok(planned) => planned,
         Err(error) => {
             eprintln!("{error}");
@@ -169,9 +169,9 @@ fn main() {
         return;
     }
     let report = if let Some(at) = at_frame {
-        planned.frame(&geneva, &cache, at, &out)
+        planned.frame(&chromium, &cache, at, &out)
     } else {
-        planned.render(&geneva, &cache, &out)
+        planned.render(&chromium, &cache, &out)
     };
     match report {
         Ok(report) => println!(

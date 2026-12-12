@@ -282,7 +282,13 @@ pub(super) fn apply(
         } => {
             let comp = comp.trim().to_owned();
             let hash = hash.trim().to_ascii_lowercase();
-            let engine = engine.as_deref().map(str::trim).unwrap_or("geneva");
+            // The default is the chromium engine, and `geneva` - the
+            // legacy spelling - reads as chromium, so old callers and
+            // documents keep working.
+            let engine = match engine.as_deref().map(str::trim) {
+                None | Some("") | Some("geneva") => "chromium",
+                Some(other) => other,
+            };
             if !valid_motion_reference(&comp, &hash, engine) {
                 return Err(CommandError::InvalidMotion);
             }
@@ -1925,7 +1931,7 @@ mod motion_clip_tests {
         let motion = clip.motion.as_ref().expect("motion payload");
         assert_eq!(motion.comp, "lower-third");
         assert_eq!(motion.hash, hash);
-        assert_eq!(motion.engine, "geneva");
+        assert_eq!(motion.engine, "chromium");
         assert_eq!((motion.width, motion.height), (0, 0));
     }
 
@@ -1981,7 +1987,7 @@ mod motion_clip_tests {
     /// The engine a caller names is the engine the document records:
     /// `motion_bake` says which one drew the frames, and the clip that
     /// points at them says the same thing - a native bake recorded as
-    /// geneva would be a document lying about its own pixels.
+    /// chromium would be a document lying about its own pixels.
     #[test]
     fn a_motion_clip_records_the_engine_it_is_given() {
         let mut project = Project::new();

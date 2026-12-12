@@ -9,7 +9,7 @@
 //! them and a bed of music under the lot - and it is the reason a motion layer
 //! is worth having rather than a folder of GIFs.
 //!
-//! The document this builds is an ordinary Geneva timeline: every scene
+//! The document this builds is an ordinary Chromium timeline: every scene
 //! contributes its layers, shifted to its own start time; the scene's own
 //! layers - plates under the comp, overlays over it, each drifting on its own
 //! clock, which is what makes a stack of stills read as depth - stack around
@@ -19,15 +19,15 @@
 //!
 //! ```no_run
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! use concat_motion::{authoring, geneva::Geneva, presets, sequence};
+//! use concat_motion::{authoring, chromium::Chromium, presets, sequence};
 //!
 //! let mut reel = sequence::Sequence::new(1920, 1080, 30.0);
 //! reel.push(sequence::Scene::new(presets::build("funcut.sting.wordmark").expect("a preset")));
 //! reel.push(sequence::Scene::new(presets::build("funcut.caption.kinetic").expect("a preset")));
 //!
-//! let geneva = Geneva::discover(None).expect("the sidecar");
-//! let plan = sequence::plan(&geneva, &reel)?;
-//! plan.render(&geneva, std::path::Path::new("cache/reel"), std::path::Path::new("reel.mp4"))?;
+//! let chromium = Chromium::discover(None).expect("the sidecar");
+//! let plan = sequence::plan(&chromium, &reel)?;
+//! plan.render(&chromium, std::path::Path::new("cache/reel"), std::path::Path::new("reel.mp4"))?;
 //! # Ok(())
 //! # }
 //! ```
@@ -39,10 +39,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json, json};
 
 use crate::authoring::{self, Op};
+use crate::chromium::Chromium;
 use crate::comp::{Asset, Blend, Comp, Fit, Rgba};
 use crate::curve::Curve;
 use crate::engine::{BakeRequest, MotionError};
-use crate::geneva::Geneva;
 
 /// One comp placed in a sequence.
 #[derive(Clone, Debug)]
@@ -715,7 +715,7 @@ impl AudioBed {
 /// A sequence: every scene, in order, with the assets they share.
 #[derive(Clone, Debug)]
 pub struct Plan {
-    /// The Geneva timeline document.
+    /// The Chromium timeline document.
     pub document: Json,
     /// Where each asset's bytes come from, by the path the document uses.
     pub files: BTreeMap<String, PathBuf>,
@@ -780,7 +780,7 @@ impl Plan {
     /// The engine runs with the render directory as its own, so a relative
     /// `out` would land inside it: the file is named in full before it is
     /// asked for, and the answer's `written` is the path the caller meant.
-    pub fn render(&self, geneva: &Geneva, dir: &Path, out: &Path) -> Result<Json, MotionError> {
+    pub fn render(&self, chromium: &Chromium, dir: &Path, out: &Path) -> Result<Json, MotionError> {
         self.write(dir)?;
         let out = absolute(out);
         let args: Vec<String> = vec![
@@ -791,10 +791,10 @@ impl Plan {
             "-o".into(),
             out.display().to_string(),
         ];
-        geneva.run_in(dir, &args)
+        chromium.run_in(dir, &args)
     }
 
-    /// Render the whole sequence through **`geneva farm`**: the render cut
+    /// Render the whole sequence through **`chromium farm`**: the render cut
     /// into `parts`, each part drawn by its own worker process, the parts
     /// joined without a re-encode. The optional high-performance path for
     /// long renders - even on a single machine it improves CPU
@@ -807,7 +807,7 @@ impl Plan {
     /// pays for.
     pub fn render_parts(
         &self,
-        geneva: &Geneva,
+        chromium: &Chromium,
         dir: &Path,
         out: &Path,
         parts: u32,
@@ -825,14 +825,14 @@ impl Plan {
             "--parts".into(),
             parts.to_string(),
         ];
-        geneva.run_in(dir, &args)
+        chromium.run_in(dir, &args)
     }
 
     /// Draw one still of the sequence, for checking a cut before rendering
     /// the whole thing.
     pub fn frame(
         &self,
-        geneva: &Geneva,
+        chromium: &Chromium,
         dir: &Path,
         at: f64,
         out: &Path,
@@ -849,7 +849,7 @@ impl Plan {
             "-o".into(),
             out.display().to_string(),
         ];
-        geneva.run_in(dir, &args)
+        chromium.run_in(dir, &args)
     }
 }
 
@@ -1112,7 +1112,7 @@ fn layer_clip(
             && cut.from != (0.0, 0.0)
         {
             // The exit's curve rides the key that starts the exit's segment -
-            // Geneva's `ease` shapes the segment starting at its keyframe, so a
+            // Chromium's `ease` shapes the segment starting at its keyframe, so a
             // curve on the boundary's last key would shape nothing and the
             // sweep would travel a straight line.
             position_marks.push((span - exit_seconds, drift_end, Some(&cut.curve)));
@@ -1133,7 +1133,7 @@ fn layer_clip(
             json!({ "keyframes": position_marks
                 .iter()
                 .map(|(at, (x, y), curve)| match curve {
-                    Some(curve) => json!([seconds(*at), placed(*x, *y), crate::geneva::ease(curve)]),
+                    Some(curve) => json!([seconds(*at), placed(*x, *y), crate::chromium::ease(curve)]),
                     None => json!([seconds(*at), placed(*x, *y)]),
                 })
                 .collect::<Vec<Json>>() }),
@@ -1174,7 +1174,7 @@ fn layer_clip(
             json!({ "keyframes": scale_marks
                 .iter()
                 .map(|(at, value, curve)| match curve {
-                    Some(curve) => json!([seconds(*at), round(*value), crate::geneva::ease(curve)]),
+                    Some(curve) => json!([seconds(*at), round(*value), crate::chromium::ease(curve)]),
                     None => json!([seconds(*at), round(*value)]),
                 })
                 .collect::<Vec<Json>>() }),
@@ -1213,7 +1213,7 @@ fn layer_clip(
                 "radius": { "keyframes": blur_marks
                     .iter()
                     .map(|(at, value, curve)| match curve {
-                        Some(curve) => json!([seconds(*at), round(*value), crate::geneva::ease(curve)]),
+                        Some(curve) => json!([seconds(*at), round(*value), crate::chromium::ease(curve)]),
                         None => json!([seconds(*at), round(*value)]),
                     })
                     .collect::<Vec<Json>>() },
@@ -1305,7 +1305,7 @@ fn fade_keys(layer: &SceneLayer, span: f64) -> Option<Json> {
         }
         let key = match (&layer.fade_curve, starts_a_fade) {
             (Some(curve), true) => {
-                json!([seconds(at.max(0.0)), value, crate::geneva::ease(curve)])
+                json!([seconds(at.max(0.0)), value, crate::chromium::ease(curve)])
             }
             _ => json!([seconds(at.max(0.0)), value]),
         };
@@ -1346,21 +1346,21 @@ fn plate_velocity(sequence: &Sequence, index: usize) -> (f64, f64) {
     (-0.03 / span, 0.0)
 }
 
-/// Lay a sequence out as one Geneva timeline.
+/// Lay a sequence out as one Chromium timeline.
 ///
 /// Every scene's comp is validated and its operations applied first: a shot
 /// that does not make sense stops the plan and names the scene, rather than
 /// reaching a render. The layers keep the comp's own ids, prefixed with the
 /// scene's index, so two scenes using the same template never collide.
-pub fn plan(geneva: &Geneva, sequence: &Sequence) -> Result<Plan, MotionError> {
-    plan_with_chain(geneva, sequence, &[])
+pub fn plan(chromium: &Chromium, sequence: &Sequence) -> Result<Plan, MotionError> {
+    plan_with_chain(chromium, sequence, &[])
 }
 
 /// The plan, under the compositions already being planned above this
 /// one: `chain` names them, and a scene that places one of them is a
 /// cycle, not a composition.
 fn plan_with_chain(
-    geneva: &Geneva,
+    chromium: &Chromium,
     sequence: &Sequence,
     chain: &[String],
 ) -> Result<Plan, MotionError> {
@@ -1881,7 +1881,7 @@ fn plan_with_chain(
         layers.extend(under);
 
         // The comp's own layers, shifted to the scene's start.
-        let (document, scene_warnings) = geneva.timeline(
+        let (document, scene_warnings) = chromium.timeline(
             &comp,
             &BakeRequest {
                 width: Some(sequence.width),
@@ -2097,7 +2097,7 @@ fn plan_with_chain(
     // way, one level per name, and the engine holds it to eight.
     let mut compositions: Map<String, Json> = Map::new();
     collect_compositions(
-        geneva,
+        chromium,
         sequence,
         &sequence.scene_cards,
         chain,
@@ -2107,7 +2107,7 @@ fn plan_with_chain(
     )?;
 
     let mut document = Map::new();
-    document.insert("geneva".into(), json!(crate::geneva::TIMELINE_VERSION));
+    document.insert("chromium".into(), json!(crate::chromium::TIMELINE_VERSION));
     document.insert("output".into(), Json::Object(output));
     if !assets.is_empty() {
         document.insert("assets".into(), Json::Object(assets));
@@ -2145,7 +2145,7 @@ fn plan_with_chain(
 /// segment door does not, so the composition's references resolve at
 /// both.
 fn collect_compositions(
-    geneva: &Geneva,
+    chromium: &Chromium,
     sequence: &Sequence,
     cards: &[crate::storyboard::SceneCard],
     chain: &[String],
@@ -2205,7 +2205,7 @@ fn collect_compositions(
         sub.push(scene);
         let mut deeper_chain = chain.to_vec();
         deeper_chain.push(key.clone());
-        let planned = plan_with_chain(geneva, &sub, &deeper_chain)?;
+        let planned = plan_with_chain(chromium, &sub, &deeper_chain)?;
         // Deeper compositions first, so a composition that places a scene
         // has that scene's composition beside it in the document.
         if let Some(deeper) = planned
@@ -2301,9 +2301,9 @@ fn staged_name(id: &str, src: &str) -> String {
     format!("assets/{safe}.{name}")
 }
 
-/// The Geneva asset kind for an asset, from its kind or its extension.
+/// The Chromium asset kind for an asset, from its kind or its extension.
 fn asset_kind(asset: &Asset) -> &'static str {
-    crate::geneva::geneva_kind(asset).unwrap_or("image")
+    crate::chromium::chromium_kind(asset).unwrap_or("image")
 }
 
 /// Seconds as the timeline writes them: `2s`, `0.5s`, `7.2s` - three
@@ -2325,7 +2325,7 @@ fn unsupported(what: &str) -> MotionError {
     MotionError::Unsupported {
         node: "sequence".into(),
         what: what.into(),
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     }
 }
 
@@ -2334,9 +2334,9 @@ mod tests {
     use super::*;
     use crate::presets;
 
-    fn geneva() -> Geneva {
+    fn chromium() -> Chromium {
         // The document mapping never runs the binary, so a name is enough.
-        Geneva::at("geneva")
+        Chromium::at("chromium")
     }
 
     fn reel(scenes: Vec<Scene>) -> Sequence {
@@ -2357,7 +2357,7 @@ mod tests {
     #[test]
     fn scenes_are_placed_one_after_another_and_keep_their_own_ids() {
         let plan = plan(
-            &geneva(),
+            &chromium(),
             &reel(vec![
                 Scene::new(presets::build("funcut.chapter.chip").expect("a preset")),
                 Scene::new(presets::build("funcut.sting.wordmark").expect("a preset")),
@@ -2395,7 +2395,7 @@ mod tests {
     #[test]
     fn a_hold_shorter_than_the_comp_cuts_its_nodes_instead_of_leaking_them() {
         let plan = plan(
-            &geneva(),
+            &chromium(),
             &reel(vec![
                 Scene::new(presets::build("funcut.chapter.chip").expect("a preset")).holding(2.0),
                 Scene::new(presets::build("funcut.sting.wordmark").expect("a preset")),
@@ -2441,7 +2441,7 @@ mod tests {
             .layers
             .push(SceneLayer::new("plate").zooming(0.06));
 
-        let plan = plan(&geneva(), &sequence).expect("plans");
+        let plan = plan(&chromium(), &sequence).expect("plans");
         let staged = plan.document["assets"].as_object().expect("assets");
         assert!(staged.contains_key("plate"), "{staged:?}");
         let names: Vec<String> = plan.files.keys().cloned().collect();
@@ -2463,7 +2463,7 @@ mod tests {
     #[test]
     fn the_curtain_is_opaque_at_both_ends_and_dips_at_the_cut() {
         let plan = plan(
-            &geneva(),
+            &chromium(),
             &reel(vec![
                 Scene::new(presets::build("funcut.chapter.chip").expect("a preset")),
                 Scene::new(presets::build("funcut.sting.wordmark").expect("a preset")),
@@ -2490,7 +2490,7 @@ mod tests {
             keys.iter().any(|key| key[1].as_f64() == Some(1.0)),
             "opaque at the cut"
         );
-        // Times strictly increase: geneva refuses a track that goes backwards.
+        // Times strictly increase: chromium refuses a track that goes backwards.
         let times: Vec<f64> = keys
             .iter()
             .map(|key| parse_seconds(key[0].as_str().unwrap_or("0")).unwrap_or(0.0))
@@ -2505,7 +2505,7 @@ mod tests {
                 slot: "Name".into(),
                 value: "Grace Hopper".into(),
             }]);
-        let plan = plan(&geneva(), &reel(vec![scene])).expect("plans");
+        let plan = plan(&chromium(), &reel(vec![scene])).expect("plans");
         let text = plan.json();
         assert!(
             text.contains("Grace Hopper"),
@@ -2516,7 +2516,7 @@ mod tests {
     #[test]
     fn an_operation_that_cannot_apply_names_its_scene() {
         let error = plan(
-            &geneva(),
+            &chromium(),
             &reel(vec![
                 Scene::new(presets::build("funcut.chapter.chip").expect("a preset")),
                 Scene::new(presets::build("funcut.chapter.chip").expect("a preset")).with_ops(
@@ -2546,7 +2546,7 @@ mod tests {
             },
         );
         sequence.bed(AudioBed::new("score").at(-6.0));
-        let laid_out = plan(&geneva(), &sequence).expect("plans");
+        let laid_out = plan(&chromium(), &sequence).expect("plans");
         let audio = laid_out.document["audio"]
             .as_array()
             .cloned()
@@ -2561,14 +2561,14 @@ mod tests {
         );
 
         sequence.audio = vec![AudioBed::new("nothing")];
-        let error = plan(&geneva(), &sequence).expect_err("a bed with no asset is refused");
+        let error = plan(&chromium(), &sequence).expect_err("a bed with no asset is refused");
         assert!(error.to_string().contains("nothing"), "{error}");
     }
 
     #[test]
     fn a_single_scene_opens_and_closes_but_never_dips() {
         let plan = plan(
-            &geneva(),
+            &chromium(),
             &reel(vec![Scene::new(
                 presets::build("funcut.chapter.chip").expect("a preset"),
             )]),
@@ -2596,7 +2596,7 @@ mod tests {
     #[test]
     fn a_reel_shorter_than_the_curtains_fades_still_opens_opaque() {
         let plan = plan(
-            &geneva(),
+            &chromium(),
             &reel(vec![
                 Scene::new(presets::build("funcut.chapter.chip").expect("a preset")).holding(0.3),
                 Scene::new(presets::build("funcut.sting.wordmark").expect("a preset")).holding(0.3),
@@ -2627,15 +2627,15 @@ mod tests {
     }
 
     #[test]
-    fn the_plan_is_a_geneva_document_with_one_opaque_master_frame() {
+    fn the_plan_is_a_chromium_document_with_one_opaque_master_frame() {
         let plan = plan(
-            &geneva(),
+            &chromium(),
             &reel(vec![Scene::new(
                 presets::build("funcut.chapter.chip").expect("a preset"),
             )]),
         )
         .expect("plans");
-        assert_eq!(plan.document["geneva"], json!("1.1"));
+        assert_eq!(plan.document["chromium"], json!("1.1"));
         assert_eq!(plan.document["output"]["width"], json!(1920));
         assert_eq!(
             plan.document["output"]["encode"]["video"]["codec"],
@@ -2655,7 +2655,7 @@ mod tests {
         }
         let mut scene = Scene::new(comp);
         scene.hold = Some(0.5);
-        let planned = plan(&geneva(), &reel(vec![scene]));
+        let planned = plan(&chromium(), &reel(vec![scene]));
         assert!(planned.is_ok(), "{:?}", planned.err());
     }
 
@@ -2702,7 +2702,7 @@ mod tests {
 
     #[test]
     fn layers_stack_plates_under_the_comp_and_overlays_over_it() {
-        let plan = plan(&geneva(), &layered()).expect("plans");
+        let plan = plan(&chromium(), &layered()).expect("plans");
         let order = ids(&plan);
         let comp_at = order
             .iter()
@@ -2738,7 +2738,7 @@ mod tests {
 
     #[test]
     fn a_layer_moves_on_its_own_clock() {
-        let plan = plan(&geneva(), &layered()).expect("plans");
+        let plan = plan(&chromium(), &layered()).expect("plans");
         let by_id = |id: &str| {
             layers(&plan)
                 .into_iter()
@@ -2789,7 +2789,7 @@ mod tests {
         sequence.scenes[0]
             .layers
             .push(SceneLayer::new("mid").starting_at(1.2).holding(1.8).above());
-        let planned = plan(&geneva(), &sequence).expect("plans");
+        let planned = plan(&chromium(), &sequence).expect("plans");
         let card = layers(&planned)
             .into_iter()
             .find(|layer| layer["id"] == json!("s0.overlay3"))
@@ -2808,7 +2808,7 @@ mod tests {
         sequence.scenes[0]
             .layers
             .push(SceneLayer::new("mid").starting_at(9.0));
-        let replanned = plan(&geneva(), &sequence).expect("plans");
+        let replanned = plan(&chromium(), &sequence).expect("plans");
         let plate3 = layers(&replanned)
             .into_iter()
             .find(|layer| layer["id"] == json!("s0.plate3"))
@@ -2832,7 +2832,7 @@ mod tests {
     fn a_layer_naming_an_unknown_asset_is_refused() {
         let mut sequence = layered();
         sequence.scenes[0].layers.push(SceneLayer::new("nowhere"));
-        let error = plan(&geneva(), &sequence).expect_err("refused");
+        let error = plan(&chromium(), &sequence).expect_err("refused");
         let message = error.to_string();
         assert!(message.contains("scene 0"), "{message}");
         assert!(message.contains("nowhere"), "{message}");
@@ -2850,7 +2850,7 @@ mod tests {
                 kind: None,
             },
         );
-        let plan = plan(&geneva(), &sequence).expect("plans");
+        let plan = plan(&chromium(), &sequence).expect("plans");
         let plate = layers(&plan)
             .into_iter()
             .find(|layer| layer["id"] == json!("s0.plate"))
@@ -2874,7 +2874,7 @@ mod tests {
                 .starting_at(0.0)
                 .holding(2.0),
         );
-        let plan = plan(&geneva(), &sequence).expect("plans");
+        let plan = plan(&chromium(), &sequence).expect("plans");
         let plate = layers(&plan)
             .into_iter()
             .find(|layer| layer["id"] == json!("s0.plate3"))
@@ -2928,7 +2928,7 @@ mod tests {
                 blur: 12.0,
             },
         );
-        let plan = plan(&geneva(), &sequence).expect("plans");
+        let plan = plan(&chromium(), &sequence).expect("plans");
         let radius_keys = |id: &str| {
             let plate = layers(&plan)
                 .into_iter()
@@ -2992,7 +2992,7 @@ mod tests {
                 kind: None,
             },
         );
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         let drift_of = |id: &str| -> (f64, f64) {
             let layer = planned.document["layers"]
                 .as_array()
@@ -3049,7 +3049,7 @@ mod tests {
                 kind: None,
             },
         );
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         let clip = &planned.document["layers"][0]["clips"][0];
         let end_scale = clip["transform"]["scale"]["keyframes"][1][1]
             .as_f64()
@@ -3080,7 +3080,7 @@ mod tests {
                 kind: None,
             },
         );
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         let clip = &planned.document["layers"][0]["clips"][0];
         let keys = &clip["transform"]["scale"]["keyframes"];
         assert_eq!(keys[0][1], json!(1.0));
@@ -3119,7 +3119,7 @@ mod tests {
                 kind: None,
             },
         );
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         let clip = &planned.document["layers"][0]["clips"][0];
         let keys = clip["transform"]["position"]["keyframes"]
             .as_array()
@@ -3166,7 +3166,7 @@ mod tests {
                 kind: None,
             },
         );
-        let replanned = plan(&geneva(), &again).expect("a plan");
+        let replanned = plan(&chromium(), &again).expect("a plan");
         assert_eq!(
             replanned.document["layers"][0]["clips"][0]["transform"]["position"],
             clip["transform"]["position"],
@@ -3196,7 +3196,7 @@ mod tests {
                     kind: None,
                 },
             );
-            let planned = plan(&geneva(), &sequence).expect("a plan");
+            let planned = plan(&chromium(), &sequence).expect("a plan");
             planned.document["layers"][0]["clips"][0]["transform"]["position"].clone()
         };
         assert_ne!(layer_of(1), layer_of(2), "two seeds, two paths");
@@ -3224,7 +3224,7 @@ mod tests {
                     kind: None,
                 },
             );
-            let planned = plan(&geneva(), &sequence).expect("a plan");
+            let planned = plan(&chromium(), &sequence).expect("a plan");
             planned.document["layers"][0]["clips"][0].clone()
         };
         let plain = layer_of(None);
@@ -3273,7 +3273,7 @@ mod tests {
                 },
             );
         }
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         let layers = planned.document["layers"].as_array().expect("layers");
         let read = |id: &str| {
             layers
@@ -3342,7 +3342,7 @@ mod tests {
                 },
             );
         }
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         let read = |id: &str| {
             planned.document["layers"]
                 .as_array()
@@ -3452,7 +3452,7 @@ mod tests {
         );
         sequence.with_cut(1, crate::transition::Cut::ZoomThrough { seconds: 0.35 });
         sequence.opens_with(crate::transition::Cut::ZoomThrough { seconds: 0.35 });
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         let layers = planned.document["layers"].as_array().expect("layers");
         let read = |id: &str| {
             layers
@@ -3465,7 +3465,7 @@ mod tests {
         // Scene 0's plate sweeps out to the left over its last 0.24s:
         // the exit key sits at the scene's end (4s), its position left
         // of centre. The accelerating curve rides the key that *starts*
-        // the exit's segment - Geneva's `ease` shapes the segment
+        // the exit's segment - Chromium's `ease` shapes the segment
         // starting at its keyframe, so a curve on the boundary's own
         // last key would shape nothing and the sweep would run straight.
         let outgoing = read("s0.plate");
@@ -3609,7 +3609,7 @@ mod tests {
                 blur: 12.0,
             },
         );
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         let declared = planned
             .document
             .get("assets")
@@ -3651,7 +3651,7 @@ mod tests {
                 step: 0.06,
             },
         );
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         // The comp's nodes fade out one after the next.
         let comp_layer = planned.document["layers"]
             .as_array()
@@ -3689,7 +3689,7 @@ mod tests {
             Scene::new(presets::build("funcut.stats.triptych").expect("a preset")).holding(0.3),
         ]);
         sequence.with_cut(0, crate::transition::Cut::ZoomThrough { seconds: 0.35 });
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         // Scene 0 leaves by the cut, scene 1 enters by it, and both are
         // shorter than the cut's own window.
         assert!(
@@ -3715,7 +3715,7 @@ mod tests {
             Scene::new(presets::build("funcut.stats.triptych").expect("a preset")).holding(4.0),
         ]);
         sequence.with_cut(0, crate::transition::Cut::ZoomThrough { seconds: 0.35 });
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         assert!(
             !planned
                 .warnings
@@ -3813,7 +3813,7 @@ mod tests {
         )
         .expect("a storyboard");
         let sequence = storyboard.sequence(Path::new(".")).expect("a sequence");
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         // The comp's own layers carry the pulse: the sheet node's scale
         // track holds a bump at every beat and a settle after each.
         let sheet = planned.document["layers"]
@@ -3863,7 +3863,7 @@ mod tests {
         )
         .expect("a storyboard");
         let sequence = storyboard.sequence(Path::new(".")).expect("a sequence");
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         // The chart scene sits second, starting at 4.0 s in the reel.
         let sheet = planned.document["layers"]
             .as_array()
@@ -3906,7 +3906,7 @@ mod tests {
         )
         .expect("a storyboard");
         let sequence = storyboard.sequence(Path::new(".")).expect("a sequence");
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         assert!(
             planned.warnings.iter().any(|warning| warning
                 .contains("scene 1: the pulse's beats all fall outside its 4.600 s")),
@@ -3925,7 +3925,7 @@ mod tests {
         )
         .expect("a storyboard");
         let sequence = storyboard.sequence(Path::new(".")).expect("a sequence");
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         assert!(
             !planned
                 .warnings
@@ -3952,7 +3952,7 @@ mod tests {
         )
         .expect("a storyboard");
         let sequence = storyboard.sequence(Path::new(".")).expect("a sequence");
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         assert!(
             planned.warnings.iter().any(|warning| warning.contains(
                 "scene 1 enters by a whip-pan but its authored `at` places it at or after"
@@ -3971,7 +3971,7 @@ mod tests {
         )
         .expect("a storyboard");
         let sequence = storyboard.sequence(Path::new(".")).expect("a sequence");
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         assert!(
             !planned
                 .warnings
@@ -4005,7 +4005,7 @@ mod tests {
         )
         .expect("a storyboard");
         let sequence = storyboard.sequence(Path::new(".")).expect("a sequence");
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         let bump_of = |scene: usize| {
             planned.document["layers"]
                 .as_array()
@@ -4070,7 +4070,7 @@ mod tests {
         )
         .expect("a storyboard");
         let sequence = storyboard.sequence(Path::new(".")).expect("a sequence");
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         // The grade node is the scene's first comp layer: under the
         // wordmark, over the plate.
         let layers = planned.document["layers"].as_array().expect("layers");
@@ -4141,7 +4141,7 @@ mod tests {
         )
         .expect("a storyboard");
         let sequence = storyboard.sequence(Path::new(".")).expect("a sequence");
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         let grade = planned.document["layers"]
             .as_array()
             .expect("layers")
@@ -4170,7 +4170,7 @@ mod tests {
         )
         .expect("a storyboard");
         let sequence = storyboard.sequence(Path::new(".")).expect("a sequence");
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         assert!(
             planned
                 .warnings
@@ -4215,7 +4215,7 @@ mod tests {
         )
         .expect("a storyboard");
         let sequence = storyboard.sequence(Path::new(".")).expect("a sequence");
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         // The wordmark's own stylesheet took the personality: the
         // heaviest weight, the tight tracking, the overshoot.
         let mark = planned.document["layers"]
@@ -4261,7 +4261,7 @@ mod tests {
         )
         .expect("a storyboard");
         let sequence = storyboard.sequence(Path::new(".")).expect("a sequence");
-        let planned = plan(&geneva(), &sequence).expect("a plan");
+        let planned = plan(&chromium(), &sequence).expect("a plan");
         let layers = planned.document["layers"].as_array().expect("layers");
         // Exactly one grade box, and it is the cold one.
         let grades: Vec<&Json> = layers
@@ -4305,7 +4305,7 @@ mod tests {
                 .holding(4.0)
                 .layer(SceneLayer::new("plate").fading(fade_in, fade_out));
             sequence.push(scene);
-            let plan = plan(&geneva(), &sequence).expect("plans");
+            let plan = plan(&chromium(), &sequence).expect("plans");
             let plate = layers(&plan)
                 .into_iter()
                 .find(|layer| layer["id"] == json!("s0.plate"))
@@ -4343,7 +4343,7 @@ mod tests {
             .scene(0, Path::new("."), None)
             .expect("a scene");
         sequence.push(scene);
-        let error = plan(&geneva(), &sequence).expect_err("a cycle is refused");
+        let error = plan(&chromium(), &sequence).expect_err("a cycle is refused");
         assert!(error.to_string().contains("places itself"), "{error}");
     }
 
@@ -4354,7 +4354,7 @@ mod tests {
     fn the_farm_renders_with_the_parts_flag_on_the_engine_call() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::TempDir::new().expect("a scratch dir");
-        let stub = dir.path().join("geneva-stub");
+        let stub = dir.path().join("chromium-stub");
         std::fs::write(
             &stub,
             concat!(
@@ -4366,17 +4366,17 @@ mod tests {
         .expect("the stub is written");
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
             .expect("the stub is executable");
-        let geneva = Geneva::at(&stub);
+        let chromium = Chromium::at(&stub);
         let log = dir.path().join("calls.log");
 
         let sequence = reel(vec![
             Scene::new(presets::build("funcut.sting.wordmark").expect("a preset")).holding(4.0),
         ]);
-        let planned = plan(&geneva, &sequence).expect("a plan");
+        let planned = plan(&chromium, &sequence).expect("a plan");
         let render_dir = dir.path().join("render");
         let out = dir.path().join("reel.mp4");
         planned
-            .render_parts(&geneva, &render_dir, &out, 4)
+            .render_parts(&chromium, &render_dir, &out, 4)
             .expect("farms");
 
         let calls = std::fs::read_to_string(&log).expect("the call was logged");
@@ -4391,7 +4391,7 @@ mod tests {
         // A parts count under one is one worker, not a refusal.
         let _ = std::fs::remove_file(&log);
         planned
-            .render_parts(&geneva, &render_dir, &out, 0)
+            .render_parts(&chromium, &render_dir, &out, 0)
             .expect("clamped");
         let calls = std::fs::read_to_string(&log).expect("the call was logged");
         assert!(calls.contains("--parts 1"), "{calls}");
@@ -4399,7 +4399,9 @@ mod tests {
         // And the plain render still takes the plain verb: two doors,
         // one document.
         let _ = std::fs::remove_file(&log);
-        planned.render(&geneva, &render_dir, &out).expect("renders");
+        planned
+            .render(&chromium, &render_dir, &out)
+            .expect("renders");
         let calls = std::fs::read_to_string(&log).expect("the call was logged");
         assert!(calls.contains("render"), "{calls}");
         assert!(!calls.contains("farm"), "{calls}");

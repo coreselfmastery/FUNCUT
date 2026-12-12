@@ -3,7 +3,7 @@
 Two formats carry motion between tools, and neither of them is ours: Lottie (the
 bodymovin JSON After Effects exports) is what a designer hands over, and GSAP (the
 timeline a web build animates with) is what a motion developer already knows how to
-write. The `geneva-adapter` crate (`src/crates/geneva-adapter`) is the honest bridge
+write. The `motion-adapter` crate (`src/crates/motion-adapter`) is the honest bridge
 between them and the comp format the engines already bake — and *honest* is the
 whole design: **nothing converts silently**. A feature the comp vocabulary has no
 answer for is skipped with a note that says what and where; an approximation is
@@ -27,8 +27,8 @@ with `skipped` counted, so nothing converts silently over MCP either.
 ## The command line
 
 ```text
-geneva-adapt lottie animation.json -o comp.json
-geneva-adapt gsap comp.json timeline.json -o comp.json
+motion-adapt lottie animation.json -o comp.json
+motion-adapt gsap comp.json timeline.json -o comp.json
 ```
 
 The comp goes to `-o` (or stdout), the report — the notes, the count of skips, the
@@ -118,7 +118,7 @@ dropped and said.
 Both adapters are plain functions for the code that wants them without a process:
 
 ```rust
-use geneva_adapter::{lottie, gsap};
+use motion_adapter::{lottie, gsap};
 
 let import = lottie::import(&document)?;          // Import { comp, notes }
 let (comp, notes) = gsap::apply(&comp, &timeline)?; // the timeline, written on

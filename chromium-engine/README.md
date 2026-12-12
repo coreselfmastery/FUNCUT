@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors -->
 
-# geneva-chromium — the Chromium motion engine for FUNCUT
+# chromium-shell — the Chromium motion engine for FUNCUT
 
-A drop-in replacement for the `geneva` motion sidecar that renders the same
+A drop-in replacement for the `chromium` motion sidecar that renders the same
 timeline v1.1 documents through **headless Chromium**, unlocking the full web
 platform for motion design: complete CSS (conic/radial gradients,
 backdrop-filter, blend modes, clip-path, 3D transforms, variable fonts), SVG,
@@ -12,18 +12,18 @@ the Remotion / HyperFrames authoring model.
 
 ## Why
 
-The stock sidecar is closed-source and browserless; its documented limits
-(no path drawing, no conic gradients, px/%-only keyframes, no animatable
-font weight, no JS) capped what an auto-edit could express. Chromium has none
-of those limits. This engine speaks the exact CLI protocol the Rust side
-already emits, so no editor code changes: point the env var and every
-motion bake, frame, preview, reel and farm render upgrades.
+The engine replaced the old closed-source browserless sidecar, whose
+documented limits (no path drawing, no conic gradients, px/%-only
+keyframes, no animatable font weight, no JS) capped what an auto-edit could
+express. Chromium has none of those limits. This engine is the one and only
+motion engine the editor discovers: point the env var and every motion bake,
+frame, preview, reel and farm render runs through it.
 
 ## Use
 
 ```bash
 cd chromium-engine && ./install.sh        # fetches chrome-headless-shell + OFL fonts
-export CONCAT_GENEVA_BIN="$PWD/geneva-chromium"
+export CONCAT_CHROMIUM_BIN="$PWD/chromium-shell"
 concat                                    # all motion now renders through Chromium
 ```
 
@@ -34,8 +34,8 @@ picks NVENC automatically when GPUs exist (both T4s on Kaggle).
 
 | file | role |
 | --- | --- |
-| `geneva-chromium` | the wrapper binary `CONCAT_GENEVA_BIN` points at |
-| `chromium_motion.py` | the engine: CDP client (stdlib websocket), the stage server (a localhost origin so ES modules and fetch work), render orchestration, ffmpeg encode, the geneva CLI protocol |
+| `chromium-shell` | the wrapper binary `CONCAT_CHROMIUM_BIN` points at |
+| `chromium_motion.py` | the engine: CDP client (stdlib websocket), the stage server (a localhost origin so ES modules and fetch work), render orchestration, ffmpeg encode, the engine's CLI protocol |
 | `frameworks.js` | the free-composition runtime: TS/TSX compile, blob-import, settle pump, the module contract |
 | `free_showcase.py` | the all-frameworks compendium scene (`scene demo --free`) |
 | `fetch-vendor.py` | pins the 22-library shelf into `vendor/` with sha256 (closure-resolved, network-free at render) |
@@ -46,7 +46,7 @@ picks NVENC automatically when GPUs exist (both T4s on Kaggle).
 
 ## Verbs
 
-The geneva CLI surface: `--version · probe · explain · guide · validate [--
+The engine CLI surface: `--version · probe · explain · guide · validate [--
 probe] · frame --at · render [-o %04d.png | -o file.mp4] [--frames a..b] [--
 audio-only] · plan --parts · join [--audio] · frameworks [--probe]`, plus the
 scene layer: `scene list · scene demo [--free] [--quick] · scene render`.

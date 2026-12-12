@@ -11,7 +11,7 @@
 //! card with a number and a label. Filling a slot is what makes a preset a
 //! template instead of a demo.
 //!
-//! The markup these carry is the reason Geneva is the default engine: flexbox,
+//! The markup these carry is the reason Chromium is the default engine: flexbox,
 //! gradients, `backdrop-filter`, `box-shadow`, `background-clip: text` and CSS
 //! keyframes are all things a designer writes in a browser and expects to see,
 //! and none of them exist in a shape-and-text model.
@@ -114,199 +114,199 @@ pub const ALL: [Preset; 36] = [
         id: "funcut.lower-third.glass",
         name: "Glass lower third",
         category: Category::LowerThird,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.lower-third.minimal",
         name: "Minimal lower third",
         category: Category::LowerThird,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.caption.kinetic",
         name: "Kinetic caption",
         category: Category::Captions,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.caption.kinetic.center",
         name: "Kinetic caption (centre)",
         category: Category::Captions,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.stats.triptych",
         name: "Stat cards",
         category: Category::Stats,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.sting.wordmark",
         name: "Wordmark sting",
         category: Category::Sting,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.chapter.numbered",
         name: "Numbered chapter",
         category: Category::Chapter,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.chapter.agenda",
         name: "Agenda list",
         category: Category::Chapter,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.quote.pull",
         name: "Pull quote",
         category: Category::Quote,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.chapter.chip",
         name: "Chapter chip",
         category: Category::Chapter,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.cta.subscribe",
         name: "Subscribe card",
         category: Category::CallToAction,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.cta.endcard",
         name: "End card",
         category: Category::CallToAction,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.code.terminal",
         name: "Terminal reveal",
         category: Category::Code,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.code.diff",
         name: "Code diff",
         category: Category::Code,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.chart.bars",
         name: "Bar chart",
         category: Category::Chart,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.chart.progress",
         name: "Progress bar",
         category: Category::Chart,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.compare.split",
         name: "Before / after split",
         category: Category::Compare,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.ticker.count",
         name: "Counting number",
         category: Category::Stats,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.backdrop.mesh",
         name: "Mesh backdrop",
         category: Category::Backdrop,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.chart.line",
         name: "Line chart",
         category: Category::Chart,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.chart.donut",
         name: "Donut chart",
         category: Category::Chart,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.chart.area",
         name: "Area chart",
         category: Category::Chart,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.leaderboard.bar-race",
         name: "Bar race",
         category: Category::Leaderboard,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.table.comparison",
         name: "Comparison table",
         category: Category::Table,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.social.quote",
         name: "Social quote card",
         category: Category::Social,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.social.stat",
         name: "Social stat card",
         category: Category::Social,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.news.headline-flash",
         name: "Headline flash",
         category: Category::News,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.device.phone",
         name: "Phone frame",
         category: Category::Device,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.device.tablet",
         name: "Tablet frame",
         category: Category::Device,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.device.laptop",
         name: "Laptop frame",
         category: Category::Device,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.map.pin-route",
         name: "Pin route map",
         category: Category::Map,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.timeline.horizontal",
         name: "Horizontal timeline",
         category: Category::Timeline,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.diagram.flowchart",
         name: "Flowchart",
         category: Category::Diagram,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.scene3d.showcase",
@@ -318,13 +318,13 @@ pub const ALL: [Preset; 36] = [
         id: "funcut.explainer.steps",
         name: "Explainer steps",
         category: Category::Diagram,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
     Preset {
         id: "funcut.backdrop.word",
         name: "Word backdrop",
         category: Category::Backdrop,
-        engine: crate::engine::EngineKind::Geneva,
+        engine: crate::engine::EngineKind::Chromium,
     },
 ];
 
@@ -1329,9 +1329,9 @@ pub fn terminal_reveal() -> Comp {
   </div>
   <div class="body">
     <div class="line l1"><span class="p">~ $</span> funcut motion bake lower-third --crf 18</div>
-    <div class="line l2 dim">→ geneva 1.6.0 · 1920x1080 · 30 fps · alpha</div>
+    <div class="line l2 dim">→ chromium 1.6.0 · 1920x1080 · 30 fps · alpha</div>
     <div class="line l3"><span class="ok">✓</span> 180 frames in 6.5 s (27.7 fps)</div>
-    <div class="line l4 dim">browserless · linear light · 10-bit</div>
+    <div class="line l4 dim">headless chromium · linear light · 10-bit</div>
   </div>
 </div>
 "#;
@@ -1598,7 +1598,7 @@ pub fn mesh_backdrop() -> Comp {
 @keyframes drift2 { from { transform: translate(0px, 0px) } 50% { transform: translate(-80px, -30px) } to { transform: translate(0px, 0px) } }
 "#;
     // The grid is drawn as one-pixel boxes rather than a repeating gradient:
-    // geneva reads gradient colours but not gradient stop positions, and a
+    // chromium reads gradient colours but not gradient stop positions, and a
     // hard stop is exactly what a grid line is. Twenty-seven boxes cost less
     // than the soft band a stopless gradient would draw.
     let mut grid = String::new();
@@ -3534,7 +3534,7 @@ mod tests {
             let problems = comp.validate();
             assert!(problems.is_empty(), "{}: {problems:?}", preset.id);
             assert_eq!(comp.id, preset.id);
-            // Every Geneva preset is markup; the caption row is a text node
+            // Every Chromium preset is markup; the caption row is a text node
             // with word timing, and the 3D showcase is native geometry.
             if preset.category == Category::Captions
                 || preset.engine == crate::engine::EngineKind::Native

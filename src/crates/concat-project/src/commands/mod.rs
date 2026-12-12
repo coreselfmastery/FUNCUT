@@ -226,7 +226,7 @@ fn valid_motion_reference(comp: &str, hash: &str, engine: &str) -> bool {
         })
         && hash.len() == 16
         && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-        && matches!(engine, "geneva" | "native" | "lottie" | "chromium")
+        && matches!(engine, "chromium" | "native" | "lottie" | "geneva")
 }
 
 /// `Option<Option<T>>` over JSON: absent → None, null → Some(None).
@@ -462,7 +462,7 @@ pub enum Command {
         /// Bake key: 16 hex digits.
         hash: String,
         /// The engine the bake was drawn on, as `motion_bake`'s reply
-        /// says: `geneva`, `native` or `lottie`. Absent keeps `geneva`,
+        /// says: `chromium`, `native` or `lottie`. Absent keeps `chromium`,
         /// the engine a comp is authored for - the document records the
         /// truth when the caller knows it, and stays compatible when it
         /// predates the field.

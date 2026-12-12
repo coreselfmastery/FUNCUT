@@ -4,7 +4,7 @@
 > with the counts or the state of a feature here, this page wins. It is
 > verified against the source tree and its tool count is held to the code
 > by a test (`tools.rs::the_documents_tool_count_is_the_catalogues_own`).
-> Other status documents — `KNOWN_ISSUES.md`, `GENEVA_MASTER_LIST.md`,
+> Other status documents — `KNOWN_ISSUES.md`, `docs/FEATURES.md`,
 > `docs/COMPLETION-AUDIT-2026-11-16.md`,
 > `docs/DIRECTOR-COMPLETION-TRACKER.md`,
 > `docs/DIRECTOR-INTEGRATION-PLAN.md` — carry dated detail and should link
@@ -323,14 +323,15 @@ Nothing here is bundled whole; indexes download once, media arrives per pick.
   morph command for command into a second outline, track mattes,
   adjustment layers, per-node multi-sample motion blur, glow and chromatic
   aberration among the per-node effects, path masks, and radial gradients)
-  baked by the **Geneva** sidecar — a browserless HTML/CSS renderer — to an
-  RGBA PNG sequence, or drawn by the native engine with no sidecar. 33
+  baked by the **Chromium** engine — headless Chromium under a frozen
+  virtual clock — to an RGBA PNG sequence, or drawn by the native engine with
+  no engine staged. 33
   presets
   (glass and minimal lower thirds, kinetic caption, stat triptych, wordmark
   sting, pull quote, chapter chip, numbered chapter, agenda list, subscribe
   card, end card, terminal, code diff, bar chart, progress bar, split
   compare, counting number, mesh backdrop, 3D scene) with slots an agent fills;
-  every motion reply carries a **route** - the one Geneva surface, the
+  every motion reply carries a **route** - the one Chromium surface, the
   renderer that actually draws, the reason, and the native-only features a
   comp delegates - so the one-engine contract is visible to the agent;
   30 editing ops, four of them data-driven and domain-neutral — `add-chart`
@@ -368,7 +369,7 @@ instead of randomly calling tools. **Thirty phases, numbered 1–30**:
    `creativeReady`.
 10. **Storyboard and shot list** — every segment has a designed picture.
 11. **Motion design code** — each section's motion decision, written down.
-12. **Geneva deep design** — the comp graph, slots, timing, frame proof and
+12. **Chromium deep design** — the comp graph, slots, timing, frame proof and
     bake plan, not a stock preset.
 13. **Local footage mining** — the project's own bin is the first shelf:
     the user's bytes before any network.
@@ -532,7 +533,7 @@ always win; maestro refines how a floor is met, never lowers it. See
 
 `CONCAT_API_ADDRESS` / `CONCAT_API_TOKEN` (reach a server elsewhere) ·
 `CONCAT_MCP_ROOTS` (extra write roots for headless agents) ·
-`CONCAT_GENEVA_BIN` (the motion sidecar's path) · `CONCAT_PHONE` (phone UI) ·
+`CONCAT_CHROMIUM_BIN` (the motion sidecar's path) · `CONCAT_PHONE` (phone UI) ·
 `CONCAT_GPU=software` (software raster) · `FUNCUT_PYTHON` (the sense
 interpreter) · `FUNCUT_FFMPEG` (ffmpeg override) · `FUNCUT_VLM_ENDPOINT` /
 `FUNCUT_VLM_API_KEY` / `FUNCUT_VLM_MODEL` / `FUNCUT_VLM_STRONG` / `FUNCUT_VLM_DIR`
@@ -593,7 +594,7 @@ and every door refuses by name when a file is absent.
 | The document and its 55 commands | `src/crates/concat-project` |
 | Vision models (cutout, brushes, enhance) | `src/crates/concat-vision` |
 | Speech (whisper.cpp, three TTS families) | `src/crates/concat-speech` |
-| Motion engine (Geneva, presets, authoring) | `src/crates/concat-motion` |
+| Motion engine (Chromium, presets, authoring) | `src/crates/concat-motion` |
 | The API (JSON-RPC methods, jobs) | `src/crates/concat-api` |
 | The MCP server (121 tools, senses, emotion, voice signals) | `src/crates/concat-mcp` |
 | The socket server + CLI | `src/crates/concat-server`, `concat-cli` |

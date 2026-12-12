@@ -51,9 +51,9 @@ use std::time::Instant;
 
 use serde_json::json;
 
+use crate::chromium::Chromium;
 use crate::comp::Asset;
 use crate::engine::MotionError;
-use crate::geneva::Geneva;
 use crate::sequence::{Curtain, Sequence};
 use crate::storyboard::Storyboard;
 
@@ -171,7 +171,7 @@ pub fn scene_key(board: &Storyboard, root: &Path, index: usize) -> String {
             "style": scene.style,
         },
         "geometry": [board.width, board.height, board.fps],
-        "format": [crate::geneva::TIMELINE_VERSION, crate::geneva::TESTED_VERSION],
+        "format": [crate::chromium::TIMELINE_VERSION, crate::chromium::TESTED_VERSION],
         "curtain": board.curtain.as_ref().map(|c| json!([
             c.open, c.close, c.dip, c.depth, c.color,
             // The boundaries this scene sits at: the first scene carries
@@ -371,7 +371,7 @@ fn marker_duration(segment: &Path) -> Option<f64> {
 /// exactly these keys exists. See [`render_reel_budgeted`] for the same
 /// render with an explicit cache budget.
 pub fn render_reel(
-    geneva: &Geneva,
+    chromium: &Chromium,
     board: &Storyboard,
     root: &Path,
     out: &Path,
@@ -379,7 +379,7 @@ pub fn render_reel(
     crf: u8,
 ) -> Result<ReelReport, MotionError> {
     render_reel_budgeted(
-        geneva,
+        chromium,
         board,
         root,
         out,
@@ -394,7 +394,7 @@ pub fn render_reel(
 /// evicting its least-recently-used complete entries, and the report
 /// carries what it did.
 pub fn render_reel_budgeted(
-    geneva: &Geneva,
+    chromium: &Chromium,
     board: &Storyboard,
     root: &Path,
     out: &Path,
@@ -489,7 +489,7 @@ pub fn render_reel_budgeted(
             // the rename, atomically itself - is the sentinel that says
             // the entry is whole.
             let part = crate::cache::part_path(&segment);
-            let duration = render_run(geneva, board, root, from, to, gap, origin, &part, crf)?;
+            let duration = render_run(chromium, board, root, from, to, gap, origin, &part, crf)?;
             crate::cache::publish(&part, &segment).map_err(|source| MotionError::Io {
                 doing: "publishing the run's segment into the cache".into(),
                 path: segment.clone(),
@@ -545,7 +545,7 @@ pub fn render_reel_budgeted(
         })?;
         joined_from_cache = true;
     } else {
-        join_segments(geneva, &run_paths, out)?;
+        join_segments(chromium, &run_paths, out)?;
         let _ = crate::cache::publish_copy(out, &joined_cache);
     }
 
@@ -569,7 +569,7 @@ pub fn render_reel_budgeted(
                 // A bed renders beside its place and is renamed in, for the
                 // same reason a segment is: a bed is a cache entry too.
                 let part = crate::cache::part_path(&bed_audio);
-                render_bed(geneva, board, root, index, end.max(1.0), &part)?;
+                render_bed(chromium, board, root, index, end.max(1.0), &part)?;
                 crate::cache::publish(&part, &bed_audio).map_err(|source| MotionError::Io {
                     doing: "publishing the audio bed into the cache".into(),
                     path: bed_audio.clone(),
@@ -583,7 +583,7 @@ pub fn render_reel_budgeted(
             } else {
                 out.with_extension(format!("mix-{index}.mp4"))
             };
-            mix_audio(geneva, &current, &bed_audio, &next)?;
+            mix_audio(chromium, &current, &bed_audio, &next)?;
             if current != *out {
                 let _ = std::fs::remove_file(&current);
             }
@@ -631,7 +631,7 @@ pub fn render_reel_budgeted(
 /// standing in for the board's. Returns the segment's duration, so the
 /// caller can place the run after it.
 fn render_run(
-    geneva: &Geneva,
+    chromium: &Chromium,
     board: &Storyboard,
     root: &Path,
     from: usize,
@@ -745,7 +745,7 @@ fn render_run(
             depth: curtain.depth,
         });
     }
-    let planned = crate::sequence::plan(geneva, &sub)?;
+    let planned = crate::sequence::plan(chromium, &sub)?;
     let mut document = planned.document;
     document["output"]["encode"]["video"]["crf"] = json!(crf);
     let staged = segment.with_extension("stage");
@@ -757,7 +757,7 @@ fn render_run(
         scenes: to - from + 1,
         source_root: root.to_path_buf(),
     };
-    render.render(geneva, &staged, segment)?;
+    render.render(chromium, &staged, segment)?;
     // The staged timeline is scratch; the segment and its marker are the
     // cache's pair, and the marker is written only after the render's own
     // report said ok - render() has already refused otherwise.
@@ -771,7 +771,7 @@ fn render_run(
 /// door's, written at the crate's own three decimals: a fade of
 /// 0.6666666666666666 s is a refusal (E103), not a fade.
 fn render_bed(
-    geneva: &Geneva,
+    chromium: &Chromium,
     board: &Storyboard,
     root: &Path,
     index: usize,
@@ -780,7 +780,7 @@ fn render_bed(
 ) -> Result<(), MotionError> {
     let bed = board.audio.get(index).expect("the bed exists");
     let mut document = json!({
-        "geneva": crate::geneva::TIMELINE_VERSION,
+        "chromium": crate::chromium::TIMELINE_VERSION,
         "output": {
             "width": board.width, "height": board.height, "fps": board.fps,
             "duration": format!("{duration:.3}s"),
@@ -840,7 +840,7 @@ fn render_bed(
         path: dir.join("timeline.json"),
         source,
     })?;
-    geneva
+    chromium
         .run_in(
             &dir,
             &[
@@ -878,7 +878,7 @@ fn working_dir(path: &Path) -> PathBuf {
 /// Join the segments, back to back, in order. A reel of one scene is
 /// its own join - the engine's concat takes two inputs or more, and a
 /// copy is faster and exactly the bytes anyway.
-fn join_segments(geneva: &Geneva, segments: &[PathBuf], out: &Path) -> Result<(), MotionError> {
+fn join_segments(chromium: &Chromium, segments: &[PathBuf], out: &Path) -> Result<(), MotionError> {
     if segments.len() == 1 {
         return std::fs::copy(&segments[0], out)
             .map(|_| ())
@@ -902,17 +902,22 @@ fn join_segments(geneva: &Geneva, segments: &[PathBuf], out: &Path) -> Result<()
         let _ = &dir;
         args.push(segment.display().to_string());
     }
-    geneva.run_in(&dir, &args).map(|_| ())
+    chromium.run_in(&dir, &args).map(|_| ())
 }
 
 /// Mix one bed's audio over the picture.
-fn mix_audio(geneva: &Geneva, video: &Path, audio: &Path, out: &Path) -> Result<(), MotionError> {
+fn mix_audio(
+    chromium: &Chromium,
+    video: &Path,
+    audio: &Path,
+    out: &Path,
+) -> Result<(), MotionError> {
     // `working_dir`, not `parent()`: a bare relative name's parent is the
     // empty string, and a child asked to run in the empty string's
     // directory is refused with the one error that looks like the
     // executable is missing.
     let dir = working_dir(out);
-    geneva
+    chromium
         .run_in(
             &dir,
             &[
@@ -931,18 +936,18 @@ fn mix_audio(geneva: &Geneva, video: &Path, audio: &Path, out: &Path) -> Result<
 
 /// The engine's own probe, for a caller deciding what to draw with; see
 /// [`EnginePreference::choose`], which folds the breaker into the choice.
-pub fn sidecar_state(geneva: Option<&Geneva>) -> crate::engine::Sidecar {
-    match geneva {
+pub fn sidecar_state(chromium: Option<&Chromium>) -> crate::engine::Sidecar {
+    match chromium {
         None => crate::engine::Sidecar::Missing,
-        Some(geneva) => match geneva.breaker() {
-            crate::geneva::Breaker::Closed => {
-                if geneva.probe().available {
+        Some(chromium) => match chromium.breaker() {
+            crate::chromium::Breaker::Closed => {
+                if chromium.probe().available {
                     crate::engine::Sidecar::Ready
                 } else {
                     crate::engine::Sidecar::Missing
                 }
             }
-            crate::geneva::Breaker::Open { failures } => {
+            crate::chromium::Breaker::Open { failures } => {
                 crate::engine::Sidecar::Failing { failures }
             }
         },
@@ -954,7 +959,7 @@ mod tests {
     use super::*;
 
     // The cache's own logic is tested against a stub engine (see the
-    // guard tests in geneva.rs for the same pattern): a script that
+    // guard tests in chromium.rs for the same pattern): a script that
     // records every invocation and renders deterministically, so the
     // tests assert what was rendered and what was served, not what a
     // real encoder happened to write.
@@ -966,15 +971,15 @@ mod tests {
         use tempfile::TempDir;
 
         fn serial() -> std::sync::MutexGuard<'static, ()> {
-            let guard = crate::geneva::BREAKER_TEST_LOCK
+            let guard = crate::chromium::BREAKER_TEST_LOCK
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
-            crate::geneva::reset_breaker_for_tests();
+            crate::chromium::reset_breaker_for_tests();
             guard
         }
 
-        fn stub_geneva(dir: &TempDir) -> Geneva {
-            let path = dir.path().join("geneva-stub");
+        fn stub_chromium(dir: &TempDir) -> Chromium {
+            let path = dir.path().join("chromium-stub");
             std::fs::write(
                 &path,
                 concat!(
@@ -1016,7 +1021,7 @@ mod tests {
                 .expect("the stub is executable");
             let log = dir.path().join("calls.log");
             let _ = std::fs::remove_file(&log);
-            Geneva::at(&path)
+            Chromium::at(&path)
         }
 
         fn board_text() -> String {
@@ -1050,18 +1055,18 @@ mod tests {
         fn a_second_render_of_an_unchanged_reel_renders_nothing_and_is_byte_identical() {
             let _serial = serial();
             let dir = TempDir::new().unwrap();
-            let geneva = stub_geneva(&dir);
+            let chromium = stub_chromium(&dir);
             let (board, root) = setup(&dir);
             let cache = dir.path().join("cache");
             let out = dir.path().join("reel.mp4");
 
-            let first = render_reel(&geneva, &board, &root, &out, &cache, 18).expect("renders");
+            let first = render_reel(&chromium, &board, &root, &out, &cache, 18).expect("renders");
             assert_eq!(first.renders, 2, "both scenes draw the first time");
             assert!(!first.joined_from_cache);
             let first_bytes = std::fs::read(&out).unwrap();
 
             let (board, root) = setup(&dir);
-            let second = render_reel(&geneva, &board, &root, &out, &cache, 18).expect("renders");
+            let second = render_reel(&chromium, &board, &root, &out, &cache, 18).expect("renders");
             assert_eq!(second.renders, 0, "an unchanged reel re-renders nothing");
             assert!(second.joined_from_cache, "the join is served whole");
             assert_eq!(
@@ -1081,12 +1086,12 @@ mod tests {
         fn a_marker_without_a_duration_is_re_rendered_not_served_at_zero() {
             let _serial = serial();
             let dir = TempDir::new().unwrap();
-            let geneva = stub_geneva(&dir);
+            let chromium = stub_chromium(&dir);
             let (board, root) = setup(&dir);
             let cache = dir.path().join("cache");
             let out = dir.path().join("reel.mp4");
 
-            let first = render_reel(&geneva, &board, &root, &out, &cache, 18).expect("renders");
+            let first = render_reel(&chromium, &board, &root, &out, &cache, 18).expect("renders");
             assert_eq!(first.renders, 2, "both scenes draw the first time");
             // Age one marker back to the first generation: the key, and
             // no duration after it.
@@ -1096,14 +1101,14 @@ mod tests {
             std::fs::write(&marker, first.scenes[0].key.clone()).expect("a v1 marker");
 
             let (board, root) = setup(&dir);
-            let second = render_reel(&geneva, &board, &root, &out, &cache, 18).expect("renders");
+            let second = render_reel(&chromium, &board, &root, &out, &cache, 18).expect("renders");
             assert_eq!(second.renders, 1, "the v1 marker's scene draws again");
             assert!(!second.scenes[0].cached, "the v1 marker is not a hit");
             assert!(second.scenes[1].cached, "the v2 marker still is");
             // And the re-render taught the marker its duration, so the
             // next render serves it whole again.
             let (board, root) = setup(&dir);
-            let third = render_reel(&geneva, &board, &root, &out, &cache, 18).expect("renders");
+            let third = render_reel(&chromium, &board, &root, &out, &cache, 18).expect("renders");
             assert_eq!(third.renders, 0, "the learned duration serves it again");
         }
 
@@ -1111,11 +1116,11 @@ mod tests {
         fn one_layer_changed_re_renders_only_its_scene() {
             let _serial = serial();
             let dir = TempDir::new().unwrap();
-            let geneva = stub_geneva(&dir);
+            let chromium = stub_chromium(&dir);
             let (board, root) = setup(&dir);
             let cache = dir.path().join("cache");
             let out = dir.path().join("reel.mp4");
-            render_reel(&geneva, &board, &root, &out, &cache, 18).expect("renders");
+            render_reel(&chromium, &board, &root, &out, &cache, 18).expect("renders");
 
             // Scene 1's layer changes: the parallax rate. Scene 0's key
             // must not move.
@@ -1134,7 +1139,8 @@ mod tests {
                 "scene 1's key moves"
             );
 
-            let second = render_reel(&geneva, &changed, &root, &out, &cache, 18).expect("renders");
+            let second =
+                render_reel(&chromium, &changed, &root, &out, &cache, 18).expect("renders");
             assert_eq!(second.renders, 1, "only the changed scene draws");
             assert!(second.scenes[0].cached, "scene 0 is served");
             assert!(!second.scenes[1].cached, "scene 1 is drawn");
@@ -1177,7 +1183,7 @@ mod tests {
         fn a_whip_pan_couples_its_scenes_into_one_run() {
             let _serial = serial();
             let dir = TempDir::new().unwrap();
-            let geneva = stub_geneva(&dir);
+            let chromium = stub_chromium(&dir);
             let (_, root) = setup(&dir);
             let whipped = Storyboard::parse(&board_text().replace(
                 "funcut.chapter.chip\", \"hold\": 2.0",
@@ -1187,7 +1193,7 @@ mod tests {
             let cache = dir.path().join("cache");
             let out = dir.path().join("reel.mp4");
 
-            let first = render_reel(&geneva, &whipped, &root, &out, &cache, 18).expect("renders");
+            let first = render_reel(&chromium, &whipped, &root, &out, &cache, 18).expect("renders");
             assert_eq!(first.renders, 1, "both scenes, one run, one render");
             assert_eq!(first.scenes.len(), 2, "the report still names every scene");
             assert!(
@@ -1201,7 +1207,8 @@ mod tests {
                 first.duration
             );
 
-            let second = render_reel(&geneva, &whipped, &root, &out, &cache, 18).expect("renders");
+            let second =
+                render_reel(&chromium, &whipped, &root, &out, &cache, 18).expect("renders");
             assert_eq!(second.renders, 0, "the run serves whole");
             assert!(second.joined_from_cache, "and so does the join");
 
@@ -1209,7 +1216,7 @@ mod tests {
             // edit to the run, and the whole run re-renders: scene 1's
             // segment cannot survive a change to the window it shares.
             std::fs::write(root.join("back.png"), b"back-bytes-v2").unwrap();
-            let third = render_reel(&geneva, &whipped, &root, &out, &cache, 18).expect("renders");
+            let third = render_reel(&chromium, &whipped, &root, &out, &cache, 18).expect("renders");
             assert_eq!(third.renders, 1, "the run re-renders as one");
             assert!(
                 third.scenes.iter().all(|scene| !scene.cached),
@@ -1221,11 +1228,11 @@ mod tests {
         fn a_changed_grade_re_renders_its_scene() {
             let _serial = serial();
             let dir = TempDir::new().unwrap();
-            let geneva = stub_geneva(&dir);
+            let chromium = stub_chromium(&dir);
             let (board, root) = setup(&dir);
             let cache = dir.path().join("cache");
             let out = dir.path().join("reel.mp4");
-            render_reel(&geneva, &board, &root, &out, &cache, 18).expect("renders");
+            render_reel(&chromium, &board, &root, &out, &cache, 18).expect("renders");
 
             // Scene 1 grows a grade: the full-bleed box it paints into the
             // comp is a changed picture, and a cache that served the old
@@ -1249,7 +1256,8 @@ mod tests {
                 "a graded scene is a changed scene"
             );
 
-            let second = render_reel(&geneva, &changed, &root, &out, &cache, 18).expect("renders");
+            let second =
+                render_reel(&chromium, &changed, &root, &out, &cache, 18).expect("renders");
             assert_eq!(second.renders, 1, "only the graded scene draws");
             assert!(second.scenes[0].cached, "scene 0 is served");
             assert!(!second.scenes[1].cached, "scene 1 is drawn with its grade");
@@ -1259,11 +1267,11 @@ mod tests {
         fn a_changed_style_re_renders_its_scene() {
             let _serial = serial();
             let dir = TempDir::new().unwrap();
-            let geneva = stub_geneva(&dir);
+            let chromium = stub_chromium(&dir);
             let (board, root) = setup(&dir);
             let cache = dir.path().join("cache");
             let out = dir.path().join("reel.mp4");
-            render_reel(&geneva, &board, &root, &out, &cache, 18).expect("renders");
+            render_reel(&chromium, &board, &root, &out, &cache, 18).expect("renders");
 
             // Scene 1 takes a style: the retype of its stylesheet and its
             // curves is a changed picture the same way.
@@ -1285,7 +1293,8 @@ mod tests {
                 "a restyled scene is a changed scene"
             );
 
-            let second = render_reel(&geneva, &changed, &root, &out, &cache, 18).expect("renders");
+            let second =
+                render_reel(&chromium, &changed, &root, &out, &cache, 18).expect("renders");
             assert_eq!(second.renders, 1, "only the restyled scene draws");
             assert!(!second.scenes[1].cached, "scene 1 is drawn in its style");
         }
@@ -1325,7 +1334,7 @@ mod tests {
         fn the_room_before_a_scene_is_counted_once() {
             let _serial = serial();
             let dir = TempDir::new().unwrap();
-            let geneva = stub_geneva(&dir);
+            let chromium = stub_chromium(&dir);
             let root = dir.path().join("project");
             std::fs::create_dir_all(&root).unwrap();
             std::fs::write(root.join("back.png"), b"back-bytes-v1").unwrap();
@@ -1347,7 +1356,7 @@ mod tests {
             .expect("a storyboard");
             let cache = dir.path().join("cache");
             let out = dir.path().join("reel.mp4");
-            let report = render_reel(&geneva, &board, &root, &out, &cache, 18).expect("renders");
+            let report = render_reel(&chromium, &board, &root, &out, &cache, 18).expect("renders");
             assert_eq!(report.renders, 2, "both scenes draw the first time");
             assert!(report.warnings.is_empty(), "{:?}", report.warnings);
             let marker = std::fs::read_to_string(

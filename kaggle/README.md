@@ -31,7 +31,7 @@ the Studio drives the same tools over the same wire. The notebook runs the
 
 **The motion is the .19 register's own.** The bootstrap stages
 `chromium-engine` (chrome-headless-shell + the pinned OFL fonts, kept in
-`/kaggle/working`) and points `CONCAT_GENEVA_BIN` at its wrapper, so every
+`/kaggle/working`) and points `CONCAT_CHROMIUM_BIN` at its wrapper, so every
 motion bake, frame, preview and reel renders through headless Chromium —
 the full web platform, deterministic JS animation — and its encode leads
 with NVENC where the driver answers (both T4s). The engine is pure stdlib
@@ -126,7 +126,7 @@ install, so a broken wire is named before the first real run.
 - `"source"` (the default) — `concat` built from this repository's `main`,
   the work that is not in a release yet, which is the work the notebook
   exists to spend. The CI's own recipe (thin LTO, pinned natives, staged
-  libraries, Geneva beside the binary) with `sccache` warmth kept in
+  libraries, the chromium engine beside the binary) with `sccache` warmth kept in
   `/kaggle/working`: the first session pays the ~40 minutes, later sessions
   skip straight past it (`refresh=True` rebuilds when `main` has moved).
   After the build, one MCP session pre-fetches the core model set, so the

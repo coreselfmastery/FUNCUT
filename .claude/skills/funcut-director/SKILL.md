@@ -52,7 +52,7 @@ reaches it.
 - The default Director surface is the 113-tool creative surface (the
   121-tool catalogue minus the eight off-by-default doors). The
   composition reads `scene_analysis`, `scene_timeline`, `motion_preview` and
-  `geneva_explain` are opt-in (the farm pair and the two destructive tools are
+  `chromium_explain` are opt-in (the farm pair and the two destructive tools are
   off by design); if one is not served, use the served equivalent
   (`analyze_scenes`, `motion_frame`, `motion_reel`, the `motion` skill) and say
   so. A specialist run may serve the whole catalogue with
@@ -491,10 +491,10 @@ external motion, `motion_import` the Lottie/GSAP source. Record the decision
 and its reason in the plan's `signalLog` (graphic decision) so the critic
 can see why the beat exists.
 
-**Phase 12 — Geneva deep design.** This is the comp engine, not a preset
+**Phase 12 — Chromium deep design.** This is the comp engine, not a preset
 picker. Read `.claude/skills/motion/SKILL.md` and
 `prompts/motion_comps.md` whole. For every motion beat, author the actual
-Geneva document: `motion_presets` for the nearest starting point, then a
+Chromium document: `motion_presets` for the nearest starting point, then a
 full comp JSON or one validated `ops` batch that changes the nodes, slots,
 tracks, timing and easing to this film's numbers. Inspect with
 `motion_inspect` (slots, nodes, durations, safe area), prove with
@@ -502,7 +502,7 @@ tracks, timing and easing to this film's numbers. Inspect with
 width/height/fps. Use `motion_reel` for a multi-scene storyboard,
 `motion_overlay` for a transparent comp, `motion_import` for a Lottie/GSAP
 source, and `motion_probe` on the baked asset. `motion_preview` and
-`geneva_explain` are opt-in; if they are not served, use `motion_frame` and
+`chromium_explain` are opt-in; if they are not served, use `motion_frame` and
 the motion skill. Every number, percentage, comparison, ranking, trend or
 process gets a purpose-built comp; every section gets one designed beat or a
 stated reason it does not. Kinetic typography is a comp, not a caption
@@ -709,7 +709,7 @@ the refusal on a headless server costs one line, not the run.
 A bespoke comp can make an edit clearer, more memorable, or more emotionally
 precise; it is not a mandatory quota. A film led entirely by strong footage,
 performance, typography, and sound can be complete without a motion comp. The motion layer is
-the Geneva surface: `motion_presets` (the library), `motion_inspect` (nodes, slots —
+the Chromium surface: `motion_presets` (the library), `motion_inspect` (nodes, slots —
 never guess), `motion_frame` (look before you bake — it now returns an inline
 image, so check legibility, contrast and safe margins with your eyes), `motion_bake`
 (encode a piece in one call), `captions_animate` (word-timed kinetic
@@ -788,7 +788,7 @@ card, `tts_generate` only for a missing pickup, `clip_speed` for a designed
 retime, `clip_transform` for a deliberate push/reframe, `effect_layer_add`
 for a layer with a job, and `analyze_scenes` / `suggest_cuts` for measured
 boundaries. `scene_analysis`, `scene_timeline`, `motion_preview` and
-`geneva_explain` are opt-in; a specialist run may use `CONCAT_MCP_ALLOW=all`.
+`chromium_explain` are opt-in; a specialist run may use `CONCAT_MCP_ALLOW=all`.
 None of this is decoration: every use answers a sentence, a claim or a beat,
 and the plan's `signalLog` records why it is there.
 

@@ -19,11 +19,11 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use concat_motion::chromium::Chromium;
 use concat_motion::comp::{
     Comp, FORMAT, Length, Node, NodeKind, Paint, Point, Rgba, TextNode, Transform,
 };
 use concat_motion::engine::{BakeRequest, CompEngine};
-use concat_motion::geneva::Geneva;
 
 /// One placement: a composition source at a place, time and size.
 fn place(id: &str, comp: &str, start: f64, x: f64, y: f64, scale: f64, rotation: f64) -> Node {
@@ -152,9 +152,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let problems = comp.validate();
     assert!(problems.is_empty(), "{problems:?}");
 
-    let geneva = Geneva::discover(None).ok_or("no geneva binary: set CONCAT_GENEVA_BIN")?;
+    let chromium = Chromium::discover(None).ok_or("no chromium binary: set CONCAT_CHROMIUM_BIN")?;
     let dir = PathBuf::from(&out);
-    let baked = geneva.bake(
+    let baked = chromium.bake(
         &comp,
         &BakeRequest {
             alpha: false,

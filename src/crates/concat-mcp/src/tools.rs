@@ -118,7 +118,7 @@ pub enum Action {
     /// engine reads it.
     SceneTimeline,
     /// What a diagnostic code means, in the engine's own words.
-    GenevaExplain,
+    ChromiumExplain,
     /// A farm render's progress stream, read live.
     MotionFarmProgress,
     /// The farm's legs in the cloud: push, pull, a worker's day.
@@ -1026,13 +1026,13 @@ pub fn catalogue() -> Vec<Tool> {
             action: Action::SceneTimeline,
         },
         Tool {
-            name: "geneva_explain",
+            name: "chromium_explain",
             title: "Explain a motion diagnostic code",
             description: "What a diagnostic code means, in the engine's own words.",
             read_only: true,
             destructive: false,
             idempotent: true,
-            action: Action::GenevaExplain,
+            action: Action::ChromiumExplain,
         },
         Tool {
             name: "motion_farm_progress",
@@ -1274,7 +1274,7 @@ impl Tool {
     /// a whole render, a reel or a bake or a watch is a sidecar render -
     /// and everything else is a document read or an edit, which has no
     /// business taking a minute. The engine's own calls are bounded a
-    /// second time, per call, by the Geneva guard (see docs/MOTION.md),
+    /// second time, per call, by the Chromium guard (see docs/MOTION.md),
     /// so a hanging sidecar is killed at its own limit and this table is
     /// the outer answer.
     ///
@@ -1371,7 +1371,7 @@ impl Tool {
             // cancels work that is still inside its own budget.
             "local_vlm",
             "motion_overlay",
-            // A reel render's own ceiling (genevaTimeoutSecs, 1140 at
+            // A reel render's own ceiling (chromiumTimeoutSecs, 1140 at
             // most) has to sit under the outer bound too, or a caller
             // asking for the documented maximum is cancelled by the
             // net rather than named by the deadline.
@@ -1939,7 +1939,7 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
         | Action::MotionReel
         | Action::MediaProbe
         | Action::SceneTimeline
-        | Action::GenevaExplain
+        | Action::ChromiumExplain
         | Action::MotionImport
         | Action::MotionFarmProgress
         | Action::MotionFarmCloud => motion_schema(tool.name),
@@ -2749,7 +2749,7 @@ fn motion_schema(name: &str) -> Option<Value> {
                 }),
             );
             properties.insert(
-                "genevaTimeoutSecs".to_owned(),
+                "chromiumTimeoutSecs".to_owned(),
                 json!({
                     "type": "number", "minimum": 5, "maximum": 1140, "default": 300,
                     "description": "No call to the render sidecar may run past this, in \
@@ -2782,7 +2782,7 @@ fn motion_schema(name: &str) -> Option<Value> {
             );
             object(properties, &["path"])
         }
-        "geneva_explain" => {
+        "chromium_explain" => {
             let mut properties = Map::new();
             properties.insert(
                 "code".to_owned(),
@@ -2857,10 +2857,10 @@ fn motion_schema(name: &str) -> Option<Value> {
                 }),
             );
             properties.insert(
-                "geneva".to_owned(),
+                "chromium".to_owned(),
                 json!({
                     "type": "string",
-                    "description": "The sidecar binary for `work` (CONCAT_GENEVA_BIN and PATH are the other doors)."
+                    "description": "The sidecar binary for `work` (CONCAT_CHROMIUM_BIN and PATH are the other doors)."
                 }),
             );
             properties.insert(
@@ -3376,7 +3376,7 @@ fn run(
         Action::MotionReel => crate::motion::reel(arguments, backend),
         Action::MediaProbe => crate::motion::media_probe(arguments),
         Action::SceneTimeline => crate::motion::scene_timeline(arguments, backend),
-        Action::GenevaExplain => crate::motion::geneva_explain(arguments),
+        Action::ChromiumExplain => crate::motion::chromium_explain(arguments),
         Action::MotionFarmProgress => crate::motion::farm_progress(arguments),
         Action::MotionFarmCloud => crate::motion::farm_cloud(arguments),
         Action::SceneAnalysis => crate::motion::scene_analysis(arguments),
@@ -5973,7 +5973,7 @@ mod tests {
                 json!({ "path": "/tmp/Cut", "video": { "width": 1920, "height": 1080, "rateNum": 30000, "rateDen": 1001 } }),
             ),
             ("media_probe", json!({ "path": "/tmp/a.mp4" })),
-            ("geneva_explain", json!({ "code": "E302" })),
+            ("chromium_explain", json!({ "code": "E302" })),
             (
                 "motion_farm_progress",
                 json!({ "farm": "/tmp/nowhere/farm" }),
@@ -7028,7 +7028,7 @@ mod tests {
                 | Action::MotionReel
                 | Action::MediaProbe
                 | Action::SceneTimeline
-                | Action::GenevaExplain => {
+                | Action::ChromiumExplain => {
                     continue;
                 }
                 // The sense tools run Python, ffmpeg or a project; a unit
@@ -9437,7 +9437,7 @@ mod tests {
     /// assignment in the `[servers.transport.env]` table - and it must
     /// name only tools the catalogue carries, leaving out exactly the
     /// eight the director never calls by surprise (the farm pair, the
-    /// composition reads, geneva_explain, and the two a harness must
+    /// composition reads, chromium_explain, and the two a harness must
     /// never call: project_close and export_cancel).
     /// `motion_probe` is NOT among them: it is the only tool that proves
     /// the export is a readable file, so the preferred path must be able
@@ -9492,8 +9492,8 @@ mod tests {
         assert_eq!(
             left_off,
             [
+                "chromium_explain",
                 "export_cancel",
-                "geneva_explain",
                 "motion_farm_cloud",
                 "motion_farm_progress",
                 "motion_preview",

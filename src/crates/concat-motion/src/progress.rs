@@ -4,7 +4,7 @@
 //! The farm's progress stream: what a long render is doing, said as it
 //! does it.
 //!
-//! `geneva farm` cuts a render into parts that survive their own failure,
+//! `chromium farm` cuts a render into parts that survive their own failure,
 //! and a forty-minute render cut into ten parts is still forty minutes an
 //! agent cannot see into: the call blocks, the tool answer is silence
 //! until it ends. The progress stream is the other half of the contract:

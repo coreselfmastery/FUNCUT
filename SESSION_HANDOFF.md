@@ -38,7 +38,7 @@ git -C /workspace/project/FUNCUT pull --ff-only
   (the release run's own numbers), and any count the engine lane
   settled.
 - Open product work is the target-machine acceptance list in
-  KNOWN_ISSUES.md (proxy/Geneva performance on the antiX laptop, VAAPI
+  KNOWN_ISSUES.md (proxy/Chromium performance on the antiX laptop, VAAPI
   on real hardware, and a real Director run). The translation backlog
   (about 4,256 warned lines) still stands.
 - `main` requires the three `ci.yml` checks with `enforce_admins` on;
@@ -49,7 +49,7 @@ git -C /workspace/project/FUNCUT pull --ff-only
 ## Where this stood — 2026-11-23, the `.15` release
 
 - The `.15` release tree is `573a661`; all seven checks on that commit are
-  green (CI `45169594535`, Geneva `45169594539`, Build app `45169594545`).
+  green (CI `45169594535`, Chromium `45169594539`, Build app `45169594545`).
   Docs-only follow-ups on `main` are tracked by their own runs.
 - `v0.2.8-funcut.15` is the latest published release: ten assets, all
   downloadable, checksums matching GitHub's digests, manifest verified,
@@ -62,7 +62,7 @@ git -C /workspace/project/FUNCUT pull --ff-only
   9 documentation tests and 30 gRPC tests: 2,325 in all. `README.md` and
   `docs/TESTING.md` now carry that count.
 - Open product work is the target-machine acceptance list in
-  `KNOWN_ISSUES.md`: proxy/Geneva performance, VAAPI on real hardware,
+  `KNOWN_ISSUES.md`: proxy/Chromium performance, VAAPI on real hardware,
   motion-clip and AI Director end-to-end runs, and publishing provenance.
 - `main` requires the three `ci.yml` checks with `enforce_admins` on;
   force pushes and deletions are off. No pull request is required, so the

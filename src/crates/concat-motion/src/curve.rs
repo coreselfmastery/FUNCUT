@@ -604,7 +604,7 @@ pub fn bezier_y_at_x(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
 /// A CSS `steps()` at `t`.
 ///
 /// The four positions are the CSS ones, spelled the CSS way, because the
-/// name is what Geneva is handed and the bake must agree with
+/// name is what Chromium is handed and the bake must agree with
 /// [`Curve::apply`] sample for sample: the spec's algorithm is
 /// `floor(t * n)`, plus one for the positions that jump at an interval's
 /// start, clamped to the number of jumps - so a boundary belongs to the

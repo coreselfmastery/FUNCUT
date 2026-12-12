@@ -5,14 +5,14 @@
 //! two calls the editor and the export path make.
 //!
 //! ```sh
-//! CONCAT_GENEVA_BIN=/path/to/geneva \
+//! CONCAT_CHROMIUM_BIN=/path/to/chromium \
 //!   cargo run -p concat-motion --example bake_preset -- funcut.lower-third.glass /tmp/bake
 //! ```
 
 use std::path::PathBuf;
 
+use concat_motion::chromium::Chromium;
 use concat_motion::engine::{BakeRequest, CompEngine, EnginePreference};
-use concat_motion::geneva::Geneva;
 use concat_motion::presets;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -44,12 +44,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let preference = EnginePreference::default();
-    let geneva = Geneva::discover(preference.geneva.as_deref())
-        .ok_or("no geneva binary: set CONCAT_GENEVA_BIN, put it on PATH, or install the sidecar")?;
-    let probe = geneva.probe();
+    let chromium = Chromium::discover(preference.chromium.as_deref()).ok_or(
+        "no chromium binary: set CONCAT_CHROMIUM_BIN, put it on PATH, or install the sidecar",
+    )?;
+    let probe = chromium.probe();
     println!("engine {} - {}", probe.available, probe.detail);
     if !probe.available {
-        return Err("geneva is present but does not run".into());
+        return Err("chromium is present but does not run".into());
     }
 
     let request = BakeRequest {
@@ -57,7 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..BakeRequest::default()
     };
     let started = std::time::Instant::now();
-    let baked = geneva.bake(&comp, &request, &out)?;
+    let baked = chromium.bake(&comp, &request, &out)?;
     let elapsed = started.elapsed();
     println!(
         "baked {} frames {}x{} alpha={} with {} {} in {:.2}s ({:.1} fps) into {}",
@@ -74,7 +75,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let started = std::time::Instant::now();
     // A preset carries no assets, so its folder is wherever this runs from.
-    let frame = geneva.frame(
+    let frame = chromium.frame(
         &comp,
         comp.duration * 0.4,
         Some(960),

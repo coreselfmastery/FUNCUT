@@ -144,7 +144,7 @@ narration is.
 55. **Energy curve.** Plot the energy through the film; put the biggest
     visual and sonic event at the turn, not at random.
 
-## Geneva deep — phase 12 (56–70)
+## Chromium deep — phase 12 (56–70)
 
 56. **Read the comp schema.** `motion_inspect` the preset before editing;
     know every slot, node and duration you are about to change.

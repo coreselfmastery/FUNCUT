@@ -1,6 +1,6 @@
 ---
 name: motion
-description: Design and render motion graphics inside FUNCUT (the Concat video editor) — titles, lower thirds, kinetic captions, stat cards, charts, quotes, chapters, agendas, terminals, diffs, before/after splits, logo stings, end cards, backdrops, and hand-authored comps with masks, effects, blends and spring curves. Use this whenever a video needs designed type or animated graphics, whenever you are asked to animate text, caption a transcript word by word, build a title package or a showreel, or retime/restyle an existing comp. Covers the design doctrine (hooks, rhythm, contrast, one idea per beat), the comp JSON document down to every node kind, the thirty-three shipped presets and how to break out of them, the full operation vocabulary (set-slot, set-words, set-track, set-track-points, add-text/add-rect/add-group, spring/bezier/steps/points curves), the `concat-motion-agent` CLI (list, inspect, edit, frame, bake, reel, captions), the `geneva-adapt` adapters (Lottie in, GSAP timelines on), multi-layer scenes (parallax plates, light leaks, grain and vignettes stacked under and over a comp, each on its own clock), the Geneva engine's real limits, and the verification loop: inspect, edit in one validated batch, look at three frames, bake at cut size.
+description: Design and render motion graphics inside FUNCUT (the Concat video editor) — titles, lower thirds, kinetic captions, stat cards, charts, quotes, chapters, agendas, terminals, diffs, before/after splits, logo stings, end cards, backdrops, and hand-authored comps with masks, effects, blends and spring curves. Use this whenever a video needs designed type or animated graphics, whenever you are asked to animate text, caption a transcript word by word, build a title package or a showreel, or retime/restyle an existing comp. Covers the design doctrine (hooks, rhythm, contrast, one idea per beat), the comp JSON document down to every node kind, the thirty-three shipped presets and how to break out of them, the full operation vocabulary (set-slot, set-words, set-track, set-track-points, add-text/add-rect/add-group, spring/bezier/steps/points curves), the `concat-motion-agent` CLI (list, inspect, edit, frame, bake, reel, captions), the `motion-adapt` adapters (Lottie in, GSAP timelines on), multi-layer scenes (parallax plates, light leaks, grain and vignettes stacked under and over a comp, each on its own clock), the Chromium engine's real limits, and the verification loop: inspect, edit in one validated batch, look at three frames, bake at cut size.
 ---
 
 # Motion comps
@@ -9,10 +9,10 @@ A comp is a small scene graph — shapes, text, markup, nested comps — stored 
 **RGBA PNG sequence**, and composited like any other picture in the project. It is the design layer:
 what turns footage into an authored video.
 
-The default engine is **Geneva**, a browserless HTML/CSS renderer (one binary, no Chrome): flexbox,
+The default engine is **Chromium**, a browserless HTML/CSS renderer (one binary, no Chrome): flexbox,
 linear/radial gradients, `backdrop-filter`, `box-shadow`, `background-clip: text` and `@keyframes` all
 draw. The `native` engine draws shapes/text/comps with no sidecar. A comp with `html` nodes needs
-Geneva (`inspect` reports `needs_markup`).
+Chromium (`inspect` reports `needs_markup`).
 
 The full reference is `docs/MOTION.md`; this file is the working manual **and the brief**.
 
@@ -219,21 +219,21 @@ A node's `mask` is `{"shape":"rect|ellipse","radius":…,"feather":…,"invert":
 `[{"kind":"blur","radius":…},{"kind":"shadow","x":…,"y":…,"blur":…,"color":…}]`. Blends are `normal`,
 `multiply`, `screen`, `overlay`, `darken`, `lighten`, `difference`, `soft-light`, `add`.
 
-The correct split of labour, measured on Geneva 1.6.0:
+The correct split of labour, measured on Chromium 1.6.0:
 
 - **Markup is where gradients live.** A shape's `fill` is *one colour*; a gradient on it is a hard
   `E103` in the engine, so `concat-motion` averages it to a solid and warns. Gradients, radial light,
   gradient-clipped type, `backdrop-filter` glass, keyframes — all markup.
 - **Shapes are where masks and soft light live.** A feathered elliptical mask over a solid ellipse is
   a glow; a feathered rect mask over a solid rect is a light leak.
-- **`path` is native-only.** Geneva reports it and drops it. Do not build a look on it unless the comp
+- **`path` is native-only.** Chromium reports it and drops it. Do not build a look on it unless the comp
   is going to the native renderer.
 - **Keyframes on the outermost element of a clip are refused (`E442`)**: the clip can only animate
   transform and opacity. Put the animated rule one element deeper.
 - `conic-gradient` does not draw; a `radial-gradient` with an explicit size ("62% 74% at …") drew
   nothing, `circle at 50% 60%` works. A `box-shadow` on the outermost element of a markup clip draws
   the *clip's rectangle*, not the rounded shape — put the shadow on an inner element. The `shadow`
-  **effect** on a shape is native-only: Geneva warns and skips it, so a shadow you can see is always
+  **effect** on a shape is native-only: Chromium warns and skips it, so a shadow you can see is always
   a CSS shadow inside markup.
 
 Hand-authored comps are the fastest way to a look nothing else in the product can copy. `cypher.opener`
@@ -296,8 +296,8 @@ let mut reel = sequence::Sequence::new(1920, 1080, 30.0);
 reel.asset("plate", Asset { src: "assets/plate.jpg".into(), kind: None });
 reel.push(sequence::Scene::new(presets::build("funcut.chapter.chip").unwrap()).over("plate", 0.05).holding(3.0));
 reel.bed(sequence::AudioBed::new("score").at(-2.0));
-let plan = sequence::plan(&geneva, &reel)?;
-plan.render(&geneva, cache, "reel.mp4")?;
+let plan = sequence::plan(&chromium, &reel)?;
+plan.render(&chromium, cache, "reel.mp4")?;
 ```
 
 - a scene with no `at` follows the one before it, so a reel is written in order;
@@ -403,11 +403,11 @@ evenly by character count — never invent timings that drift from the audio.
 
 - The message names the node, the slot or the property. The fix is usually `inspect` again — the id you
   remember is not the id in the document.
-- `needs_markup: true` + no Geneva sidecar → the comp bakes on `native` **without the markup nodes**;
+- `needs_markup: true` + no Chromium sidecar → the comp bakes on `native` **without the markup nodes**;
   read the bake manifest's warnings instead of trusting the picture.
 - A comp that renders empty is a background with `a: 0` (correct for an overlay), or a node whose
   `start` is later than the frame you looked at.
-- Geneva refusals seen in the field: a gradient in a shape's `fill` (`E103`, now averaged to a solid
+- Chromium refusals seen in the field: a gradient in a shape's `fill` (`E103`, now averaged to a solid
   with a warning), a keyframe on the clip's outermost element (`E442`), a `path` node (warned,
   dropped), a `shadow` effect on a shape (warned, skipped), `conic-gradient` (draws nothing), a keyed
   time with more than 9 decimals (`E103`, so times are written to milliseconds), an `inset`

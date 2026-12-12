@@ -434,8 +434,8 @@ sheet fetch the same four sets - `sound-models`, `sfx-small`,
   preset shelf grew to 33 with `funcut.scene3d.showcase`, and the
   authoring vocabulary to 30 ops.
 - **Routing is explicit.** A comp whose only engine-specific feature is
-  `scene3d` resolves to native even when the Geneva sidecar is installed;
-  a comp that also carries markup keeps Geneva and warns that it cannot
+  `scene3d` resolves to native even when the Chromium sidecar is installed;
+  a comp that also carries markup keeps Chromium and warns that it cannot
   draw the scene. See section 78 for the full unit.
 
 ## Headless AUTO EDIT (`.14`)
@@ -472,21 +472,21 @@ sheet fetch the same four sets - `sound-models`, `sfx-small`,
 ## The one-engine motion surface
 
 - **One engine name, two internal renderers.** `EnginePreference::route` now
-  answers `surface` (Geneva, the product-facing engine) and `renderer` (what
+  answers `surface` (Chromium, the product-facing engine) and `renderer` (what
   will actually draw the comp), with a stable `reason` and the `delegated`
   features. A comp with paths, mattes, 3D, rigs, adjustment layers or a
-  supported effect keeps the Geneva surface and delegates to the native
+  supported effect keeps the Chromium surface and delegates to the native
   rasterizer instead of exposing a second engine choice.
 - **Lottie routes to the native rasterizer.** `Comp::needs_lottie()` walks
-  nested comps; a Lottie comp no longer falls through to Geneva's warn-and-drop
+  nested comps; a Lottie comp no longer falls through to Chromium's warn-and-drop
   path. The native `rasterlottie` player draws the vector/solid subset and
   warns about the rest.
 - **Every motion reply says the route.** `motion_inspect`, `motion_frame`,
   `motion_preview`, `motion_bake` and `motion_presets` carry `route` (or a
   per-preset route), so an agent sees the decision before paying for a bake.
-- **The tests hold the contract.** Markup stays on Geneva with a missing
+- **The tests hold the contract.** Markup stays on Chromium with a missing
   sidecar; a simple comp falls back to native with `sidecar-missing`; a
-  native-only feature is delegated under the Geneva surface; a Lottie comp
+  native-only feature is delegated under the Chromium surface; a Lottie comp
   routes to native; a requested native surface is reported as `requested`.
 - **`remap` is the programmatic-video primitive.** It samples `time` or a
   numeric track, maps an input range onto an output range, and writes a
@@ -501,7 +501,7 @@ sheet fetch the same four sets - `sound-models`, `sfx-small`,
   native engine shares only its font registry.
 - **Capability inventory.** `motion_presets` carries a `capabilities`
   document - nodes, animation, shapes, effects, graphics, text, render
-  modes, delegated features and the exact Geneva limits - so an agent can
+  modes, delegated features and the exact Chromium limits - so an agent can
   plan against the engine instead of discovering its edges at bake time.
 - **The timeline door.** `motion_bake {place: true}` bakes and places a
   `ClipKind::Motion` clip in one call; the clip references the comp and
@@ -520,7 +520,7 @@ sheet fetch the same four sets - `sound-models`, `sfx-small`,
   writes both too, so the same gate judges the one-click path.
 - `prompts/style_bible.md` defines the one-look contract; the Director is
   told to run a three-concept bake-off before it commits, and to keep the
-  style through stock, stills, generated images and Geneva comps.
+  style through stock, stills, generated images and Chromium comps.
 - `prompts/ai_media.md` documents the installed Higgsfield CLI as the
   generative door (Nano Banana 2 style keys, GPT Image 2, Seedance 2.0,
   Gemini Omni, Multi-Image to 3D, Seed Audio), the style-key reference
@@ -529,12 +529,12 @@ sheet fetch the same four sets - `sound-models`, `sfx-small`,
   the run must take.
 - `prompts/motion_comps.md` now documents the 3D camera (`set-camera` with
   `depths`, `NodeKind::Camera`) and bone rigs (`NodeKind::Rig`), including
-  the vertical-reel composition rules, so the Director has the Geneva power
+  the vertical-reel composition rules, so the Director has the Chromium power
   the presets alone did not show.
 - The live stock shelves are documented as **video-only** in the tool
   description and in the AUTO EDIT prompt: there is no stock-photo result in
   this build. A still comes from `preview_frame`, a generated image, or a
-  Geneva comp; a 16:9 clip in a 9:16 reel is filled and reframed, never
+  Chromium comp; a 16:9 clip in a 9:16 reel is filled and reframed, never
   letterboxed.
 
 ## 0a. Previous director pass: 25 plain phases, 18 cuts, recipes and a token budget
@@ -928,7 +928,7 @@ duplicate detection was blind to the lower ~90% of every frame; the hash
 now strides the whole frame. Confidence rises honestly from 0.45 to 0.5,
 and the selftest covers every new path.
 
-**The motion layer got faster and truer.** `Geneva::bake` honours its own
+**The motion layer got faster and truer.** `Chromium::bake` honours its own
 cache key: a bake whose manifest matches the comp hash, engine, engine
 version, size, rate, alpha and frame count - with the frames still on
 disk - answers without re-rendering (`cached: true` in the reply), so the
@@ -1029,7 +1029,7 @@ ledger (they were verified from source for the inventory in
   and the 18 prompt playbooks under `prompts/`. `plan_validate` enforces
   the schema's cross-field constraints **and the creative gate**
   (`creativeReady`, `creativeBlockers`, `craftScore`) before edits.
-- **The motion layer and its skill.** `concat-motion` (the Geneva sidecar,
+- **The motion layer and its skill.** `concat-motion` (the Chromium sidecar,
   12 presets, the authoring format, `motion_overlay`'s honest alpha path -
   `docs/MOTION.md`) plus the `motion` skill that teaches an agent to
   design with it, and the `concat-motion-agent` CLI.
@@ -1132,7 +1132,7 @@ engine tests listed above, including the keyframe and fade sharing.
 | `src/crates/concat-mcp/sense/vlm.py` | hosted providers, Bearer auth, the `vlm.json` config, masked keys |
 | `src/crates/concat-mcp/sense/sense.py` | the stronger heuristic baseline (overexposure, saturation, opening frame, full-frame dHash) |
 | `src/crates/concat-mcp/src/sense.rs`, `src/crates/concat-mcp/src/tools.rs` | the `local_vlm` configure/providers/clear actions and schemas |
-| `src/crates/concat-motion/src/geneva.rs`, `engine.rs` | the bake cache short-circuit (`cached` never persisted) |
+| `src/crates/concat-motion/src/chromium.rs`, `engine.rs` | the bake cache short-circuit (`cached` never persisted) |
 | `src/crates/concat-mcp/src/motion.rs` | the 4K clamp, `cached` in the reply, `curtain: false` for captions |
 | `docs/VLM.md` | new: the vision critic's three rungs, providers, privacy line |
 | `docs/MAESTRO.md`, `.claude/skills/maestro/`, `scripts/maestro/` | new: the judgment skill, vendored, with drift tracking |
@@ -1371,7 +1371,7 @@ tests plus the six end-to-end ones, under the same pinned toolchain,
 FFmpeg and ONNX Runtime CI pins.
 
 Then it was verified for real, end to end, on this machine: the real
-Geneva 1.6.0 sidecar rendered the `layers` example (two scenes, eight
+Chromium 1.6.0 sidecar rendered the `layers` example (two scenes, eight
 timeline layers - two plates, a comp, two overlays, a second scene's
 comp and its late-arriving foreground card, and the curtain) to 300
 frames of 1080p30 H.264 with zero errors and zero warnings, and the
@@ -1453,8 +1453,8 @@ sidecar that failed again and again was asked again and again.
 
 Every call is now bounded and counted. Bounded: a render runs under a
 300 s limit, a plan or a frame under 60 s, both configurable - one cap
-from `agent reel --geneva-timeout SECONDS` or the `motion_reel` tool's
-`genevaTimeoutSecs` - and a call that outlives its limit is killed and
+from `agent reel --chromium-timeout SECONDS` or the `motion_reel` tool's
+`chromiumTimeoutSecs` - and a call that outlives its limit is killed and
 refused as `MotionError::TimedOut`, which names the call and the limit.
 The child's pipes are drained while it runs, so a chatty sidecar cannot
 deadlock on a full buffer either. Counted: three failures inside sixty
@@ -1465,7 +1465,7 @@ message, and a success closes it. `EnginePreference::choose` folds the
 breaker into the engine choice: a failing sidecar is a missing one for
 every comp the native compositor can draw - with a note the caller is
 asked to log, because a fallback nobody can see is a fallback nobody can
-trust - and a markup comp keeps Geneva, the native engine not being able
+trust - and a markup comp keeps Chromium, the native engine not being able
 to draw it, so the honest answer is the fast refusal.
 
 Refusals parse now. `--format json` was already asked for; the
@@ -1474,8 +1474,8 @@ diagnostics it carries are read whole - code, severity, the JSON-pointer
 carries them (`E302: ... (at /layers/1/clips/1/start)`), with the most
 specific help available: the engine's own suggestion, else a table that
 says what the code means in storyboard terms (the codes are the
-sidecar's own `geneva guide errors`; E302 is clip overlap, W405 a font
-the machine lacks), else `geneva explain <code>`, asked of the sidecar
+sidecar's own `chromium guide errors`; E302 is clip overlap, W405 a font
+the machine lacks), else `chromium explain <code>`, asked of the sidecar
 itself.
 
 Nine tests drive stub executables written into tempdirs - a sleeper that
@@ -1486,7 +1486,7 @@ with the fix, an explainer for the unknown code, the fix table's shape,
 the cap arithmetic, and the version probe under the same limits - and
 two cover `choose`'s matrix: the shape comp that falls back to native
 with the note, the markup comp that stays. Verified against the real
-sidecar by the geneva.yml CI lane, which renders the layers example
+sidecar by the chromium.yml CI lane, which renders the layers example
 end to end under the same guard.
 
 **What it costs:** one watchdog thread pair per call (25 ms poll, pipes
@@ -1809,13 +1809,13 @@ pointer. `scripts/motion/golden.py` proves it per run in CI: the
 committed board renders at five fixed instants - one of them inside the
 whip pan's shared window, both plates on screen - and is held to
 committed goldens with a pure-Python DSSIM, plus one frame rendered
-**twice and held to identical bytes** on the spot. The Geneva lane runs
+**twice and held to identical bytes** on the spot. The Chromium lane runs
 it after the scene-quality floors; an intended change is `--update`,
 said in the commit that moved the frames.
 
 Verified: 305 tests in `concat-motion` (was 263), clippy and rustfmt
 clean under the pinned channel - and for real, through the pinned
-Geneva 1.6.0 sidecar: the whip-pan reel's boundary frames measured
+Chromium 1.6.0 sidecar: the whip-pan reel's boundary frames measured
 pixel by pixel (left third the outgoing plate, centre and right the
 incoming, at the shared window's middle); the run cache serving an
 unchanged reel in under a millisecond; the farm's 317 frames in four
@@ -1826,7 +1826,7 @@ DSSIM 0.00000 against its committed image.
 
 ## 27. The plan's last four gaps, closed
 
-The Geneva integration plan had ten steps, and the audit that re-read
+The Chromium integration plan had ten steps, and the audit that re-read
 them against the tree found ten built - and four places where what
 shipped was beside the plan's own words rather than on them. This
 change closes the four, each in the shape the plan asked for.
@@ -1855,7 +1855,7 @@ change closes the four, each in the shape the plan asked for.
   curve keeps it, and the pulse's `curve` field now takes a library
   name (`"bounce"`) as well as a full curve object, the same two forms
   `fadeCurve` always took.
-- **`geneva_explain` as an MCP tool (step 7).** The engine's own
+- **`chromium_explain` as an MCP tool (step 7).** The engine's own
   answer to "what does E302 mean" was consulted inside refusals only;
   it is now a tool of its own - `code` is the code or a refusal
   sentence pasted whole, its first code-shaped token picked out - the
@@ -1894,7 +1894,7 @@ serialisation - miss once, honestly.
 
 Verified: 307 tests in `concat-motion` (was 305), clippy and rustfmt
 clean under the pinned channel - and for real, through the pinned
-Geneva 1.6.0 sidecar: the golden board's whip frame, re-rendered inside
+Chromium 1.6.0 sidecar: the golden board's whip frame, re-rendered inside
 the shared window, moved on purpose and was `--update`d - only
 `whip.png` changed, every other golden byte-identical - the whip frame
 still renders twice to identical bytes, and every golden frame holds
@@ -2017,7 +2017,7 @@ golden frames hold at DSSIM 0.00000.
 
 The preset library was twelve strong and thin in the places a real
 video is made: one lower third, one chapter device, one code device,
-one chart, one call to action. Geneva roadmap item 04 - eighteen
+one chart, one call to action. Chromium roadmap item 04 - eighteen
 comps - closes the six gaps that were felt, not counted:
 
 - **`funcut.lower-third.minimal`** - the documentary read: a name, a
@@ -2062,7 +2062,7 @@ agent misuses.
 
 ## 32. Typography's second pass: the directional sweeps, the tracking entrance, the paragraph and the gradient ink
 
-Geneva roadmap item 13. The typography builder had three entrances,
+Chromium roadmap item 13. The typography builder had three entrances,
 two staggers and one treatment; the measured engine facts said three
 more were free for the taking, and the module's own doctrine - build
 what the engine draws, refuse what it does not - picked them:
@@ -2104,7 +2104,7 @@ module's own bar, the static-transform guard included.
 
 ## 33. Scoped sub-compositions: the sting placed nine times, the scope kept
 
-Geneva roadmap item 05. The `composition` node has said "define a
+Chromium roadmap item 05. The `composition` node has said "define a
 sting once, use it nine times" since the node table was written, but
 nothing behind it was: the timeline mapping never emitted the
 engine's `compositions` map, a placement's name resolved against
@@ -2134,7 +2134,7 @@ A real bug found on the way, by rendering the thing: `source_of`
 wrote an image node's `fit` **inside the timeline source**, which the
 engine refuses as E101 (`asset` is the only field an image source
 takes) - so every comp with an image node failed to bake through
-`Geneva::bake` (the MCP `motion_bake` path and the agent CLI), while
+`Chromium::bake` (the MCP `motion_bake` path and the agent CLI), while
 the sequence path, which writes `fit` on the clip, was green. The
 comp path now writes it on the clip too, and `examples/stings.rs` -
 the worked proof: one definition, three placements, three sizes, the
@@ -2143,7 +2143,7 @@ landing - carries an image inside its sting for exactly this reason.
 
 ## 34. The adapters: Lottie read as a document, GSAP written as tracks
 
-Item 03 of the Geneva roadmap. `geneva-adapter` is a new workspace
+Item 03 of the Chromium roadmap. `motion-adapter` is a new workspace
 crate — the first new crate since the fork's own motion lane — with one
 rule carried through both of its halves: **nothing converts silently.**
 
@@ -2182,7 +2182,7 @@ tests: every supported feature and every refusal has a fixture, the
 output of every fixture validates *and lints* by the library's own
 rules, and the GSAP fixtures are built through the Lottie adapter so
 the two halves are proven against each other's output. A
-`geneva-adapt` binary puts both verbs on the command line for the
+`motion-adapt` binary puts both verbs on the command line for the
 agent and the curious; `docs/ADAPTERS.md` is the reference. The
 adapters are not a player — a `.lottie` file already plays through the
 Lottie engine — they are for when motion made elsewhere should become
@@ -2191,7 +2191,7 @@ engine the project prefers.
 
 ## 35. The farm's progress stream: a long render, said as it happens
 
-Item 11 of the Geneva roadmap. `geneva farm` cuts a long render into
+Item 11 of the Chromium roadmap. `chromium farm` cuts a long render into
 parts that survive their own failure, and until now the call was
 silence: a forty-minute render blocked, and an agent watching it had
 nothing to watch. The stream is the other half of the contract - every
@@ -2230,7 +2230,7 @@ answers live.
 
 ## 36. The scene read as an engineer reads it: `scene_analysis`, item 08
 
-Item 08 of the Geneva roadmap. `motion_inspect` says what a comp holds;
+Item 08 of the Chromium roadmap. `motion_inspect` says what a comp holds;
 `scene_analysis` says how well it is built - read off the document, with
 no engine, no render and no write, so it costs nothing and refuses
 nothing. It is the critique that happens before the pixels do.
@@ -2276,7 +2276,7 @@ numbers and its findings.
 
 ## 37. The motion watched: `motion_preview`, item 09
 
-Item 09 of the Geneva roadmap. `motion_frame` is one exact moment; a
+Item 09 of the Chromium roadmap. `motion_frame` is one exact moment; a
 comp is a span. `motion_preview` is the span at a glance: `frames`
 stills (1 to 12, six by default) spread evenly across the comp's
 duration, each drawn small (width 16 to 640, 480 by default), answered
@@ -2309,7 +2309,7 @@ reads them.
 
 ## 38. The motion engine's own numbers: the timing benchmarks, item 15
 
-Item 15 of the Geneva roadmap. The editor's benchmark
+Item 15 of the Chromium roadmap. The editor's benchmark
 (`scripts/benchmark.py`) measures the machine's whole pipeline on a real
 video; the motion engine's hot paths had no numbers of their own. Now
 they do: five timing tests in `concat-motion`'s `bench` module,
@@ -2350,7 +2350,7 @@ and how to run them.
 
 ## 39. The cloud farm: `motion_farm_cloud`, item 10 - the farm's legs on object storage
 
-Item 10 of the Geneva roadmap, the last of it. The resumable farm
+Item 10 of the Chromium roadmap, the last of it. The resumable farm
 renders a long reel in parts that survive their own failure, and its
 staged render directory is self-contained by design - the unit of work
 a worker anywhere is handed whole. What it did not have was the
@@ -2436,13 +2436,13 @@ The 1 November audit's ten findings, worked through on a machine with
 the pinned toolchain: the shared `.part` in a staging directory
 (`cache::part_path`, unique per writer), the scratch the frame verb
 leaked when no `-o` was given (always copied out, always removed), the
-exec bit discovery never checked (`runnable()` + `Geneva::pick`, with
+exec bit discovery never checked (`runnable()` + `Chromium::pick`, with
 a regression test that names no environment), the authored `at` that
 flattened a choreographed cut in silence (the plan warns now, tested
 both ways), and the words that overstated - the cache door's comment
 and `BakeRequest::alpha`'s doc now say exactly what each moves.
 Findings 2, 5, 8 and 9 were resolved before this pass (the postscript
-in `audit/2026-11-01/geneva-four-pillars.md` says so, item by item).
+in `audit/2026-11-01/chromium-four-pillars.md` says so, item by item).
 379 lib tests and 6 doctests, clippy `-D warnings` clean.
 
 ## 42. The voice read as a score: `voice_signals`, item 11 - the sixth sense
@@ -2547,7 +2547,7 @@ actually use, with nothing lost:
   95 of the 105: the creative loop the skill documents plus the remedies
   its own refusals point at. The ten left off (project_close,
   export_cancel, the farm pair, the specialist motion reads,
-  track_subject, geneva_explain) are deliberate opt-ins;
+  track_subject, chromium_explain) are deliberate opt-ins;
   `CONCAT_MCP_ALLOW=all`, `--mcp-allow all` and the new `--full-tools`
   flag serve the whole catalogue.
 - **The reading is now consumed**: `voice_signals` answers
@@ -2681,7 +2681,7 @@ the footage layer's.
 Four units from the completion mission of 2026-11-10, each landed with
 its tests and its CI:
 
-- **The collision that refused the whole bake** (geneva.rs). Two track
+- **The collision that refused the whole bake** (chromium.rs). Two track
   keys less than half a millisecond apart round to one three-decimal
   time in the timeline mapping, and the engine refuses a timeline whose
   key times do not strictly increase (E303) - the whole bake, not the
@@ -2723,7 +2723,7 @@ its tests and its CI:
   exists; and the director phase list carries its 1c.
 
 Test counts on the branch: `concat-motion` 451 run and passed (426 at
-baseline plus this pass's 25), `geneva-adapter` 42, `concat-export`'s
+baseline plus this pass's 25), `motion-adapter` 42, `concat-export`'s
 new read-back test green beside the suite. The completion mission's
 own working record lives in the repository root's `AGENT_STATE.md`,
 `IMPLEMENTATION_LEDGER.md`, `TEST_EVIDENCE.md`, `KNOWN_ISSUES.md` and
@@ -2758,7 +2758,7 @@ current `main`. Every fix after the tag (the GSAP and Lottie parity shelves,
 the pipeline's truths, the proxy fingerprint, the CLI fixes, the captions and
 vowel-note fixes) rides on `main` and is not in the published bundles;
 `v0.2.8-funcut.14` is owed for it. This corrects `KNOWN_ISSUES.md` item 9 and
-`GENEVA_MASTER_LIST.md`, which had recorded the release as unverified.
+`docs/FEATURES.md`, which had recorded the release as unverified.
 
 > **Correction, 23 November 2026:** `.14` was tagged at `7ef266f` (headless
 > AUTO EDIT and the sandbox path); `.15` adds the native 3D scene layer
@@ -2891,7 +2891,7 @@ a 15th stage, between the captions and the bed.
   for.
 
 This is the type motion a one-click run can give itself. The **baked
-motion comps** - a comp rendered through the Geneva sidecar and
+motion comps** - a comp rendered through the Chromium sidecar and
 composited over footage - still want the Director's eye (which preset,
 which slot words, where in the beat) and stay its `motion` stage; the
 run's own stage is the one that needs no brain.
@@ -3473,7 +3473,7 @@ fails against the old default with the fabricated `medium` named).
 
 ## 69. The dependency fetch that stopped on a truncated body
 
-The Geneva lane went red on `signals/fifty-ears` at 12:13 on 2026-11-21
+The Chromium lane went red on `signals/fifty-ears` at 12:13 on 2026-11-21
 in its *dependency* step, four steps before any test ran:
 
 ```text
@@ -3845,9 +3845,9 @@ so an 8 s / 30 fps scene is roughly 2.8 minutes; `samples: 2` costs
 about four times that. Keep a scene to a few dozen objects at 1080p.
 
 Engine routing is explicit. A comp whose only engine-specific feature
-is a `scene3d` node resolves to native even when the Geneva sidecar is
-installed. A comp that also carries markup keeps Geneva, and the bake
-warns that Geneva cannot draw the scene rather than dropping it
+is a `scene3d` node resolves to native even when the Chromium sidecar is
+installed. A comp that also carries markup keeps Chromium, and the bake
+warns that Chromium cannot draw the scene rather than dropping it
 silently.
 
 ## The sound planner, the pool and the model table

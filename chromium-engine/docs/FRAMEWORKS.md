@@ -60,7 +60,7 @@ Aliases an author may use: `tailwind`, `typescript`, `babel`, `r3f`,
   "at": 12, "duration": 4.5, "z": 10, "params": { ... } }
 ```
 
-**A timeline html clip module** (the geneva-protocol door — any clip the
+**A timeline html clip module** (the engine-protocol door — any clip the
 editor or the auto-edit composes can carry it):
 
 ```json
@@ -84,14 +84,14 @@ init, a fetch — and the build waits for it.
 
 ## The law: a frame is a pure function of t
 
-- Animate with `geneva.onFrame(t)`; `t` is the track's own local time.
+- Animate with `chromium.onFrame(t)`; `t` is the track's own local time.
 - Never accumulate state across frames. **Seek**: rebuild by advancing
   your own simulation from 0 to t inside onFrame (the rapier and
   matter-js tracks in the showcase are the worked examples).
 - GSAP/anime timelines: build them paused, then `tl.time(t)` /
   `tl.seek(t * 1000)` per frame.
 - R3F: `frameloop` default — its loop rides the engine's virtual rAF,
-  one tick per frame; read `geneva.time` inside `useFrame`.
+  one tick per frame; read `chromium.time` inside `useFrame`.
 - p5: instance mode with `noLoop()`, then `p.redraw()` from onFrame.
 - three/PixiJS/curtains: WebGL under software raster (byte-stable);
   PixiJS takes `preference: "webgl"` (the WebGPU backend is not

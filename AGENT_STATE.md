@@ -96,7 +96,7 @@ owes, and the demo video for the release notes.
 
 The 20-agent all-signals audit pass: branch
 `audit/all-signals-2026-11-27` (PR #246), one unit per commit, nine
-units (ci docs-only skip + Geneva swap; the runner's fan double-log,
+units (ci docs-only skip + Chromium swap; the runner's fan double-log,
 warn-tools plan gate, lane failures and lane-named progress; every
 Director landing releases the session + the bounded probe + the
 headless close guard + the reserved sibling; the setup-first preflight
@@ -118,7 +118,7 @@ on the docs-only PRs' reruns are the runner-death class the ci.yml
 Main has moved past the `.15` snapshot below: PRs #211–#216 landed
 (NVIDIA decode/encode, sound sense `sense_sound`, sound model
 `sense_sound_model` with CLAP + YAMNet — five new rows, `models/manifest.toml`
-now 28 — the optional-numpy selftest fix, and the Geneva docs
+now 28 — the optional-numpy selftest fix, and the Chromium docs
 reconciliation). The Director's surface is 108 of 116 tools with SEVEN
 sense family doors (43 member tools). This change wires the two sound
 doors into the Director skill (Phase 18 plans with `plan`, proves with
@@ -132,7 +132,7 @@ merge — see the audit in this branch's report).
 ## Current state — 2026-11-23, the `.15` release
 
 - The `.15` release tree is `573a661`; all seven checks on that commit are
-  green (CI run `45169594535`, Geneva `45169594539`, Build app
+  green (CI run `45169594535`, Chromium `45169594539`, Build app
   `45169594545`). Docs-only follow-ups on `main` are tracked by their own
   runs.
 - `v0.2.8-funcut.15` is the latest published release: ten assets, all
@@ -147,7 +147,7 @@ merge — see the audit in this branch's report).
   tests (13 skipped), 9 documentation tests and 30 gRPC tests: 2,325 in
   all. `README.md` and `docs/TESTING.md` now carry that count.
 - Remaining product work is the target-machine acceptance list in
-  `KNOWN_ISSUES.md`: proxy/Geneva performance, VAAPI on real hardware,
+  `KNOWN_ISSUES.md`: proxy/Chromium performance, VAAPI on real hardware,
   motion-clip and AI Director end-to-end runs, and publishing provenance.
 - `main` now requires the three `ci.yml` checks (`Format, locales and
   models`, `The analysis senses against real fixtures`, `Engine tests and
@@ -160,14 +160,14 @@ The session logs below are historical records of the 2026-11-10 to
 
 Principal agent: the FUNCUT completion mission (2026-11-10 start).
 Baseline `main` for the 2026-11-10 completion pass: `ab7c0704917d6f3181b1fb847fead86dc6392fcf` (CI: 7/7 green).
-Subsequent verified `main` (11 November 2026): PR #78 and #79 are merged; PR #80 merged persistent native image caching; PR #81 merged the known-issues reconciliation; PR #83 merged the canonical Geneva master list; PR #84 merged Geneva fidelity-preserving engine selection and safe refusal; PR #85 merged the mixed-markup refusal explanation; PR #86 merged checksum-fail-closed Geneva installation and the reproducible 1080p30 benchmark. Latest observed `main` commit: `56bde7c85e9fedc817092e2fdad59a3c19aeb09f` (PR #88: per-timeline view-state isolation).
+Subsequent verified `main` (11 November 2026): PR #78 and #79 are merged; PR #80 merged persistent native image caching; PR #81 merged the known-issues reconciliation; PR #83 merged the canonical Chromium master list; PR #84 merged Chromium fidelity-preserving engine selection and safe refusal; PR #85 merged the mixed-markup refusal explanation; PR #86 merged checksum-fail-closed Chromium installation and the reproducible 1080p30 benchmark. Latest observed `main` commit: `56bde7c85e9fedc817092e2fdad59a3c19aeb09f` (PR #88: per-timeline view-state isolation).
 
-- PR #88 exact merge commit `56bde7c85e9fedc817092e2fdad59a3c19aeb09f` is fully green: CI 3/3, Geneva 2/2 and Build app Linux x86_64 + aarch64 2/2 (`43020200650`, `43020200640`, `43020200660`).
-- Open engineering PR #89 adds a minimal native Motion-clip project command; PR #91 adds rasterlottie-backed native Lottie/dotLottie playback. Both are review branches only and require full CI/Geneva/Nix validation before merge.
+- PR #88 exact merge commit `56bde7c85e9fedc817092e2fdad59a3c19aeb09f` is fully green: CI 3/3, Chromium 2/2 and Build app Linux x86_64 + aarch64 2/2 (`43020200650`, `43020200640`, `43020200660`).
+- Open engineering PR #89 adds a minimal native Motion-clip project command; PR #91 adds rasterlottie-backed native Lottie/dotLottie playback. Both are review branches only and require full CI/Chromium/Nix validation before merge.
 
 ## Mission
 
-Complete the whole FUNCUT repository — editor, Geneva motion A–L, Director,
+Complete the whole FUNCUT repository — editor, Chromium motion A–L, Director,
 MCP surface — with real implementations, real tests, incremental commits,
 and an honest feature ledger. No fake green, no doc-only features.
 
@@ -176,7 +176,7 @@ and an honest feature ledger. No fake green, no doc-only features.
 - Build box: 2 cores, 4 GB RAM, 9.9 GB disk. The GUI `concat` crate OOMs
   rustc locally even in `cargo check` mode; it is validated by CI only.
 - Local verification scope: every non-GUI crate. At last run:
-  `concat-motion` 451/451, `geneva-adapter` 42/42, `concat-export` green
+  `concat-motion` 451/451, `motion-adapter` 42/42, `concat-export` green
   beside 4 pre-existing no-GPU environmental failures (confirmed present
   on the unmodified tree; CI's lavapipe passes them), `concat-mcp` builds
   and its context-budget test passes (241,881 / 242,000 tokens, 119
@@ -197,7 +197,7 @@ and an honest feature ledger. No fake green, no doc-only features.
   (admin token, never committed).
 - CI triggers: `ci.yml` push filter is `[main]` (verified at byte level —
   an earlier "corrupted filter" reading was a display artifact, not a
-  bug). Feature branches get CI through pull requests. Geneva and
+  bug). Feature branches get CI through pull requests. Chromium and
   Build-app workflows also run on main pushes.
 
 ## Session 1 log (2026-11-10) — what landed
@@ -326,7 +326,7 @@ consumer-guard's quoted-literal arm passes same-name strings
 re-walks the emphasis reply raw where a typed read exists; the brief
 reads crest and degradations raw beside the typed fields.
 
-## Session 10 log (2026-11-22) - the audit answered twice: the pipeline, the Forge pane, and the Geneva seams
+## Session 10 log (2026-11-22) - the audit answered twice: the pipeline, the Forge pane, and the Chromium seams
 
 Base: main at `cdddade9` (PRs #199 and #198 merged, the #195 typed-read
 cherry-picks and the release-check residue landed). Every unit below is
@@ -337,7 +337,7 @@ clippy clean on every non-GUI crate (the GUI crate OOMs this 4 GB box -
 `cargo check -p concat` passes, clippy is CI's).
 
 Two end-to-end audits (the auto-edit program read line by line; the
-Forge pane, the watcher contract, the motion engine and the Geneva
+Forge pane, the watcher contract, the motion engine and the Chromium
 adapter the same way) found twenty-five faults; the fixes:
 
 1. `fix(auto-edit)`: the plan-landed music bed was never re-trimmed
@@ -401,12 +401,12 @@ adapter the same way) found twenty-five faults; the fixes:
     different frame rate rendered, or drawn over a re-saved asset's old
     pixels. `ends_with` + the assets fingerprint, the same strict
     equality the cache hit uses.
-12. `fix(motion)`: the Geneva frame-pipe path wrote `frame_name(index)`
+12. `fix(motion)`: the Chromium frame-pipe path wrote `frame_name(index)`
     0-based, off by one from every other producer's 1-based
     `0001.png` contract - pipe slot 0 now lands in 0001.png.
 13. `fix(comp)`: `inexpressible_in` had no `NodeKind::Camera` arm, so a
     camera comp with the sidecar installed passed `engine_for` and baked
-    WITHOUT its camera move (Geneva's mapper cannot draw cameras at
+    WITHOUT its camera move (Chromium's mapper cannot draw cameras at
     all). The arm names it now.
 14. `fix(export)`: `motion_sequence` never compared the manifest's
     `assets` key with the current bytes, so a re-saved logo exported the
@@ -446,13 +446,13 @@ commit, plus the evidence doc:
 
 1. `fix(build-env)`: the SourceForge `/download` suffix (pushed first,
    before this log's session began).
-2. `feat(geneva)`: the GSAP ease families by name (30 named curves),
+2. `feat(chromium)`: the GSAP ease families by name (30 named curves),
    colour/size/sweep tracks, validator diagnostics, native scene
    rendering. concat-motion 612/612.
 3. `feat(mcp)`: the motion tools choose the engine the compositor would
    (`EnginePreference::choose`): native for comps the sidecar would
    drop or approximate and for machines without the sidecar; markup
-   keeps Geneva and its honest installer refusal; the incremental seam
+   keeps Chromium and its honest installer refusal; the incremental seam
    inherits only from a bake the same engine drew; native bakes encode
    through ffmpeg (`.mov`/ProRes 4444 keeps alpha).
 4. `feat(project)`: `AddMotionClip { engine }` - the clip records the
@@ -481,9 +481,9 @@ and old test binaries; ~3 GB per cycle.
 
 ## Next actions
 
-1. Finish review and exact-head CI/Geneva/Nix validation for PR #91's supported native Lottie/dotLottie renderer; merge only when all required checks pass, retaining explicit unsupported-feature diagnostics.
+1. Finish review and exact-head CI/Chromium/Nix validation for PR #91's supported native Lottie/dotLottie renderer; merge only when all required checks pass, retaining explicit unsupported-feature diagnostics.
 2. Extend PR #89's validated Motion-clip command foundation with the normal editor authoring path: composition picker, metadata editing, move/trim, save/reopen, undo/redo, preview and final-export acceptance.
-3. PR #88 per-timeline view-state is merged and its exact merge-commit CI/Geneva/Build-app checks are green.
+3. PR #88 per-timeline view-state is merged and its exact merge-commit CI/Chromium/Build-app checks are green.
 4. Add an explicit target-timeline picker and multi-job export queue with progress, cancellation, failure/retry handling and per-job timeline identity tests.
 5. Integrate explicit Linux VAAPI encoding capability detection, selection and safe fallback; validate on supported Intel/AMD hardware.
 6. Run the documented 1080p30 benchmark and proxy scrub/playback measurements on the actual antiX laptop; compare H.264 and MJPEG generation time, responsiveness and disk use. Do not infer results from hosted CI.
@@ -502,7 +502,7 @@ that merge the rest of the way to main. Branch
 director self-test re-pinned; evidence in TEST_EVIDENCE.md, units in
 IMPLEMENTATION_LEDGER.md) is this session's delivery.
 
-1. Seven parallel read-only reviews (host, motion+geneva,
+1. Seven parallel read-only reviews (host, motion+chromium,
    media/render/export, mcp+director+server+api, project-side crates,
    the GUI crate, the director harness Python + CI/packaging); every
    finding re-verified against the code before a fix was written, and

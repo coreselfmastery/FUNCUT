@@ -324,7 +324,7 @@ pub struct Transform {
     /// Degrees about the anchor's horizontal axis, the top edge tipping
     /// away: the 2.5D pitch of a card standing up. Animatable through the
     /// `rotate-x` track. The native engine draws it, with the perspective
-    /// divide below when one is set; Geneva cannot, so a comp that uses
+    /// divide below when one is set; Chromium cannot, so a comp that uses
     /// it routes there.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rotate_x: f64,
@@ -774,7 +774,7 @@ pub enum NodeKind {
     /// photographs the comp - the z axis of every transform becomes real
     /// parallax, nearer nodes drawing over farther ones whatever the
     /// paint order says. A second camera with a later span is a cut.
-    /// The native engine reads it; Geneva cannot draw what it sees, so
+    /// The native engine reads it; Chromium cannot draw what it sees, so
     /// a comp that carries one routes there.
     Camera {
         /// Where the camera stands and where it looks: position, pitch,
@@ -1466,7 +1466,7 @@ impl Comp {
 
     /// True when this comp or a nested sub-comp carries a Lottie node.
     ///
-    /// Geneva has no Lottie player, so a Lottie comp is routed to the native
+    /// Chromium has no Lottie player, so a Lottie comp is routed to the native
     /// compositor even when the sidecar is installed. The native engine draws
     /// the vector/solid subset `rasterlottie` supports and warns about the
     /// rest, which is the same contract every other unsupported feature has.
@@ -1477,14 +1477,14 @@ impl Comp {
             || self.comps.values().any(Comp::needs_lottie)
     }
 
-    /// The capabilities this comp uses that a Geneva timeline cannot draw,
+    /// The capabilities this comp uses that a Chromium timeline cannot draw,
     /// named for the note that says why a bake chose the native engine.
     ///
-    /// Empty for a comp Geneva can draw as written - which is every comp of
+    /// Empty for a comp Chromium can draw as written - which is every comp of
     /// rectangles, ellipses, text, markup, images and sub-comps, animated
-    /// through the tracks Geneva speaks. A comp that carries any of the
-    /// features below is drawn by the native engine instead, *with Geneva
-    /// installed or without it*: routing it to Geneva would mean the
+    /// through the tracks Chromium speaks. A comp that carries any of the
+    /// features below is drawn by the native engine instead, *with Chromium
+    /// installed or without it*: routing it to Chromium would mean the
     /// warn-and-drop path, where a logo mark quietly vanishes because the
     /// engine has no path source - the silent degradation the architecture
     /// refuses. Sub-compositions are walked too, because a placement is
@@ -1494,13 +1494,13 @@ impl Comp {
     /// nodes), which stay on the engine that would otherwise have drawn the
     /// comp and carry their warning there - routing them would trade a
     /// warning for a different warning.
-    pub fn geneva_inexpressible(&self) -> Vec<&'static str> {
+    pub fn chromium_inexpressible(&self) -> Vec<&'static str> {
         let mut found: Vec<&'static str> = Vec::new();
         self.inexpressible_in(&mut found);
         found
     }
 
-    /// The walk behind [`Comp::geneva_inexpressible`], shared by every
+    /// The walk behind [`Comp::chromium_inexpressible`], shared by every
     /// scope the document carries.
     fn inexpressible_in(&self, found: &mut Vec<&'static str>) {
         let mut note = |name: &'static str| {
@@ -1510,8 +1510,8 @@ impl Comp {
         };
         for node in &self.nodes {
             match &node.kind {
-                // Geneva's mapper cannot draw a camera at all - the
-                // geneva.rs warning says a comp that carries one routes
+                // Chromium's mapper cannot draw a camera at all - the
+                // chromium.rs warning says a comp that carries one routes
                 // here - so a camera node is inexpressible there by
                 // definition, and the engine table must say so or a
                 // camera comp with the sidecar installed bakes without
@@ -1568,7 +1568,7 @@ impl Comp {
                 note("a track matte");
             }
             // The 3D layer transform: a rotation about a horizontal or
-            // vertical axis, a depth, or a perspective divide. Geneva's
+            // vertical axis, a depth, or a perspective divide. Chromium's
             // flattened timeline is 2D and cannot fold any of them in.
             let model = &node.transform;
             if model.rotate_x != 0.0
@@ -1580,7 +1580,7 @@ impl Comp {
                 note("a 3D layer transform");
             }
             // A parent's world transform is inherited by its children.
-            // Geneva's flattened timeline can fold static translations into
+            // Chromium's flattened timeline can fold static translations into
             // both a child's base position and every key in its position
             // track. Scale, rotation, and animated parent transforms still
             // require hierarchy-aware composition and must fall back rather
@@ -1589,7 +1589,7 @@ impl Comp {
             let mut depth = 0;
             while let Some(id) = parent {
                 if depth >= 32 {
-                    note("a parent chain deeper than Geneva can flatten");
+                    note("a parent chain deeper than Chromium can flatten");
                     break;
                 }
                 let Some(parent_node) = self.node(id) else {
@@ -2096,8 +2096,9 @@ impl Comp {
                 };
                 if let Some(said) = problem {
                     found.push(
-                        Diagnostic::new(format!("/nodes/{i}/effects"), said)
-                            .with_help("the native engine draws every distortion; Geneva does not"),
+                        Diagnostic::new(format!("/nodes/{i}/effects"), said).with_help(
+                            "the native engine draws every distortion; Chromium does not",
+                        ),
                     );
                 }
             }
@@ -3135,10 +3136,10 @@ mod phase1_tests {
     }
 
     #[test]
-    fn animated_child_under_nested_static_ancestor_stays_with_geneva() {
+    fn animated_child_under_nested_static_ancestor_stays_with_chromium() {
         // Static ancestor translations fold into every key of an animated
         // child's position track (see the mapper's
-        // `translated_position_track`), so the comp routes to Geneva -
+        // `translated_position_track`), so the comp routes to Chromium -
         // the immediate parent being unpositioned does not hide a
         // positioned grandparent from the fold, and neither drops it.
         let mut grandparent = shell(
@@ -3175,7 +3176,7 @@ mod phase1_tests {
 
         let comp = comp_with(vec![grandparent, parent, child]);
         assert!(
-            comp.geneva_inexpressible().is_empty(),
+            comp.chromium_inexpressible().is_empty(),
             "static ancestor translations fold into an animated child's keyframes"
         );
     }
@@ -3324,7 +3325,7 @@ mod phase1_tests {
     }
 
     #[test]
-    fn geneva_inexpressible_names_what_the_native_engine_is_for() {
+    fn chromium_inexpressible_names_what_the_native_engine_is_for() {
         // A plain comp of shapes and text: nothing to route.
         let plain = comp_with(vec![
             shell(
@@ -3340,7 +3341,7 @@ mod phase1_tests {
             ),
             shell("words", NodeKind::Text(Box::<TextNode>::default())),
         ]);
-        assert!(plain.geneva_inexpressible().is_empty());
+        assert!(plain.chromium_inexpressible().is_empty());
 
         // A path routes; so do mattes, adjustments, path masks, expansion,
         // the dropped effects, the dropped tracks and shape gradients.
@@ -3387,7 +3388,7 @@ mod phase1_tests {
             expansion: 4.0,
         });
         let comp = comp_with(vec![stencilled, graded, masked]);
-        let found = comp.geneva_inexpressible();
+        let found = comp.chromium_inexpressible();
         for expected in [
             "a vector path",
             "a track matte",
@@ -3407,7 +3408,7 @@ mod phase1_tests {
         // the parent too.
         let mut parent = comp_with(Vec::new());
         parent.comps.insert("inner".into(), comp);
-        assert!(parent.geneva_inexpressible().contains(&"a vector path"));
+        assert!(parent.chromium_inexpressible().contains(&"a vector path"));
     }
 
     /// A flat transform serialises exactly as it always did - none of
@@ -3502,7 +3503,7 @@ mod phase1_tests {
     }
 
     /// The text features route native: text on a path, a fit mode beyond
-    /// wrapping, and inline span markup are each named in what Geneva
+    /// wrapping, and inline span markup are each named in what Chromium
     /// cannot draw - a wrap, which the timeline has always done, is not.
     #[test]
     fn the_text_vocabulary_routes_native() {
@@ -3518,9 +3519,9 @@ mod phase1_tests {
             ..TextNode::default()
         }));
         assert!(
-            comp.geneva_inexpressible().contains(&"text on a path"),
+            comp.chromium_inexpressible().contains(&"text on a path"),
             "{:?}",
-            comp.geneva_inexpressible()
+            comp.chromium_inexpressible()
         );
         let mut comp = comp_with(vec![shell("words", NodeKind::Text(Box::default()))]);
         comp.nodes[0].kind = NodeKind::Text(Box::new(TextNode {
@@ -3529,9 +3530,9 @@ mod phase1_tests {
             ..TextNode::default()
         }));
         assert!(
-            comp.geneva_inexpressible().contains(&"a text fit mode"),
+            comp.chromium_inexpressible().contains(&"a text fit mode"),
             "{:?}",
-            comp.geneva_inexpressible()
+            comp.chromium_inexpressible()
         );
         let mut comp = comp_with(vec![shell("words", NodeKind::Text(Box::default()))]);
         comp.nodes[0].kind = NodeKind::Text(Box::new(TextNode {
@@ -3539,9 +3540,10 @@ mod phase1_tests {
             ..TextNode::default()
         }));
         assert!(
-            comp.geneva_inexpressible().contains(&"inline span markup"),
+            comp.chromium_inexpressible()
+                .contains(&"inline span markup"),
             "{:?}",
-            comp.geneva_inexpressible()
+            comp.chromium_inexpressible()
         );
         let mut comp = comp_with(vec![shell("words", NodeKind::Text(Box::default()))]);
         comp.nodes[0].kind = NodeKind::Text(Box::new(TextNode {
@@ -3550,7 +3552,7 @@ mod phase1_tests {
             ..TextNode::default()
         }));
         assert!(
-            !comp.geneva_inexpressible().contains(&"a text fit mode"),
+            !comp.chromium_inexpressible().contains(&"a text fit mode"),
             "a wrap is what the timeline already does"
         );
     }
@@ -3584,7 +3586,7 @@ mod phase1_tests {
     }
 
     /// The 3D vocabulary routes native: a layer transform, a track
-    /// driving one, and a camera node are each named in what Geneva
+    /// driving one, and a camera node are each named in what Chromium
     /// cannot draw.
     #[test]
     fn the_3d_vocabulary_routes_native() {
@@ -3596,7 +3598,7 @@ mod phase1_tests {
         });
         assert!(
             tilted
-                .geneva_inexpressible()
+                .chromium_inexpressible()
                 .contains(&"a 3D layer transform")
         );
         let mut tracked = comp_with(Vec::new());
@@ -3608,7 +3610,7 @@ mod phase1_tests {
             );
             node
         });
-        assert!(tracked.geneva_inexpressible().contains(&"a 3D track"));
+        assert!(tracked.chromium_inexpressible().contains(&"a 3D track"));
         let lens = Node {
             id: "lens".into(),
             parent: None,
@@ -3628,7 +3630,7 @@ mod phase1_tests {
             },
         };
         let lensed = comp_with(vec![lens]);
-        assert!(lensed.geneva_inexpressible().contains(&"a 3D camera"));
+        assert!(lensed.chromium_inexpressible().contains(&"a 3D camera"));
         // A camera's field of view is held to the range a lens carries.
         let mut impossible = comp_with(Vec::new());
         impossible.nodes.push(Node {

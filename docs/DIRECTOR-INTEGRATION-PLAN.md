@@ -195,7 +195,7 @@ scoped as such.
 - `src/crates/concat-director/src/stage.rs` - `Stage::Motion` already
   exists; confirm the label and add the program's use.
 
-Evidence: implemented + connected + tested. Accepted needs a real Geneva
+Evidence: implemented + connected + tested. Accepted needs a real Chromium
 sidecar run.
 
 ## Workstream C - the watcher shops the live shelves (P0)
@@ -220,7 +220,7 @@ which is correct and worth doing.
 
 Evidence: implemented + connected + tested in the self-test.
 
-## Workstream D - Geneva linked motion clips (P1)
+## Workstream D - Chromium linked motion clips (P1)
 
 **Corrected against the code.** This plan (and the second audit, §5.3)
 said `motion_reel` flattens to an MP4 and no linked-comp model exists.
@@ -290,7 +290,7 @@ own benchmark; none is a "connect the ecosystem" gesture.
 
 The second audit's §10 is the cheapest high-value item in this plan. Six
 status documents each name a different `main` commit and none is
-canonical: `KNOWN_ISSUES.md` (`fa6f566a`), `GENEVA_MASTER_LIST.md`
+canonical: `KNOWN_ISSUES.md` (`fa6f566a`), `docs/FEATURES.md`
 (`cf82462c`), `TEST_EVIDENCE.md`, `docs/COMPLETION-AUDIT-2026-11-16.md`
 (`fa6f566a`), `docs/DIRECTOR-COMPLETION-TRACKER.md` (`4de52118`),
 `docs/DIRECTOR-INTEGRATION-PLAN.md` (`45c86f2e`). A reader cannot tell
@@ -311,7 +311,7 @@ test). No hardware acceptance needed.
 
 **Progress:** the canonical designation and the cross-links landed
 (`docs/FEATURES.md` now declares itself canonical and carries the
-four-level status; `KNOWN_ISSUES.md` and `GENEVA_MASTER_LIST.md` point at
+four-level status; `KNOWN_ISSUES.md` and `docs/FEATURES.md` point at
 it). The counts were already held to the code by
 `tools.rs::the_documents_tool_count_is_the_catalogues_own`, which reads
 the README, `FEATURES.md`, `FUNCUT.md` and the architecture note. What
@@ -350,7 +350,7 @@ Evidence: tested + accepted.
 - Re-closing RISK-02 (already closed).
 - "More motion presets", "more effects", "more transitions" - the audit's
   own conclusion is that the value is in connection, not count.
-- Replacing the native compositor with Geneva, or the reverse. Each draws
+- Replacing the native compositor with Chromium, or the reverse. Each draws
   what the other cannot; the plan keeps both.
 - Any work that cannot be measured on the target low-memory laptop within
   its bounded CPU/RAM budget.
@@ -371,7 +371,7 @@ Checklist (tick only with the named evidence):
 - [ ] A. Button gathers live stock - connected + tested
 - [ ] B. Button renders motion - connected + tested
 - [ ] C. Watcher falls back to the cleared shelf - tested in self-test
-- [ ] D. Geneva linked motion clips - implemented + connected + tested
+- [ ] D. Chromium linked motion clips - implemented + connected + tested
 - [ ] E. Export-vs-plan QC report - tested
 - [ ] F. One OxiMedia crate with a measured benefit - benchmarked
 - [ ] G. One canonical status source, drift-checked in CI - tested

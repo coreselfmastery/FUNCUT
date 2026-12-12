@@ -213,16 +213,16 @@ def main():
     alt = os.path.join(cache, "timeline-no-leak.json")
     json.dump(timeline, open(alt, "w"))
     out = os.path.join(render, "s1-t2.0-no-leak.png")
-    geneva = os.environ.get("CONCAT_GENEVA_BIN") or shutil.which("geneva")
-    if not geneva:
-        local = os.path.expanduser("~/.local/bin/geneva")
+    chromium = os.environ.get("CONCAT_CHROMIUM_BIN") or shutil.which("chromium-shell")
+    if not chromium:
+        local = os.path.expanduser("~/.local/bin/chromium-shell")
         if os.path.isfile(local):
-            geneva = local
-    if not geneva:
-        print("no geneva binary: set CONCAT_GENEVA_BIN", file=sys.stderr)
+            chromium = local
+    if not chromium:
+        print("no chromium-shell engine: set CONCAT_CHROMIUM_BIN", file=sys.stderr)
         return 2
     subprocess.run(
-        [geneva, "--format", "json", "frame", "timeline-no-leak.json",
+        [chromium, "--format", "json", "frame", "timeline-no-leak.json",
          "--at", "2s", "-o", os.path.abspath(out)],
         cwd=cache, check=True, capture_output=True,
     )
@@ -286,7 +286,7 @@ def main():
     json.dump(doc, open(alt, "w"))
     out = os.path.join(render, "s1-t2.0-no-grain.png")
     subprocess.run(
-        [geneva, "--format", "json", "frame", os.path.basename(alt),
+        [chromium, "--format", "json", "frame", os.path.basename(alt),
          "--at", "2s", "-o", os.path.abspath(out)],
         cwd=cache, check=True, capture_output=True,
     )
@@ -319,7 +319,7 @@ def main():
         json.dump(doc, open(alt, "w"))
         out = os.path.join(render, f"no-grade-{frame}")
         subprocess.run(
-            [geneva, "--format", "json", "frame", os.path.basename(alt),
+            [chromium, "--format", "json", "frame", os.path.basename(alt),
              "--at", at, "-o", os.path.abspath(out)],
             cwd=cache, check=True, capture_output=True,
         )

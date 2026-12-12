@@ -21,7 +21,7 @@
 > [`docs/DIRECTOR-INTEGRATION-PLAN.md`](DIRECTOR-INTEGRATION-PLAN.md) - a
 > file-by-file plan to connect the subsystems the editor already has
 > (the button's missing stock/motion stages, the watcher's live-shelf
-> fallback, Geneva linked clips, the export-vs-plan QC report), with a
+> fallback, Chromium linked clips, the export-vs-plan QC report), with a
 > four-level evidence model. It also corrects four facts the earlier
 > integration audit got wrong against the code.
 >
@@ -46,7 +46,7 @@ after every change.
   `creativeBrief.monetized`, both committed schemas regenerated and
   byte-checked, the catalogue budgets widened to 250,000/236,000).
 - #138, #140, #142 — the director-tracker reconciliation, the proxy
-  startup I/O gate recheck, the Geneva master-list reconciliation.
+  startup I/O gate recheck, the Chromium master-list reconciliation.
 - #135 — the final bug audit and the UNVER-03 evidence (resolved against
   main: its "the build-env scripts are local-only" claims predate their
   being committed to the tree).
@@ -138,7 +138,7 @@ The current Forge AUTO EDIT button is real and wired, but its program stages are
 
 | Check | Evidence on `dd109b8...` |
 | --- | --- |
-| Geneva | Passed 2/2, run [43620426113](https://github.com/coreselfmastery/FUNCUT/actions/runs/43620426113) |
+| Chromium | Passed 2/2, run [43620426113](https://github.com/coreselfmastery/FUNCUT/actions/runs/43620426113) |
 | Linux x86_64 + aarch64 packages and clean-distribution smoke | Passed 2/2, run [43620426059](https://github.com/coreselfmastery/FUNCUT/actions/runs/43620426059); artifacts uploaded, not a published release |
 | Format/locales/models | Passed, run [43620426031](https://github.com/coreselfmastery/FUNCUT/actions/runs/43620426031) |
 | Real-fixture analysis | Passed, same CI run |
@@ -149,13 +149,13 @@ The latest published release remains `v0.2.8-funcut.12` at `6f9ab45fb0916f44675f
 
 ### Current open PRs
 
-- #130 SCH-02 generated plan schemas — open; timeout raised after an earlier schema-check compile exceeded five minutes; current CI/Geneva/Nix still running.
-- #132 RES-03 queued-proxy gate recheck — open; format and real fixtures passed; engine and Geneva rendering still running.
-- #133 RISK-01/02 monetized stock/BGM licensing gates — open; fail-closed license allow-list added; engine/Geneva/Nix still running.
-- #134 VERIFY-16 audio-stream check — open; the self-test was moved to the FFmpeg-equipped analysis job after its first run failed without ffprobe; the new analysis self-test passed, engine/Geneva still running.
+- #130 SCH-02 generated plan schemas — open; timeout raised after an earlier schema-check compile exceeded five minutes; current CI/Chromium/Nix still running.
+- #132 RES-03 queued-proxy gate recheck — open; format and real fixtures passed; engine and Chromium rendering still running.
+- #133 RISK-01/02 monetized stock/BGM licensing gates — open; fail-closed license allow-list added; engine/Chromium/Nix still running.
+- #134 VERIFY-16 audio-stream check — open; the self-test was moved to the FFmpeg-equipped analysis job after its first run failed without ffprobe; the new analysis self-test passed, engine/Chromium still running.
 - #135 final bug-audit document — open; now has a current-main addendum.
-- #136 P3-008 archive.org FreePD dependency note — open; format and real-fixture checks passed; engine/Geneva still running.
-- #137 Geneva master-list current-main reconciliation — open; queued for CI.
+- #136 P3-008 archive.org FreePD dependency note — open; format and real-fixture checks passed; engine/Chromium still running.
+- #137 Chromium master-list current-main reconciliation — open; queued for CI.
 
 None of these open PRs had a submitted approval in the latest review lists. All reported mergeable, but mergeability is not validation.
 
@@ -364,7 +364,7 @@ branch = one PR; merge only on green).
 - `main` = `80d98b6985c17e045d061bd4568ef3698b2cf7f6` at session start
   (re-confirmed, the merge of PR #111), and `1cbaac2b3d7b34a9bd59515e96481d5246414608`
   after PR #117 merged below.
-- PR #117 (docs/tracker-session3-2026-11-14) — CI green (Geneva + all five
+- PR #117 (docs/tracker-session3-2026-11-14) — CI green (Chromium + all five
   CI jobs), merged 2026-11-14T06:44:31Z as `1cbaac2b3d7b34a9bd59515e96481d5246414608`.
   The Session 3 reconciliation this file carried is now on main.
 - PR #118 (feat/auto-edit-button, the AUTO EDIT button - Session 3's Task A,
@@ -373,7 +373,7 @@ branch = one PR; merge only on green).
   `type_complexity` in `src/crates/concat/src/panes/forge.rs`, fixed by the
   branch's own author as `e4d298f5`, then head `9f710c2d`); the session's
   CI status comments are on the PR. At session close its CI was still
-  running with **no failed steps** (Geneva green, 2 of 5 CI jobs green,
+  running with **no failed steps** (Chromium green, 2 of 5 CI jobs green,
   clippy mid-run on a queue-delayed runner); merging it on green is the
   next session's first action, and the branch stays untouched until then.
 - Step 2 (VERIFY-01..05, 08..14): a duplicate implementation was stood
@@ -445,7 +445,7 @@ a fresh clone:
     PLAN-05, FALL-04).
   - PR #111 → `80d98b69…` — the recording noise floor measured across
     short pauses (P3-004).
-  - PR #113 and #114 (Geneva and tracker doc reconciliation) also merged.
+  - PR #113 and #114 (Chromium and tracker doc reconciliation) also merged.
 - Session 1's ~30 Python fixes are intact on main.
 - PR #112 is **closed** (duplicate of the merged #115). PR #108 is
   **closed** (superseded by the merged #111). Both closures were posted
@@ -496,7 +496,7 @@ Progress log:
   one sharing the branch.
 - [2026-11-13] PR #110 merged; PR #112 opened for the plan/executor
   contract mismatch (later made redundant by #115); PR #113 opened for
-  Geneva evidence.
+  Chromium evidence.
 - [2026-11-13] Session 2 reconciliation recorded below.
 
 ---
@@ -510,17 +510,17 @@ landed).
 ## Session 2 — 2026-11-13 (status at that writing)
 
 - `main` = `77392956859352c18924e728b1ccdaa286ac60f7`, merge of PR #110.
-- PR #110 added the `concat-director` runner crate. Its Geneva workflow passed both jobs; CI format/locales/models and real-fixture analysis passed while engine tests/lints were still running; Nix was still building at this snapshot. The push-triggered Build app run for this exact main commit was not discoverable through the connected workflow-run interface.
+- PR #110 added the `concat-director` runner crate. Its Chromium workflow passed both jobs; CI format/locales/models and real-fixture analysis passed while engine tests/lints were still running; Nix was still building at this snapshot. The push-triggered Build app run for this exact main commit was not discoverable through the connected workflow-run interface.
 - The runner crate is **not wired** into `concat-mcp` or the editor UI. No AUTO EDIT button or integrated progress/cancel surface is present.
 - The revise loop is **not implemented**: `scripts/auto_director.py` still stops when the craft score is below 7 instead of revising and re-watching.
 - PR #108 remains open on an old base. PR #111 is its replacement based on current main; close #108 only after #111 passes.
-- PR #112 aligns `plan_validate` with executor requirements. Current head: `d682198cafbf3380c78773f1951e6997e5f4b862`; its previous CI attempt exposed a missing storyboard in the canonical example and rustfmt differences, which were fixed in follow-up commits. The new exact-head CI/Geneva runs are pending.
-- PR #113 reconciles the Geneva master list to current main. Current head: `bf481d1d7302895230340f001907b966a3b797fd`; CI/Geneva are pending.
+- PR #112 aligns `plan_validate` with executor requirements. Current head: `d682198cafbf3380c78773f1951e6997e5f4b862`; its previous CI attempt exposed a missing storyboard in the canonical example and rustfmt differences, which were fixed in follow-up commits. The new exact-head CI/Chromium runs are pending.
+- PR #113 reconciles the Chromium master list to current main. Current head: `bf481d1d7302895230340f001907b966a3b797fd`; CI/Chromium are pending.
 - No credential material or credential-store paths belong in this repository or tracker. Use the connected GitHub integration or an approved secret manager; never paste tokens into repository files.
 
 ## Session 2 execution order (all since done or closed)
 
-1. Finish and validate PR #112; fix every exact-head CI/Geneva failure.
+1. Finish and validate PR #112; fix every exact-head CI/Chromium failure.
 2. Finish PR #111; close stale PR #108 only after the replacement is green.
 3. Implement the WATCH → per-slot revise (maximum two attempts) → re-WATCH loop, with explicit warning outcomes and regression tests.
 4. Wire `concat-director` into the MCP backend and editor UI, including progress, cancellation, rollback and terminal states.
@@ -532,7 +532,7 @@ Session 2 progress log:
 
 - [2026-11-13] PR #110 merged as `77392956859352c18924e728b1ccdaa286ac60f7`; its full CI and Nix validation were still running at the latest poll.
 - [2026-11-13] PR #112 opened for the plan/executor contract mismatch; first CI run found and exposed a canonical example that was not executable, plus rustfmt differences. Both were corrected in follow-up commits; fresh checks pending.
-- [2026-11-13] PR #113 opened to update Geneva's current-main validation evidence.
+- [2026-11-13] PR #113 opened to update Chromium's current-main validation evidence.
 
 ---
 
@@ -546,7 +546,7 @@ as `docs/DIRECTOR-COMPLETION-TRACKER.md` with the concat-director PR.
 - `main` = `ca7142e9` (merge of PR #109, merged 2026-11-13T15:54:24Z). HEAD
   confirmed by fresh clone.
 - Merge-commit CI on `ca7142e9` was STILL RUNNING at last observation
-  (~17:35 UTC). Exact run table for the merge commit: Geneva #607
+  (~17:35 UTC). Exact run table for the merge commit: Chromium #607
   SUCCESS, Build app #87 SUCCESS, Models passing; CI #751 (id
   43457293479, created 15:54:26Z) IN PROGRESS - its engine job has a
   75-minute budget, so still in normal range. The ci.yml badge reads
@@ -574,7 +574,7 @@ The previous automation sandbox did not have a usable authenticated GitHub write
 - PR #110 merged as `77392956859352c18924e728b1ccdaa286ac60f7`; head `91c5754f1cd7102a6206541af7b8cc0e24ea8c0b`.
 - The crate adds the runner's stage program, retry classification, progress events, cancellation and rollback state. It is a foundation, not a working product entry point.
 - `concat-mcp/Cargo.toml` and `concat/Cargo.toml` do not depend on `concat-director`; the MCP backend and Forge/editor UI do not call `Runner`. There is no AUTO EDIT button yet.
-- PR #110 validation snapshot: Geneva passed 2/2; CI format/locales/models and real-fixture analysis passed, engine tests/lints were in progress; Nix build was in progress. Build app for the merge commit was not independently verified through the connected workflow-run interface.
+- PR #110 validation snapshot: Chromium passed 2/2; CI format/locales/models and real-fixture analysis passed, engine tests/lints were in progress; Nix build was in progress. Build app for the merge commit was not independently verified through the connected workflow-run interface.
 - Do not describe the AI Director as integrated or end-to-end ready until the runner is wired, the revise loop is implemented, and a real project is accepted through final export.
 
 ## Task C - revise loop: NOT STARTED (deferred)
@@ -628,7 +628,7 @@ priority order:
    monetized (P0).
 3. Workstream E - the export-vs-plan QC report (P0).
 4. Workstream B - the button renders motion (P1).
-5. Workstream D - Geneva linked motion clips (P1).
+5. Workstream D - Chromium linked motion clips (P1).
 6. Workstream F - one OxiMedia crate, with a measured benefit (P2).
 
 Independent of the plan, the release blocker still owed: run a real AI

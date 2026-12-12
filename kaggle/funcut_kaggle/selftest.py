@@ -20,7 +20,7 @@ driven against it:
 - the demo's both-cuts orchestration, against the same mock
 - the **steward**: a loaded forge unloads before a register walk, and an
   empty machine answers its honest nothing
-- the **motion engine env**: `CONCAT_GENEVA_BIN` reaches the server's
+- the **motion engine env**: `CONCAT_CHROMIUM_BIN` reaches the server's
   env exactly when the engine is staged, and never otherwise
 
 Run it anywhere Python runs — the notebook's own first cell can call it
@@ -424,20 +424,20 @@ def _run_in(tmp: str, verbose: bool) -> list[str]:
 
     # -- the motion engine's env reaches the server, and only then ----------
     env_plain = lay.mcp_env()
-    _check("no engine staged, no env pin", "CONCAT_GENEVA_BIN" not in env_plain,
-           str(env_plain.get("CONCAT_GENEVA_BIN")))
-    saved_bin = os.environ.get("CONCAT_GENEVA_BIN")
+    _check("no engine staged, no env pin", "CONCAT_CHROMIUM_BIN" not in env_plain,
+           str(env_plain.get("CONCAT_CHROMIUM_BIN")))
+    saved_bin = os.environ.get("CONCAT_CHROMIUM_BIN")
     try:
-        os.environ["CONCAT_GENEVA_BIN"] = "/tmp/wire-check/geneva-chromium"
+        os.environ["CONCAT_CHROMIUM_BIN"] = "/tmp/wire-check/chromium-shell"
         env_engine = lay.mcp_env()
         _check("the chromium engine reaches the server",
-               env_engine.get("CONCAT_GENEVA_BIN") == "/tmp/wire-check/geneva-chromium",
-               str(env_engine.get("CONCAT_GENEVA_BIN")))
+               env_engine.get("CONCAT_CHROMIUM_BIN") == "/tmp/wire-check/chromium-shell",
+               str(env_engine.get("CONCAT_CHROMIUM_BIN")))
     finally:
         if saved_bin is None:
-            os.environ.pop("CONCAT_GENEVA_BIN", None)
+            os.environ.pop("CONCAT_CHROMIUM_BIN", None)
         else:
-            os.environ["CONCAT_GENEVA_BIN"] = saved_bin
+            os.environ["CONCAT_CHROMIUM_BIN"] = saved_bin
 
     session.close()
     if verbose:

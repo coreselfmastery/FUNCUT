@@ -205,7 +205,7 @@
           # sixteen-thirty-two-sixty-four rungs on the window crate live
           # in src/Cargo.toml, which is where the next rung - one
           # hundred and twenty-eight, after the data-graphics layer and
-          # the Geneva phases grew the module past sixty-four on the Nix
+          # the motion phases grew the module past sixty-four units on the Nix
           # builder (04d16d9, swap and all) - was added; and where the
           # rung after that now lives too, two hundred and fifty-six,
           # after the run at a29f44ad died at one hundred and twenty-eight

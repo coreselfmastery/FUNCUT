@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Measure a real 1080p30 Geneva render on the machine running this script.
+"""Measure a real 1080p30 Chromium render on the machine running this script.
 
 The benchmark builds the existing 10-second, 1920x1080, 30 fps multi-layer
-example, renders it through the installed Geneva sidecar, and records wall
+example, renders it through the installed Chromium sidecar, and records wall
 time, output size, machine details and sampled process-tree RSS. It does not
 pretend hosted-CI numbers are measurements of a user's laptop.
 
 Usage:
-  python3 scripts/motion/benchmark-geneva.py
-  python3 scripts/motion/benchmark-geneva.py --output-dir /tmp/funcut-geneva
-  python3 scripts/motion/benchmark-geneva.py --skip-build
+  python3 scripts/motion/benchmark-chromium.py
+  python3 scripts/motion/benchmark-chromium.py --output-dir /tmp/funcut-chromium
+  python3 scripts/motion/benchmark-chromium.py --skip-build
 """
 
 from __future__ import annotations
@@ -30,13 +30,13 @@ EXAMPLE = ROOT / "src" / "target" / "release" / "examples" / "layers"
 ASSETS_SCRIPT = ROOT / "scripts" / "motion" / "layers-assets.py"
 
 
-def geneva_binary() -> Path:
+def chromium_binary() -> Path:
     candidates = [
-        os.environ.get("CONCAT_GENEVA_BIN"),
-        shutil.which("geneva"),
-        str(Path.home() / ".local" / "bin" / "geneva"),
-        str(EXAMPLE.parent / "geneva"),
-        "/opt/concat/geneva",
+        os.environ.get("CONCAT_CHROMIUM_BIN"),
+        shutil.which("chromium"),
+        str(Path.home() / ".local" / "bin" / "chromium"),
+        str(EXAMPLE.parent / "chromium"),
+        "/opt/concat/chromium",
     ]
     for candidate in candidates:
         if candidate:
@@ -44,7 +44,7 @@ def geneva_binary() -> Path:
             if path.is_file() and os.access(path, os.X_OK):
                 return path.resolve()
     raise SystemExit(
-        "Geneva was not found. Install the pinned sidecar or set CONCAT_GENEVA_BIN."
+        "Chromium was not found. Install the pinned sidecar or set CONCAT_CHROMIUM_BIN."
     )
 
 
@@ -108,7 +108,7 @@ def main() -> int:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path.home() / "funcut-geneva-benchmark",
+        default=Path.home() / "funcut-chromium-benchmark",
         help="where generated assets, logs, report and MP4 are written",
     )
     parser.add_argument(
@@ -118,9 +118,9 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    geneva = geneva_binary()
+    chromium = chromium_binary()
     version = subprocess.run(
-        [str(geneva), "--version"],
+        [str(chromium), "--version"],
         check=True,
         capture_output=True,
         text=True,
@@ -151,7 +151,7 @@ def main() -> int:
         cwd=ROOT,
         check=True,
     )
-    video = output_dir / "geneva-1080p30.mp4"
+    video = output_dir / "chromium-1080p30.mp4"
     cache = output_dir / "cache"
     stdout_path = output_dir / "render.stdout.json"
     stderr_path = output_dir / "render.stderr.log"
@@ -185,7 +185,7 @@ def main() -> int:
 
     if return_code != 0:
         tail = stderr_path.read_text(encoding="utf-8", errors="replace")[-4000:]
-        raise SystemExit(f"Geneva render failed (exit {return_code}):\n{tail}")
+        raise SystemExit(f"Chromium render failed (exit {return_code}):\n{tail}")
 
     documents = parse_json_documents(
         stdout_path.read_text(encoding="utf-8", errors="replace")
@@ -198,11 +198,11 @@ def main() -> int:
     if not plan_summary.get("ok") or not render_report.get("ok"):
         raise SystemExit(f"render did not report success: {render_report}")
     if not video.is_file() or video.stat().st_size == 0:
-        raise SystemExit("Geneva reported success but did not produce a non-empty MP4")
+        raise SystemExit("Chromium reported success but did not produce a non-empty MP4")
 
     memory_kib = peak_rss_kib or None
     report = {
-        "schema": "funcut.geneva-benchmark/1",
+        "schema": "funcut.chromium-benchmark/1",
         "workload": {
             "example": "concat-motion/examples/layers.rs",
             "width": 1920,
@@ -218,7 +218,7 @@ def main() -> int:
             "processor": platform.processor(),
             "logical_cpus": os.cpu_count(),
         },
-        "geneva": {"binary": str(geneva), "version": version},
+        "chromium": {"binary": str(chromium), "version": version},
         "measurement": {
             "render_wall_seconds": round(elapsed, 3),
             "cache_policy": "cold; previous cache removed before render",

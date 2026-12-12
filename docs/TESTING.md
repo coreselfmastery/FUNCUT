@@ -87,7 +87,7 @@ Linux-only, so there is no "ignored on macOS" class to carry.
   (`CONCAT_REQUIRE_GPU`), so a green run proves the parity suite ran on
   the runner's software Vulkan driver, not that it quietly looked the
   other way.
-- **The Geneva lane** (`geneva.yml`) runs `cargo test -p concat-motion`
+- **The Chromium lane** (`chromium.yml`) runs `cargo test -p concat-motion`
   and then renders the multi-layer example through the real sidecar on
   every push to `main` and every pull request; the motion crate's tests
   are counted in the 2,445, and the render is the check the count cannot
@@ -139,20 +139,20 @@ cargo nextest run -p concat-server --features grpc   # the 30
 ```
 
 
-## Measuring Geneva on the target Linux machine
+## Measuring Chromium on the target Linux machine
 
 Hosted CI proves that the pinned sidecar and the rendered examples work;
 it does not measure the speed or memory use of a user's laptop. Run the
 reproducible 1080p30 workload on the machine whose performance matters:
 
 ```sh
-python3 scripts/motion/benchmark-geneva.py
+python3 scripts/motion/benchmark-chromium.py
 ```
 
 The script builds the release `concat-motion` layers example, generates
 its deterministic assets, removes the previous cache, and renders a cold
-10-second, 1920x1080, 30 fps reel through the installed Geneva sidecar.
-By default it writes to `~/funcut-geneva-benchmark/benchmark.json`, the
+10-second, 1920x1080, 30 fps reel through the installed Chromium sidecar.
+By default it writes to `~/funcut-chromium-benchmark/benchmark.json`, the
 MP4, and the renderer's stdout/stderr logs; use `--output-dir DIR` to
 choose another location. The report records the OS, architecture, CPU, sidecar
 version, wall time, output size and sampled process-tree RSS when Linux

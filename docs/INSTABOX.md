@@ -198,7 +198,7 @@ can name.
   PATH="$HOME/.local/bin:$PATH"` first.
 - **A stopped machine** — `instabox start <machine>`; `/data` (the
   projects, the models) survives the stop.
-- **The Geneva sidecar** — `install-linux.sh` fetches it best-effort; if
+- **The Chromium sidecar** — `install-linux.sh` fetches it best-effort; if
   it is missing, motion cards warn and skip while everything else runs.
 
 The general headless contract (allowlists, roots, the full tool surface)

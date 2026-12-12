@@ -131,7 +131,7 @@ struct Incoming {
 ///   goes out at the deadline with the limit in it, and the cancel flag
 ///   every patient tool already polls is set, so the work itself stops
 ///   where it can. A sidecar render is bounded a second time, per call,
-///   by the Geneva guard.
+///   by the Chromium guard.
 #[derive(Clone, Debug, Default)]
 pub struct Serving {
     /// Refuse every tool that changes something.
@@ -1474,7 +1474,7 @@ mod tests {
         assert_eq!(limit("export_start"), 600);
         assert_eq!(limit("export_wait"), 600);
         // A reel render sits with the deep calls, not the render ones: its
-        // own ceiling (genevaTimeoutSecs, 1140 at most) has to stay under
+        // own ceiling (chromiumTimeoutSecs, 1140 at most) has to stay under
         // the tool's outer bound, or a caller asking for the documented
         // maximum is cancelled by the net rather than named by the
         // deadline - the reason it moved out of the 300 s bucket.

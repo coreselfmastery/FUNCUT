@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 """
-geneva-chromium — the Chromium motion engine for FUNCUT.
+chromium-shell — the Chromium motion engine for FUNCUT.
 
-A drop-in replacement for the geneva sidecar that speaks the same CLI
+A drop-in replacement for the chromium sidecar that speaks the same CLI
 protocol (timeline v1.1) but renders through headless Chromium, unlocking
 the full web platform for motion design: complete CSS (gradients,
 backdrop-filter, blend modes, clip-path, 3D transforms, variable fonts),
@@ -17,7 +17,7 @@ preferred) and ffmpeg on PATH for encoded outputs.
 Conventions:
   - Protocol replies are one JSON document on stdout; logs go to stderr.
   - Frames are deterministic: same document + same frame -> same PNG bytes.
-  - Exit code 0 on success, 2 on a refused render (like the geneva binary).
+  - Exit code 0 on success, 2 on a refused render (like the chromium binary).
 """
 
 import base64
@@ -73,7 +73,13 @@ def die(message, code="E500", path=None, help_=None, status=2):
 # --------------------------------------------------------------------------
 
 def find_chromium():
-    env = os.environ.get("GC_CHROMIUM") or os.environ.get("CONCAT_CHROMIUM_BIN") or os.environ.get("CHROME_HEADLESS_SHELL")
+    # GC_CHROMIUM and CHROME_HEADLESS_SHELL name a CHROME binary.
+    # CONCAT_CHROMIUM_BIN deliberately does NOT belong here: it names the
+    # engine's own wrapper (the binary the Rust side discovers), and a
+    # wrapper handed back as "the chrome binary" would exec the engine
+    # again with chrome's flags - it dies at startup, E504. The env var
+    # that points at this very engine is never the chrome it runs.
+    env = os.environ.get("GC_CHROMIUM") or os.environ.get("CHROME_HEADLESS_SHELL")
     candidates = []
     if env:
         candidates.append(Path(env))
@@ -157,6 +163,11 @@ class Browser:
         self.user_data = tempfile.mkdtemp(prefix="gc-profile-")
         args = [
             self.binary,
+            # Do not infer headless mode from the executable's basename.
+            # A binary named chrome-headless-shell was observed selecting
+            # the X11 platform in the headless MCP integration environment.
+            # Request headless explicitly for every supported Chromium binary.
+            "--headless",
             "--no-sandbox",
             "--disable-gpu",
             # Software WebGL/WebGPU: the deterministic raster. A machine
@@ -183,9 +194,21 @@ class Browser:
             "--remote-debugging-port=0",
             "--user-data-dir=" + self.user_data,
         ]
-        if "headless" not in os.path.basename(self.binary):
-            args.insert(1, "--headless")
-        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Chrome dies at startup under a borrowed LD_LIBRARY_PATH: a
+        # `cargo run` checkout exports its target/debug dirs into the
+        # env, chrome resolves a library against them, and exits before
+        # the debugging port ever opens (E504, "chromium exited during
+        # startup"). The same holds for preload vars. The engine's own
+        # children get a cleaned env: chrome finds its bundled
+        # libraries beside its own binary, never the caller's.
+        child_env = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in ("LD_LIBRARY_PATH", "LD_PRELOAD", "DYLD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES")
+        }
+        self.proc = subprocess.Popen(
+            args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=child_env
+        )
         self.port = None
         self.path = None
         for _ in range(120):
@@ -887,7 +910,7 @@ def encode_frames(frames_dir, out, fps, crf=18, codec="h264", start_number=1):
 
 
 def build_audio(timeline, stage_dir, out, duration):
-    """The timeline's audio beds as one aac track, geneva's clip semantics.
+    """The timeline's audio beds as one aac track, chromium's clip semantics.
 
     Every clip is placed at its own ``start`` (adelay), trimmed to its own
     ``duration`` (atrim), faded in and out over its own span - never the
@@ -1654,8 +1677,8 @@ GUIDES = {
                 "Layers paint bottom-to-top; each layer's clips carry a source, timing, transform, opacity, blend, mask and effects.",
     "keyframes": "Animated properties are {keyframes:[[time, value, ease?], ...]} with times like '0.5s'. "
                  "Eases: 'linear', {cubic-bezier:[x1,y1,x2,y2]}, {steps:[n,'jump-end']}, {linear:[[i,o],...]}, {spring:{stiffness,damping,mass}}.",
-    "html": "An html source is full chromium: markup + css + scripts. Scripts see window.geneva (time, frame, duration, fps, "
-            "width, height, params, assets) and may call geneva.onFrame(fn) to animate deterministically from the virtual clock. "
+    "html": "An html source is full chromium: markup + css + scripts. Scripts see window.chromium (time, frame, duration, fps, "
+            "width, height, params, assets) and may call chromium.onFrame(fn) to animate deterministically from the virtual clock. "
             "An html source may also carry module (real TypeScript / TSX / JSX / ESM code), lang ('ts'|'tsx'|'jsx'|'js') and "
             "frameworks (the shelf libraries it spends) - see `guide modules`.",
     "text": "A text source carries font, size, weight, italic, letter_spacing, line_height, align, max_width, padding, background, "
@@ -1673,7 +1696,7 @@ GUIDES = {
                "and imports from a blob against the shelf's import map. In a timeline it is an html source's `module` field; in a "
                "scene it is a track's `code` field. The module may export setup(ctx) with ctx = {root, params, assets, theme, W, H, "
                "width, height, fps, duration, api} (a scene track) or the clip's own box (a timeline clip), and it animates by "
-               "geneva.onFrame(t) - a pure function of t. The law: never accumulate state across frames; rebuild by seeking "
+               "chromium.onFrame(t) - a pure function of t. The law: never accumulate state across frames; rebuild by seeking "
                "(advance a simulation from 0 to t inside onFrame), so every frame is the same bytes whatever order it renders in. "
                "GSAP/anime timelines seek to t; Tone's clock is the virtual clock; three/pixi/curtains render under software GL, "
                "byte-deterministic; rapier steps a fixed dt from 0; d3/p5/paper/opentype draw from t. GLSL shaders run on webgl2 "
@@ -1699,10 +1722,10 @@ def load_timeline(path):
 
 def main(argv):
     if not argv:
-        print("geneva-chromium %s - the FUNCUT chromium motion engine" % ENGINE_VERSION, file=sys.stderr)
+        print("chromium-shell %s - the FUNCUT chromium motion engine" % ENGINE_VERSION, file=sys.stderr)
         sys.exit(2)
     if argv[0] in ("--version", "-v", "version"):
-        print("geneva-chromium %s (chromium: %s)" % (ENGINE_VERSION, chromium_version(find_chromium() or "not found")))
+        print("chromium-shell %s (chromium: %s)" % (ENGINE_VERSION, chromium_version(find_chromium() or "not found")))
         return
     args = argv[:]
     fmt = "text"
@@ -1952,7 +1975,7 @@ def kind_of(path):
 
 
 # --------------------------------------------------------------------------
-# Scene system (the creativity layer beyond the geneva protocol)
+# Scene system (the creativity layer beyond the chromium protocol)
 # --------------------------------------------------------------------------
 
 def scene_cli(rest):

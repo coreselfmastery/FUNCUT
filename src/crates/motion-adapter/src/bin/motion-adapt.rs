@@ -5,11 +5,11 @@
 //! curious:
 //!
 //! ```text
-//! geneva-adapt lottie animation.json -o comp.json
-//! geneva-adapt gsap comp.json timeline.json -o comp.json
-//! geneva-adapt svg drawing.svg -o comp.json
-//! geneva-adapt rive player.riv -o comp.json
-//! geneva-adapt srt captions.srt -o comp.json
+//! motion-adapt lottie animation.json -o comp.json
+//! motion-adapt gsap comp.json timeline.json -o comp.json
+//! motion-adapt svg drawing.svg -o comp.json
+//! motion-adapt rive player.riv -o comp.json
+//! motion-adapt srt captions.srt -o comp.json
 //! ```
 //!
 //! The report is printed to stderr as JSON, the comp to stdout (or `-o`),
@@ -41,7 +41,7 @@ fn run() -> i32 {
                 2
             }
         },
-        Some("svg") => match text_verb(&args[1..], "svg", geneva_adapter::svg::import) {
+        Some("svg") => match text_verb(&args[1..], "svg", motion_adapter::svg::import) {
             Ok(()) => 0,
             Err(said) => {
                 eprintln!("{said}");
@@ -64,7 +64,7 @@ fn run() -> i32 {
         },
         _ => {
             eprintln!(
-                "usage: geneva-adapt lottie <animation.json> [-o comp.json]\n       geneva-adapt gsap <comp.json> <timeline.json> [-o comp.json] [--vars JSON]\n       geneva-adapt svg <drawing.svg> [-o comp.json]\n       geneva-adapt rive <player.riv> [-o comp.json]\n       geneva-adapt srt <captions.srt|whisper.json> [-o comp.json]"
+                "usage: motion-adapt lottie <animation.json> [-o comp.json]\n       motion-adapt gsap <comp.json> <timeline.json> [-o comp.json] [--vars JSON]\n       motion-adapt svg <drawing.svg> [-o comp.json]\n       motion-adapt rive <player.riv> [-o comp.json]\n       motion-adapt srt <captions.srt|whisper.json> [-o comp.json]"
             );
             64
         }
@@ -76,7 +76,7 @@ fn run() -> i32 {
 fn lottie(args: &[String]) -> Result<(), String> {
     let input = args
         .first()
-        .ok_or("usage: geneva-adapt lottie <animation.json> [-o comp.json]")?;
+        .ok_or("usage: motion-adapt lottie <animation.json> [-o comp.json]")?;
     let out = flag(args, "-o");
     let mut text = String::new();
     std::fs::File::open(input)
@@ -85,7 +85,7 @@ fn lottie(args: &[String]) -> Result<(), String> {
         .map_err(|source| format!("could not read {input:?}: {source}"))?;
     let document: serde_json::Value =
         serde_json::from_str(&text).map_err(|source| format!("{input:?} is not JSON: {source}"))?;
-    let import = geneva_adapter::lottie::import(&document)
+    let import = motion_adapter::lottie::import(&document)
         .map_err(|error| format!("the Lottie document does not convert: {error}"))?;
     write(&import.comp, &import.notes, out)
 }
@@ -95,11 +95,11 @@ fn lottie(args: &[String]) -> Result<(), String> {
 fn text_verb(
     args: &[String],
     name: &str,
-    convert: fn(&str) -> Result<geneva_adapter::Import, geneva_adapter::AdapterError>,
+    convert: fn(&str) -> Result<motion_adapter::Import, motion_adapter::AdapterError>,
 ) -> Result<(), String> {
     let input = args
         .first()
-        .ok_or_else(|| format!("usage: geneva-adapt {name} <document> [-o comp.json]"))?;
+        .ok_or_else(|| format!("usage: motion-adapt {name} <document> [-o comp.json]"))?;
     let out = flag(args, "-o");
     let mut text = String::new();
     std::fs::File::open(input)
@@ -115,7 +115,7 @@ fn text_verb(
 fn rive(args: &[String]) -> Result<(), String> {
     let input = args
         .first()
-        .ok_or("usage: geneva-adapt rive <player.riv> [-o comp.json]")?;
+        .ok_or("usage: motion-adapt rive <player.riv> [-o comp.json]")?;
     let out = flag(args, "-o");
     let bytes =
         std::fs::read(input).map_err(|source| format!("could not read {input:?}: {source}"))?;
@@ -123,7 +123,7 @@ fn rive(args: &[String]) -> Result<(), String> {
         .file_stem()
         .and_then(|stem| stem.to_str())
         .unwrap_or("document");
-    let import = geneva_adapter::rive::import(&bytes, stem)
+    let import = motion_adapter::rive::import(&bytes, stem)
         .map_err(|error| format!("the document does not convert: {error}"))?;
     write(&import.comp, &import.notes, out)
 }
@@ -132,7 +132,7 @@ fn rive(args: &[String]) -> Result<(), String> {
 fn srt(args: &[String]) -> Result<(), String> {
     let input = args
         .first()
-        .ok_or("usage: geneva-adapt srt <captions.srt|whisper.json> [-o comp.json]")?;
+        .ok_or("usage: motion-adapt srt <captions.srt|whisper.json> [-o comp.json]")?;
     let out = flag(args, "-o");
     let mut text = String::new();
     std::fs::File::open(input)
@@ -143,7 +143,7 @@ fn srt(args: &[String]) -> Result<(), String> {
         .file_stem()
         .and_then(|stem| stem.to_str())
         .unwrap_or("transcript");
-    let import = geneva_adapter::srt::import(&text, stem)
+    let import = motion_adapter::srt::import(&text, stem)
         .map_err(|error| format!("the document does not convert: {error}"))?;
     write(&import.comp, &import.notes, out)
 }
@@ -152,11 +152,11 @@ fn srt(args: &[String]) -> Result<(), String> {
 /// was applied to and print the report.
 fn gsap(args: &[String]) -> Result<(), String> {
     let comp_path = args.first().ok_or(
-        "usage: geneva-adapt gsap <comp.json> <timeline.json> [-o comp.json] [--vars JSON]",
+        "usage: motion-adapt gsap <comp.json> <timeline.json> [-o comp.json] [--vars JSON]",
     )?;
     let timeline_path = args
         .get(1)
-        .ok_or("usage: geneva-adapt gsap <comp.json> <timeline.json> [-o comp.json]")?;
+        .ok_or("usage: motion-adapt gsap <comp.json> <timeline.json> [-o comp.json]")?;
     let out = flag(args, "-o").or_else(|| Some(comp_path.clone()));
     let mut text = String::new();
     std::fs::File::open(comp_path)
@@ -185,7 +185,7 @@ fn gsap(args: &[String]) -> Result<(), String> {
         .map_err(|source| format!("could not read {timeline_path:?}: {source}"))?;
     let timeline: serde_json::Value = serde_json::from_str(&text)
         .map_err(|source| format!("{timeline_path:?} is not JSON: {source}"))?;
-    let (made, notes) = geneva_adapter::gsap::apply(&comp, &timeline)
+    let (made, notes) = motion_adapter::gsap::apply(&comp, &timeline)
         .map_err(|error| format!("the timeline does not apply: {error}"))?;
     write(&made, &notes, out)
 }

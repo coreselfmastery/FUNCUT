@@ -88,8 +88,7 @@ check/
 /.debs/
 /.deps/
 # The local build environment: the extracts scripts/setup-build-env.sh
-# fetches, and the Geneva sidecar deps.lock pulls in. Never committed.
-/geneva/
+# fetches. Never committed.
 /ffmpeg-dev/
 /ffmpeg.tar.xz
 /onnxruntime-linux-x64-*/

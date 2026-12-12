@@ -70,7 +70,7 @@ for (let i = 0; i < layers; i++) {
   mesh.position.set((i % 2 ? -0.6 : 0.6) * i, 0, -1.2 - i * 2.2);
   scene.add(mesh);
 }
-geneva.onFrame((t) => {
+chromium.onFrame((t) => {
   const enter = Math.min(1, Math.max(0, (t - 0.3) / 1.2));
   const ease = 1 - Math.pow(1 - enter, 3);
   camera.position.z = 3.6 - 1.5 * ease + Math.sin(t * 0.32) * 0.22; // dolly
@@ -117,7 +117,7 @@ tl.to(token, {
   },
   duration: Math.max(0.6, ctx.duration - 0.8), ease: "power1.inOut",
 }, 0.5);
-geneva.onFrame((t) => { tl.time(Math.min(t, tl.duration()), true); });
+chromium.onFrame((t) => { tl.time(Math.min(t, tl.duration()), true); });
 '''
 
 # --- d3: bars that pulse on the timeline's emphasis beats ----------------
@@ -157,7 +157,7 @@ const bars = svg.append("g").selectAll("rect").data(data).join("rect")
 const labels = svg.append("g").selectAll("text.val").data(data).join("text")
   .attr("text-anchor", "middle").attr("font-size", ctx.H * 0.026).attr("font-weight", "800")
   .attr("fill", "#e2e8f0");
-geneva.onFrame((t) => {
+chromium.onFrame((t) => {
   // the emphasis envelope: decaying pulses summed over every past beat
   let env = 0;
   for (const b of beats) if (t >= b) env += Math.exp(-6 * (t - b));
@@ -226,7 +226,7 @@ function resetSim() {
   });
 }
 const dt = 1 / 60;
-geneva.onFrame((t) => {
+chromium.onFrame((t) => {
   // replay from zero at a fixed dt: any frame, any order, the same bounce
   resetSim();
   let now = 0;
@@ -304,7 +304,7 @@ const planeB = shotPlane(shotB, -1);   // under: the incoming shot
 const planeA = shotPlane(shotA, 1);    // over: the outgoing shot
 const t0 = Number(p.at) || 0.4;
 const span = Math.max(0.6, Number(p.span) || 1.4);
-geneva.onFrame((t) => {
+chromium.onFrame((t) => {
   const u = Math.min(1, Math.max(0, (t - t0) / span));
   const eased = u * u * (3 - 2 * u);   // smoothstep, in-shader hot at mid
   planeA.uniforms.uProgress.value = eased;
@@ -341,7 +341,7 @@ const duckAt = (tt) => {                     // the duck curve at time tt
   emphasis.forEach((e) => { if (tt >= e) v += 1.4 * Math.exp(-4 * (tt - e)); });
   return Math.min(1, v);
 };
-geneva.onFrame((t) => {
+chromium.onFrame((t) => {
   g.clearRect(0, 0, ctx.W, ctx.H);
   // the lane: seconds to pixels, playhead pinned at 1/3
   const px = laneW / (span + lookahead);
@@ -478,7 +478,7 @@ def preset_track(preset_id, at=0.0, duration=5.0, z=10, params=None):
 def preset_timeline_clip(preset_id, at=0.0, duration=5.0, params=None):
     """One ready-to-paste timeline html clip for a preset (the `module` door).
 
-    The geneva-protocol integration: the same code the scene spends, riding
+    The chromium-protocol integration: the same code the scene spends, riding
     a timeline clip - width/height 100% so the module owns the frame.
     """
     preset = _BY_ID.get(preset_id)

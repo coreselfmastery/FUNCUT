@@ -1,4 +1,6 @@
-# Geneva master list — current verified state
+# Geneva master list — historical Geneva register
+
+> **Migration status — 8 December 2026:** This document is preserved as the historical Geneva acceptance register. PR #342 proposes replacing the Geneva sidecar with Chromium; that migration is not yet release-accepted. The historical Geneva checkboxes below are not evidence that Chromium satisfies the same requirements. Keep every requirement open until its replacement implementation, regression test, and current-head CI/manual evidence are mapped explicitly. The current main branch still uses the legacy Geneva workflow naming while its rendered-example jobs exercise Chromium; see [PR #342](https://github.com/coreselfmastery/FUNCUT/pull/342).
 
 > Counts and the canonical feature inventory live in
 > [docs/FEATURES.md](docs/FEATURES.md). This page carries Geneva's own
@@ -495,3 +497,29 @@ The craft score improved from 2.6 before the Creative Cut to 4.7 with semantic r
 These are product-level acceptance gaps, not Geneva failures. The remaining release-readiness requirements still include a real Forge AI Director-only brief-to-export run; target antiX 1080p long-GOP proxy generation, scrub latency, proxy selection and paused-original-frame restoration measurements; motion-clip metadata/save/reopen/preview/export round-trip; physical VAAPI/NVDEC/NVENC validation; monetized stock provenance/provider terms and applicable releases; and a release built and validated from the final integrated main SHA. The hosted Geneva render above is not an editor-scrubbing benchmark. Do not repeat an 8–12x proxy improvement claim without repeatable target-hardware measurements.
 
 **Current conclusion:** `.18` is published and its CI/package pipeline is green, but the editor is not yet genuinely release-ready. The four real-machine acceptance failures and the separate Forge, proxy, motion-clip and hardware gates remain open.
+## 17. Chromium migration reconciliation — 8 December 2026
+
+**Status: proposed; not release-accepted.** PR #342 (`2d06680b85c3133651e9f4f64e993e8cc2f19da0`) proposes Chromium as the sole motion engine and deletes this register. This file is restored here to preserve the historical requirements and validation record. It does not assert feature parity.
+
+| Historical pillar / requirement | Chromium evidence presently available | Acceptance status |
+|---|---|---|
+| Creative: comps, typography, transitions, audio-driven motion, nested scenes | PR #342 describes the engine/API migration; its Chromium workflow's rendered multi-layer example and scene-quality/golden checks passed on the branch's recorded run. | Partially evidenced; full requirement-by-requirement mapping and supported-node parity not established |
+| Performance: content-sensitive cache, bounded memory, atomic publication, ranged/farm rendering | Existing source/workflow coverage is being renamed/migrated; no current-head target-machine benchmark evidence supplied. | Not accepted; target 1080p workload and cache behavior must be revalidated |
+| Reliability: validation, timeouts, deterministic output, cache recovery, quality/golden regression | Chromium rendered-example and dependency-dance jobs passed on main SHA `96614e47a440c6bd1dc89c176b1bfe2c83310f49`; PR #342's CI and Nix workflows failed. | Partial CI evidence only; migration head not green |
+| Agent: inspect, preview, bake, reel, critique and apply-fix workflow | PR #342 renames the explanation tool and routes motion tools to Chromium; full Director-to-edit-to-export acceptance is not established by the motion workflow. | Not accepted end to end |
+| Lottie and dotLottie import/playback/export round-trip | Native Lottie support is recorded in the historical register; no new Chromium migration round-trip evidence was identified. | Not verified on the proposed final engine |
+| Project compatibility and persistence | PR #342 describes a legacy `geneva` deserialization alias and canonical re-save as `chromium`. | Implementation claim; migration round-trip test evidence must be checked on a green current head |
+| Self-contained Linux packaging | PR #342 changes packaging to ship the Chromium engine tree. Main's existing x86_64/aarch64 package jobs pass, but those jobs predate PR #342's package changes. | Not verified for the proposed migration head |
+
+### Required evidence before retiring this register
+
+1. Restore this register (or move it intact to a clearly named historical file) and keep this migration table linked from the new canonical motion-engine status page.
+2. Map every historical checkbox and every known boundary to a Chromium implementation path, a named regression test, and a successful check on the final migration head. Keep unsupported cases explicitly unsupported/refused.
+3. Obtain successful CI, Chromium rendered-example, Nix, dependency-security, Linux x86_64 and ARM64 package/smoke results on the same migration commit.
+4. Test Lottie/dotLottie import, project save/reopen, preview, and final export as a round-trip using the Chromium engine where applicable.
+5. Record real antiX target-machine 1080p long-GOP scrubbing, proxy default/selection, and paused-original-frame restoration measurements separately from hosted render benchmarks.
+6. Preserve the four-pillar historical audit and all known boundaries; do not convert a rename or passing unrelated workflow into a completed acceptance item.
+
+**Current exact-main reference:** `96614e47a440c6bd1dc89c176b1bfe2c83310f49`. On that SHA the required CI jobs (format/locales/models, real-fixture analysis, engine tests/lints), both Linux package jobs, and both Chromium-rendering jobs inside the legacy-named Geneva workflow passed. This is evidence for main before PR #342, not evidence for the migration branch.
+
+**Current PR #342 blockers:** its latest retrieved head is `2d06680b85c3133651e9f4f64e993e8cc2f19da0`; CI and Nix concluded failure, while Chromium, Build app and dependency-security concluded success. The failed CI job's downloadable log was unavailable through the connector during this audit. Do not merge until the failures are diagnosed and rerun successfully.
